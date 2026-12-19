@@ -5,27 +5,24 @@ package modelcontext
 // registerStructuredReferences / walkJSON 解码门共消费；toolHandlePolicy
 // 白名单机制属 agent 工具循环面不移植，偏差 D-KB-T-7）。
 
-// sourceKeySpace identifies which source-handle space an ID-bearing JSON key
-// belongs to.
+// sourceKeySpace 标识携带 ID 的 JSON 键属于哪个源句柄空间。
 type sourceKeySpace int
 
 const (
 	spaceChunk sourceKeySpace = iota
 	spaceDocument
-	spaceDocumentRef // "knowledgeID|title" stored refs; only the ID is durable
+	spaceDocumentRef // 存量 ref 形如 "knowledgeID|title"；只有 ID 部分是持久的
 	spaceKnowledgeBase
 	spaceWeb
-	// spaceAnySource accepts a chunk or a document handle in one argument
-	// (read_document's id). It is decode-only: registration never learns a
-	// source from a bare "id" key, whose meaning differs from tool to tool.
+	// spaceAnySource 在单个参数里接受块或文档句柄（read_document 的 id）。
+	// 仅解码：裸 "id" 键从不注册新源——其含义因工具而异。
 	spaceAnySource
 )
 
-// sourceKeySpaces is the single table of ID-bearing keys the source codec
-// understands. It drives both handle registration (registerSourceIDByKey) and
-// the handle-shaped-value decode gate (walkJSON), so registration and decoding
-// cannot drift apart. Every key referenced by a toolHandlePolicies sourceIDKeys
-// set must appear here (enforced by a test).
+// sourceKeySpaces 是源编解码器所能理解的携带 ID 键的唯一总表。
+// 同时驱动句柄注册（registerSourceIDByKey）与句柄形态值的解码门
+// （walkJSON），注册与解码因此不会漂移。toolHandlePolicies 的
+// sourceIDKeys 集合引用的每个键都必须出现在这里（由测试强制）。
 var sourceKeySpaces = map[string]sourceKeySpace{
 	"chunk_id": spaceChunk, "faq_id": spaceChunk, "chunk_ids": spaceChunk, "faq_ids": spaceChunk,
 	"knowledge_id": spaceDocument, "knowledge_ids": spaceDocument, "suspected_knowledge_ids": spaceDocument,

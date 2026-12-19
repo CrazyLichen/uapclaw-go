@@ -92,7 +92,7 @@ func (errStubType) Error() string { return "stub" }
 // testToolInfo 测试用工具信息桩
 type testToolInfo struct{ name string }
 
-func (t *testToolInfo) GetType() string                  { return "function" }
-func (t *testToolInfo) GetName() string                  { return t.name }
-func (t *testToolInfo) GetDescription() string           { return "desc" }
-func (t *testToolInfo) GetParameters() map[string]any    { return map[string]any{"type": "object"} }
+func (t *testToolInfo) GetType() string               { return "function" }
+func (t *testToolInfo) GetName() string               { return t.name }
+func (t *testToolInfo) GetDescription() string        { return "desc" }
+func (t *testToolInfo) GetParameters() map[string]any { return map[string]any{"type": "object"} }

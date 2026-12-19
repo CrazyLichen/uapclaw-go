@@ -20,9 +20,13 @@ type stubCounter struct {
 	tools int
 }
 
-func (c *stubCounter) Count(_ string, _ string) (int, error)                       { return c.text, nil }
-func (c *stubCounter) CountMessages(_ []schema.BaseMessage, _ string) (int, error) { return c.msgs, nil }
-func (c *stubCounter) CountTools(_ []cschema.ToolInfoInterface, _ string) (int, error) { return c.tools, nil }
+func (c *stubCounter) Count(_ string, _ string) (int, error) { return c.text, nil }
+func (c *stubCounter) CountMessages(_ []schema.BaseMessage, _ string) (int, error) {
+	return c.msgs, nil
+}
+func (c *stubCounter) CountTools(_ []cschema.ToolInfoInterface, _ string) (int, error) {
+	return c.tools, nil
+}
 func (c *stubCounter) MeasurementSource() string         { return "native_tokenizer" }
 func (c *stubCounter) MeasurementTokenizer() string      { return "stub_tokenizer" }
 func (c *stubCounter) MeasurementEstimated() bool        { return false }

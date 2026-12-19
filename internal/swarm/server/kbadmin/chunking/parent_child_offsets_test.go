@@ -26,14 +26,14 @@ func TestParentChildTableSourceOffsets(t *testing.T) {
 		{"crlf", "\r\n", "| 苹果🍎 | 北京 |"},
 	} {
 		header := "| Item | City |" + fixture.newline + "| --- | --- |" + fixture.newline
-		// Repeated rows also catch attempts to recover positions with a text search.
+		// 重复的行还能暴露用文本搜索恢复位置的尝试。
 		text := "Intro" + fixture.newline + header +
 			strings.Repeat(fixture.row+fixture.newline, 12) + "| last | row |" + fixture.newline
 		parentCfg := SplitterConfig{
 			ChunkSize: 80, ChunkOverlap: 5, Separators: []string{"\n\n", "\n"}, Strategy: StrategyLegacy,
 		}
-		// Ensure this exercises a parent with a synthetic header, not merely
-		// children with headers inside a single source-backed parent.
+		// 确保这里覆盖的是"带合成表头的父块"，而不只是单个有源父块内
+		// 带表头的子块。
 		parents := SplitText(text, parentCfg)
 		sawSyntheticParent := false
 		for _, parent := range parents {
@@ -45,8 +45,8 @@ func TestParentChildTableSourceOffsets(t *testing.T) {
 			t.Fatalf("%s fixture did not produce a parent with a synthetic header", fixture.name)
 		}
 		for _, splitter := range splitters {
-			// 12 isolates the virtual header as a child; 50 re-splits table
-			// rows; 160 keeps the parent intact (ParentIndex == -1).
+			// 12 把虚拟表头隔离为子块；50 重切表格行；160 保持父块完整
+			// （ParentIndex == -1）。
 			for _, childSize := range []int{12, 50, 160} {
 				t.Run(fmt.Sprintf("%s/%s/child=%d", fixture.name, splitter.name, childSize), func(t *testing.T) {
 					childCfg := parentCfg

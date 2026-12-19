@@ -9,7 +9,7 @@ func TestEnsureDefaults_TokenLimitClampsChunkSize(t *testing.T) {
 		Languages:  []string{LangEnglish},
 	}
 	out := ensureDefaults(cfg)
-	// 100 tokens * 4 chars/token * 0.9 ≈ 360 chars
+	// 100 token × 4 字符/token × 0.9 ≈ 360 字符
 	if out.ChunkSize >= 1000 {
 		t.Errorf("expected ChunkSize clamped by TokenLimit, got %d", out.ChunkSize)
 	}

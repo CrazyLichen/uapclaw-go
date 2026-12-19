@@ -25,13 +25,13 @@ func TestStreamDecoderExpandsHandlesSplitAtAnyByte(t *testing.T) {
 	}
 	require.Equal(t, want, got+decoder.Flush())
 
-	// A stream that ends inside a scheme prefix keeps the ordinary text.
+	// 在 scheme 前缀中间结束的流保留普通文本。
 	decoder = registry.StreamDecoder()
 	require.Equal(t, "see kb:/", decoder.Feed("see kb:/")+decoder.Flush())
 }
 
-// An instruction written in one request keeps pointing at the same sources
-// when a later request reads it, even though both number handles from 1.
+// 一次请求中写下的指令在后续请求读取时仍指向相同的源，
+// 尽管两次请求的句柄都从 1 开始编号。
 func mustJSON(t *testing.T, value string) string {
 	t.Helper()
 	encoded, err := json.Marshal(value)

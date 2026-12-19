@@ -6,7 +6,7 @@ import (
 )
 
 func TestSplitWithDiagnostics_LegacyStrategy_ReportsLegacyTier(t *testing.T) {
-	// Splittable input so the validator accepts the legacy output cleanly.
+	// 可切分的输入，让校验器干净地接受 legacy 输出。
 	text := strings.Repeat("Hello world.\n\nNext paragraph here.\n\n", 50)
 	cfg := SplitterConfig{ChunkSize: 200, ChunkOverlap: 20, Separators: []string{"\n\n", "\n"}, Strategy: StrategyLegacy}
 	chunks, diag := SplitWithDiagnostics(text, cfg)
@@ -31,7 +31,7 @@ func TestSplitWithDiagnostics_AutoOnHeadingDoc_PicksHeading(t *testing.T) {
 	if len(diag.TierChain) == 0 {
 		t.Fatal("expected non-empty tier chain")
 	}
-	// Heading tier should be tried first for this doc.
+	// 该文档的标题档位应首先尝试。
 	if diag.TierChain[0] != TierHeading {
 		t.Errorf("expected heading tier first, got chain %v", diag.TierChain)
 	}
@@ -47,10 +47,9 @@ func TestSplitWithDiagnostics_EmptyText(t *testing.T) {
 	}
 }
 
-// TestSplit_AndDiagnostics_AgreeOnChunks ensures Split (no diagnostics)
-// and SplitWithDiagnostics produce the same chunk set for a given input.
-// They run independent loops as of the post-audit refactor — this test
-// is the regression wall against them drifting.
+// TestSplit_AndDiagnostics_AgreeOnChunks 确保 Split（无诊断）与
+// SplitWithDiagnostics 对同一输入产出相同的块集合。
+// 审计后重构中两者运行独立循环——本测试是防止它们漂移的回归墙。
 func TestSplit_AndDiagnostics_AgreeOnChunks(t *testing.T) {
 	text := "para one.\n\npara two.\n\npara three."
 	cfg := SplitterConfig{ChunkSize: 100, ChunkOverlap: 10}
@@ -69,9 +68,8 @@ func TestSplit_AndDiagnostics_AgreeOnChunks(t *testing.T) {
 	}
 }
 
-// TestSplitWithDiagnostics_ProfileSetForAuto verifies that auto-strategy
-// returns the DocProfile that drove tier selection — required by the
-// preview endpoint to avoid double-profiling.
+// TestSplitWithDiagnostics_ProfileSetForAuto 验证 auto 策略返回驱动档位
+// 选择的 DocProfile——预览端点借此避免二次画像。
 func TestSplitWithDiagnostics_ProfileSetForAuto(t *testing.T) {
 	doc := "# Top\nintro.\n\n## A\nbody A.\n\n## B\nbody B."
 	_, diag := SplitWithDiagnostics(doc, SplitterConfig{ChunkSize: 200, Strategy: StrategyAuto})
@@ -83,9 +81,9 @@ func TestSplitWithDiagnostics_ProfileSetForAuto(t *testing.T) {
 	}
 }
 
-// TestSplitWithDiagnostics_ProfileNilForExplicit verifies the inverse:
-// explicit strategies bypass profiling and leave Profile nil so the
-// preview handler knows to materialize one if it needs stats.
+// TestSplitWithDiagnostics_ProfileNilForExplicit 验证反向情况：
+// 显式策略绕过画像并保持 Profile 为 nil，预览 handler 据此知道需要统计时
+// 自行物化一份。
 func TestSplitWithDiagnostics_ProfileNilForExplicit(t *testing.T) {
 	for _, strat := range []string{StrategyHeading, StrategyHeuristic, StrategyRecursive, StrategyLegacy} {
 		t.Run(strat, func(t *testing.T) {

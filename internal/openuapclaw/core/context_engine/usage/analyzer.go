@@ -1,11 +1,11 @@
 package usage
 
 import (
-	ceiface "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/interface"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/token"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	ceiface "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/interface"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/token"
 	"sort"
 	"strings"
 	"time"
@@ -878,6 +878,7 @@ func singleOrMixed(values map[string]bool) string {
 	}
 	return ""
 }
+
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
 // applyAttributionFields 把归属字典里存在的稳定 owner/血缘字段写进快照。
@@ -987,4 +988,3 @@ func attributionIntValue(m map[string]any, key string) (int, bool) {
 	// 键存在但形状不符（含 nil）：按 Python 的 `values.get(name)` 覆盖为零值。
 	return 0, true
 }
-

@@ -6,13 +6,11 @@ import (
 	"testing"
 )
 
-// buildOCRStrayBracketDoc models the OCR failure mode behind this regression:
-// a full-width "【公章】" whose opening bracket was mis-read as the half-width
-// '[' (closing bracket lost), followed later by an unrelated half-width
-// "](...)" fragment. CommonMark forbids a link's text/destination from
-// spanning a blank line, but the previous unbounded
-// `\[[^\]]*\]\([^)]+\)` joined the stray '[' to the distant '](' and
-// swallowed the entire document as one protected atomic span.
+// buildOCRStrayBracketDoc 模拟本回归背后的 OCR 故障模式：
+// 全角"【公章】"的开括号被误读为半角 '['（闭括号丢失），
+// 随后出现一个不相关的半角 "](...)" 片段。CommonMark 禁止链接的
+// 文本/目标跨空行，但此前无界的 `\[[^\]]*\]\([^)]+\)` 会把游离的
+// '[' 与远处的 '](' 拼接，把整篇文档吞成一个受保护原子段。
 func buildOCRStrayBracketDoc() string {
 	var sb strings.Builder
 	sb.WriteString("[公章】\n\n")
@@ -36,9 +34,9 @@ func maxChunkRunes(chunks []Chunk) int {
 	return best
 }
 
-// TestSplitText_OCRStrayBracketDoesNotSwallowDocument is the core regression:
-// before the fix the malformed '[' turned the whole document into a single
-// protected span (~1700 runes) and SplitText returned one oversized chunk.
+// TestSplitText_OCRStrayBracketDoesNotSwallowDocument 是核心回归：
+// 修复前畸形 '[' 把整篇文档变成单一受保护段（约 1700 rune），
+// SplitText 返回一个超大的块。
 func TestSplitText_OCRStrayBracketDoesNotSwallowDocument(t *testing.T) {
 	doc := buildOCRStrayBracketDoc()
 	if !strings.Contains(doc, "[公章】") || !strings.Contains(doc, "](来源)") {
@@ -58,9 +56,8 @@ func TestSplitText_OCRStrayBracketDoesNotSwallowDocument(t *testing.T) {
 	}
 }
 
-// TestSplit_OCRStrayBracketDoesNotSwallowDocument exercises the strategy-aware
-// entry point with the legacy tier pinned, so the protected-pattern behaviour
-// is what is under test rather than the profiler's tier selection.
+// TestSplit_OCRStrayBracketDoesNotSwallowDocument 走策略感知入口并把档位
+// 固定为 legacy，使被测对象是受保护模式行为而非画像器的档位选择。
 func TestSplit_OCRStrayBracketDoesNotSwallowDocument(t *testing.T) {
 	doc := buildOCRStrayBracketDoc()
 	const chunkSize = 128
@@ -80,9 +77,8 @@ func TestSplit_OCRStrayBracketDoesNotSwallowDocument(t *testing.T) {
 	}
 }
 
-// TestProtectedSpans_NoCrossLineLinkOrImage asserts no protected span may
-// contain a newline for the malformed document: link text and destination
-// cannot span a blank line (CommonMark).
+// TestProtectedSpans_NoCrossLineLinkOrImage 断言对畸形文档任何受保护段都
+// 不得包含换行：链接文本与目标不能跨空行（CommonMark）。
 func TestProtectedSpans_NoCrossLineLinkOrImage(t *testing.T) {
 	doc := buildOCRStrayBracketDoc()
 	for _, s := range protectedSpans(doc) {
@@ -93,9 +89,8 @@ func TestProtectedSpans_NoCrossLineLinkOrImage(t *testing.T) {
 	}
 }
 
-// TestProtectedSpans_MarkdownLinksAndImagesStillProtected is the positive
-// guard: the newline-bounded patterns must keep recognising well-formed
-// single-line Markdown links and images.
+// TestProtectedSpans_MarkdownLinksAndImagesStillProtected 是正向守卫：
+// 有换行界定的模式必须继续识别规范的行内 Markdown 链接与图片。
 func TestProtectedSpans_MarkdownLinksAndImagesStillProtected(t *testing.T) {
 	cases := []string{
 		"![alt](http://x/y.png)",
@@ -115,12 +110,11 @@ func TestProtectedSpans_MarkdownLinksAndImagesStillProtected(t *testing.T) {
 	}
 }
 
-// TestProtectedSpans_LiteralCrossLineExample documents that an isolated
-// malformed bracket pair with NO complete '](...)' construct is never treated
-// as a protected link/image region.
+// TestProtectedSpans_LiteralCrossLineExample 记录：孤立的畸形括号对在
+// 没有完整 '](...)' 构造时，绝不作为受保护的链接/图片区域。
 func TestProtectedSpans_MultilineLinkIntentionallyUnprotected(t *testing.T) {
-	// CommonMark allows a single soft line break in link text. The protected
-	// patterns still refuse it so a stray OCR '[' cannot swallow a paragraph.
+	// CommonMark 允许链接文本中出现单个软换行。受保护模式仍然拒绝它，
+	// 使游离的 OCR '[' 无法吞掉整段。
 	doc := "[link\ntext](http://example.com)"
 	if spans := protectedSpans(doc); len(spans) != 0 {
 		t.Fatalf("expected multiline link to stay unprotected, got %v", spans)

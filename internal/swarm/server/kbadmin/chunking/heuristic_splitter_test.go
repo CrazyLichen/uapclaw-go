@@ -61,7 +61,7 @@ func TestSplitByHeuristics_OversizeBlockRecursesIntoLegacy(t *testing.T) {
 	if len(chunks) < 5 {
 		t.Errorf("oversize block should produce many sub-chunks, got %d", len(chunks))
 	}
-	// No single chunk should massively exceed the budget.
+	// 没有单块应大幅超出预算。
 	for i, c := range chunks {
 		if len([]rune(c.Content)) > 2*cfg.ChunkSize {
 			t.Errorf("chunk %d exceeds 2x size: %d runes", i, len([]rune(c.Content)))
@@ -88,13 +88,12 @@ func TestSplitByHeuristics_EmptyText(t *testing.T) {
 	}
 }
 
-// Regression: applyOverlapAligned previously included curEnd itself in its
-// boundary search, and curEnd is always one of the bounds (the bin-packer
-// flushes at boundary positions). The function therefore always returned
-// curEnd, producing zero overlap regardless of cfg.ChunkOverlap.
+// 回归：applyOverlapAligned 此前把 curEnd 本身纳入了边界搜索，
+// 而 curEnd 恒是边界之一（装箱器在边界位置收尾）。
+// 因此该函数总是返回 curEnd，无论 cfg.ChunkOverlap 如何都产出零重叠。
 func TestSplitByHeuristics_OverlapActuallyOverlaps(t *testing.T) {
-	// Build many small numbered sections so the bin-packer flushes mid-doc
-	// with at least one earlier boundary inside the overlap window.
+	// 构造大量小编号小节，使装箱器在文档中部收尾，
+	// 且重叠窗口内至少有一个更早的边界。
 	var sb strings.Builder
 	for i := 1; i <= 12; i++ {
 		sb.WriteString("\n\n")
@@ -110,15 +109,14 @@ func TestSplitByHeuristics_OverlapActuallyOverlaps(t *testing.T) {
 		t.Fatalf("need >=2 chunks to test overlap, got %d", len(chunks))
 	}
 
-	// At least one consecutive chunk pair must share a non-trivial suffix /
-	// prefix. We don't require *every* pair to overlap (oversize blocks
-	// short-circuit through legacy and reset chunkStart), but at least one
-	// regular flush boundary should produce real overlap.
+	// 至少一对相邻块须共享非平凡的后缀/前缀。不要求*每一*对都重叠
+	// （超大块经 legacy 短路并重置 chunkStart），但至少一个常规收尾边界
+	// 应产出真实重叠。
 	saw := false
 	for i := 1; i < len(chunks); i++ {
 		prev := strings.TrimSpace(chunks[i-1].Content)
 		cur := strings.TrimSpace(chunks[i].Content)
-		// Walk back the longest suffix of prev that prefixes cur.
+		// 回退 prev 的最长后缀，使其同时是 cur 的前缀。
 		match := 0
 		maxScan := len(prev)
 		if len(cur) < maxScan {
@@ -140,14 +138,13 @@ func TestSplitByHeuristics_OverlapActuallyOverlaps(t *testing.T) {
 	}
 }
 
-// Heuristic boundaries that fall inside protected regions (LaTeX block,
-// table, link, etc.) must be dropped so the bin-packer doesn't break
-// atomic content. Without the protected-span filter, a numbered-section
-// looking line inside a $$...$$ math block would be picked as a boundary.
+// 落在受保护区域（LaTeX 块、表格、链接等）内部的启发式边界必须被丢弃，
+// 使装箱器不会破坏原子内容。没有受保护段过滤时，$$...$$ 数学块内
+// 形似编号小节的行会被选为边界。
 func TestSplitByHeuristics_DropsBoundariesInsideProtectedSpans(t *testing.T) {
 	body := strings.Repeat("filler. ", 30)
-	// LaTeX block whose middle line matches NumberedSectionPattern. The
-	// filter should drop that boundary so the math block stays intact.
+	// LaTeX 块，其中间行匹配 NumberedSectionPattern。过滤器应丢弃该边界，
+	// 使数学块保持完整。
 	doc := body + "\n\n$$\nx = 1\n1. equation step one\ny = 2\n$$\n\n" + body
 
 	bounds := findHeuristicBoundaries(doc, nil)
@@ -163,7 +160,7 @@ func TestSplitByHeuristics_DropsBoundariesInsideProtectedSpans(t *testing.T) {
 			}
 		}
 	}
-	// And it should actually have removed at least one boundary.
+	// 并且它确实至少删除了一个边界。
 	if len(filtered) >= len(bounds) {
 		t.Errorf("filter removed nothing: before=%d after=%d", len(bounds), len(filtered))
 	}

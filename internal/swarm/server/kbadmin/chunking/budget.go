@@ -1,11 +1,10 @@
-// Package chunker - budget.go enforces an explicitly configured token budget
-// as a hard upper bound. The character-based estimate is intentionally
-// approximate; callers that need exact model tokenization must still validate
-// at the embedding boundary.
+// Package chunker——budget.go 把显式配置的 token 预算强制为硬上界。
+// 基于字符的估算刻意保持近似；需要精确模型分词的调用方仍须在向量化
+// 边界处校验。
 package chunking
 
-// TokenBudgetLanguage returns the language used to estimate the configured
-// token budget. A document's detected language does not override the config.
+// TokenBudgetLanguage 返回估算 token 预算所用语言。
+// 文档检测出的语言不会覆盖配置。
 func TokenBudgetLanguage(cfg SplitterConfig) string {
 	if len(cfg.Languages) > 0 {
 		return cfg.Languages[0]
@@ -14,8 +13,8 @@ func TokenBudgetLanguage(cfg SplitterConfig) string {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-// tokenRuneBudget converts cfg.TokenLimit into a conservative rune budget for
-// the configured language. Zero means no explicit budget.
+// tokenRuneBudget 把 cfg.TokenLimit 换算为配置语言下的保守 rune 预算。
+// 0 表示没有显式预算。
 func tokenRuneBudget(cfg SplitterConfig) int {
 	if cfg.TokenLimit <= 0 {
 		return 0
@@ -23,10 +22,9 @@ func tokenRuneBudget(cfg SplitterConfig) int {
 	return CharsForTokenLimit(cfg.TokenLimit, TokenBudgetLanguage(cfg))
 }
 
-// splitOversizeUnits hard-splits source-backed units above limit runes. It is
-// used when an explicit token budget is configured because separator
-// exhaustion and protected spans can otherwise leave a unit unbounded.
-// Offsets stay in source rune space and the concatenated text is unchanged.
+// splitOversizeUnits 对超过 limit rune 的有源单元硬切。配置了显式 token
+// 预算时使用：否则分隔符耗尽与受保护段可能留下无上界的单元。
+// 偏移保持在源 rune 空间，拼接后的文本不变。
 func splitOversizeUnits(units []splitUnit, limit int) []splitUnit {
 	if limit <= 0 {
 		return units
@@ -51,9 +49,8 @@ func splitOversizeUnits(units []splitUnit, limit int) []splitUnit {
 	return out
 }
 
-// runeSplitEnd returns the end offset for a piece of at most limit runes
-// starting at offset. When the piece would be cut, it prefers the nearest
-// newline or space within the trailing 200 runes.
+// runeSplitEnd 返回自 offset 起至多 limit rune 的片段的结束偏移。
+// 需要截断时优先选末尾 200 rune 内最近的换行或空格。
 func runeSplitEnd(runes []rune, offset, limit int) int {
 	end := offset + limit
 	if end >= len(runes) {
@@ -67,11 +64,10 @@ func runeSplitEnd(runes []rune, offset, limit int) int {
 	return end
 }
 
-// enforceChunkBudget splits chunks until the text sent to the embedding model
-// (ContextHeader, its "\n\n" separator, any synthetic table header, and the
-// chunk body) fits within budget runes. ContextHeader and synthetic table
-// headers are dropped only when they alone leave no room for source content.
-// Source offsets remain valid for every returned chunk.
+// enforceChunkBudget 持续切分块，直到送入向量化模型的文本
+// （ContextHeader、其 "\n\n" 分隔符、合成表头与块正文）落在预算 rune 内。
+// 只有当 ContextHeader 与合成表头本身就挤得正文无处容身时才会丢弃它们。
+// 返回的每个块源偏移仍然有效。
 func enforceChunkBudget(chunks []Chunk, budget int) []Chunk {
 	if budget <= 0 || len(chunks) == 0 {
 		return chunks
@@ -82,13 +78,13 @@ func enforceChunkBudget(chunks []Chunk, budget int) []Chunk {
 		headerLen := runeLen(c.ContextHeader)
 		overhead := headerLen
 		if headerLen > 0 {
-			overhead += 2 // EmbeddingContent inserts "\n\n" after the header.
+			overhead += 2 // EmbeddingContent 会在表头后插入 "\n\n"。
 		}
 		spanLen := c.End - c.Start
 		prefixLen := len(content) - spanLen
 		if spanLen <= 0 {
-			// No source span: the whole content is synthetic context. Never
-			// attribute it to source offsets; drop it if it cannot fit.
+			// 无源跨度：整个内容都是合成上下文。绝不归因到源偏移；
+			// 放不进预算时直接丢弃。
 			prefixLen = len(content)
 		} else if prefixLen < 0 {
 			prefixLen = 0
@@ -100,10 +96,9 @@ func enforceChunkBudget(chunks []Chunk, budget int) []Chunk {
 			continue
 		}
 
-		// Context headers and synthetic table headers are context, not source
-		// content. Drop them before sacrificing retrievable text. A dropped
-		// synthetic header must also be skipped when slicing the body, or its
-		// text would be attributed to source offsets it does not occupy.
+		// 上下文表头与合成表头是上下文而非源内容。丢弃它们优先于牺牲
+		// 可召回正文。丢弃合成表头时切片正文也必须跳过它，
+		// 否则其文本会被归因到并不占有的源偏移上。
 		keepPrefix := prefixLen > 0
 		if overhead+prefixLen >= budget {
 			c.ContextHeader = ""

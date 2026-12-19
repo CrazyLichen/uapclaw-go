@@ -6,10 +6,8 @@ import (
 )
 
 func TestSplitByHeadings_BasicSections(t *testing.T) {
-	// Each section is intentionally larger than the merge-target (≈
-	// ChunkSize/2) so the post-split coalesce pass leaves them as distinct
-	// chunks. We're testing per-section emission + breadcrumb here, not
-	// merging.
+	// 每个章节刻意大于合并目标（≈ ChunkSize/2），使切分后的合并趟
+	// 把它们留作独立块。这里测试的是逐章节产出+面包屑，不是合并。
 	body := strings.Repeat("Lorem ipsum dolor sit amet consectetur adipiscing elit. ", 4)
 	doc := "# Top\n" + body + "\n\n## Section A\n" + body + "\n\n## Section B\n" + body + "\n\n## Section C\n" + body
 	cfg := SplitterConfig{ChunkSize: 300, ChunkOverlap: 0}
@@ -18,12 +16,12 @@ func TestSplitByHeadings_BasicSections(t *testing.T) {
 		t.Fatalf("expected ≥3 chunks (one per section), got %d", len(chunks))
 	}
 
-	// Breadcrumb is delivered via ContextHeader, not Content.
+	// 面包屑经 ContextHeader 传递，不在 Content 内。
 	for i, c := range chunks {
 		if !strings.Contains(c.ContextHeader, "# Top") {
 			t.Errorf("chunk %d missing H1 in ContextHeader:\n%q", i, c.ContextHeader)
 		}
-		// EmbeddingContent merges header + content for the embedder.
+		// EmbeddingContent 为向量化合并表头与内容。
 		if !strings.Contains(c.EmbeddingContent(), "# Top") {
 			t.Errorf("chunk %d EmbeddingContent missing H1", i)
 		}
@@ -44,7 +42,7 @@ func TestSplitByHeadings_FallsThroughForUnstructuredDoc(t *testing.T) {
 	doc := "Just a plain paragraph without any headings at all in this text."
 	cfg := SplitterConfig{ChunkSize: 200, ChunkOverlap: 0}
 	chunks := splitByHeadingsImpl(doc, cfg, nil)
-	// no headings → falls through to SplitText, which keeps the whole thing
+	// 无标题 → 回退 SplitText，整篇保留为一块
 	if len(chunks) != 1 {
 		t.Errorf("expected fallthrough single chunk, got %d", len(chunks))
 	}
@@ -58,7 +56,7 @@ func TestSplitByHeadings_LargeSectionRecursesIntoLegacy(t *testing.T) {
 	if len(chunks) < 2 {
 		t.Fatalf("large section should be sub-split, got %d chunks", len(chunks))
 	}
-	// Every sub-chunk should carry the breadcrumb via ContextHeader.
+	// 每个子块都应经 ContextHeader 携带面包屑。
 	for i, c := range chunks {
 		if !strings.Contains(c.ContextHeader, "# Top") {
 			t.Errorf("sub-chunk %d missing H1 in ContextHeader", i)
@@ -67,9 +65,8 @@ func TestSplitByHeadings_LargeSectionRecursesIntoLegacy(t *testing.T) {
 }
 
 func TestSplitByHeadings_BreadcrumbReflectsLatestPath(t *testing.T) {
-	// Sized so each section stays its own chunk after the tiny-section
-	// coalesce pass — we're verifying breadcrumb assignment per section,
-	// not the merge behavior.
+	// 尺寸设计为小节合并趟之后每节仍是独立块——
+	// 验证的是逐章节的面包屑分配，不是合并行为。
 	body := strings.Repeat("Lorem ipsum dolor sit amet consectetur adipiscing elit. ", 4)
 	doc := "# Chapter 1\n" + body + "\n\n## Section A\n" + body + "\n\n## Section B\n" + body
 	cfg := SplitterConfig{ChunkSize: 300, ChunkOverlap: 0}
@@ -115,9 +112,9 @@ func TestSplitByHeadings_PreservesPositionRelativeToOriginal(t *testing.T) {
 	}
 }
 
-// TestSplitByHeadings_PositionInvariant ensures End-Start == len(Content)
-// and runes[Start:End] == Content for every emitted chunk. This invariant
-// is required by knowledge.go:2278+ document reconstruction logic.
+// TestSplitByHeadings_PositionInvariant 确保每个产出块满足
+// End-Start == len(Content) 且 runes[Start:End] == Content。
+// knowledge.go:2278+ 的文档重建逻辑依赖该不变量。
 func TestSplitByHeadings_PositionInvariant(t *testing.T) {
 	doc := `# Top
 intro paragraph here.
@@ -150,12 +147,10 @@ content of C here.`
 	}
 }
 
-// TestSplitByHeadings_CoalescesTinyAdjacentSections covers the FAQ /
-// install-log case where a parent heading hosts many short sub-sections.
-// Without merging, each `##` becomes its own <50-char chunk and the
-// validator rejects the tier with "too many tiny chunks". After merging,
-// they collapse into a small number of properly-sized chunks while still
-// surfacing the shared parent breadcrumb.
+// TestSplitByHeadings_CoalescesTinyAdjacentSections 覆盖 FAQ / 安装日志场景：
+// 一个父标题下挂许多短小节。不合并时每个 `##` 成为独立的 <50 字符块，
+// 校验器以"碎块过多"拒绝该档位；合并后收敛为少量尺寸合理的块，
+// 同时仍保留共享的父级面包屑。
 func TestSplitByHeadings_CoalescesTinyAdjacentSections(t *testing.T) {
 	doc := `# Install Log
 
@@ -178,16 +173,15 @@ embedding 表缺列。`
 	if len(chunks) >= 5 {
 		t.Errorf("expected coalesce to produce <5 chunks, got %d", len(chunks))
 	}
-	// Every merged chunk must carry the shared parent in its breadcrumb so
-	// retrieval can still answer "what document is this from".
+	// 每个合并块都应在面包屑中携带共享父级，使检索仍能回答
+	// "这段内容出自哪篇文档"。
 	for i, c := range chunks {
 		if !strings.Contains(c.ContextHeader, "# Install Log") {
 			t.Errorf("chunk %d missing parent H1 in breadcrumb: %q", i, c.ContextHeader)
 		}
 	}
-	// All four sub-section headings must remain visible somewhere in the
-	// merged content (heading_splitter keeps the heading line as part of
-	// each section's Content).
+	// 全部四个小节标题都必须在合并内容中某处可见
+	// （heading_splitter 把标题行保留在各章节的 Content 内）。
 	for _, h := range []string{"## Docker镜像", "## 前端老版本", "## 登录报错", "## 解析失败"} {
 		seen := false
 		for _, c := range chunks {
@@ -223,11 +217,10 @@ short faq.`
 	}
 }
 
-// TestSplitByHeadings_CoalescePreservesPositionInvariant guards the
-// End-Start == len([]rune(Content)) invariant after merging. Adjacent
-// chunks (cur.End == next.Start) must concatenate cleanly; the merge must
-// refuse to combine non-adjacent chunks (e.g. legacy sub-chunks from an
-// oversized section that overlap).
+// TestSplitByHeadings_CoalescePreservesPositionInvariant 守护合并后的
+// End-Start == len([]rune(Content)) 不变量。相邻块（cur.End == next.Start）
+// 必须干净拼接；合并必须拒绝组合不相邻的块
+// （例如过大章节切出的、彼此重叠的 legacy 子块）。
 func TestSplitByHeadings_CoalescePreservesPositionInvariant(t *testing.T) {
 	doc := `# Top
 
@@ -256,16 +249,16 @@ short C.`
 	}
 }
 
-// TestSplitByHeadings_CoalesceRespectsChunkSize ensures the merge target
-// stays within the ChunkSize budget — the validator caps oversize chunks
-// at 2x and we should never approach that line via merging.
+// TestSplitByHeadings_CoalesceRespectsChunkSize 确保合并目标不超出
+// ChunkSize 预算——校验器对超大的块上限为 2 倍，
+// 合并路径绝不应接近该线。
 func TestSplitByHeadings_CoalesceRespectsChunkSize(t *testing.T) {
 	const sections = 30
 	var sb strings.Builder
 	sb.WriteString("# Doc\n")
 	for i := 0; i < sections; i++ {
 		sb.WriteString("\n## Section ")
-		sb.WriteString(strings.Repeat("X", 1)) // unique-ish heading
+		sb.WriteString(strings.Repeat("X", 1)) // 大致唯一的标题
 		sb.WriteString("\nshort body line.\n")
 	}
 	cfg := SplitterConfig{ChunkSize: 200, ChunkOverlap: 0}
@@ -277,7 +270,7 @@ func TestSplitByHeadings_CoalesceRespectsChunkSize(t *testing.T) {
 	}
 }
 
-// TestCommonHeadingPrefix exercises the breadcrumb-prefix helper directly.
+// TestCommonHeadingPrefix 直接演练面包屑前缀助手。
 func TestCommonHeadingPrefix(t *testing.T) {
 	cases := []struct {
 		a, b, want string
@@ -296,9 +289,8 @@ func TestCommonHeadingPrefix(t *testing.T) {
 	}
 }
 
-// TestSplitByHeadings_NoBreadcrumbDuplication ensures the section's own
-// heading line does not appear twice in the chunk content (once as part of
-// the breadcrumb, once as the section's first line).
+// TestSplitByHeadings_NoBreadcrumbDuplication 确保章节自己的标题行不在块
+// 内容中出现两次（一次作为面包屑的一部分，一次作为章节首行）。
 func TestSplitByHeadings_NoBreadcrumbDuplication(t *testing.T) {
 	doc := `# Chapter 1
 intro.
@@ -311,7 +303,7 @@ body B.`
 	cfg := SplitterConfig{ChunkSize: 500, ChunkOverlap: 0}
 	chunks := splitByHeadingsImpl(doc, cfg, nil)
 	for i, c := range chunks {
-		// Count occurrences of "## Section A" / "## Section B"
+		// 统计 "## Section A" / "## Section B" 出现次数
 		for _, heading := range []string{"## Section A", "## Section B"} {
 			n := strings.Count(c.Content, heading)
 			if n > 1 {
@@ -322,12 +314,10 @@ body B.`
 	}
 }
 
-// TestSplitByHeadings_DeepSubHeadingInLargeSection covers issue #1674: when a
-// shallow heading level repeats and therefore becomes the dominant split
-// backbone, a long section split into sub-chunks must still carry the deep
-// `###`/`####` heading that defines a sub-chunk's meaning, not just the
-// section-level header. The marker line sits far below its deep heading, in a
-// later sub-chunk that has no heading of its own.
+// TestSplitByHeadings_DeepSubHeadingInLargeSection 覆盖 issue #1674：
+// 浅层标题重复出现并成为主导切分主干时，长章节切出的子块仍必须携带
+// 定义其含义的深层 `###`/`####` 标题，而不只是章节级标题。
+// 标记行远离其深层标题，位于一个自身没有标题的后续子块中。
 func TestSplitByHeadings_DeepSubHeadingInLargeSection(t *testing.T) {
 	filler := strings.Repeat("clause body sentence that pads the section out. ", 20)
 	doc := "# Standard XYZ\n" +

@@ -48,4 +48,3 @@ func HasValidUsageMetadata(message llm_schema.BaseMessage) bool {
 	stale, _ := metadata[ContextUsageStaleKey].(bool)
 	return !stale
 }
-

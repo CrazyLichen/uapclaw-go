@@ -79,7 +79,7 @@ func TestHeadingHierarchy_Reset(t *testing.T) {
 
 func TestHeadingHierarchy_SkipLevels(t *testing.T) {
 	h := NewHeadingHierarchy()
-	// Document jumps from H1 directly to H3, skipping H2.
+	// 文档从 H1 直接跳到 H3，跳过 H2。
 	h.Observe("# Top")
 	h.Observe("### Deep")
 	if got := h.Breadcrumb(); got != "Top > Deep" {

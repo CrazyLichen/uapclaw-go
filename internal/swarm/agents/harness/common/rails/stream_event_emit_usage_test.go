@@ -33,7 +33,7 @@ func TestContextUsageSnapshotPayload_带齐前端必填字段(t *testing.T) {
 		},
 	})
 
-payload := snapshot.ToMap()
+	payload := snapshot.ToMap()
 
 	required := []string{
 		"event_type", "schema_version", "phase", "request_id",
@@ -95,7 +95,7 @@ func TestContextUsageSnapshotPayload_无provider用量时降级(t *testing.T) {
 		SessionID: "sess-2",
 	})
 
-payload := snapshot.ToMap()
+	payload := snapshot.ToMap()
 	window, ok := payload["context_window"].(map[string]any)
 	if !ok {
 		t.Fatalf("context_window 应为对象，实际 %T", payload["context_window"])

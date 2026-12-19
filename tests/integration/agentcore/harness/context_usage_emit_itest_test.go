@@ -6,8 +6,8 @@ import (
 	"testing"
 
 	agentinterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
-	commrails "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/rails"
 	harness "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness"
+	commrails "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/rails"
 
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/stream"

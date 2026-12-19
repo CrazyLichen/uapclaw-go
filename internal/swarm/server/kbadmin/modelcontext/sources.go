@@ -1,9 +1,8 @@
-// sources.go is the source-reference half of the model-context registry:
-// request-local chunk://N, doc://N, kb://N and url://N handles for chunks,
-// documents, knowledge bases and web pages, plus the tool-argument codec that
-// maps them back to durable
-// identifiers. Request lifecycles use Registry so source and resource handles
-// cannot be encoded or decoded out of order.
+// sources.go 是模型上下文 registry 的源引用半区：请求级的 chunk://N、
+// doc://N、kb://N、url://N 句柄分别对应块、文档、知识库与 web 页面，
+// 外加把它们映射回持久标识符的工具参数编解码器。
+// 请求生命周期统一走 Registry，源句柄与资源句柄因此不可能被乱序编码或
+// 解码。
 package modelcontext
 
 import (
@@ -23,17 +22,17 @@ type ChunkReference struct {
 	ChunkType       string
 }
 
-// webMeta is the per-web-page metadata stored next to the raw URL.
+// webMeta 是每个 web 页面在原始 URL 旁保存的元数据。
 type webMeta struct {
 	title string
 }
 
-// sourceRegistry is scoped to one assistant response (including every Agent tool
-// round). Handles are never persisted or accepted across requests.
+// sourceRegistry 的作用域是一次 assistant 响应（含全部 Agent 工具轮次）。
+// 句柄绝不持久化，也不跨请求接受。
 type sourceRegistry struct {
 	citationsEnabled bool
-	// Addressable IDs from history, directory entries, and tool arguments are
-	// not evidence until a current tool result supplies the source.
+	// 来自历史、目录条目与工具参数的可寻址 ID，在当前工具结果提供来源之前
+	// 不算证据。
 	citable sync.Map // handle -> true; registrations may run concurrently
 
 	chunks *handleTable[ChunkReference]
@@ -63,9 +62,8 @@ func (r *sourceRegistry) Count() int {
 	return r.chunks.size() + r.webs.size()
 }
 
-// knownHandle implements the shared guard for handle-shaped registration
-// input: a model-emitted handle is echoed back only when it already exists,
-// and is never accepted as a new durable identity.
+// knownHandle 实现句柄形态注册输入的共用守卫：模型回显的句柄只有在已存在
+// 时才原样返回，绝不作为新的持久身份被接受。
 func knownHandle[M any](table *handleTable[M], id string) string {
 	handle := canonicalSourceHandle(id)
 	if table.has(handle) {
@@ -148,8 +146,8 @@ func (r *sourceRegistry) registerWeb(rawURL, title string, evidence bool) string
 	if isSourceHandleShaped(rawURL) {
 		return knownHandle(r.webs, rawURL)
 	}
-	// Dedup on the canonical (fragment-stripped) URL while decoding back to
-	// the raw URL the model was originally shown.
+	// 按规范化（去掉 fragment）的 URL 去重，解码时还原为模型最初看到的
+	// 原始 URL。
 	handle := r.webs.register(canonicalWebURL(rawURL), rawURL, webMeta{title: title}, func(dst *webMeta, src webMeta) {
 		if dst.title == "" && src.title != "" {
 			dst.title = src.title
@@ -202,10 +200,9 @@ func (r *sourceRegistry) ChunkHandle(id string) string {
 	return handle
 }
 
-// toolArgumentPolicy decides whether a source-bearing JSON key belongs to a
-// particular tool contract. Request lifecycles always pass the per-tool policy
-// (sourceArgumentAllowed); a nil policy allows every key and exists only for
-// package-internal replay paths that predate per-tool contracts.
+// toolArgumentPolicy 决定携带源的 JSON 键是否属于某个工具契约。
+// 请求生命周期始终传入逐工具策略（sourceArgumentAllowed）；
+// nil 策略放行全部键，仅为早于逐工具契约的包内回放路径而存在。
 type toolArgumentPolicy func(toolName, key string) bool
 
 // 适配偏差 D-KB-T-7（spec 2026-12-30-kb-title-weknora-alignment）：
@@ -214,11 +211,10 @@ type toolArgumentPolicy func(toolName, key string) bool
 // decodeJSONWithPolicy/walkJSON 为 agent 工具循环消费面（tool_policy 白名单/
 // resources 链），本仓检索面无调用方，不移植；toolArgumentPolicy 类型随之删除。
 
-// registerSourceIDByKey is the single key→source-space dispatch used for tool
-// arguments, structured tool results, and database rows. It is driven by
-// sourceKeySpaces — the same table that gates handle decode — so the recognized
-// key set (and the http/https guard for web references) cannot drift between
-// registration and decoding.
+// registerSourceIDByKey 是工具参数、结构化工具结果与数据库行共用的
+// 唯一 key→源空间分派。由 sourceKeySpaces 驱动——与门禁句柄解码的是
+// 同一张表，因此识别的键集合（及 web 引用的 http/https 守卫）
+// 在注册与解码之间不会漂移。
 func (r *sourceRegistry) registerSourceIDByKey(key, value string, evidence bool) {
 	value = strings.TrimSpace(value)
 	if _, id, ok := parseDurableURI(value); ok {
@@ -237,19 +233,18 @@ func (r *sourceRegistry) registerSourceIDByKey(key, value string, evidence bool)
 	case spaceDocument:
 		r.RegisterDocument(value)
 	case spaceDocumentRef:
-		// Stored refs use "knowledgeID|title"; only the ID part is durable.
+		// 存量 ref 使用 "knowledgeID|title"，只有 ID 部分是持久的。
 		r.RegisterDocument(WikiSourceKnowledgeID(value))
 	case spaceKnowledgeBase:
 		r.RegisterKnowledgeBase(value)
 	case spaceWeb:
-		// Only public web pages become web references. Internal schemes
-		// (res://, storage providers) must never enter the web handle space,
-		// where CompactKnownText would rewrite them a second time.
+		// 只有公共 web 页面才成为 web 引用。内部 scheme（res://、存储提供方）
+		// 绝不能进入 web 句柄空间，否则 CompactKnownText 会对它们二次改写。
 		if parsed, err := url.Parse(value); err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") {
 			r.registerWeb(value, "", evidence)
 		}
 	case spaceAnySource:
-		// Decode-only: a bare "id" never registers a new source.
+		// 仅解码：裸 "id" 永不注册新源。
 	}
 }
 
@@ -277,18 +272,17 @@ func (r *sourceRegistry) durableForHandle(handle string) string {
 	return durable
 }
 
-// CompactKnownText is intentionally limited to identifiers already registered
-// from structured runtime/tool data, plus explicit weknora:// URIs. It is used
-// for metadata envelopes, not arbitrary retrieved prose.
+// CompactKnownText 刻意只限于替换已从结构化运行时/工具数据注册的标识符，
+// 外加显式的 weknora:// URI。用于元数据信封，不用于任意检索到的散文。
 func (r *sourceRegistry) CompactKnownText(text string) string {
 	if r == nil || text == "" {
 		return text
 	}
-	// URIs first: their embedded IDs must become one handle, not "weknora://kb/kb://1".
+	// 先处理 URI：其内嵌 ID 必须变成一个句柄，而不是 "weknora://kb/kb://1"。
 	text = r.EncodeDurableURIs(text)
-	// The snapshot spans all four source tables and is sorted longest-value
-	// first GLOBALLY: a web URL may contain a registered document UUID as a
-	// substring, so per-table passes could corrupt the longer value.
+	// 快照横跨全部四个源表，并按 value 长度全局降序排序：
+	// 一个 web URL 里可能内嵌已注册的文档 UUID 作为子串，
+	// 逐表处理会破坏更长的值。
 	pairs := r.chunks.pairs()
 	pairs = append(pairs, r.docs.pairs()...)
 	pairs = append(pairs, r.kbs.pairs()...)

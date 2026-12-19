@@ -101,7 +101,7 @@ type SessionModelContext struct {
 	usageMeasurementCache map[string]token.TokenMeasurement
 	// usageReportCache 报表缓存（32 条 LRU）
 	// Python: self._usage_report_cache (context.py L102)
-	usageReportCache map[string]*usage.ContextWindowTokenReport
+	usageReportCache     map[string]*usage.ContextWindowTokenReport
 	usageReportCacheKeys []string
 	// lastUsageReport 最近一次报表（context_changes diff 基线）
 	// Python: self._last_usage_report (context.py L103)

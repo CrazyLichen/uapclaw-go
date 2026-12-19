@@ -1,12 +1,10 @@
-// Package chunker - heuristic_splitter.go implements Tier 2: boundary-driven
-// chunking for documents that lack proper Markdown headings but contain
-// recognizable structural cues (page breaks, numbered sections, multilingual
-// chapter markers, visual separators, all-caps section titles, page footers).
+// Package chunker——heuristic_splitter.go 实现 Tier 2：面向缺少规范 Markdown
+// 标题、但含可识别结构线索的文档的边界驱动切分
+// （分页符、编号小节、多语言章节标记、视觉分隔线、全大写章节标题、页脚）。
 //
-// The algorithm finds all candidate boundary positions, then performs greedy
-// bin-packing — accumulating blocks between boundaries into chunks until the
-// next block would exceed cfg.ChunkSize. Blocks larger than ChunkSize are
-// recursively delegated to the legacy splitter for inner segmentation.
+// 算法先找出所有候选边界位置，再做贪心装箱——把边界之间的块累积成块，
+// 直到下一块会超出 cfg.ChunkSize。超过 ChunkSize 的块递归交给旧版切分器
+// 做内部分段。
 package chunking
 
 import (
@@ -15,9 +13,9 @@ import (
 	"unicode/utf8"
 )
 
-// boundary marks a candidate split point in the document.
+// boundary 标记文档中的一个候选切分点。
 type boundary struct {
-	runeStart int // rune offset where the next chunk should start
+	runeStart int // 下一块应开始的 rune 偏移
 	priority  int
 }
 
@@ -26,12 +24,10 @@ func init() {
 	splitByHeuristics = splitByHeuristicsImpl
 }
 
-// splitByHeuristicsImpl is the Tier-2 implementation. Falls through to the
-// legacy splitter when no heuristic boundaries are found.
+// splitByHeuristicsImpl 是 Tier-2 实现。找不到启发式边界时回退旧版切分器。
 //
-// profile is currently unused (this tier scans for boundaries directly) but
-// is accepted to keep the splitByHeadings / splitByHeuristics signatures
-// uniform — see strategy.runTier.
+// profile 目前未使用（本档位直接扫描边界），但保留参数使
+// splitByHeadings / splitByHeuristics 签名一致——见 strategy.runTier。
 func splitByHeuristicsImpl(text string, cfg SplitterConfig, _ *DocProfile) []Chunk {
 	if text == "" {
 		return nil
@@ -43,10 +39,9 @@ func splitByHeuristicsImpl(text string, cfg SplitterConfig, _ *DocProfile) []Chu
 	}
 
 	bounds := findHeuristicBoundaries(text, cfg.Languages)
-	// Drop any boundary that falls strictly inside a protected region (table,
-	// fenced code block, LaTeX block, etc.) — splitting there would cut
-	// through atomic content. Boundaries on a span edge are kept since they
-	// align with the protected region start/end.
+	// 丢弃落在受保护区域（表格、围栏代码块、LaTeX 块等）内部的边界——
+	// 在那里切分会破坏原子内容。落在受保护段边界上的边界保留，
+	// 因为它们与保护区起点/终点对齐。
 	if prot := protectedSpansRune(text, protectedSpans(text)); len(prot) > 0 {
 		bounds = dropBoundsInsideSpans(bounds, prot)
 	}
@@ -54,14 +49,14 @@ func splitByHeuristicsImpl(text string, cfg SplitterConfig, _ *DocProfile) []Chu
 		return SplitText(text, cfg)
 	}
 
-	// Append a sentinel at end-of-document so the bin-packer can flush.
+	// 文档末尾追加哨兵边界，让装箱器能收尾。
 	bounds = append(bounds, boundary{runeStart: totalRunes})
-	// Always start with a boundary at offset 0 if not already there.
+	// 偏移 0 处没有边界时补一个。
 	if bounds[0].runeStart != 0 {
 		bounds = append([]boundary{{runeStart: 0}}, bounds...)
 	}
 
-	// Greedy bin-packing.
+	// 贪心装箱。
 	var out []Chunk
 	seq := 0
 	chunkStart := bounds[0].runeStart
@@ -76,9 +71,8 @@ func splitByHeuristicsImpl(text string, cfg SplitterConfig, _ *DocProfile) []Chu
 		blockLen := nextEnd - curEnd
 
 		if blockLen > cfg.ChunkSize {
-			// The block between the previous and this boundary is itself too
-			// large to fit in any chunk. Flush current accumulation, then
-			// recursively chunk the oversize block via the legacy splitter.
+			// 上一边界与本边界之间的块本身就大到任何块都装不下。
+			// 先落盘当前累积，再用旧版切分器递归处理这个超大块。
 			if curEnd-chunkStart > 0 {
 				out = appendChunk(out, runes, chunkStart, curEnd, &seq)
 				chunkStart = curEnd
@@ -89,36 +83,35 @@ func splitByHeuristicsImpl(text string, cfg SplitterConfig, _ *DocProfile) []Chu
 			continue
 		}
 
-		// Would adding this block exceed the budget?
+		// 加入本块是否会超预算？
 		accumulated := nextEnd - chunkStart
 		if accumulated > cfg.ChunkSize && curEnd-chunkStart >= minChunkSize {
-			// Flush accumulated content as a chunk, restart at curEnd.
+			// 把累积内容落盘为一块，从 curEnd 重新开始。
 			out = appendChunk(out, runes, chunkStart, curEnd, &seq)
-			// Snap overlap start to the nearest semantic boundary or line
-			// break instead of slicing mid-line / mid-word.
+			// 重叠起点对齐到最近的语义边界或换行，而不是在行中/词中切。
 			chunkStart = applyOverlapAligned(runes, curEnd, cfg.ChunkOverlap, bounds)
 		}
 		curEnd = nextEnd
 	}
 
-	// Flush remaining content.
+	// 落盘剩余内容。
 	if curEnd > chunkStart {
 		out = appendChunk(out, runes, chunkStart, curEnd, &seq)
 	}
 	return out
 }
 
-// findHeuristicBoundaries scans text and returns boundary positions in
-// ascending order. Lower-priority duplicates at the same offset are dropped.
+// findHeuristicBoundaries 扫描文本并按升序返回边界位置。
+// 同一偏移上优先级较低的重复边界被丢弃。
 func findHeuristicBoundaries(text string, langs []string) []boundary {
 	var bounds []boundary
 
-	// Form feeds — strongest single-character boundary.
+	// 换页符——最强的单字符边界。
 	for _, idx := range allRuneIndices(text, "\f") {
 		bounds = append(bounds, boundary{runeStart: idx, priority: PrioFormFeed})
 	}
 
-	// Per-line patterns walk the text once, line by line.
+	// 逐行模式只扫一遍文本，逐行处理。
 	lines := strings.Split(text, "\n")
 	chapterPatterns := ChapterPatternsForLangs(langs)
 	pos := 0
@@ -159,10 +152,9 @@ func findHeuristicBoundaries(text string, langs []string) []boundary {
 		}
 	}
 
-	// Excessive blank blocks (\n{3,}). Match at the *start* of the run so we
-	// drop into the next paragraph cleanly.
-	// Matches are ordered and non-overlapping. Count only the bytes since
-	// the previous match, rather than rescanning the full prefix per paragraph.
+	// 过多的连续空行（\n{3,}）。在连续段的*起点*匹配，以便干净地落入下一段。
+	// 匹配结果有序且互不重叠。只累计自上一个匹配以来的字节量，
+	// 而不是每段都重扫整个前缀。
 	bytePos, runePos := 0, 0
 	for _, idx := range ExcessiveBlanksPattern.FindAllStringIndex(text, -1) {
 		runePos += utf8.RuneCountInString(text[bytePos:idx[1]])
@@ -174,7 +166,7 @@ func findHeuristicBoundaries(text string, langs []string) []boundary {
 		return nil
 	}
 
-	// Sort by position; drop near-duplicate offsets keeping the highest priority.
+	// 按位置排序；丢弃近重复偏移，保留优先级最高者。
 	sort.Slice(bounds, func(i, j int) bool {
 		if bounds[i].runeStart != bounds[j].runeStart {
 			return bounds[i].runeStart < bounds[j].runeStart
@@ -192,10 +184,9 @@ func findHeuristicBoundaries(text string, langs []string) []boundary {
 	return deduped
 }
 
-// dropBoundsInsideSpans returns bounds with entries that fall strictly
-// inside any of the (rune-offset) protected spans removed. Bounds at a
-// span's start or end are kept — they align with the span edge and don't
-// split protected content. spans must be sorted by start.
+// dropBoundsInsideSpans 返回删除了严格落在任一（rune 偏移）受保护段内部的
+// 条目后的边界集。位于段起点或终点的边界保留——它们与段边缘对齐，
+// 不会切开受保护内容。spans 必须按 start 有序。
 func dropBoundsInsideSpans(bounds []boundary, spans []span) []boundary {
 	if len(spans) == 0 {
 		return bounds
@@ -205,7 +196,7 @@ boundLoop:
 	for _, b := range bounds {
 		for _, s := range spans {
 			if s.start >= b.runeStart {
-				break // remaining spans start at or after b — can't contain b
+				break // 剩余受保护段起点都在 b 之后——不可能包含 b
 			}
 			if b.runeStart < s.end {
 				continue boundLoop
@@ -216,8 +207,8 @@ boundLoop:
 	return out
 }
 
-// allRuneIndices returns every rune offset where needle starts in text.
-// Only used for single-rune needles like form-feed.
+// allRuneIndices 返回 needle 在 text 中每次出现处的 rune 偏移。
+// 只用于换页符这类单 rune 的 needle。
 func allRuneIndices(text, needle string) []int {
 	var out []int
 	if needle == "" {
@@ -233,12 +224,10 @@ func allRuneIndices(text, needle string) []int {
 	return out
 }
 
-// appendChunk slices runes[start:end] into a Chunk and appends it to out.
-// Pure-whitespace slices are skipped (boundary clustering can occasionally
-// produce them). The Content stored is the raw slice — Start/End rune
-// offsets must match utf8.RuneCountInString(Content) for downstream
-// reconstruction code; whitespace stripping for embedding happens in
-// Chunk.EmbeddingContent.
+// appendChunk 把 runes[start:end] 切成 Chunk 并追加到 out。
+// 纯空白切片跳过（边界聚集偶尔会产出）。存入的 Content 是原始切片——
+// Start/End rune 偏移必须满足 utf8.RuneCountInString(Content) 以供下游
+// 重建代码使用；向量化时的空白剥离在 Chunk.EmbeddingContent 中进行。
 func appendChunk(out []Chunk, runes []rune, start, end int, seq *int) []Chunk {
 	if end <= start {
 		return out
@@ -252,9 +241,8 @@ func appendChunk(out []Chunk, runes []rune, start, end int, seq *int) []Chunk {
 	return append(out, c)
 }
 
-// appendOversizeBlock recursively chunks a region that is itself larger than
-// cfg.ChunkSize, using the legacy splitter so internal length budgets and
-// protected patterns are still respected.
+// appendOversizeBlock 递归切分一个本身超过 cfg.ChunkSize 的区域，
+// 使用旧版切分器以继续遵守内部长度预算与受保护模式。
 func appendOversizeBlock(out []Chunk, runes []rune, start, end int, cfg SplitterConfig, seq *int) []Chunk {
 	if end <= start {
 		return out
@@ -273,15 +261,12 @@ func appendOversizeBlock(out []Chunk, runes []rune, start, end int, cfg Splitter
 	return out
 }
 
-// applyOverlapAligned returns the rune offset where the next chunk should
-// start. The target is `curEnd - overlap`, but we snap to the nearest
-// preceding boundary (within 2x overlap) or, failing that, the previous
-// newline so chunks don't begin mid-line / mid-word. Falls back to the raw
-// target only if neither option is available.
+// applyOverlapAligned 返回下一块应开始的 rune 偏移。目标是 `curEnd - overlap`，
+// 但会对齐到之前最近的边界（2 倍 overlap 范围内）或上一个换行，
+// 避免块从行中/词中开始。两者都不可用时才退回原始目标。
 //
-// curEnd itself is always a boundary (the bin-packer flushes at boundary
-// positions), so we exclude it from the search — picking it would yield
-// zero overlap, defeating the purpose of this function.
+// curEnd 本身必是边界（装箱器在边界位置收尾），因此搜索时排除它——
+// 选中它会得到零重叠，违背本函数的目的。
 func applyOverlapAligned(runes []rune, curEnd, overlap int, bounds []boundary) int {
 	if overlap <= 0 {
 		return curEnd
@@ -290,22 +275,21 @@ func applyOverlapAligned(runes []rune, curEnd, overlap int, bounds []boundary) i
 	if target < 0 {
 		target = 0
 	}
-	// Allowed search window: [curEnd - 2*overlap, curEnd)
+	// 允许的搜索窗口：[curEnd - 2*overlap, curEnd)
 	windowStart := curEnd - 2*overlap
 	if windowStart < 0 {
 		windowStart = 0
 	}
 
-	// Prefer a semantic boundary strictly inside the window.
-	// Boundaries are sorted. The last one before curEnd is the nearest
-	// candidate; if it is outside the window, every earlier one is too.
+	// 优先选窗口内严格的语义边界。边界已排序；
+	// curEnd 之前最后一个即是最近的候选；它在窗口之外时，更早的也都在外。
 	idx := sort.Search(len(bounds), func(i int) bool { return bounds[i].runeStart >= curEnd }) - 1
 	if idx >= 0 && bounds[idx].runeStart >= windowStart {
 		return bounds[idx].runeStart
 	}
 
-	// Fallback: scan backwards from `target` to the previous newline, but
-	// not past windowStart so we keep the overlap roughly the right size.
+	// 兜底：从 target 向前扫到上一个换行，但不越过 windowStart，
+	// 保证 overlap 大体正确。
 	for i := target; i > windowStart && i < len(runes); i-- {
 		if runes[i] == '\n' {
 			return i + 1

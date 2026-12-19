@@ -1,9 +1,8 @@
-// Package chunker - header_tracker.go implements context-preserving header
-// tracking for document chunking, ported from docreader/splitter/header_hook.py.
+// Package chunker——header_tracker.go 实现文档切分中的上下文表头跟踪，
+// 移植自 docreader/splitter/header_hook.py。
 //
-// When a large Markdown table is split across multiple chunks, each chunk after
-// the first would lose the table header context. The headerTracker detects table
-// headers and signals the merge logic to prepend them to subsequent chunks.
+// 大 Markdown 表格被切到多个块时，首块之后的块会丢失表头上下文。
+// headerTracker 检测表头，并通知合并逻辑把表头前置到后续块。
 package chunking
 
 import (
@@ -12,48 +11,48 @@ import (
 	"strings"
 )
 
-// headerTrackerHook defines a pattern pair for detecting contextual headers.
-// When startPattern matches a unit's text, that text becomes an "active header".
-// The header stays active until endPattern matches a subsequent unit.
+// headerTrackerHook 定义检测上下文表头的模式对。
+// startPattern 匹配某单元文本时，该文本成为"生效表头"；
+// 直到后续某个单元匹配 endPattern 才失效。
 type headerTrackerHook struct {
 	startPattern *regexp.Regexp
 	endPattern   *regexp.Regexp
 	priority     int
 }
 
-// headerTracker maintains the state of active headers across split units.
+// headerTracker 维护各切分单元之间生效表头的状态。
 type headerTracker struct {
 	hooks         []headerTrackerHook
-	activeHeaders map[int]string // priority -> header text
-	endedHeaders  map[int]bool   // priorities that have been ended
-	pendingExtend map[int]bool   // headers with empty column names awaiting first data row
-	// pendingTableBreak is set when a table row unit ends with a paragraph break
-	// (the blank line between tables is consumed by \n\n splitting). The header
-	// stays active until the next unit is seen so we can detect a new table.
+	activeHeaders map[int]string // priority -> 表头文本
+	endedHeaders  map[int]bool   // 已结束的优先级
+	pendingExtend map[int]bool   // 列名为空、等待首个数据行的表头
+	// pendingTableBreak 在表格行单元以段落分隔结束时置位
+	// （表与表之间的空行已被 \n\n 切分消费）。表头保持生效直到看到下一单元，
+	// 以便识别新表格。
 	pendingTableBreak bool
-	// headerEndedThisUnit tells mergeUnits to flush before the current unit when a
-	// new table starts (column mismatch or pendingTableBreak + table row).
+	// headerEndedThisUnit 通知 mergeUnits：新表格开始（列数不匹配、或
+	// pendingTableBreak + 表格行）时，在当前单元之前先落盘。
 	headerEndedThisUnit bool
 }
 
 // ──────────────────────────── 常量 ────────────────────────────
-// markdownTableHookPriority matches DEFAULT_CONFIGS / defaultHeaderHooks table hook.
+// markdownTableHookPriority 与 DEFAULT_CONFIGS / defaultHeaderHooks 的表格钩子对应。
 const markdownTableHookPriority = 15
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-// defaultHeaderHooks returns header tracking hooks matching the Python defaults
-// in docreader/splitter/header_hook.py.
+// defaultHeaderHooks 返回与 docreader/splitter/header_hook.py 的 Python
+// 默认值一致的表头跟踪钩子。
 var defaultHeaderHooks = []headerTrackerHook{
 	{
-		// Markdown table: header row + separator row (e.g. "| A | B |\n| --- | --- |\n")
+		// Markdown 表格：表头行 + 分隔行（如 "| A | B |\n| --- | --- |\n"）
 		startPattern: regexp.MustCompile(`(?si)^\s*(?:\|[^|\n]*)+[\r\n]+\s*(?:\|\s*:?-{3,}:?\s*)+\|?[\r\n]+$`),
-		// Empty/whitespace line or a line that doesn't start with | or whitespace
+		// 空行/纯空白行，或不是以 | 或空白开头的行
 		endPattern: regexp.MustCompile(`(?si)^\s*$|^\s*[^|\s].*$`),
 		priority:   15,
 	},
 }
 
-// tableRowPattern matches a single Markdown table row: "| cell | cell | ... |\n"
+// tableRowPattern 匹配单个 Markdown 表格行："| cell | cell | ... |\n"
 var tableRowPattern = regexp.MustCompile(`(?m)^\s*(?:\|[^|\n]*)+\|\s*$`)
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
@@ -66,7 +65,7 @@ func newHeaderTracker() *headerTracker {
 	}
 }
 
-// update checks split text for header start/end markers and updates internal state.
+// update 检查切分文本中的表头开始/结束标记并更新内部状态。
 func (ht *headerTracker) update(split string) {
 	ht.headerEndedThisUnit = false
 
@@ -82,7 +81,7 @@ func (ht *headerTracker) update(split string) {
 		}
 	}
 
-	// 1. Check for header-end markers among currently active headers
+	// 1. 检查当前生效表头的结束标记
 	for _, hook := range ht.hooks {
 		if _, active := ht.activeHeaders[hook.priority]; active {
 			if hook.endPattern.MatchString(split) {
@@ -93,9 +92,8 @@ func (ht *headerTracker) update(split string) {
 		}
 	}
 
-	// 1b. Paragraph splits consume the blank line between tables. Mark a break
-	// after "| last row |\n\n" and resolve on the next unit; also end when a new
-	// table row has a different column count than the active header.
+	// 1b. 段落切分会消费表与表之间的空行。在 "| last row |\n\n" 之后标记
+	// 待决断行，并在下一单元上裁决；新表格行列数与生效表头不同时同样结束。
 	if _, active := ht.activeHeaders[markdownTableHookPriority]; active {
 		if !ht.pendingExtend[markdownTableHookPriority] {
 			if splitEndsWithParagraphBreak(split) {
@@ -106,11 +104,11 @@ func (ht *headerTracker) update(split string) {
 		}
 	}
 
-	// 2. If a header has an empty column-name row (e.g. "||"), replace it with
-	//    a proper Markdown table header using the first data row as column names.
+	// 2. 表头列名行为空（如 "||"）时，用首个数据行作为列名重建
+	//    规范的 Markdown 表头。
 	//
-	//    Before: "||"           + "| --- | --- |\n"
-	//    After:  "| col1 | col2 |\n" + "| --- | --- |\n"
+	//    前： "||"           + "| --- | --- |\n"
+	//    后： "| col1 | col2 |\n" + "| --- | --- |\n"
 	for p := range ht.pendingExtend {
 		if _, active := ht.activeHeaders[p]; active && tableRowPattern.MatchString(split) {
 			sep := extractSeparatorLine(ht.activeHeaders[p])
@@ -119,7 +117,7 @@ func (ht *headerTracker) update(split string) {
 		delete(ht.pendingExtend, p)
 	}
 
-	// 3. Check for new header-start markers (only for hooks that are neither active nor ended)
+	// 3. 检查新的表头开始标记（只看既未生效也未结束过的钩子）
 	for _, hook := range ht.hooks {
 		if _, active := ht.activeHeaders[hook.priority]; active {
 			continue
@@ -135,7 +133,7 @@ func (ht *headerTracker) update(split string) {
 		}
 	}
 
-	// 4. If all headers ended, clear the ended set so future tables can be tracked
+	// 4. 所有表头都结束时清空 ended 集合，让后续表格能再次被跟踪
 	if len(ht.activeHeaders) == 0 {
 		for k := range ht.endedHeaders {
 			delete(ht.endedHeaders, k)
@@ -143,7 +141,7 @@ func (ht *headerTracker) update(split string) {
 	}
 }
 
-// getHeaders returns all active headers concatenated, sorted by priority descending.
+// getHeaders 返回所有生效表头按优先级降序拼接的结果。
 func (ht *headerTracker) getHeaders() string {
 	if len(ht.activeHeaders) == 0 {
 		return ""
@@ -168,9 +166,8 @@ func (ht *headerTracker) getHeaders() string {
 	return strings.Join(parts, "\n")
 }
 
-// isEmptyTableHeaderRow checks if the header row (the line before the separator)
-// contains only pipes and whitespace — meaning the column names are empty.
-// This is common with MarkItDown and similar converters that produce tables like:
+// isEmptyTableHeaderRow 检查表头行（分隔行之前那行）是否只含竖线与空白——
+// 即列名为空。MarkItDown 等转换器常产出如下表格：
 //
 //	||
 //	| --- | --- |
@@ -189,8 +186,8 @@ func isEmptyTableHeaderRow(header string) bool {
 	return true
 }
 
-// extractSeparatorLine returns the separator line (e.g. "| --- | --- |\n") from
-// a table header string. It looks for the line containing "---".
+// extractSeparatorLine 从表头字符串中返回分隔行（如 "| --- | --- |\n"），
+// 即包含 "---" 的那一行。
 func extractSeparatorLine(header string) string {
 	for _, line := range strings.Split(header, "\n") {
 		if strings.Contains(line, "---") {
@@ -239,9 +236,8 @@ func tableRowColumnCount(line string) int {
 	return len(parts)
 }
 
-// splitTableCells splits a table row at its cell delimiters. As in GFM, a pipe
-// escaped as `\|` is text inside a cell, so a row whose cell holds one still
-// matches the width of its header.
+// splitTableCells 在单元格分隔符处切开表格行。与 GFM 一致，
+// 转义的 `\|` 属于单元格内文本，因此含转义竖线的行仍能与表头对齐宽度。
 func splitTableCells(line string) []string {
 	var parts []string
 	start, backslashes := 0, 0
@@ -284,8 +280,8 @@ func headerTableColumnCount(header string) int {
 	return 0
 }
 
-// headerColumnMismatch reports whether the next split unit starts a new table
-// whose width differs from the active markdown table header.
+// headerColumnMismatch 判断下一个切分单元是否开启了与生效 Markdown 表头
+// 列数不同的新表格。
 func headerColumnMismatch(headers, nextUnit string) bool {
 	headerCols := headerTableColumnCount(headers)
 	rowCols := firstTableRowColumnCount(nextUnit)

@@ -1,14 +1,13 @@
 package modelcontext
 
-// source_text.go owns the textual syntax of source handles. Handles are
-// scheme-shaped (kb://N, doc://N, chunk://N, url://N) so they cannot collide
-// with prose such as "B1" or "W6"; that is what makes it safe to decode them
-// in any text the model writes — reasoning, answers and free-text tool
-// arguments alike — instead of only in a fixed list of ID fields.
+// source_text.go 管理源句柄的文本语法。句柄带 scheme 形态
+// （kb://N、doc://N、chunk://N、url://N），不会与 "B1"、"W6" 这类散文冲突；
+// 正因如此，模型写出的任何文本——推理、答案、自由文本工具参数——都可以
+// 安全地解码，而不限于固定的 ID 字段清单。
 //
-// Durable text forms are what a decoded handle becomes outside an ID field:
-// a web page becomes its URL, and workspace objects become weknora:// URIs
-// that a later request encodes back into its own handles.
+// 持久文本形态是解码后的句柄在 ID 字段之外的样子：
+// web 页面变成其 URL，工作区对象变成 weknora:// URI，
+// 后续请求再把它编码回自己的句柄。
 import (
 	"regexp"
 	"strings"
@@ -31,15 +30,14 @@ const (
 
 var sourceHandlePrefixes = []string{chunkHandlePrefix, docHandlePrefix, kbHandlePrefix, webHandlePrefix}
 
-// sourceHandleTokenRE finds scheme-shaped tokens. The token body is matched
-// greedily over identifier characters and validated in code, so "url://3a"
-// is not mistaken for url://3 followed by text.
+// sourceHandleTokenRE 查找 scheme 形态的 token。token 主体在标识符字符上
+// 贪婪匹配并交由代码校验，因此 "url://3a" 不会被误认成 url://3 加正文。
 var sourceHandleTokenRE = regexp.MustCompile(`(?i)\b(?:chunk|doc|kb|url)://[0-9A-Za-z_\-]*`)
 
 var sourceHandleNumberRE = regexp.MustCompile(`^[1-9][0-9]*$`)
 
-// legacySourceHandleRE is the pre-scheme cN/dN/bN/wN syntax. It is accepted
-// only as the whole value of a declared ID field, where it cannot be prose.
+// legacySourceHandleRE 是 scheme 出现之前的 cN/dN/bN/wN 语法。
+// 只在声明的 ID 字段的整值处接受，在那里它不可能是一段散文。
 var legacySourceHandleRE = regexp.MustCompile(`(?i)^([cdbw])([1-9][0-9]*)$`)
 
 var legacyHandlePrefixes = map[byte]string{
@@ -48,8 +46,8 @@ var legacyHandlePrefixes = map[byte]string{
 
 var durableURIRE = regexp.MustCompile(`(?i)weknora://(kb|doc|chunk)/([0-9A-Za-z][0-9A-Za-z_\-]*)`)
 
-// parseSourceHandleToken returns the canonical handle for one scheme-shaped
-// token, or "" when the token body is not a positive integer.
+// parseSourceHandleToken 返回一个 scheme 形态 token 的规范句柄；
+// token 主体不是正整数时返回 ""。
 func parseSourceHandleToken(token string) string {
 	lower := strings.ToLower(token)
 	for _, prefix := range sourceHandlePrefixes {
@@ -60,8 +58,8 @@ func parseSourceHandleToken(token string) string {
 	return ""
 }
 
-// canonicalSourceHandle returns the canonical handle when value is exactly
-// one source handle in the current or the legacy syntax.
+// canonicalSourceHandle 在 value 恰好是现行或旧版语法下的一个源句柄时，
+// 返回规范句柄。
 func canonicalSourceHandle(value string) string {
 	value = strings.TrimSpace(value)
 	if handle := parseSourceHandleToken(value); handle != "" {
@@ -77,13 +75,12 @@ func isSourceHandleShaped(value string) bool {
 	return canonicalSourceHandle(value) != ""
 }
 
-// durableURI renders a workspace object as its durable text form.
+// durableURI 把工作区对象渲染为其持久文本形态。
 func durableURI(kind, id string) string {
 	return durableURIScheme + kind + "/" + id
 }
 
-// parseDurableURI returns the kind and ID when value is exactly one
-// weknora:// URI.
+// parseDurableURI 在 value 恰好是一个 weknora:// URI 时返回 kind 与 ID。
 func parseDurableURI(value string) (kind, id string, ok bool) {
 	value = strings.TrimSpace(value)
 	match := durableURIRE.FindStringSubmatch(value)
@@ -93,8 +90,7 @@ func parseDurableURI(value string) (kind, id string, ok bool) {
 	return strings.ToLower(match[1]), match[2], true
 }
 
-// resolveSourceHandle returns the durable value behind a handle together with
-// the table it lives in.
+// resolveSourceHandle 返回句柄背后的持久值及其所属表。
 func (r *sourceRegistry) resolveSourceHandle(handle string) (prefix, durable string, chunk ChunkReference, ok bool) {
 	if r == nil {
 		return "", "", ChunkReference{}, false
@@ -117,8 +113,8 @@ func (r *sourceRegistry) resolveSourceHandle(handle string) (prefix, durable str
 	return "", "", ChunkReference{}, false
 }
 
-// durableTextForHandle is the form a handle takes in stored or forwarded
-// text: a URL for web pages, a weknora:// URI for workspace objects.
+// durableTextForHandle 是句柄在存储或转发文本中的形态：
+// web 页面为 URL，工作区对象为 weknora:// URI。
 func (r *sourceRegistry) durableTextForHandle(handle string) string {
 	prefix, durable, _, ok := r.resolveSourceHandle(handle)
 	if !ok {
@@ -149,8 +145,8 @@ func (r *sourceRegistry) rewriteHandleTokens(text string, rewrite func(token, ha
 	})
 }
 
-// DecodeDurableText restores every registered handle in free text to its
-// durable text form. Unknown handles are left for the caller to reject.
+// DecodeDurableText 把自由文本中所有已注册句柄还原为持久文本形态。
+// 未知句柄保留原样，交由调用方拒绝。
 func (r *sourceRegistry) DecodeDurableText(text string) string {
 	if r == nil {
 		return text
@@ -163,8 +159,8 @@ func (r *sourceRegistry) DecodeDurableText(text string) string {
 	})
 }
 
-// DecodeBareText restores registered handles to their raw durable values.
-// Structured expressions such as SQL need the bare ID, not a URI.
+// DecodeBareText 把已注册句柄还原为裸持久值。
+// SQL 这类结构化表达式需要裸 ID 而非 URI。
 func (r *sourceRegistry) DecodeBareText(text string) string {
 	if r == nil {
 		return text
@@ -177,7 +173,7 @@ func (r *sourceRegistry) DecodeBareText(text string) string {
 	})
 }
 
-// UnresolvedTextHandles reports handle-shaped tokens that no table backs.
+// UnresolvedTextHandles 报告没有任何表支撑的句柄形态 token。
 func (r *sourceRegistry) UnresolvedTextHandles(text string) []string {
 	var unresolved []string
 	r.rewriteHandleTokens(text, func(token, handle string) string {
@@ -189,9 +185,8 @@ func (r *sourceRegistry) UnresolvedTextHandles(text string) []string {
 	return unresolved
 }
 
-// EncodeDurableURIs replaces weknora:// URIs with this request's handles.
-// Registration only makes the object addressable; tools still authorize
-// every durable ID they receive.
+// EncodeDurableURIs 把 weknora:// URI 替换为本请求的句柄。
+// 注册只是让对象可寻址；工具对收到的每个持久 ID 仍要自行鉴权。
 func (r *sourceRegistry) EncodeDurableURIs(text string) string {
 	if r == nil || text == "" || !strings.Contains(strings.ToLower(text), durableURIScheme) {
 		return text
@@ -217,10 +212,9 @@ func (r *sourceRegistry) registerDurable(kind, id string) string {
 	return ""
 }
 
-// ExpandHandleText renders handles in user-visible text. Workspace objects
-// become weknora:// links the client resolves, web pages become their URL,
-// and a chunk becomes a citation when it is current evidence, or its
-// document otherwise. Unknown handles are dropped, like unknown <ref/> tags.
+// ExpandHandleText 把用户可见文本中的句柄渲染出来。工作区对象变成客户端
+// 可解析的 weknora:// 链接，web 页面变成其 URL；块在其仍是当前证据时变成
+// 引用标注，否则变成其文档。未知句柄直接丢弃，与未知 <ref/> 标签一致。
 func (r *sourceRegistry) ExpandHandleText(text string) string {
 	if r == nil {
 		return text
@@ -243,8 +237,8 @@ func (r *sourceRegistry) ExpandHandleText(text string) string {
 	})
 }
 
-// sourceHandleHoldLen is the trailing byte run a stream must withhold because
-// the next provider chunk could still complete it into a handle.
+// sourceHandleHoldLen 是流式输出必须扣住的尾部字节数——
+// 下一个 provider 分块仍可能把它补全成一个句柄。
 func sourceHandleHoldLen(combined string) int {
 	lower := strings.ToLower(combined)
 	hold := 0
@@ -274,7 +268,7 @@ func atTokenBoundary(text string, idx int) bool {
 	return !isIdentifierByte
 }
 
-// sourceHandleStreamDecoder expands handles split across provider chunks.
+// sourceHandleStreamDecoder 展开被 provider 分块切断的句柄。
 type sourceHandleStreamDecoder struct {
 	hold streamHold
 }

@@ -1,7 +1,6 @@
-// Package chunker - profiler.go scans a document once to gather structure
-// indicators that drive strategy selection (heading-aware vs. heuristic vs.
-// recursive). Profiling is cheap (a few regex passes plus rune counting)
-// and runs before any chunking decision is made.
+// Package chunker——profiler.go 对文档做一次扫描，收集驱动策略选择
+// （标题感知 / 启发式 / 递归）的结构指标。画像开销很小
+// （几趟正则加 rune 计数），并在任何切分决策之前运行。
 package chunking
 
 import (
@@ -9,22 +8,21 @@ import (
 	"strings"
 )
 
-// DocProfile holds the document-level signals used to choose a chunking tier.
+// DocProfile 承载用于选择切分档位的文档级信号。
 //
-// The JSON shape (snake_case via struct tags) is part of the public preview
-// endpoint API — keep field names stable. Internal callers should use the Go
-// field names; only the preview handler relies on the wire format.
+// JSON 形状（struct tag 的 snake_case）属于预览端点的公开 API——
+// 字段名保持稳定。内部调用方使用 Go 字段名；只有预览 handler 依赖线格式。
 type DocProfile struct {
 	TotalChars int     `json:"total_chars"`
 	TotalLines int     `json:"total_lines"`
 	AvgLineLen float64 `json:"avg_line_len"`
 	StdLineLen float64 `json:"std_line_len"`
 
-	// Markdown structure
-	MdHeadingCounts map[int]int `json:"md_heading_counts"` // level (1..6) → count
+	// Markdown 结构
+	MdHeadingCounts map[int]int `json:"md_heading_counts"` // 层级 (1..6) → 数量
 	MdHeadingTotal  int         `json:"md_heading_total"`
 
-	// Heuristic indicators
+	// 启发式指标
 	NumberedSectionCount  int `json:"numbered_section_count"`
 	AllCapsShortLineCount int `json:"all_caps_short_line_count"`
 	BlankParagraphBreaks  int `json:"blank_paragraph_breaks"`
@@ -35,16 +33,16 @@ type DocProfile struct {
 	ChineseChapterCount   int `json:"chinese_chapter_count"`
 	RepeatedFooterCount   int `json:"repeated_footer_count"`
 
-	// Content characteristics
+	// 内容特征
 	HasTables bool    `json:"has_tables"`
 	HasCode   bool    `json:"has_code"`
 	CodeRatio float64 `json:"code_ratio"`
 
-	// Detected language hints (best-effort)
+	// 检测到的语言提示（尽力而为）
 	DetectedLangs []string `json:"detected_langs"`
 }
 
-// HeadingDensity returns the share of lines that are Markdown headings.
+// HeadingDensity 返回 Markdown 标题行占全部行的比例。
 func (p *DocProfile) HeadingDensity() float64 {
 	if p.TotalLines == 0 {
 		return 0
@@ -52,14 +50,13 @@ func (p *DocProfile) HeadingDensity() float64 {
 	return float64(p.MdHeadingTotal) / float64(p.TotalLines)
 }
 
-// DominantHeadingLevel returns the heading level (1..6) that should drive
-// section splitting. Preference order:
-//  1. The lowest level (closest to root) that has at least 3 occurrences —
-//     a "real" structural backbone of the document.
-//  2. Otherwise the deepest level present at least once — gives finer-grained
-//     boundaries for small documents that just have an H1 + a few H2s.
+// DominantHeadingLevel 返回应当驱动章节切分的标题层级（1..6）。
+// 偏好顺序：
+//  1. 出现次数 ≥ 3 的最低层级（最接近根）——文档"真正"的结构主干。
+//  2. 否则取出现过的最深层级——为只有 H1 + 少量 H2 的小文档提供
+//     更细粒度的边界。
 //
-// Returns 0 when no Markdown headings exist.
+// 无 Markdown 标题时返回 0。
 func (p *DocProfile) DominantHeadingLevel() int {
 	if p.MdHeadingTotal == 0 {
 		return 0
@@ -77,7 +74,7 @@ func (p *DocProfile) DominantHeadingLevel() int {
 	return 0
 }
 
-// HeuristicMarkerTotal sums the non-Markdown structural markers.
+// HeuristicMarkerTotal 汇总非 Markdown 的结构标记数。
 func (p *DocProfile) HeuristicMarkerTotal() int {
 	return p.NumberedSectionCount +
 		p.GermanChapterCount + p.EnglishChapterCount + p.ChineseChapterCount +
@@ -85,7 +82,7 @@ func (p *DocProfile) HeuristicMarkerTotal() int {
 }
 
 // ──────────────────────────── 枚举 ────────────────────────────
-// StrategyTier identifies which chunking implementation should run.
+// StrategyTier 标识应运行哪个切分实现。
 type StrategyTier string
 
 // ──────────────────────────── 常量 ────────────────────────────
@@ -96,7 +93,7 @@ const (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-// ProfileDocument runs a single pass over text and returns its profile.
+// ProfileDocument 对文本做单趟扫描并返回其画像。
 func ProfileDocument(text string) *DocProfile {
 	p := &DocProfile{
 		MdHeadingCounts: make(map[int]int),
@@ -108,7 +105,7 @@ func ProfileDocument(text string) *DocProfile {
 	p.TotalChars = len([]rune(text))
 	p.FormFeedCount = strings.Count(text, "\f")
 
-	// Welford's online population variance avoids retaining every line length.
+	// Welford 在线总体方差：不必保留每一行的长度。
 	var lineCount int
 	var squaredDeviations float64
 	var fence markdownFence
@@ -171,8 +168,8 @@ func ProfileDocument(text string) *DocProfile {
 
 	p.BlankParagraphBreaks = strings.Count(text, "\n\n\n")
 
-	// Sample a slice of the document for language detection — avoids paying
-	// O(N) scan cost on huge inputs while still giving a stable signal.
+	// 抽样做语言检测——超大输入不必付出 O(N) 扫描成本，
+	// 信号依然稳定。
 	sample := text
 	if len(sample) > 4096 {
 		sample = sample[:4096]
@@ -180,43 +177,42 @@ func ProfileDocument(text string) *DocProfile {
 	lang := DetectLanguage(sample)
 	p.DetectedLangs = []string{lang}
 	if lang == LangMixed {
-		// Provide all three for downstream pattern selection.
+		// 为下游模式选择提供全部三种语言。
 		p.DetectedLangs = []string{LangEnglish, LangGerman, LangChinese}
 	}
 
 	return p
 }
 
-// SelectStrategy returns the ordered tier chain to attempt for this document.
-// The first tier is the primary choice; subsequent tiers are fallbacks if
-// validation rejects the previous output. The "legacy" tier is appended as
-// a final safety net so callers always receive at least one chunk-set.
+// SelectStrategy 返回本文档按序尝试的档位链条。第一个是首选；
+// 校验拒绝前序输出时依次回退。"legacy" 档位作为最终兜底追加，
+// 保证调用方总能拿到至少一组块。
 func SelectStrategy(p *DocProfile) []StrategyTier {
 	if p == nil {
 		return []StrategyTier{TierLegacy}
 	}
 	var chain []StrategyTier
 
-	// Tier 1 candidate: Markdown heading-aware
+	// Tier 1 候选：Markdown 标题感知
 	if p.MdHeadingTotal >= 3 && p.HeadingDensity() > 0.005 && p.DominantHeadingLevel() > 0 {
 		chain = append(chain, TierHeading)
 	}
 
-	// Tier 2 candidate: heuristic boundary detection
+	// Tier 2 候选：启发式边界检测
 	if p.HeuristicMarkerTotal() >= 5 || p.FormFeedCount > 0 ||
 		p.GermanChapterCount+p.EnglishChapterCount+p.ChineseChapterCount > 0 {
 		chain = append(chain, TierHeuristic)
 	}
 
-	// Legacy is the ultimate fallback: always returns chunks even when
-	// validation fails, so callers never get an empty result.
+	// legacy 是终极回退：即使校验失败也总能返回块，
+	// 调用方永远不会拿到空结果。
 	chain = append(chain, TierLegacy)
 	return chain
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-// matchHeading checks whether line is an ATX heading and increments the
-// appropriate level counter when so. Returns true on match.
+// matchHeading 判断 line 是否为 ATX 标题，命中时递增对应层级的计数器。
+// 命中返回 true。
 func matchHeading(line string, counts *map[int]int) bool {
 	m := MarkdownHeadingPattern.FindStringSubmatch(line)
 	if m == nil {

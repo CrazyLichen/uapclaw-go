@@ -1,9 +1,8 @@
-// Package chunker - tokens.go provides language-aware token count approximation.
+// Package chunker——tokens.go 提供语言感知的 token 数近似。
 //
-// We avoid pulling in a tokenizer dependency (e.g. tiktoken) and instead use
-// per-language chars-per-token ratios derived from common embedding model
-// vocabularies. The numbers are conservative — they tend to slightly
-// over-estimate token counts so that chunks stay safely under model limits.
+// 不引入分词器依赖（如 tiktoken），改用基于常见向量化模型词表推导的
+// 各语言"字符/token"比例。数值偏保守——倾向略微高估 token 数，
+// 使块安全地处于模型上限之内。
 package chunking
 
 import (
@@ -11,7 +10,7 @@ import (
 	"unicode/utf8"
 )
 
-// Language identifiers used by the token estimator and the heuristic splitter.
+// token 估算器与启发式切分器使用的语言标识。
 const (
 	LangEnglish = "en"
 	LangGerman  = "de"
@@ -20,8 +19,8 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-// charsPerToken holds approximate chars/token ratios per language.
-// Numbers err on the conservative side so estimates over-shoot a little.
+// charsPerToken 保存各语言近似的"字符/token"比例。
+// 数值取保守侧，使估算略偏高。
 var charsPerToken = map[string]float64{
 	LangEnglish: 4.0,
 	LangGerman:  4.5,
@@ -30,8 +29,8 @@ var charsPerToken = map[string]float64{
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-// ApproxTokenCount returns a conservative token estimate for s in the given
-// language. An empty or unknown lang falls back to "mixed".
+// ApproxTokenCount 返回 s 在给定语言下的保守 token 估算值。
+// 空语言或未知语言回退到 "mixed"。
 func ApproxTokenCount(s string, lang string) int {
 	if s == "" {
 		return 0
@@ -39,11 +38,9 @@ func ApproxTokenCount(s string, lang string) int {
 	return ApproxTokenCountFromRuneLen(utf8.RuneCountInString(s), lang)
 }
 
-// ApproxTokenCountFromRuneLen is the allocation-free variant of
-// ApproxTokenCount when the caller has already computed the rune length.
-// Use this in hot loops where the same content's rune count would
-// otherwise be recomputed multiple times (e.g. preview endpoint emitting
-// per-chunk stats).
+// ApproxTokenCountFromRuneLen 是 ApproxTokenCount 的零分配变体，
+// 供调用方已算好 rune 长度时使用。热循环中同一内容的 rune 数本会被
+// 反复重算（如预览端点逐块输出统计）时用它。
 func ApproxTokenCountFromRuneLen(runeLen int, lang string) int {
 	if runeLen <= 0 {
 		return 0
@@ -59,10 +56,9 @@ func ApproxTokenCountFromRuneLen(runeLen int, lang string) int {
 	return int(approx + 0.5)
 }
 
-// DetectLanguage returns a coarse language label by counting CJK runes vs.
-// Latin runes. The result is one of LangChinese, LangGerman, LangEnglish or
-// LangMixed. Detection is cheap and meant only for heuristic dispatch — it
-// is NOT a replacement for proper language identification.
+// DetectLanguage 通过统计 CJK rune 与拉丁 rune 的占比给出粗粒度语言标签，
+// 结果为 LangChinese、LangGerman、LangEnglish 或 LangMixed 之一。
+// 检测开销极小，只用于启发式分派——不是真正的语言识别替代品。
 func DetectLanguage(s string) string {
 	if s == "" {
 		return LangMixed
@@ -85,7 +81,7 @@ func DetectLanguage(s string) string {
 	}
 	cjkRatio := float64(cjk) / float64(total)
 	latinRatio := float64(latin) / float64(total)
-	// Mixed: meaningful presence of both scripts (>=15% each).
+	// 混合：两种文字都有可观占比（各 ≥15%）。
 	if cjkRatio >= 0.15 && latinRatio >= 0.15 {
 		return LangMixed
 	}
@@ -98,9 +94,8 @@ func DetectLanguage(s string) string {
 	return LangEnglish
 }
 
-// CharsForTokenLimit converts a token limit into an approximate character
-// budget for a given language. Used to size chunks so they fit within an
-// embedding model's max-token window with a small safety margin.
+// CharsForTokenLimit 把 token 上限换算成给定语言下的近似字符预算。
+// 用于给块定尺寸，使其以小安全余量落入向量化模型的最大 token 窗口。
 func CharsForTokenLimit(tokens int, lang string) int {
 	if tokens <= 0 {
 		return 0
@@ -109,7 +104,7 @@ func CharsForTokenLimit(tokens int, lang string) int {
 	if !ok {
 		ratio = charsPerToken[LangMixed]
 	}
-	// 0.9 safety factor so we under-shoot the model limit instead of overshooting.
+	// 0.9 安全系数：宁可低于模型上限也不超出。
 	return int(float64(tokens) * ratio * 0.9)
 }
 
@@ -122,9 +117,8 @@ func isGermanUmlaut(r rune) bool {
 	return false
 }
 
-// hasGermanWords does a tiny stop-word check to bias towards "de" when the
-// text uses common German function words. Cheap heuristic — false positives
-// on borrowed terms are acceptable.
+// hasGermanWords 做一个小型停用词检查，文本含常见德语虚词时向 "de" 倾斜。
+// 廉价启发式——外来词上的误判可以接受。
 func hasGermanWords(s string) bool {
 	const sample = 512
 	if len(s) > sample {

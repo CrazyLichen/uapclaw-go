@@ -1,20 +1,18 @@
-// stream.go owns streaming-safe handle decoding: the shared suffix-hold
-// primitive, the per-space decoders built on it, and the composed public
-// StreamDecoder that applies every stage in the only safe order.
+// stream.go 管理流式安全的句柄解码：共享的后缀扣留原语、构建其上的
+// 各空间解码器，以及以唯一安全顺序应用全部阶段的组合公开 StreamDecoder。
 package modelcontext
 
 import "strings"
 
-// streamHold is the shared primitive for decoders that must never emit a
-// partial model handle: each Feed withholds a trailing byte run that could
-// still grow into a handle in the next provider chunk, and applies the
-// space-specific decode to everything released. flush decides what happens to
-// a suffix still held when the stream closes.
+// streamHold 是"绝不吐出半截模型句柄"的解码器共享原语：
+// 每次 Feed 扣留一段仍可能在下一个 provider 分块中长成句柄的尾部字节，
+// 并对已释放的部分应用该空间专属的解码。flush 决定流关闭时仍被扣留的
+// 后缀如何处置。
 type streamHold struct {
 	pending string
-	holdLen func(combined string) int    // trailing bytes to withhold
-	emit    func(released string) string // decode applied to released text
-	flush   func(pending string) string  // end-of-stream disposition
+	holdLen func(combined string) int    // 需扣留的尾部字节数
+	emit    func(released string) string // 应用于已释放文本的解码
+	flush   func(pending string) string  // 流结束时的处置
 }
 
 func (h *streamHold) Feed(chunk string) string {
@@ -36,8 +34,8 @@ func (h *streamHold) Flush() string {
 	return h.flush(pending)
 }
 
-// HandleStreamDecoder restores HandleTable values without leaking a handle
-// split across provider chunks.
+// HandleStreamDecoder 还原 HandleTable 值，且不泄漏被 provider 分块切断的
+// 句柄。
 type HandleStreamDecoder struct {
 	table *HandleTable
 	hold  streamHold
@@ -51,7 +49,7 @@ func NewHandleStreamDecoder(table *HandleTable) *HandleStreamDecoder {
 				start--
 			}
 			tail := combined[start:]
-			// The prefix is immutable after construction, so no lock is needed.
+			// 前缀构造后不可变，无需加锁。
 			if couldBeNumericHandle(tail, table.table.prefix) {
 				return len(tail)
 			}
@@ -110,9 +108,8 @@ func allDigits(value string) bool {
 	return true
 }
 
-// StreamDecoder composes resource restoration, source-citation expansion,
-// source-handle expansion, issue-handle decoding and orphan filtering so callers cannot split handle
-// processing or apply stages in the wrong order.
+// StreamDecoder 组合资源还原、源引用展开、源句柄展开、issue 句柄解码与
+// 孤儿过滤，使调用方无法拆散句柄处理或以错误的顺序应用各阶段。
 type StreamDecoder struct {
 	sources *citationStreamExpander
 	handles *sourceHandleStreamDecoder
@@ -138,9 +135,8 @@ func (d *StreamDecoder) Flush() string {
 	if d == nil {
 		return ""
 	}
-	// Each stage's tail must be fed THROUGH the later stages before those
-	// stages flush their own pending suffix, otherwise a handle completed by
-	// an earlier stage's tail would bypass later decoding.
+	// 每个阶段的尾部必须先穿过后续阶段，再让那些阶段 flush 自己的 pending
+	// 后缀；否则被前一阶段尾部补全的句柄会绕过后续解码。
 	var tail string
 	if d.sources != nil {
 		tail = d.sources.Feed(tail) + d.sources.Flush()

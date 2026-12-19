@@ -7,9 +7,8 @@ import (
 	"unicode/utf8"
 )
 
-// assertChunkEmbeddingBudget verifies that an explicitly configured token
-// limit is a hard cap for both the stored chunk and the text sent to the
-// embedding model (ContextHeader plus Content).
+// assertChunkEmbeddingBudget 验证显式配置的 token 上限对存量块与送入
+// 向量化模型的文本（ContextHeader 加 Content）都是硬上限。
 func assertChunkEmbeddingBudget(t *testing.T, chunks []Chunk, budget int) {
 	t.Helper()
 	for i, c := range chunks {
@@ -22,8 +21,7 @@ func assertChunkEmbeddingBudget(t *testing.T, chunks []Chunk, budget int) {
 	}
 }
 
-// assertChunkSourceSpans verifies the source-offset invariant, including
-// synthetic table headers prepended to Content.
+// assertChunkSourceSpans 验证源偏移不变量，含前置到 Content 的合成表头。
 func assertChunkSourceSpans(t *testing.T, chunks []Chunk, text string) {
 	t.Helper()
 	source := []rune(text)

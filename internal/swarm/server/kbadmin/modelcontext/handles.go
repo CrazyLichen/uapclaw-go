@@ -5,22 +5,21 @@ import (
 	"strings"
 )
 
-// HandleTable is a typed, invocation-local bidirectional mapping used when a
-// prompt needs compact handles for durable values (wiki issue iN handles,
-// ingest ref-N slug handles, c000 citation-batch handles). Handles must never
-// be persisted; Resolve converts model output back to the durable value first.
-// It is the exported word-boundary-aware wrapper over handleTable.
+// HandleTable 是类型化的、调用局部的双向映射，用于提示词需要为持久值
+// 生成紧凑句柄的场景（wiki issue 的 iN 句柄、摄取的 ref-N slug 句柄、
+// c000 引用批次句柄）。句柄绝不持久化；Resolve 先把模型输出还原为
+// 持久值。它是 handleTable 的导出、词边界感知包装。
 type HandleTable struct {
 	table *handleTable[struct{}]
 }
 
-// NewHandleTable creates a handle space such as c000 (prefix=c, width=3,
-// start=0) or ref-1 (prefix=ref-, width=0, start=1).
+// NewHandleTable 创建 c000（prefix=c、width=3、start=0）或 ref-1
+// （prefix=ref-、width=0、start=1）之类的句柄空间。
 func NewHandleTable(prefix string, width, start int) *HandleTable {
 	return &HandleTable{table: newHandleTable[struct{}](prefix, width, start)}
 }
 
-// Register returns the stable handle assigned to value in this table.
+// Register 返回本表为 value 分配的稳定句柄。
 func (t *HandleTable) Register(value string) string {
 	if t == nil {
 		return ""
@@ -32,7 +31,7 @@ func (t *HandleTable) Register(value string) string {
 	return t.table.register(value, value, struct{}{}, nil)
 }
 
-// Handle returns an already registered handle without creating one.
+// Handle 返回已注册的句柄，不新建。
 func (t *HandleTable) Handle(value string) (string, bool) {
 	if t == nil {
 		return "", false
@@ -40,7 +39,7 @@ func (t *HandleTable) Handle(value string) (string, bool) {
 	return t.table.handleForKey(value)
 }
 
-// Resolve converts a known model handle back to its durable value.
+// Resolve 把已知模型句柄还原为其持久值。
 func (t *HandleTable) Resolve(handle string) (string, bool) {
 	if t == nil {
 		return "", false
@@ -60,8 +59,8 @@ func (t *HandleTable) Len() int {
 	return t.table.size()
 }
 
-// EncodeKnownText replaces already-registered durable values with their model
-// handles. Longer values are processed first to avoid substring shadowing.
+// EncodeKnownText 把已注册的持久值替换为模型句柄。
+// 更长的值先处理，避免子串遮蔽。
 func (t *HandleTable) EncodeKnownText(value string) string {
 	if t == nil || value == "" {
 		return value
@@ -74,9 +73,8 @@ func (t *HandleTable) EncodeKnownText(value string) string {
 	return value
 }
 
-// DecodeKnownText restores registered handles in complete text. Unlike the
-// resource codec, replacement is word-boundary-aware so short handles such as
-// i1 cannot fire inside ordinary prose tokens.
+// DecodeKnownText 在完整文本中还原已注册句柄。与资源编解码器不同，
+// 替换是词边界感知的，i1 这类短句柄不会在普通散文 token 内误触发。
 func (t *HandleTable) DecodeKnownText(value string) string {
 	if t == nil || value == "" {
 		return value
@@ -87,8 +85,8 @@ func (t *HandleTable) DecodeKnownText(value string) string {
 		if item.wordBounded == nil {
 			continue
 		}
-		// A durable value may legally contain '$'. ReplaceAllString would
-		// interpret it as a regexp expansion, so use a literal callback.
+		// 持久值可能合法地包含 '$'，ReplaceAllString 会把它当正则展开解释，
+		// 因此用字面量回调替换。
 		durable := item.value
 		value = item.wordBounded.ReplaceAllStringFunc(value, func(string) string { return durable })
 	}

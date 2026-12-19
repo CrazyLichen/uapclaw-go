@@ -37,8 +37,8 @@ func TestProtectedSpansMixedPatternsInDocumentOrder(t *testing.T) {
 	if !reflect.DeepEqual(got, parts) {
 		t.Fatalf("protected content = %q, want %q", got, parts)
 	}
-	// At the public entry point, overlapping inner matches must not split
-	// an inline-code span, table header, image or fenced block apart.
+	// 在公开入口处，重叠的内层匹配不得把行内代码段、表头、图片或
+	// 围栏块拆散。
 	chunks := SplitText(doc, SplitterConfig{
 		ChunkSize: 64, ChunkOverlap: 0, Separators: []string{"\n", " "},
 	})

@@ -24,8 +24,8 @@ func TestSplitText_BasicASCII(t *testing.T) {
 }
 
 func TestSplitText_ChineseText_StartEndAreRuneOffsets(t *testing.T) {
-	// Each Chinese character is 3 bytes in UTF-8 but 1 rune.
-	// This test ensures Start/End are rune offsets, not byte offsets.
+	// 每个中文字符在 UTF-8 中占 3 字节但只算 1 个 rune。
+	// 本测试确保 Start/End 是 rune 偏移而非字节偏移。
 	text := "你好世界这是一个测试文本用于检验分割位置"
 	runeCount := utf8.RuneCountInString(text)
 	byteCount := len(text)
@@ -51,7 +51,7 @@ func TestSplitText_ChineseText_StartEndAreRuneOffsets(t *testing.T) {
 }
 
 func TestSplitText_ChineseMultiChunk_StartEndConsistency(t *testing.T) {
-	// Build a long Chinese text that will be split into multiple chunks.
+	// 构造一段会被切成多块的长中文文本。
 	line := "这是一段中文内容用于测试分割功能是否正确。"
 	text := strings.Repeat(line+"\n\n", 20)
 	text = strings.TrimRight(text, "\n")
@@ -68,14 +68,14 @@ func TestSplitText_ChineseMultiChunk_StartEndConsistency(t *testing.T) {
 		contentRunes := []rune(c.Content)
 		contentRuneLen := len(contentRunes)
 
-		// End - Start must equal the rune length of the content
+		// End - Start 必须等于 content 的 rune 长度
 		spanLen := c.End - c.Start
 		if spanLen != contentRuneLen {
 			t.Errorf("chunk[%d]: End(%d) - Start(%d) = %d, but rune len of content = %d",
 				i, c.End, c.Start, spanLen, contentRuneLen)
 		}
 
-		// Start must be non-negative and End must not exceed total rune count
+		// Start 必须非负，End 不得超过总 rune 数
 		if c.Start < 0 {
 			t.Errorf("chunk[%d]: Start is negative: %d", i, c.Start)
 		}
@@ -83,7 +83,7 @@ func TestSplitText_ChineseMultiChunk_StartEndConsistency(t *testing.T) {
 			t.Errorf("chunk[%d]: End %d exceeds total rune count %d", i, c.End, len(textRunes))
 		}
 
-		// Content from rune slice must match the chunk content
+		// rune 切片取出的内容必须与块内容一致
 		if c.Start >= 0 && c.End <= len(textRunes) {
 			sliced := string(textRunes[c.Start:c.End])
 			if sliced != c.Content {
@@ -111,7 +111,7 @@ func TestSplitText_MixedChineseAndASCII(t *testing.T) {
 }
 
 func TestSplitText_ProtectedPattern_ChineseContext(t *testing.T) {
-	// Test protected markdown images in Chinese context.
+	// 测试中文语境下受保护的 markdown 图片。
 	text := "这是前面的中文内容。![图片描述](http://example.com/img.png)这是后面的中文内容。"
 	cfg := SplitterConfig{ChunkSize: 200, ChunkOverlap: 0, Separators: []string{"。"}}
 	chunks := SplitText(text, cfg)
@@ -132,8 +132,8 @@ func TestSplitText_ProtectedPattern_ChineseContext(t *testing.T) {
 }
 
 func TestSplitText_SimulateMergeSlicing(t *testing.T) {
-	// Simulate what merge.go:104-106 does to ensure it won't panic.
-	// This is the exact pattern that caused the production crash.
+	// 模拟 merge.go:104-106 的行为以确保不会 panic。
+	// 这正是当初引发生产崩溃的确切模式。
 	line := "这是第一段内容用于模拟知识库问答的文本"
 	text := line + "\n\n" + line + "\n\n" + line
 
@@ -151,7 +151,7 @@ func TestSplitText_SimulateMergeSlicing(t *testing.T) {
 			continue // non-overlapping, no merge needed
 		}
 
-		// This is the exact merge.go logic:
+		// 这就是 merge.go 的确切逻辑：
 		contentRunes := []rune(curr.Content)
 		offset := len(contentRunes) - (curr.End - prev.End)
 
@@ -168,14 +168,13 @@ func TestSplitText_SimulateMergeSlicing(t *testing.T) {
 	}
 }
 
-// TestSplitText_RecursiveSeparators_NoOversizeChunks exposes the regression
-// where after picking the first separator that yields >1 piece, sub-pieces
-// that are still larger than ChunkSize were not split further with the next
-// separator. Real-world docs with one paragraph break followed by a long
-// run of newline-separated lines must still be honored.
+// TestSplitText_RecursiveSeparators_NoOversizeChunks 复现如下回归：
+// 选中第一个产出多于一片的分隔符后，仍大于 ChunkSize 的子片没有继续用
+// 下一个分隔符再切。真实文档里"一个段落分隔后跟着一长串换行分隔的行"
+// 的形态必须仍然得到遵守。
 func TestSplitText_RecursiveSeparators_NoOversizeChunks(t *testing.T) {
-	// One paragraph break, then 50 short newline-separated lines forming
-	// ~1500 chars in the second paragraph.
+	// 一个段落分隔，随后 50 行短的换行分隔行，
+	// 第二段约 1500 字符。
 	body := strings.Repeat("This is one fairly short line of text.\n", 50)
 	text := "lead paragraph that is short.\n\n" + body
 	cfg := SplitterConfig{
@@ -187,8 +186,8 @@ func TestSplitText_RecursiveSeparators_NoOversizeChunks(t *testing.T) {
 	if len(chunks) < 2 {
 		t.Fatalf("expected multiple chunks, got %d", len(chunks))
 	}
-	// No chunk should exceed roughly 1.5x ChunkSize — recursive splitting
-	// at the next-priority separator should keep this bounded.
+	// 没有块应超过约 1.5 倍 ChunkSize——在下一优先级分隔符上递归切分
+	// 应把它限制住。
 	maxAllowed := cfg.ChunkSize * 3 / 2
 	for i, c := range chunks {
 		l := len([]rune(c.Content))
@@ -255,7 +254,7 @@ func TestSplitText_CodeBlockInChinese(t *testing.T) {
 }
 
 func TestSplitText_OverlapChunks_NonNegativeStart(t *testing.T) {
-	// When overlap is used, start of the next chunk could go before 0 if broken.
+	// 使用重叠时，若实现有缺陷下一块的 start 可能越过 0。
 	text := strings.Repeat("中文测试内容，", 50)
 	cfg := SplitterConfig{ChunkSize: 20, ChunkOverlap: 5, Separators: []string{"，"}}
 	chunks := SplitText(text, cfg)
@@ -541,8 +540,8 @@ func TestBuildUnitsWithProtection_RuneOffsets(t *testing.T) {
 	}
 
 	u := units[0]
-	expectedRuneLen := 4 // 4 Chinese characters
-	byteLen := len(text) // 12 bytes
+	expectedRuneLen := 4 // 4 个中文字符
+	byteLen := len(text) // 12 字节
 
 	if u.start != 0 {
 		t.Errorf("start: got %d, want 0", u.start)
@@ -608,7 +607,7 @@ func TestExtractImageRefs(t *testing.T) {
 }
 
 func TestSplitText_LargeChineseDocument(t *testing.T) {
-	// Simulate a real document with paragraphs of Chinese text.
+	// 模拟一篇含中文段落真实文档。
 	var sb strings.Builder
 	for i := 0; i < 100; i++ {
 		fmt.Fprintf(&sb, "第%d段：这是一段用于测试的中文内容，包含各种常见的汉字和标点符号。", i)
@@ -641,7 +640,7 @@ func TestSplitText_LargeChineseDocument(t *testing.T) {
 		}
 	}
 
-	// Simulate merge.go logic on all overlapping chunk pairs
+	// 在所有重叠块对上模拟 merge.go 的逻辑
 	for i := 1; i < len(chunks); i++ {
 		prev := chunks[i-1]
 		curr := chunks[i]
@@ -658,12 +657,12 @@ func TestSplitText_LargeChineseDocument(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// Table header prepending tests
+// 表头前置测试
 // ---------------------------------------------------------------------------
 
 func TestSplitText_TableHeaderPrependedToChunks(t *testing.T) {
-	// A markdown table large enough to span multiple chunks.
-	// Each chunk after the first should have the header row + separator prepended.
+	// 一张大得足以横跨多个块的 markdown 表格。
+	// 首块之后的每块都应前置表头行+分隔行。
 	text := "" +
 		"前面的文字\n\n" +
 		"| 姓名 | 年龄 | 城市 |\n" +
@@ -685,16 +684,14 @@ func TestSplitText_TableHeaderPrependedToChunks(t *testing.T) {
 		t.Fatalf("expected at least 3 chunks, got %d", len(chunks))
 	}
 
-	// Find chunks that contain table row data but not the original header position.
-	// These should have the header prepended.
+	// 找出含表格行数据但不在原表头位置的块；这些块应前置了表头。
 	headerPrependCount := 0
 	for _, c := range chunks {
 		if strings.Contains(c.Content, "| 李四") || strings.Contains(c.Content, "| 王五") ||
 			strings.Contains(c.Content, "| 赵六") || strings.Contains(c.Content, "| 孙七") ||
 			strings.Contains(c.Content, "| 周八") {
 			if !strings.Contains(c.Content, "| 张三") {
-				// This is a chunk with table rows but not the first row;
-				// it should have the header prepended.
+				// 这是含表格行但不含首行的块；它应前置了表头。
 				if !strings.HasPrefix(c.Content, tableHeader) {
 					t.Errorf("chunk (seq=%d) has table rows but is missing prepended header:\n%s",
 						c.Seq, c.Content)
@@ -714,7 +711,7 @@ func TestSplitText_TableHeaderPrependedToChunks(t *testing.T) {
 }
 
 func TestSplitText_NoHeaderForNonTableContent(t *testing.T) {
-	// Ensure header prepending doesn't affect non-table content.
+	// 确保表头前置不影响非表格内容。
 	text := strings.Repeat("这是一段普通的中文文本，不包含任何表格。\n\n", 10)
 
 	cfg := SplitterConfig{ChunkSize: 30, ChunkOverlap: 5, Separators: []string{"\n\n", "\n"}}
@@ -734,7 +731,7 @@ func TestSplitText_NoHeaderForNonTableContent(t *testing.T) {
 }
 
 func TestSplitText_TableHeaderEndedByEmptyLine(t *testing.T) {
-	// After the table ends (empty line), subsequent chunks should NOT have the header.
+	// 表格结束后（空行），后续块不应再携带表头。
 	text := "" +
 		"| A | B |\n" +
 		"| --- | --- |\n" +
@@ -751,7 +748,7 @@ func TestSplitText_TableHeaderEndedByEmptyLine(t *testing.T) {
 		hasTableRow := strings.Contains(c.Content, "| A | B |") || strings.Contains(c.Content, "|")
 		hasPlainText := strings.Contains(c.Content, "这是表格之后") || strings.Contains(c.Content, "更多的普通")
 		if hasPlainText && !hasTableRow {
-			// This chunk is purely post-table text; should NOT have table header
+			// 该块是纯表格后文本；不应包含表头
 			if strings.Contains(c.Content, "| --- |") {
 				t.Errorf("post-table chunk should not contain table header:\n%s", c.Content)
 			}
@@ -762,31 +759,31 @@ func TestSplitText_TableHeaderEndedByEmptyLine(t *testing.T) {
 func TestHeaderTracker_BasicLifecycle(t *testing.T) {
 	ht := newHeaderTracker()
 
-	// Before table: no headers
+	// 表格之前：无表头
 	ht.update("Some regular text")
 	if h := ht.getHeaders(); h != "" {
 		t.Errorf("expected no headers before table, got %q", h)
 	}
 
-	// Table header unit
+	// 表头单元
 	ht.update("| A | B |\n| --- | --- |\n")
 	if h := ht.getHeaders(); h == "" {
 		t.Error("expected active header after table header unit")
 	}
 
-	// Table row: header should stay active
+	// 表格行：表头应保持生效
 	ht.update("| 1 | 2 |\n")
 	if h := ht.getHeaders(); h == "" {
 		t.Error("header should remain active during table rows")
 	}
 
-	// Empty line: header should end
+	// 空行：表头应结束
 	ht.update("\n")
 	if h := ht.getHeaders(); h != "" {
 		t.Errorf("header should be cleared after empty line, got %q", h)
 	}
 
-	// New table can be tracked after the old one ended
+	// 旧表结束后可跟踪新表
 	ht.update("| X | Y |\n| --- | --- |\n")
 	if h := ht.getHeaders(); h == "" {
 		t.Error("expected new header to be tracked after previous table ended")
@@ -794,16 +791,16 @@ func TestHeaderTracker_BasicLifecycle(t *testing.T) {
 }
 
 func TestHeaderTracker_EmptyHeaderRowRewrite(t *testing.T) {
-	// Some converters (e.g., MarkItDown) produce tables with empty header rows:
+	// 某些转换器（如 MarkItDown）产出空表头行的表格：
 	//   ||
 	//   | --- | --- |
 	//   | real col A | real col B |
-	// The tracker should rewrite the header to be a proper Markdown table header:
+	// 跟踪器应把表头改写成规范的 Markdown 表头：
 	//   | real col A | real col B |
 	//   | --- | --- |
 	ht := newHeaderTracker()
 
-	// Empty header row + separator
+	// 空表头行 + 分隔行
 	ht.update("||\n| --- | --- | --- |\n")
 	h := ht.getHeaders()
 	if h == "" {
@@ -811,7 +808,7 @@ func TestHeaderTracker_EmptyHeaderRowRewrite(t *testing.T) {
 	}
 	t.Logf("after empty header unit (pending): %q", h)
 
-	// First data row → becomes the real column names
+	// 首个数据行 → 成为真实列名
 	ht.update("| 测试用例 ID | 测试模块 | 备注 |\n")
 	h = ht.getHeaders()
 	t.Logf("after rewrite: %q", h)
@@ -825,21 +822,21 @@ func TestHeaderTracker_EmptyHeaderRowRewrite(t *testing.T) {
 	if !strings.Contains(h, "---") {
 		t.Errorf("rewritten header should contain separator, got:\n%s", h)
 	}
-	// Column names should come BEFORE the separator
+	// 列名应出现在分隔行之前
 	colIdx := strings.Index(h, "测试用例 ID")
 	sepIdx := strings.Index(h, "---")
 	if colIdx > sepIdx {
 		t.Errorf("column names should appear before separator in rewritten header:\n%s", h)
 	}
 
-	// Subsequent data rows should NOT be absorbed
+	// 后续数据行不应被吸收
 	ht.update("| TC-001 | 模块A | 备注1 |\n")
 	h2 := ht.getHeaders()
 	if strings.Contains(h2, "TC-001") {
 		t.Errorf("header should NOT include subsequent data rows, got:\n%s", h2)
 	}
 
-	// Table end
+	// 表格结束
 	ht.update("\n")
 	if ht.getHeaders() != "" {
 		t.Error("header should be cleared after empty line")
@@ -847,7 +844,7 @@ func TestHeaderTracker_EmptyHeaderRowRewrite(t *testing.T) {
 }
 
 func TestHeaderTracker_NormalHeaderNoExtension(t *testing.T) {
-	// A table with proper column names in the header row should NOT be extended.
+	// 表头行有规范列名的表格不应被扩展。
 	ht := newHeaderTracker()
 
 	ht.update("| 姓名 | 年龄 |\n| --- | --- |\n")
@@ -856,7 +853,7 @@ func TestHeaderTracker_NormalHeaderNoExtension(t *testing.T) {
 		t.Fatal("expected active header")
 	}
 
-	// First data row should NOT be absorbed into the header
+	// 首个数据行不应被吸收进表头
 	ht.update("| 张三 | 25 |\n")
 	h2 := ht.getHeaders()
 	if strings.Contains(h2, "张三") {
@@ -865,7 +862,7 @@ func TestHeaderTracker_NormalHeaderNoExtension(t *testing.T) {
 }
 
 func TestSplitText_EmptyHeaderRowPrepend(t *testing.T) {
-	// Simulate MarkItDown output: empty header row, real column names in first data row.
+	// 模拟 MarkItDown 输出：空表头行，真实列名在首个数据行。
 	text := "" +
 		"前言\n\n" +
 		"||\n" +
@@ -891,11 +888,11 @@ func TestSplitText_EmptyHeaderRowPrepend(t *testing.T) {
 			strings.Contains(c.Content, "TC-003") ||
 			strings.Contains(c.Content, "TC-004")
 		if hasLaterRow && !strings.Contains(c.Content, "TC-001") {
-			// Should have column names prepended
+			// 应前置真实列名
 			if !strings.Contains(c.Content, "用例ID") {
 				t.Errorf("chunk with data rows should have real column names prepended:\n%s", c.Content)
 			}
-			// Should NOT have the empty || row
+			// 不应包含空的 || 行
 			lines := strings.Split(c.Content, "\n")
 			for _, line := range lines {
 				trimmed := strings.TrimSpace(line)
@@ -914,7 +911,7 @@ func TestSplitText_EmptyHeaderRowPrepend(t *testing.T) {
 			}
 		}
 
-		// No line should appear as a duplicate in any chunk
+		// 任何行都不应在块内重复出现
 		lines := strings.Split(strings.TrimRight(c.Content, "\n"), "\n")
 		seen := make(map[string]int)
 		for _, line := range lines {
@@ -929,7 +926,7 @@ func TestSplitText_EmptyHeaderRowPrepend(t *testing.T) {
 		}
 	}
 
-	// Verify restoration still works
+	// 验证还原仍然有效
 	restored := restoreTextFromChunks(chunks)
 	if restored != text {
 		t.Errorf("restoration failed for empty-header table\n  original: %q\n  restored: %q", text, restored)
@@ -1080,7 +1077,7 @@ func TestSplitText_MultipleTablesInDocument(t *testing.T) {
 	cfg := SplitterConfig{ChunkSize: 50, ChunkOverlap: 5, Separators: []string{"\n\n", "\n"}}
 	chunks := SplitText(text, cfg)
 
-	// Verify that if a chunk has rows from table 2, it has table 2's header, not table 1's.
+	// 验证：若某块含表 2 的行，它携带的应是表 2 的表头而非表 1 的。
 	for _, c := range chunks {
 		if strings.Contains(c.Content, "| Y |") && !strings.Contains(c.Content, "| X |") {
 			if !strings.Contains(c.Content, "| 项目 | 状态 |") {
@@ -1094,19 +1091,18 @@ func TestSplitText_MultipleTablesInDocument(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// Start/End restoration tests — verify original text can be reconstructed
+// Start/End 还原测试——验证可从块位置重建原文
 // ---------------------------------------------------------------------------
 
-// restoreTextFromChunks reconstructs the original text using only chunk
-// Start/End positions. For chunks with prepended headers, the header is a
-// "virtual" prefix whose length = runeLen(Content) - (End - Start).
-// The original text portion is the last (End-Start) runes of Content.
+// restoreTextFromChunks 仅用块的 Start/End 位置重建原文。
+// 对前置了表头的块，表头是一个"虚拟"前缀，其长度 = runeLen(Content) - (End - Start)；
+// 原文部分是 Content 的最后 (End-Start) 个 rune。
 func restoreTextFromChunks(chunks []Chunk) string {
 	if len(chunks) == 0 {
 		return ""
 	}
 
-	// Sort by End (ascending), then Start (ascending) — same order as Python restore_text
+	// 按 End（升序）再按 Start（升序）排序——与 Python restore_text 相同的顺序
 	sorted := make([]Chunk, len(chunks))
 	copy(sorted, chunks)
 	for i := 1; i < len(sorted); i++ {
@@ -1125,7 +1121,7 @@ func restoreTextFromChunks(chunks []Chunk) string {
 
 	for _, c := range sorted {
 		if c.End <= lastEnd {
-			continue // fully contained in a previously processed chunk
+			continue // 完全包含在先前已处理的块内
 		}
 
 		contentRunes := []rune(c.Content)
@@ -1134,10 +1130,10 @@ func restoreTextFromChunks(chunks []Chunk) string {
 		if headerLen < 0 {
 			headerLen = 0
 		}
-		// originalPortion is the text[Start:End] part, excluding any prepended header
+		// originalPortion 是 text[Start:End] 对应的部分，不含前置表头
 		originalPortion := contentRunes[headerLen:]
 
-		// Only take the portion after lastEnd (skip overlap)
+		// 只取 lastEnd 之后的部分（跳过重叠）
 		newStart := 0
 		if lastEnd > c.Start {
 			newStart = lastEnd - c.Start
@@ -1153,7 +1149,7 @@ func restoreTextFromChunks(chunks []Chunk) string {
 }
 
 func TestSplitText_RestoreTextNoTable(t *testing.T) {
-	// Plain Chinese text without any tables — baseline restoration check.
+	// 不含任何表格的纯中文文本——还原基线检查。
 	var sb strings.Builder
 	for i := 0; i < 30; i++ {
 		fmt.Fprintf(&sb, "第%d段：这是一段用于测试的中文内容，包含各种标点符号。", i)
@@ -1168,7 +1164,7 @@ func TestSplitText_RestoreTextNoTable(t *testing.T) {
 	if restored != text {
 		t.Errorf("restoration failed for plain text\n  original len: %d\n  restored len: %d",
 			len([]rune(text)), len([]rune(restored)))
-		// Find first difference
+		// 找出第一个差异位置
 		orig := []rune(text)
 		rest := []rune(restored)
 		minLen := len(orig)
@@ -1185,9 +1181,9 @@ func TestSplitText_RestoreTextNoTable(t *testing.T) {
 }
 
 func TestSplitText_RestoreTextWithTable(t *testing.T) {
-	// Document with a table large enough to span multiple chunks.
-	// Use a 2-column table (shorter header ~24 runes) + ChunkSize 80 so the
-	// header can be prepended (header 24 + row ~16 = 40 < 80).
+	// 含一张大到横跨多块的表格的文档。
+	// 用两列表（表头较短，约 24 rune）+ ChunkSize 80，使表头能被前置
+	// （表头 24 + 行约 16 = 40 < 80）。
 	text := "" +
 		"这是文档前言部分的内容。\n\n" +
 		"| 姓名 | 城市 |\n" +
@@ -1216,7 +1212,7 @@ func TestSplitText_RestoreTextWithTable(t *testing.T) {
 			i, c.Seq, c.Start, c.End, spanLen, len(contentRunes), headerLen, c.Content)
 	}
 
-	// 1. Verify basic position invariants
+	// 1. 验证基本位置不变量
 	textRunes := []rune(text)
 	for i, c := range chunks {
 		if c.Start < 0 {
@@ -1230,7 +1226,7 @@ func TestSplitText_RestoreTextWithTable(t *testing.T) {
 		}
 	}
 
-	// 2. Verify text[Start:End] matches the non-header portion of Content
+	// 2. 验证 text[Start:End] 与 Content 的非表头部分一致
 	for i, c := range chunks {
 		contentRunes := []rune(c.Content)
 		spanLen := c.End - c.Start
@@ -1253,7 +1249,7 @@ func TestSplitText_RestoreTextWithTable(t *testing.T) {
 		}
 	}
 
-	// 3. Restore original text and compare
+	// 3. 还原原文并比较
 	restored := restoreTextFromChunks(chunks)
 	if restored != text {
 		t.Errorf("restoration FAILED"+
@@ -1285,7 +1281,7 @@ func TestSplitText_RestoreTextWithTable(t *testing.T) {
 		t.Log("restoration OK — original text perfectly reconstructed from Start/End")
 	}
 
-	// 4. Verify full coverage — Start/End spans must cover [0, len(textRunes))
+	// 4. 验证完全覆盖——Start/End 跨度必须覆盖 [0, len(textRunes))
 	covered := make([]bool, len(textRunes))
 	for _, c := range chunks {
 		for p := c.Start; p < c.End && p < len(textRunes); p++ {
@@ -1313,13 +1309,13 @@ func TestSplitText_RestoreTextWithMultipleTables(t *testing.T) {
 	cfg := SplitterConfig{ChunkSize: 50, ChunkOverlap: 5, Separators: []string{"\n\n", "\n"}}
 	chunks := SplitText(text, cfg)
 
-	// Restore and compare
+	// 还原并比较
 	restored := restoreTextFromChunks(chunks)
 	if restored != text {
 		t.Errorf("multi-table restoration failed\n  original: %q\n  restored: %q", text, restored)
 	}
 
-	// Verify text[Start:End] matches content suffix for every chunk
+	// 验证每个块的 text[Start:End] 与 content 后缀一致
 	textRunes := []rune(text)
 	for i, c := range chunks {
 		contentRunes := []rune(c.Content)
@@ -1338,7 +1334,7 @@ func TestSplitText_RestoreTextWithMultipleTables(t *testing.T) {
 }
 
 func TestSplitText_RestoreTextWithOverlap(t *testing.T) {
-	// Larger overlap to stress the overlap+header interaction.
+	// 更大的重叠，给"重叠+表头"的交互加压。
 	text := "" +
 		"| 列1 | 列2 | 列3 |\n" +
 		"| --- | --- | --- |\n" +
@@ -1388,7 +1384,7 @@ func TestSplitTextParentChild_WithTableHeaders(t *testing.T) {
 		t.Fatal("expected child chunks")
 	}
 
-	// Verify child chunk positions don't exceed parent document
+	// 验证子块位置不超出父文档范围
 	textRunes := []rune(text)
 	for i, child := range result.Children {
 		if child.Start < 0 {

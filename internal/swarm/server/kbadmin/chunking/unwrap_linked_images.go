@@ -29,10 +29,9 @@ type markdownCodeLiteralRange struct {
 }
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-// reLinkedImage matches the nested [![alt](img_url)](link_url) pattern where
-// an image is wrapped inside a Markdown link. We unwrap it to just ![alt](img_url)
-// so that downstream image-processing regexes only have to handle the flat form.
-// The URL groups support one level of balanced parentheses.
+// reLinkedImage 匹配嵌套的 [![alt](img_url)](link_url) 模式——图片被包在
+// Markdown 链接里。先展平成 ![alt](img_url)，下游的图片处理正则就只需
+// 处理扁平形式。URL 分组支持一层配对括号。
 // WeKnora: image_resolver.go reLinkedImage
 var reLinkedImage = regexp.MustCompile(
 	`\[!\[([^\]]*)\]\(([^()\s]*(?:\([^)]*\)[^()\s]*)*)\)\]` + // [![alt](img_url)]
@@ -49,10 +48,9 @@ var markdownListItemPrefix = regexp.MustCompile(`^(?:[-*+]|[0-9]+[.)])[ \t]`)
 var htmlCodeLiteralPattern = regexp.MustCompile(`(?is)<pre\b[^>]*>.*?</pre\s*>|<code\b[^>]*>.*?</code\s*>`)
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-// UnwrapLinkedImages replaces all [![alt](img_url)](link_url) occurrences in
-// the markdown with just ![alt](img_url), stripping the outer link wrapper.
-// This should be called before any image-extraction regex so that only the
-// flat ![alt](url) form needs to be handled.
+// UnwrapLinkedImages 把 markdown 中所有 [![alt](img_url)](link_url) 替换为
+// ![alt](img_url)，剥掉外层链接包装。任何图片提取正则之前都应先调用它，
+// 使后续只需处理扁平的 ![alt](url) 形式。
 // WeKnora: image_resolver.go UnwrapLinkedImages
 func UnwrapLinkedImages(markdown string) string {
 	matches := reLinkedImage.FindAllStringSubmatchIndex(markdown, -1)
@@ -73,8 +71,8 @@ func UnwrapLinkedImages(markdown string) string {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-// The regex match offsets refer to the original Markdown. Build the output
-// in one pass instead of copying the entire document on each substitution.
+// 正则匹配偏移相对原始 Markdown。单趟构建输出，
+// 而不是每次替换都复制整个文档。
 // WeKnora: image_resolver.go applyInlineRewrites
 func applyInlineRewrites(markdown string, edits []inlineRewrite) string {
 	if len(edits) == 0 {
@@ -95,9 +93,9 @@ func applyInlineRewrites(markdown string, edits []inlineRewrite) string {
 	return b.String()
 }
 
-// withoutMarkdownCodeLiterals masks fenced and inline code while preserving
-// byte offsets. The image resolver uses the same ranges before replacing a
-// match, so documentation snippets cannot be either uploaded or rejected.
+// withoutMarkdownCodeLiterals 屏蔽围栏代码与行内代码，同时保持字节偏移
+// 不变。图片解析器在替换匹配前用同一组区间，保证文档片段既不会被误上传
+// 也不会被误拒。
 // WeKnora: image_resolver.go withoutMarkdownCodeLiterals
 func withoutMarkdownCodeLiterals(markdown string) string {
 	ranges := markdownCodeLiteralRanges(markdown)
@@ -134,7 +132,7 @@ func indentedCodeLiteralRanges(markdown string, blocks []markdownCodeLiteralRang
 		indent := len(line) - len(strings.TrimLeft(line, " \t"))
 		trimmed := strings.TrimSpace(line)
 
-		// An indented code block cannot interrupt an existing paragraph.
+		// 缩进代码块不能打断已有段落。
 		indentedCode := strings.HasPrefix(line, "\t") || indent >= 4
 		if _, inBlock := codeLiteralRangeAt(blocks, lineStart); inBlock {
 			inParagraph = false
@@ -237,7 +235,7 @@ func fencedCodeLiteralRanges(markdown string) []markdownCodeLiteralRange {
 			quoteDepth++
 			trimmed = strings.TrimLeft(trimmed[1:], " \t")
 		}
-		// A quoted fence ends with its container, even if it is unclosed.
+		// 引用块内的围栏随其容器结束，即使未闭合。
 		if fence != 0 && quoteDepth < fenceQuoteDepth {
 			ranges = append(ranges, markdownCodeLiteralRange{start: fenceStart, end: lineStart})
 			fence = 0
@@ -280,7 +278,7 @@ func codeLiteralRangeAt(ranges []markdownCodeLiteralRange, offset int) (int, boo
 func findInlineCodeLiteralClose(markdown string, ranges []markdownCodeLiteralRange, start, runLength int) int {
 	for i := start; i < len(markdown); {
 		if end, ok := codeLiteralRangeAt(ranges, i); ok {
-			// Inline HTML does not terminate the surrounding Markdown code span.
+			// 行内 HTML 不会终止外层 Markdown 代码 span。
 			if strings.EqualFold(markdown[i:min(i+5, len(markdown))], "<code") {
 				i = end
 				continue

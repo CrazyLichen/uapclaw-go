@@ -68,13 +68,13 @@ func PrepareAnswerMessagesWithModelContext(hits []SearchHit, kbID, query string,
 		})
 		// 行结构对齐 WK references.go:57-64 knowledgeRows
 		rows = append(rows, map[string]interface{}{
-			"chunk_id":        hits[i].ChunkID,
-			"knowledge_id":    hits[i].DocID,
+			"chunk_id":          hits[i].ChunkID,
+			"knowledge_id":      hits[i].DocID,
 			"knowledge_base_id": kbID,
-			"knowledge_title": title,
-			"chunk_index":     i,
-			"chunk_type":      "text",
-			"content":         hits[i].Text,
+			"knowledge_title":   title,
+			"chunk_index":       i,
+			"chunk_type":        "text",
+			"content":           hits[i].Text,
 		})
 	}
 	reg.RegisterSearchResults(srs)

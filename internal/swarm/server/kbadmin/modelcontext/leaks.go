@@ -1,10 +1,8 @@
-// leaks.go reports durable identifiers that survive encoding. The registry
-// compacts every identifier it knows about, but a raw UUID can still reach the
-// model through text it never registered: an error string, a slug, a tool
-// result of unknown shape. Each such occurrence is a place where the text
-// codec is doing work that the producer should have done. Reporting them at
-// the model-call boundary is how those producers are found and fixed, and it
-// is the precondition for eventually retiring text-level compaction.
+// leaks.go 报告在编码后仍存活的持久标识符。registry 会压缩它已知的全部
+// 标识符，但裸 UUID 仍可能经由未注册的文本抵达模型：错误字符串、slug、
+// 形态未知的工具结果。每一处这类出现，都是"文本编解码器在做本应由生产方
+// 完成的工作"的地方。在模型调用边界上报告它们，正是发现并修复这些生产方
+// 的手段，也是最终退役文本级压缩的前提。
 
 package modelcontext
 
@@ -19,27 +17,25 @@ var uuidShapeRE = regexp.MustCompile(
 	`(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b`,
 )
 
-// IdentifierLeak is one message field that still carries UUID-shaped values
-// after EncodeMessages.
+// IdentifierLeak 是 EncodeMessages 之后仍携带 UUID 形态值的一条消息字段。
 type IdentifierLeak struct {
 	MessageIndex int
 	Role         string
-	// ToolName is the tool that produced a tool message or the tool an
-	// assistant call targets; empty for plain content.
+	// ToolName 是产出工具消息的工具、或 assistant 调用指向的工具；
+	// 纯内容时为空。
 	ToolName string
-	// Field names the message part: content, reasoning, multi_content, or
-	// tool_call_arguments.
+	// Field 指明消息部位：content、reasoning、multi_content 或
+	// tool_call_arguments。
 	Field string
-	// Registered holds leaked values the registry knows a handle for: the
-	// codec missed a rewrite site. Unregistered holds values that never
-	// entered the registry: the producer emitted a raw identifier.
+	// Registered 保存 registry 已知句柄的泄漏值：编解码器漏掉了一处改写点。
+	// Unregistered 保存从未进入 registry 的值：生产方直接输出了裸标识符。
 	Registered   []string
 	Unregistered []string
 }
 
-// LeakedIdentifiers scans an encoded message list for UUID-shaped values.
-// User-authored messages are skipped: a user may legitimately paste an ID.
-// Everything else the application composed, so any UUID there is a leak.
+// LeakedIdentifiers 扫描编码后的消息列表中的 UUID 形态值。
+// 用户撰写的消息跳过：用户粘贴 ID 是合法行为。
+// 其余文本都由应用拼装，其中的任何 UUID 都是泄漏。
 func (r *Registry) LeakedIdentifiers(messages []Message) []IdentifierLeak {
 	if r == nil {
 		return nil
@@ -95,7 +91,7 @@ func (r *Registry) appendLeak(
 	return append(leaks, leak)
 }
 
-// knowsDurable reports whether any handle space has registered the value.
+// knowsDurable 报告任一句柄空间是否已注册该值。
 func (r *Registry) knowsDurable(value string) bool {
 	if r.sources != nil && r.sources.handleForDurable(value) != "" {
 		return true
@@ -104,11 +100,11 @@ func (r *Registry) knowsDurable(value string) bool {
 	return false
 }
 
-// maxLeakSamples bounds how many identifiers one summary line quotes.
+// maxLeakSamples 限制一条摘要行最多引用多少个标识符。
 const maxLeakSamples = 3
 
-// SummarizeLeaks renders leaks as one log line per message field so the
-// producing tool or role can be identified without dumping the context.
+// SummarizeLeaks 把泄漏渲染成每个消息字段一行的日志，便于定位产出的
+// 工具或角色，而无需倾倒整个上下文。
 func SummarizeLeaks(leaks []IdentifierLeak) string {
 	if len(leaks) == 0 {
 		return ""

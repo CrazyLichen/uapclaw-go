@@ -6,17 +6,14 @@ import (
 	"sync"
 )
 
-// handleTable is the single bidirectional primitive behind every model-handle
-// space: chunk://N, doc://N, kb://N and url://N source handles, iN issue handles, res://NNNN resource
-// handles, and the ref-N / c000 ingest handles exposed through HandleTable.
+// handleTable 是所有模型句柄空间背后的唯一双向原语：chunk://N、doc://N、
+// kb://N、url://N 源句柄、iN issue 句柄、res://NNNN 资源句柄，以及经
+// HandleTable 暴露的 ref-N / c000 摄取句柄。
 //
-// It maps a durable dedup key to a sequentially allocated handle and stores
-// the durable value plus optional metadata under one lock, so a resolvable
-// handle can never be observed without its metadata. The key and the value
-// may differ (web references dedup on a canonicalized URL but decode back to
-// the original raw URL). Entries are never removed, which makes the counter
-// equivalent to the historical len(map)+1 allocation and keeps handle
-// numbering stable for the lifetime of the table.
+// 它把持久去重键映射为顺序分配的句柄，并在同一把锁下保存持久值与可选
+// 元数据，因此绝不会看到"可解析却缺元数据"的句柄。键与值可以不同
+// （web 引用按规范化 URL 去重，但解码回原始 URL）。条目永不删除，
+// 使计数器等价于历史上的 len(map)+1 分配，句柄编号在表的生命周期内稳定。
 type handleTable[M any] struct {
 	mu            sync.RWMutex
 	prefix        string
@@ -27,24 +24,23 @@ type handleTable[M any] struct {
 }
 
 type handleEntry[M any] struct {
-	value       string // durable value a handle decodes back to
+	value       string // 句柄解码回的持久值
 	meta        M
 	wordBounded *regexp.Regexp
 }
 
-// handlePair is a snapshot row for text codecs (compaction/decoding).
+// handlePair 是供文本编解码器（压缩/解码）使用的快照行。
 type handlePair struct {
 	value  string
 	handle string
-	// wordBounded matches the handle only on word boundaries. It is compiled
-	// once at registration because DecodeKnownText runs on every streamed
-	// chunk, where recompiling per handle per chunk dominated the cost.
+	// wordBounded 只在词边界上匹配句柄。注册时编译一次：
+	// DecodeKnownText 对每个流式分块都要跑，逐句柄逐分块重编译曾是主要开销。
 	wordBounded *regexp.Regexp
 }
 
-// newHandleTable creates a handle space such as c1 (prefix="c", width=0,
-// start=1), c000 (prefix="c", width=3, start=0) or res://0001
-// (prefix="res://", width=4, start=1).
+// newHandleTable 创建 c1（prefix="c"、width=0、start=1）、c000
+// （prefix="c"、width=3、start=0）或 res://0001（prefix="res://"、
+// width=4、start=1）之类的句柄空间。
 func newHandleTable[M any](prefix string, width, start int) *handleTable[M] {
 	return &handleTable[M]{
 		prefix:        prefix,
@@ -55,9 +51,9 @@ func newHandleTable[M any](prefix string, width, start int) *handleTable[M] {
 	}
 }
 
-// register returns the handle assigned to key, allocating the next one on
-// first use. value is what the handle decodes back to; merge, when non-nil,
-// folds the metadata of a repeated registration into the existing entry.
+// register 返回分配给 key 的句柄，首次使用时分配下一个。
+// value 是句柄解码回的目标；merge 非 nil 时把重复注册的元数据折叠进
+// 既有条目。
 func (t *handleTable[M]) register(key, value string, meta M, merge func(dst *M, src M)) string {
 	if t == nil || key == "" {
 		return ""
@@ -85,7 +81,7 @@ func (t *handleTable[M]) register(key, value string, meta M, merge func(dst *M, 
 	return handle
 }
 
-// handleForKey returns an existing handle without allocating one.
+// handleForKey 返回既有句柄，不分配新的。
 func (t *handleTable[M]) handleForKey(key string) (string, bool) {
 	if t == nil {
 		return "", false
@@ -96,7 +92,7 @@ func (t *handleTable[M]) handleForKey(key string) (string, bool) {
 	return handle, ok
 }
 
-// resolve returns the durable value and metadata snapshot for a known handle.
+// resolve 返回已知句柄的持久值与元数据快照。
 func (t *handleTable[M]) resolve(handle string) (string, M, bool) {
 	var zero M
 	if t == nil {
@@ -111,7 +107,7 @@ func (t *handleTable[M]) resolve(handle string) (string, M, bool) {
 	return entry.value, entry.meta, true
 }
 
-// has reports whether handle exists in this table.
+// has 报告句柄是否存在于本表。
 func (t *handleTable[M]) has(handle string) bool {
 	if t == nil {
 		return false
@@ -131,8 +127,8 @@ func (t *handleTable[M]) size() int {
 	return len(t.entryByHandle)
 }
 
-// pairs returns a value/handle snapshot for text codecs. Callers own ordering
-// (e.g. longest-value-first for substring compaction).
+// pairs 返回供文本编解码器使用的 value/handle 快照。
+// 排序由调用方决定（如压缩时按 value 长度降序）。
 func (t *handleTable[M]) pairs() []handlePair {
 	if t == nil {
 		return nil

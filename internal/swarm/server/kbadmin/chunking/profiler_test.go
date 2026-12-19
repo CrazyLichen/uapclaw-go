@@ -46,7 +46,7 @@ More body.`
 }
 
 func TestProfileDocument_DominantLevelFallback(t *testing.T) {
-	// No level reaches 3 occurrences — should fall back to most frequent.
+	// 没有层级达到 3 次出现——应回退到最深出现层级。
 	doc := "# Single H1\n## H2 a\n## H2 b\n"
 	p := ProfileDocument(doc)
 	if p.DominantHeadingLevel() != 2 {
@@ -134,7 +134,7 @@ func TestSelectStrategy_HeuristicDoc(t *testing.T) {
 		strings.Repeat("Kapitel 2: Bar\nbody body body\n\n", 1)
 	p := ProfileDocument(doc)
 	chain := SelectStrategy(p)
-	// no markdown headings → heuristic must come first (heading tier skipped)
+	// 无 markdown 标题 → 启发式档位必须在前（跳过标题档位）
 	if chain[0] != TierHeuristic {
 		t.Errorf("expected heuristic tier first, got %v", chain)
 	}

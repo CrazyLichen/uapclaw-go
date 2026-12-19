@@ -15,14 +15,13 @@ const (
 	modelWebFetchTotalMaxRunes     = 16000
 )
 
-// ModelOutput returns a compact, source-centric representation for the LLM.
-// The canonical ToolResult.Output remains untouched for UI, logs and storage.
+// ModelOutput 返回面向 LLM 的紧凑、以源为中心的表示。
+// 规范的 ToolResult.Output 保持原样，供 UI、日志与存储使用。
 func (r *sourceRegistry) ModelOutput(result *ToolResult) string {
 	if result == nil {
 		return ""
 	}
-	// Legacy-format output from a current source tool is evidence too. Replay
-	// registration alone must never grant this eligibility.
+	// 当前源工具产出的旧格式输出同样是证据。仅回放注册不得获得该资格。
 	if result.Success {
 		r.registerLegacyToolReferences(result.Output, true)
 		copyResult := *result
@@ -40,8 +39,8 @@ func (r *sourceRegistry) ModelOutput(result *ToolResult) string {
 	case "grep_results":
 		return r.modelKnowledgeOutput("keyword", mapsValue(result.Data["chunk_results"]), result.Output)
 	case "search_results":
-		// search_knowledge reports the mode it actually used; legacy
-		// knowledge_search payloads carry none and were always semantic.
+		// search_knowledge 上报其实际使用的模式；旧版 knowledge_search
+		// 载荷没有该字段，且从来都是语义检索。
 		mode := stringValue(result.Data, "mode")
 		if mode == "" {
 			mode = "semantic"
@@ -67,9 +66,8 @@ func (r *sourceRegistry) ModelOutput(result *ToolResult) string {
 	}
 }
 
-// registerStructuredReferences registers durable IDs found under explicitly
-// labeled keys of a JSON tool result, using the same key dispatch as tool
-// arguments. Non-JSON output is a no-op.
+// registerStructuredReferences 在 JSON 工具结果中显式标注的键下注册持久 ID，
+// 使用与工具参数相同的 key 分派。非 JSON 输出为无操作。
 func (r *sourceRegistry) registerStructuredReferences(raw string) {
 	var value interface{}
 	if json.Unmarshal([]byte(raw), &value) != nil {
@@ -218,8 +216,7 @@ func (r *sourceRegistry) modelKnowledgeOutput(mode string, rows []map[string]int
 	return renderKnowledgeChunks(mode, chunks, nil)
 }
 
-// modelChunksFromRows registers every row's handles and converts it into the
-// renderer's chunk model.
+// modelChunksFromRows 注册每一行的句柄并转换成渲染器的块模型。
 func (r *sourceRegistry) modelChunksFromRows(mode string, rows []map[string]interface{}) []modelChunk {
 	chunks := make([]modelChunk, 0, len(rows))
 	for idx, row := range rows {
@@ -270,8 +267,8 @@ func (r *sourceRegistry) modelChunksFromRows(mode string, rows []map[string]inte
 	return chunks
 }
 
-// annotateModeFallbacks adds the requested mode and one <mode_fallback> per
-// knowledge base that was searched with a different retrieval path.
+// annotateModeFallbacks 写入请求的 mode，并给每个被用不同检索路径搜索过的
+// 知识库加一个 <mode_fallback>。
 func (r *sourceRegistry) annotateModeFallbacks(output string, data map[string]interface{}) string {
 	fallbacks := mapsValue(data["mode_fallbacks"])
 	requested := stringValue(data, "requested_mode")
@@ -291,11 +288,9 @@ func (r *sourceRegistry) annotateModeFallbacks(output string, data map[string]in
 	return strings.TrimSuffix(output, "</retrieval>") + b.String() + "</retrieval>"
 }
 
-// matchAddsToContent reports whether a match snippet tells the model
-// anything the chunk's content does not: it does when there is no content
-// (a snippet-only view), or when the snippet is not an excerpt of it.
-// Rendering an excerpt next to the full content repeated up to 800
-// characters per row.
+// matchAddsToContent 判断 match 片段是否提供了块 content 之外的信息：
+// 无 content（仅片段视图）时成立，或片段不是 content 的摘录时成立。
+// 把摘录与整段内容并列渲染等于每行重复至多 800 字符。
 func matchAddsToContent(match, content string) bool {
 	if content == "" {
 		return true
@@ -307,11 +302,10 @@ func matchAddsToContent(match, content string) bool {
 	return excerpt != "" && !strings.Contains(content, excerpt)
 }
 
-// annotateGraphResult adds the graph relations, any per-knowledge-base
-// failures, and any cap the graph tool hit to a graph query's chunk view. The
-// first two lived only in Output, which the model never sees once there are
-// chunk rows to render; the same goes for a truncated relation list, which
-// without a marker reads as the entity's whole neighbourhood.
+// annotateGraphResult 把图谱关系、各知识库的失败与图查询工具命中的截断
+// 追加到图谱查询的块视图。前两者原本只存在于 Output——一旦有可渲染的
+// 块行，模型就看不到 Output；被截断的关系列表同理，没有标记时会被当成
+// 实体的全部邻居。
 func annotateGraphResult(output string, data map[string]interface{}) string {
 	relations := mapsValue(data["relations"])
 	failures := stringSliceValue(data["errors"])
@@ -333,11 +327,10 @@ func annotateGraphResult(output string, data map[string]interface{}) string {
 	return strings.TrimSuffix(output, "</retrieval>") + b.String() + "</retrieval>"
 }
 
-// graphTruncationNote states inside the model's view the caps the graph query
-// tool hit. shownRelations is how many relations that view carries; the tool
-// reports the totals under relations_total / graph_chunks_total /
-// query_terms_total. A validation-limit marker also travels independently of
-// those counts, including when no valid evidence was found.
+// graphTruncationNote 在模型视图内部说明图查询工具命中的上限。
+// shownRelations 是该视图携带的关系数；工具在 relations_total /
+// graph_chunks_total / query_terms_total 下报告总量。
+// 校验上限触发的标记独立于这些计数存在，包括未找到任何有效证据时。
 func graphTruncationNote(data map[string]interface{}, shownRelations int) string {
 	totalRelations := intValue(data, "relations_total")
 	totalChunks := intValue(data, "graph_chunks_total")
@@ -392,20 +385,17 @@ func graphTruncationNote(data map[string]interface{}, shownRelations int) string
 	return b.String()
 }
 
-// annotateSearchNotes tells the model what a search result does not show:
-// how many lower-ranked results were left out to fit the tool output budget
-// (so it narrows the query or lowers the limit instead of concluding nothing
-// else matched), how much of the ranked candidate pool the rendered passages
-// stand for, and which knowledge bases could not be searched (so a failure is
-// not read as an absence of evidence).
+// annotateSearchNotes 告知模型检索结果没有展示什么：
+// 为满足工具输出预算而省略了多少条低排名结果（使其收窄查询或调低 limit，
+// 而不是断定再无匹配）、渲染出的段落占排序候选池的多大比例，
+// 以及哪些知识库未能被搜索（使失败不被读作证据缺席）。
 func annotateSearchNotes(output string, data map[string]interface{}) string {
 	omitted := intValue(data, "omitted_for_budget")
 	failures := stringSliceValue(data["partial_failures"])
-	// retrieval_candidates is the candidate pool of the first ranked-filter
-	// stage that dropped anything (rerank, merge or FILTER_TOP_K), not the
-	// number of matches in the knowledge base, which retrieval never computes
-	// at that depth; retrieval_shown is how many knowledge passages this view
-	// renders out of that pool. Both count passages.
+	// retrieval_candidates 是第一个发生丢弃的排序过滤阶段（rerank、merge
+	// 或 FILTER_TOP_K）的候选池，不是知识库中的匹配总数——检索在该深度
+	// 从不计算后者；retrieval_shown 是本视图从该池中渲染出的知识段数。
+	// 两者都以段为单位。
 	shown := intValue(data, "retrieval_shown")
 	candidates := intValue(data, "retrieval_candidates")
 	truncated := shown > 0 && candidates > shown
@@ -418,11 +408,9 @@ func annotateSearchNotes(output string, data map[string]interface{}) string {
 			"fit the output size. Narrow the query or lower limit to see them.</omitted>\n", omitted)
 	}
 	if truncated {
-		// The caveat is conditional on purpose: a truncated view is the norm
-		// for a ranked retrieval, so an unconditional "the answer may be
-		// incomplete" would add a disclaimer to ordinary factual answers that
-		// the subset does not affect. Only counting and exhaustive-list
-		// questions have to report the scope of what was read.
+		// 该提醒是有条件的设计：截断视图是排序检索的常态，无条件的
+		// "答案可能不完整"会给子集并不影响的普通事实型答案附加免责声明。
+		// 只有计数类与穷举列举类问题才必须报告读取范围。
 		fmt.Fprintf(&b, "  <subset shown=\"%d\" candidates=\"%d\">If the question asks for a count or an "+
 			"exhaustive list, state that the provided context contains only the top %d of %d candidate "+
 			"passages at this filtering stage, and do not treat these passage counts as the requested "+
@@ -436,10 +424,10 @@ func annotateSearchNotes(output string, data map[string]interface{}) string {
 	return strings.TrimSuffix(output, "</retrieval>") + b.String() + "</retrieval>"
 }
 
-// annotateWebSearchNotes restates a clamped count inside the retrieval block.
-// web_search also writes the note into ToolResult.Output, but once there is at
-// least one row the model only sees this rendered view, so the note has to
-// travel in Data — the same reason annotateSearchNotes reads Data, not Output.
+// annotateWebSearchNotes 把被钳制的数量在检索块内复述一遍。
+// web_search 也会把该提示写进 ToolResult.Output，但只要有至少一行结果，
+// 模型就只看到这份渲染视图，因此提示必须随 Data 传递——
+// 与 annotateSearchNotes 读 Data 而非 Output 是同一个原因。
 func annotateWebSearchNotes(output string, data map[string]interface{}) string {
 	if !boolValue(data, "count_clamped") || !strings.HasSuffix(output, "</retrieval>") {
 		return output
@@ -482,8 +470,7 @@ func (r *sourceRegistry) modelKnowledgeChunksOutput(data map[string]interface{},
 		info = raw
 	}
 	if len(rows) == 0 {
-		// A document that has no chunks (or a query with no matches) still
-		// deserves its header so the model learns what it read.
+		// 没有块（或查询无匹配）的文档同样应有头部，让模型知道它读的是什么。
 		if info == nil {
 			return r.CompactKnownText(fallback)
 		}
@@ -507,7 +494,7 @@ func (r *sourceRegistry) modelKnowledgeChunksOutput(data map[string]interface{},
 	}
 	output := renderKnowledgeChunks("deep_read", chunks, info)
 	if info == nil {
-		// Legacy list_knowledge_chunks payloads carry no document header.
+		// 旧版 list_knowledge_chunks 载荷不带文档头。
 		remaining := intValue(data, "total_chunks") - intValue(data, "fetched_chunks")
 		if remaining > 0 {
 			output = strings.TrimSuffix(output, "</retrieval>")
@@ -540,8 +527,8 @@ func (r *sourceRegistry) modelKnowledgeChunksOutput(data map[string]interface{},
 	return output
 }
 
-// writeDocumentInfo renders the read_document metadata header as one
-// <info> element under the document.
+// writeDocumentInfo 把 read_document 的元数据头渲染为文档下的一个
+// <info> 元素。
 func writeDocumentInfo(b *strings.Builder, info map[string]interface{}) {
 	if len(info) == 0 {
 		return
@@ -647,9 +634,8 @@ func renderKnowledgeChunks(mode string, chunks []modelChunk, info map[string]int
 			if chunk.question != "" {
 				fmt.Fprintf(&b, "      <question>%s</question>\n", escapeText(chunk.question))
 			}
-			// Deep reads keep the snippet: it locates the hit inside a long
-			// chunk. Search rows are chunk-sized, so an excerpt of the content
-			// shown beside it only repeats it.
+			// 深读保留片段：它把命中点定位在长块内部。检索行本身即块大小，
+			// 旁边再放 content 的摘录只是重复。
 			if chunk.match != "" && (mode == "deep_read" || matchAddsToContent(chunk.match, chunk.content)) {
 				fmt.Fprintf(&b, "      <match>%s</match>\n", escapeText(chunk.match))
 			}
@@ -742,7 +728,7 @@ func (r *sourceRegistry) modelWebFetchOutput(rows []map[string]interface{}, fall
 	var b strings.Builder
 	b.WriteString("<retrieval type=\"web\" mode=\"fetch\" trust=\"untrusted\">\n")
 	count, successCount, failedCount := 0, 0, 0
-	// Allocate a share to every successful page, including legacy stored results.
+	// 给每个成功页面分配份额，包括旧版存量结果。
 	successPages := 0
 	for _, row := range rows {
 		if stringValue(row, "status") == "success" || stringValue(row, "status") == "" {
@@ -762,8 +748,8 @@ func (r *sourceRegistry) modelWebFetchOutput(rows []map[string]interface{}, fall
 			status = "success"
 		}
 		if handle == "" {
-			// Unknown references must not become page IDs: a later real page may
-			// legitimately receive that ID in this registry.
+			// 未知引用不得变成 page ID：之后某个真实页面可能在本 registry 中
+			// 合法地拿到该 ID。
 			fmt.Fprintf(&b, "  <page requested_reference=\"%s\" status=\"%s\"", escapeAttr(rawURL), escapeAttr(status))
 		} else {
 			fmt.Fprintf(&b, "  <page id=\"%s\" status=\"%s\"", escapeAttr(handle), escapeAttr(status))
@@ -834,7 +820,8 @@ func (r *sourceRegistry) modelWebFetchOutput(rows []map[string]interface{}, fall
 	return b.String()
 }
 
-// File addresses remain literal so read_file can reopen the same immutable snapshot.
+// writeWebPageFileHint 中的文件地址保持字面量，read_file 才能重新打开同一
+// 份不可变快照。
 func writeWebPageFileHint(b *strings.Builder, row map[string]interface{}) {
 	if path := stringValue(row, "full_output_path"); path != "" {
 		fmt.Fprintf(b, "    <full_page path=\"%s\" tool=\"read_file\" offset=\"1\">"+
@@ -879,11 +866,10 @@ func truncateModelEvidence(value string, maxRunes int) (string, bool) {
 	return string(runes[:maxRunes]), true
 }
 
-// failedToolModelText is what the model should see for a failed tool call.
-// Script and shell failures put the useful diagnostics in Output (stdout /
-// stderr); Error is often just "exited with code 1" plus a retry hint.
-// Putting Output first makes "[Analyze the error above ...]" refer to the
-// actual streams.
+// failedToolModelText 是失败工具调用时模型应看到的内容。
+// 脚本与 shell 失败把有用的诊断放在 Output（stdout/stderr）；
+// Error 往往只有 "exited with code 1" 加一句重试提示。
+// Output 放在前面，"[Analyze the error above ...]" 才能指到真实的输出流。
 func failedToolModelText(output, errMsg string) string {
 	output = strings.TrimSpace(output)
 	errMsg = strings.TrimSpace(errMsg)

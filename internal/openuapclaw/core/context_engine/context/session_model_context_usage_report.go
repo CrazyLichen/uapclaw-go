@@ -3,15 +3,15 @@ package context
 import (
 	"crypto/sha256"
 
-	llm_schema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	"encoding/json"
 	"fmt"
+	llm_schema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	"sort"
 
 	"github.com/google/uuid"
+	iface "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/interface"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/token"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/usage"
-	iface "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/interface"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -127,10 +127,10 @@ func (mc *SessionModelContext) BuildContextUsageReport(window *iface.ContextWind
 		}
 		sort.Strings(reused)
 		report.MeasurementCache = map[string]any{
-			"hit":                "full",
-			"reused_parts":       reused,
-			"recomputed_parts":   []string{},
-			"message_revision":   mc.messageRevision,
+			"hit":                 "full",
+			"reused_parts":        reused,
+			"recomputed_parts":    []string{},
+			"message_revision":    mc.messageRevision,
 			"measurement_version": cached.Measurement.MeasurementVersion,
 		}
 		report.ContextWindow.ContextSnapshotID = snapshotID
@@ -172,35 +172,35 @@ func (mc *SessionModelContext) BuildContextUsageReport(window *iface.ContextWind
 	measurementCache["measurement_version"] = snapshot.Measurement.MeasurementVersion
 
 	report := &usage.ContextWindowTokenReport{
-		ContextSnapshotID:    snapshotID,
-		ContextID:            mc.contextID,
-		SessionID:            mc.sessionID,
-		ExecutionSessionID:   mc.sessionID,
-		ContextOwnerID:       attributionString(attribution, "context_owner_id"),
-		AgentID:              attributionString(attribution, "agent_id"),
-		TeamID:               attributionString(attribution, "team_id"),
-		MemberName:           attributionString(attribution, "member_name"),
-		InvocationID:         attributionString(attribution, "invocation_id"),
-		ParentInvocationID:   attributionString(attribution, "parent_invocation_id"),
-		DelegationID:         attributionString(attribution, "delegation_id"),
-		AgentPath:            agentPathFromAttribution(attribution),
-		Depth:                depthFromAttribution(attribution),
-		CacheIdentity:        attributionString(attribution, "cache_identity"),
-		ParentCacheIdentity:  attributionString(attribution, "parent_cache_identity"),
-		CacheMode:            attributionString(attribution, "cache_mode"),
-		CacheScope:           attributionString(attribution, "cache_scope"),
-		MessageRevision:      mc.messageRevision,
-		PromptRevision:       componentRevisions["system_prompt"],
-		SkillsRevision:       componentRevisions["skills"],
-		AttachmentRevision:   componentRevisions["attachments"],
-		ToolsSignature:       signatures["tools"],
-		TokenizerIdentity:    counterTokenizer,
-		ComponentSignatures:  signatures,
-		ContextWindow:        snapshot.ContextWindow,
-		Parts:                snapshot.Parts,
-		Measurement:          *snapshot.Measurement,
-		ContextChanges:       changes,
-		MeasurementCache:     measurementCache,
+		ContextSnapshotID:   snapshotID,
+		ContextID:           mc.contextID,
+		SessionID:           mc.sessionID,
+		ExecutionSessionID:  mc.sessionID,
+		ContextOwnerID:      attributionString(attribution, "context_owner_id"),
+		AgentID:             attributionString(attribution, "agent_id"),
+		TeamID:              attributionString(attribution, "team_id"),
+		MemberName:          attributionString(attribution, "member_name"),
+		InvocationID:        attributionString(attribution, "invocation_id"),
+		ParentInvocationID:  attributionString(attribution, "parent_invocation_id"),
+		DelegationID:        attributionString(attribution, "delegation_id"),
+		AgentPath:           agentPathFromAttribution(attribution),
+		Depth:               depthFromAttribution(attribution),
+		CacheIdentity:       attributionString(attribution, "cache_identity"),
+		ParentCacheIdentity: attributionString(attribution, "parent_cache_identity"),
+		CacheMode:           attributionString(attribution, "cache_mode"),
+		CacheScope:          attributionString(attribution, "cache_scope"),
+		MessageRevision:     mc.messageRevision,
+		PromptRevision:      componentRevisions["system_prompt"],
+		SkillsRevision:      componentRevisions["skills"],
+		AttachmentRevision:  componentRevisions["attachments"],
+		ToolsSignature:      signatures["tools"],
+		TokenizerIdentity:   counterTokenizer,
+		ComponentSignatures: signatures,
+		ContextWindow:       snapshot.ContextWindow,
+		Parts:               snapshot.Parts,
+		Measurement:         *snapshot.Measurement,
+		ContextChanges:      changes,
+		MeasurementCache:    measurementCache,
 	}
 	if product, ok := attribution["product_session_id"].(string); ok {
 		report.ProductSessionID = product
@@ -362,12 +362,12 @@ func (mc *SessionModelContext) usageContextChanges(previous *usage.ContextWindow
 		}
 	}
 	return map[string]any{
-		"message_event":           event,
-		"system_prompt_changed":   changed["system_prompt"],
-		"skills_changed":          changed["skills"],
-		"attachments_changed":     changed["attachments"],
-		"tools_changed":           changed["tools"],
-		"stable_prefix_changed":   changed["system_prompt"] || changed["skills"] || changed["attachments"] || changed["tools"],
+		"message_event":         event,
+		"system_prompt_changed": changed["system_prompt"],
+		"skills_changed":        changed["skills"],
+		"attachments_changed":   changed["attachments"],
+		"tools_changed":         changed["tools"],
+		"stable_prefix_changed": changed["system_prompt"] || changed["skills"] || changed["attachments"] || changed["tools"],
 	}
 }
 

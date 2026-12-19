@@ -218,4 +218,3 @@ func answerModelSupportsVision(client *llm.Model) bool {
 	}
 	return *client.ClientConfig.SupportsVision
 }
-

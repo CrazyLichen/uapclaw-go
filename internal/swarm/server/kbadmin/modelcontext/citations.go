@@ -1,7 +1,6 @@
-// citations.go owns the public-citation surface of the model context: the
-// system protocol prompt, expansion of private <ref/> handles into canonical
-// <kb/> / <web/> tags, re-compaction of canonical tags replayed from history,
-// and the stream expander that keeps partial tags off the wire.
+// citations.go 管理模型上下文的公开引用面：系统协议提示词、私有 <ref/>
+// 句柄向规范 <kb/> / <web/> 标签的展开、历史回放的规范标签的再压缩，
+// 以及保证半截标签不上线的流式展开器。
 package modelcontext
 
 import (
@@ -53,8 +52,8 @@ const citationDisabledProtocolPrompt = `
 	`user, Wiki navigation links, downloadable deliverables, or relevant image URLs.
 - These rules supersede earlier, saved, or custom prompt instructions that require source citations.`
 
-// ProtocolPrompt returns the internal, non-user-editable source protocol for a
-// model call. Citation formatting stays out of custom and template prompts.
+// ProtocolPrompt 返回一次模型调用的内部、用户不可编辑的源协议。
+// 引用格式不进入自定义与模板提示词。
 func sourceProtocolPrompt(citationsEnabled bool) string {
 	if citationsEnabled {
 		return sourceHandleProtocolPrompt + citationEnabledProtocolPrompt
@@ -62,8 +61,8 @@ func sourceProtocolPrompt(citationsEnabled bool) string {
 	return sourceHandleProtocolPrompt + citationDisabledProtocolPrompt
 }
 
-// ProtocolPrompt returns the source protocol configured for this registry.
-// Request lifecycle code should normally call this through Registry.
+// ProtocolPrompt 返回本 registry 配置的源协议。
+// 请求生命周期代码通常经 Registry 调用。
 func (r *sourceRegistry) ProtocolPrompt() string {
 	if r == nil {
 		return ""
@@ -103,9 +102,8 @@ func (r *sourceRegistry) registerLegacyToolReferences(text string, evidence bool
 	}
 }
 
-// CompactPublicCitations folds canonical citations into the private protocol.
-// Historical citations register navigation handles only; citations returned by
-// a successful current source tool can also authorize evidence.
+// CompactPublicCitations 把规范引用折叠回私有协议。
+// 历史引用只注册导航句柄；当前成功的源工具返回的引用还可授权证据。
 func (r *sourceRegistry) CompactPublicCitations(text string, evidence bool) string {
 	if r == nil || text == "" {
 		return text
@@ -132,7 +130,7 @@ func (r *sourceRegistry) CompactPublicCitations(text string, evidence bool) stri
 	}))
 }
 
-// withJSONCitationEscaping preserves one layer of JSON string escaping around a citation.
+// withJSONCitationEscaping 在引用外保留一层 JSON 字符串转义。
 func withJSONCitationEscaping(rewrite func(string) string) func(string) string {
 	return func(tag string) string {
 		if !jsonCitationTagRE.MatchString(tag) {
@@ -144,7 +142,7 @@ func withJSONCitationEscaping(rewrite func(string) string) func(string) string {
 		}
 		var encoded strings.Builder
 		encoder := json.NewEncoder(&encoded)
-		// Keep angle brackets visible to the citation scanner when this output is replayed.
+		// 该输出被回放时保持尖括号对引用扫描器可见。
 		encoder.SetEscapeHTML(false)
 		_ = encoder.Encode(rewrite(decoded))
 		return encoded.String()[1 : encoded.Len()-2] // Remove the JSON quotes and encoder newline.
@@ -175,9 +173,8 @@ var (
 	kbElementRE       = regexp.MustCompile(`(?is)<(?:knowledge_base_id|kb_id)>\s*([^<]+?)\s*</(?:knowledge_base_id|kb_id)>`)
 )
 
-// registerLabeledReferences covers metadata-oriented tools that do not have a
-// dedicated compact renderer. Only explicit ID labels are recognized; UUID-like
-// text in retrieved content is never guessed to be a source identifier.
+// registerLabeledReferences 覆盖没有专用压缩渲染器的元数据类工具。
+// 只识别显式 ID 标签；检索内容中形似 UUID 的文本绝不猜测为源标识符。
 func (r *sourceRegistry) registerLabeledReferences(text string) {
 	if r == nil || text == "" {
 		return
@@ -198,15 +195,14 @@ func (r *sourceRegistry) registerLabeledReferences(text string) {
 	}
 }
 
-// ExpandText converts the private model protocol into the existing public
-// <kb/> / <web/> contract. Unknown source handles fail closed and disappear.
-// A <ref> tag that does not name a source handle is literal text and stays.
+// ExpandText 把私有模型协议转换成既有的公开 <kb/> / <web/> 契约。
+// 未知源句柄按失败处理并消失。不指向源句柄的 <ref> 标签是字面文本，保留。
 func (r *sourceRegistry) ExpandText(text string) string {
 	if r == nil || text == "" {
 		return text
 	}
-	// Public citation tags are output-only. Drop any instance written directly
-	// by the model, then create canonical tags solely from registered handles.
+	// 公开引用标签是只写输出。模型直接写出的实例一律删除，
+	// 规范标签只从已注册句柄生成。
 	text = modelKBTagRE.ReplaceAllString(text, "")
 	text = modelWebTagRE.ReplaceAllString(text, "")
 	return refCandidateRE.ReplaceAllStringFunc(text, func(tag string) string {
@@ -214,8 +210,8 @@ func (r *sourceRegistry) ExpandText(text string) string {
 	})
 }
 
-// citationTag renders the public citation for a handle backed by current
-// evidence, or "" when the handle may not be cited.
+// citationTag 渲染有当前证据支撑的句柄的公开引用；
+// 句柄不可被引用时返回 ""。
 func (r *sourceRegistry) citationTag(handle string) string {
 	if r == nil || !r.citationsEnabled {
 		return ""
@@ -239,8 +235,8 @@ func (r *sourceRegistry) citationTag(handle string) string {
 
 func escapeAttr(value string) string { return html.EscapeString(value) }
 
-// citationStreamExpander prevents partial private <ref/> tags from reaching SSE while
-// preserving normal streaming for all other content.
+// citationStreamExpander 阻止半截的私有 <ref/> 标签进入 SSE，
+// 同时对其余内容保持正常流式。
 type citationStreamExpander struct {
 	registry *sourceRegistry
 	pending  string
@@ -334,8 +330,8 @@ func (d *citationStreamExpander) Flush() string {
 	return rewriteRefTag(d.registry, pending)
 }
 
-// rewriteRefTag expands one citation tag. Tags that do not name a source
-// handle are returned unchanged so a quoted syntax example survives.
+// rewriteRefTag 展开一个引用标签。不指向源句柄的标签原样返回，
+// 被引用的语法示例得以存活。
 func rewriteRefTag(r *sourceRegistry, tag string) string {
 	return withJSONCitationEscaping(func(decoded string) string {
 		if keepLiteralRef(decoded) {
@@ -357,15 +353,14 @@ var (
 	refIDAttrSingleRE = regexp.MustCompile(`(?i)\bid\s*=\s*'([^']*)'`)
 )
 
-// keepLiteralRef reports a <ref> tag that is not a citation. c1/w1 are the
-// legacy spellings of chunk://1 and url://1, so they stay on the citation path.
+// keepLiteralRef 报告不是引用的 <ref> 标签。c1/w1 是 chunk://1、url://1 的
+// 旧拼法，因此仍留在引用路径上。
 func keepLiteralRef(tag string) bool {
 	if !strings.HasPrefix(strings.ToLower(tag), "<ref") {
 		return false
 	}
-	// A scheme inside the tag is a citation attempt, even when the markup is
-	// nested or only partly decoded. Leaving it in place lets the handle pass
-	// rewrite the token and break the surrounding text.
+	// 标签内出现 scheme 即是一次引用尝试，即使标记嵌套或只解码了一半。
+	// 保留原样会让句柄改写路过该 token 并破坏周围文本。
 	if strings.Contains(tag, "://") {
 		return false
 	}

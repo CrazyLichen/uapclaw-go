@@ -1,13 +1,12 @@
-// Package modelcontext owns every request-local handle exposed to a language
-// model. Application code should use Registry instead of coordinating source
-// references and durable-resource codecs independently.
+// Package modelcontext 管理暴露给语言模型的全部请求级句柄。
+// 应用代码应使用 Registry，而不是各自协调源引用与持久资源编解码。
 //
-// Its boundaries are deliberate:
-//   - UUIDs, wiki slugs, URLs, and resource:// handles are durable identities.
-//   - kb://N, doc://N, chunk://N, url://N, iN, res://NNNN and ref-N values are
-//     temporary model handles; weknora:// URIs are their durable text form.
-//   - temporary handles are never persisted or accepted outside their registry.
-//   - every model response is decoded before tools, storage, or UI consume it.
+// 包边界是刻意划定的：
+//   - UUID、wiki slug、URL、resource:// 句柄是持久身份。
+//   - kb://N、doc://N、chunk://N、url://N、iN、res://NNNN、ref-N 是
+//     临时模型句柄；weknora:// URI 是其持久文本形态。
+//   - 临时句柄绝不持久化，也不会在其所属 registry 之外被接受。
+//   - 每一份模型响应在工具、存储或 UI 消费前都会先被解码。
 package modelcontext
 
 import (
@@ -30,27 +29,26 @@ Some durable resources and high-entropy Wiki slugs are represented by request-lo
 	`never reuse or invent a resource handle. This download convention does not apply to ` +
 	`editing installed skill files.`
 
-// Registry is the single request-scoped boundary between durable application
-// identities and temporary model handles.
+// Registry 是持久应用身份与临时模型句柄之间唯一的请求级边界。
 //
-// Durable resource references are encoded before source identifiers. This
-// ordering is intentionally private: summary/<knowledge-id> wiki slugs must be
-// protected as one resource-like handle before the embedded document ID can be
-// compacted to doc://N. Callers therefore cannot accidentally reverse the codecs.
+// 持久资源引用先于源标识符编码。该顺序是刻意私有的：
+// summary/<knowledge-id> wiki slug 必须先作为资源型句柄保护起来，
+// 内嵌的文档 ID 才能被压缩为 doc://N。调用方因此不可能误反两个编解码器
+// 的次序。
 type Registry struct {
 	sources *sourceRegistry
 	// 适配偏差 D-KB-T-7：resources/issues/mcpServers/mcpTools 四路属
 	// resources/MCP/agent 工具循环面，不移植。
 }
 
-// NewRegistry creates a registry for one model request/Agent execution.
+// NewRegistry 为一次模型请求/Agent 执行创建 registry。
 func NewRegistry(citationsEnabled bool) *Registry {
 	return &Registry{
 		sources: newSourceRegistry(citationsEnabled),
 	}
 }
 
-// ProtocolPrompt returns the system-owned model handle and citation protocol.
+// ProtocolPrompt 返回系统拥有的模型句柄与引用协议。
 func (r *Registry) ProtocolPrompt() string {
 	if r == nil || r.sources == nil {
 		return ""
@@ -60,7 +58,7 @@ func (r *Registry) ProtocolPrompt() string {
 		"Copy them exactly from the directory or describe result; never invent them.\n"
 }
 
-// StreamDecoder creates one ordered decoder for a response text channel.
+// StreamDecoder 为响应文本通道创建一个有序解码器。
 func (r *Registry) StreamDecoder() *StreamDecoder {
 	if r == nil {
 		return &StreamDecoder{}
@@ -78,8 +76,8 @@ func (r *Registry) RegisterChunk(ref ChunkReference) string {
 	return r.sources.RegisterChunk(ref)
 }
 
-// RegisterContextChunk makes a directory entry addressable by tools without
-// allowing it to substantiate an answer before retrieval.
+// RegisterContextChunk 让目录条目可被工具寻址，但不允许其在检索前
+// 直接支撑答案。
 func (r *Registry) RegisterContextChunk(ref ChunkReference) string {
 	if r == nil || r.sources == nil {
 		return ""
@@ -122,7 +120,7 @@ func (r *Registry) ChunkHandle(id string) string {
 	return r.sources.ChunkHandle(id)
 }
 
-// CompactKnownText replaces only previously registered durable source IDs.
+// CompactKnownText 只替换此前注册过的持久源 ID。
 func (r *Registry) CompactKnownText(text string) string {
 	if r == nil || r.sources == nil {
 		return text
@@ -130,13 +128,12 @@ func (r *Registry) CompactKnownText(text string) string {
 	return r.sources.CompactKnownText(text)
 }
 
-// ModelToolResult renders a tool result using registered model handles.
+// ModelToolResult 用注册的模型句柄渲染工具结果。
 func (r *Registry) ModelToolResult(result *ToolResult) string {
 	return r.ModelToolResultForTool("", result)
 }
 
-// ModelToolResultForTool renders a result and applies any explicit private-ID
-// policy owned by that built-in tool family.
+// ModelToolResultForTool 渲染结果并应用该内置工具族拥有的显式私有 ID 策略。
 func (r *Registry) ModelToolResultForTool(toolName string, result *ToolResult) string {
 	if result == nil {
 		return ""
@@ -147,13 +144,12 @@ func (r *Registry) ModelToolResultForTool(toolName string, result *ToolResult) s
 		}
 		return failedToolModelText(result.Output, result.Error) + outputFilesPrompt(result)
 	}
-	// Protect durable resources and UUID-bearing summary slugs before the
-	// source codec sees any embedded document IDs. Encode once more afterwards
-	// for resource references rendered from structured ToolResult.Data.
+	// 源编解码器看到任何内嵌文档 ID 之前，先保护持久资源与携带 UUID 的
+	// summary slug。之后再对从结构化 ToolResult.Data 渲染出的资源引用
+	// 补一次编码。
 	copyResult := *result
-	// Error text is encoded on the same path as Output: a failed tool call
-	// routinely echoes the offending argument, so a raw durable ID would leak
-	// through the error branch of an otherwise handle-only tool.
+	// 错误文本与 Output 走同一条编码路径：失败的工具调用通常会回显出错的
+	// 参数，裸的持久 ID 会经由纯句柄工具的错误分支泄漏。
 	// 适配偏差 D-KB-T-7：resources.EncodeText/encodeToolPrivateResult 随
 	// resources 链删除——检索面 ToolResult 无私有资源引用。
 	copyResult.Output = result.Output
@@ -166,9 +162,8 @@ func (r *Registry) ModelToolResultForTool(toolName string, result *ToolResult) s
 	} else {
 		modelOutput = failedToolModelText(copyResult.Output, copyResult.Error)
 	}
-	// Even tools without structured source results can surface a known durable
-	// ID in validation errors or status text. Compact only explicitly declared
-	// built-ins; dynamic MCP output remains fully opaque.
+	// 没有结构化源结果的工具也可能在校验错误或状态文本中带出已知持久 ID。
+	// 只压缩显式声明的内置工具；动态 MCP 输出保持完全不透明。
 	modelOutput = r.sources.CompactKnownText(modelOutput)
 	return modelOutput + outputFilesPrompt(result)
 }

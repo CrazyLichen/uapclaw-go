@@ -90,7 +90,7 @@ func linearOverlapReference(runes []rune, curEnd, overlap int, bounds []boundary
 	return target
 }
 
-// Digests capture every Chunk field from the unchanged production implementation.
+// Digest 捕获生产实现（未改动）产出的每个 Chunk 字段。
 func TestHeuristicDocumentOutputDigest(t *testing.T) {
 	for _, fixture := range []struct{ name, unit, digest string }{
 		{

@@ -1,6 +1,6 @@
-// Package chunker implements text splitting for document chunking.
+// Package chunker 提供文档切分（chunking）所需的文本切分实现。
 //
-// Ported from the Python docreader/splitter/splitter.py recursive text splitter.
+// 移植自 Python docreader/splitter/splitter.py 的递归文本切分器。
 package chunking
 
 import (
@@ -11,18 +11,16 @@ import (
 	"unicode/utf8"
 )
 
-// Chunk represents a piece of split text with position tracking.
+// Chunk 表示切分后的一段文本，并携带原文位置信息。
 //
-// Content holds exactly the text from the original document between Start
-// and End (rune offsets), so End-Start == utf8.RuneCountInString(Content).
-// This invariant is relied on by document-reconstruction code paths
-// (knowledge.go:2278+ for summary generation, UI highlighting, etc.).
+// Content 保存的正是原文档中 Start 到 End（rune 偏移）之间的文本，
+// 因此恒有 End-Start == utf8.RuneCountInString(Content)。
+// 文档重建相关代码路径都依赖这一不变量
+// （knowledge.go:2278+ 的摘要生成、UI 高亮等）。
 //
-// ContextHeader is a separately-tracked context string (e.g. a Markdown
-// heading breadcrumb) that should be prepended at embedding/retrieval time
-// but is NOT part of Content. Keeping the two apart preserves the
-// position invariant while still letting embedding pipelines see the
-// section context.
+// ContextHeader 是单独跟踪的上下文字符串（如 Markdown 标题面包屑），
+// 应在向量化/检索时前置拼接，但不算在 Content 内。
+// 把两者分开既保住了位置不变量，又让向量化管线能看到所属章节上下文。
 type Chunk struct {
 	Content       string
 	ContextHeader string
@@ -31,15 +29,13 @@ type Chunk struct {
 	End           int
 }
 
-// EmbeddingContent returns the text that should be fed to the embedding
-// model — the ContextHeader prepended (when set) plus the chunk content.
-// Use this where Content alone would lose semantic context (Tier-1 chunks).
+// EmbeddingContent 返回应送入向量化模型的文本——
+// 即 ContextHeader（若非空）前置拼接上块内容。
+// 当仅用 Content 会丢失语义上下文时（Tier-1 块）使用本方法。
 //
-// Content is returned verbatim from the source document (the End-Start
-// rune-count invariant requires that), but for embedding we trim the
-// surrounding whitespace so leading/trailing newlines from boundary slices
-// don't dilute the embedded vector or waste tokens. Inner whitespace is
-// preserved.
+// Content 原样来自源文档（End-Start 的 rune 计数不变量要求如此），
+// 但向量化时会去掉首尾空白，避免边界切片带来的前后换行稀释向量或浪费 token；
+// 内部空白保持不变。
 func (c Chunk) EmbeddingContent() string {
 	body := strings.TrimSpace(c.Content)
 	if c.ContextHeader == "" {
@@ -48,28 +44,27 @@ func (c Chunk) EmbeddingContent() string {
 	return c.ContextHeader + "\n\n" + body
 }
 
-// ImageRef is an image reference found within a chunk's content.
+// ImageRef 表示块内容中出现的一处图片引用。
 type ImageRef struct {
 	OriginalRef string
 	AltText     string
-	Start       int // offset within the chunk content
+	Start       int // 在块内容内的偏移
 	End         int
 }
 
-// SplitterConfig configures the text splitter. Strategy and TokenLimit are
-// honored by the strategy entry point in strategy.go; the legacy SplitText
-// path uses only ChunkSize/Overlap/Separators.
+// SplitterConfig 配置文本切分器。Strategy 与 TokenLimit 由 strategy.go 的
+// 策略入口处理；旧版 SplitText 路径只用 ChunkSize/Overlap/Separators。
 type SplitterConfig struct {
 	ChunkSize    int
 	ChunkOverlap int
 	Separators   []string
 
-	// Strategy selects an adaptive tier. Empty = legacy (backwards-compatible).
-	// See strategy.go for valid values.
+	// Strategy 选择自适应档位。空 = 旧版行为（向后兼容）。
+	// 合法取值见 strategy.go。
 	Strategy string
-	// TokenLimit caps chunk size in approximate tokens. 0 = use ChunkSize chars.
+	// TokenLimit 以近似 token 数限制块大小。0 = 按 ChunkSize 字符数。
 	TokenLimit int
-	// Languages hints multilingual heuristic patterns. Empty = auto-detect.
+	// Languages 提示多语言启发式模式。空 = 自动检测。
 	Languages []string
 }
 
@@ -77,7 +72,7 @@ type span struct {
 	start, end int
 }
 
-// splitUnit is a piece of text with its original position.
+// splitUnit 是一段携带原文位置的文本片段。
 type splitUnit struct {
 	text       string
 	start, end int
@@ -89,103 +84,89 @@ type semanticOverlapBoundary struct {
 	priority int
 }
 
-// ParentChildResult holds the two-level chunking output.
-// Parent chunks provide context (large window), child chunks are used for
-// embedding/retrieval (small window). Each child carries its ParentIndex so
-// the caller can wire up ParentChunkID after DB insertion.
+// ParentChildResult 承载两级切分的输出。
+// 父块提供上下文（大窗口），子块用于向量化/检索（小窗口）。
+// 每个子块携带 ParentIndex，调用方在入库后据此回填 ParentChunkID。
 type ParentChildResult struct {
 	Parents  []Chunk
 	Children []ChildChunk
 }
 
-// ChildChunk extends Chunk with a reference to its parent.
+// ChildChunk 在 Chunk 基础上增加对父块的引用。
 type ChildChunk struct {
 	Chunk
-	ParentIndex int // index into ParentChildResult.Parents
+	ParentIndex int // 指向 ParentChildResult.Parents 的下标
 }
 
 // ──────────────────────────── 常量 ────────────────────────────
-// Default chunk sizing constants. Single source of truth for the entire
-// chunker package and the knowledge service via NormalizeSplitterConfig.
-// The frontend KnowledgeBaseEditorModal mirrors these numbers in its initial
-// form state — keep them in sync if you change either value here.
+// 默认块大小常量。整个 chunker 包与 knowledge 服务（经 NormalizeSplitterConfig）
+// 的唯一事实源。前端 KnowledgeBaseEditorModal 的表单初始值镜像了这两个数字——
+// 任何一侧改动都要保持同步。
 //
-// DefaultChunkSize = 512 chars: ~100–130 English tokens / ~300 Chinese
-// tokens. Validated as a strong baseline by the Vecta Feb-2026 benchmark
-// across 50 academic papers. Use 200–400 for FAQ-style atomic content,
-// 1000–2000 for narrative / argumentative documents.
+// DefaultChunkSize = 512 字符：约 100–130 个英文 token / 约 300 个中文 token。
+// Vecta 2026 年 2 月基准（50 篇学术论文）验证其为强基线。
+// FAQ 式原子内容建议 200–400；叙事/论证型文档建议 1000–2000。
 //
-// DefaultChunkOverlap = 80 chars (≈15% of DefaultChunkSize): community-
-// recommended sweet spot between recall (an answer split across a
-// boundary needs overlap to be retrievable) and storage cost. Use 0 for
-// strictly atomic data (FAQ, JSON records), 150–200 for long narratives
-// where reasoning crosses chunks.
+// DefaultChunkOverlap = 80 字符（≈ DefaultChunkSize 的 15%）：
+// 社区推荐的最佳平衡点，兼顾召回率（答案被切到边界两侧时需要重叠才能召回）
+// 与存储成本。严格原子数据（FAQ、JSON 记录）用 0；
+// 推理跨块的长叙事用 150–200。
 //
-// MIGRATION NOTE: Prior versions had three different overlap defaults
-// (Go DefaultConfig: 64, knowledge.go buildSplitterConfig: 50, Python
-// docreader: 100). All consolidated to 80 here.
+// 迁移说明：早前版本有三个不同的 overlap 默认值（Go DefaultConfig: 64、
+// knowledge.go buildSplitterConfig: 50、Python docreader: 100），此处统一为 80。
 //
-// An empty SplitterConfig / ChunkingConfig (both size and overlap unset)
-// still receives DefaultChunkOverlap on normalize. An explicit
-// ChunkOverlap of 0 with a configured ChunkSize is preserved — wiki-only
-// KBs and atomic FAQ-style content rely on true zero overlap. KBs that
-// previously depended on stored 0 being rewritten to 80 should set
-// ChunkOverlap to 80 (or another positive value) before re-indexing.
+// 空 SplitterConfig / ChunkingConfig（size 与 overlap 都未设置）在归一化时
+// 仍会得到 DefaultChunkOverlap。配置了 ChunkSize 且显式 ChunkOverlap=0 的
+// 组合会被保留——纯 wiki 库与原子 FAQ 内容依赖真正的零重叠。
+// 之前依赖"存量 0 被改写为 80"的库，重建索引前应把 ChunkOverlap 显式设为
+// 80（或其他正值）。
 const (
 	DefaultChunkSize    = 512
 	DefaultChunkOverlap = 80
 )
 
-// computeOverlap returns the semantic suffix to keep for overlap and its total
-// rune length.
+// computeOverlap 返回为重叠保留的语义后缀及其总 rune 长度。
 //
-// The configured overlap is a hard upper bound, not a raw character slice.
-// Boundary detection may inspect up to four additional runes immediately
-// before that tail window so a separator cut by the window boundary remains
-// visible. A candidate is eligible only when its last rune is at position -1
-// relative to the original window, or later, so retained content never exceeds
-// the overlap limit. Eligible boundaries use this priority:
+// 配置的 overlap 是硬上界，而不是直接按字符切片。边界检测会再向前
+// 多看至多 4 个 rune，避免恰好被窗口边界截断的分隔符漏检。
+// 候选边界只有当其最后一个 rune 位于相对原窗口 -1 或之后时才有效，
+// 因此保留内容绝不会超出 overlap 上限。有效边界按以下优先级：
 //
-//  1. paragraph break (\n\n / \r\n\r\n)
-//  2. line break (\n / \r\n)
-//  3. sentence end (。？！, ". ", "? ", "! ")
+//  1. 段落分隔（\n\n / \r\n\r\n）
+//  2. 换行（\n / \r\n）
+//  3. 句末（。？！，". ", "? ", "! "）
 //
-// Priority wins first; for boundaries with the same priority, the earliest
-// one in the window wins so the useful overlap is as large as possible. The
-// next chunk starts immediately after the selected separator. If the window
-// has no valid semantic boundary, no overlap is retained. This keeps overlap
-// deterministic and bounded while allowing a boundary inside a large split
-// unit (the previous implementation could only retain whole units and often
-// collapsed to zero overlap for ordinary paragraphs).
-const semanticOverlapLookbehind = 4 // rune length of the longest separator: \r\n\r\n
+// 优先级优先；同优先级时取窗口内最早出现的，使有效重叠尽量大。
+// 下一块从选中的分隔符之后立即开始。窗口内没有有效语义边界时不保留重叠。
+// 这样重叠既确定又有界，同时允许边界落在大切分单元内部
+// （旧实现只能保留完整单元，普通段落常常退化为零重叠）。
+const semanticOverlapLookbehind = 4 // 最长分隔符的 rune 长度：\r\n\r\n
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-// protectedPatterns are regex patterns for content that must not be split.
+// protectedPatterns 是"不允许被切开"的内容的 正则模式集合。
 //
-// The Markdown link/image patterns deliberately exclude '\n' and bound the
-// link text / destination length: CommonMark forbids them from spanning a
-// blank line, and the previous unbounded [^\]]* / [^)]+ let a stray '[' left
-// behind by OCR swallow whole paragraphs as one "protected" atomic span,
-// defeating chunking entirely.
+// Markdown 链接/图片模式刻意排除 '\n' 并限制链接文本/目标长度：
+// CommonMark 禁止它们跨空行；此前无界的 [^\]]* / [^)]+ 会让 OCR 残留的
+// 孤立 '[' 把整段吞成一个"受保护"原子段，使切分完全失效。
 var protectedPatterns = []*regexp.Regexp{
-	regexp.MustCompile(`(?s)\$\$.*?\$\$`), // LaTeX block math
-	// Markdown images / links: single line, bounded so a stray OCR '['
-	// cannot swallow a paragraph (CommonMark forbids blank-line spans).
+	regexp.MustCompile(`(?s)\$\$.*?\$\$`), // LaTeX 块级公式
+	// Markdown 图片/链接：单行、有界，防止 OCR 残留的孤立 '['
+	// 吞掉整段（CommonMark 禁止跨空行的跨度）。
 	regexp.MustCompile(`!\[[^\]\n]{0,200}\]\([^)\n]{1,500}\)`),
 	regexp.MustCompile(`\[[^\]\n]{1,200}\]\([^)\n]{1,500}\)`),
-	regexp.MustCompile(`(?m)[ ]*(?:\|[^|\n]*)+\|[\r\n]+\s*(?:\|\s*:?-{3,}:?\s*)+\|[\r\n]+`), // Table header+separator
-	regexp.MustCompile(`(?m)[ ]*(?:\|[^|\n]*)+\|[\r\n]+`),                                   // Table rows
-	regexp.MustCompile("(?s)```(?:\\w+)?[\\r\\n].*?```"),                                    // Fenced code blocks
-	regexp.MustCompile("`[^`\\r\\n]+`"),                                                     // Markdown inline code
+	regexp.MustCompile(`(?m)[ ]*(?:\|[^|\n]*)+\|[\r\n]+\s*(?:\|\s*:?-{3,}:?\s*)+\|[\r\n]+`), // 表头+分隔行
+	regexp.MustCompile(`(?m)[ ]*(?:\|[^|\n]*)+\|[\r\n]+`),                                   // 表格行
+	regexp.MustCompile("(?s)```(?:\\w+)?[\\r\\n].*?```"),                                    // 围栏代码块
+	regexp.MustCompile("`[^`\\r\\n]+`"),                                                     // Markdown 行内代码
 }
 
-// ExtractImageRefs extracts markdown image references from text.
-// The URL group supports one level of balanced parentheses so that URLs
-// like https://example.com/item_(abc)/123 are captured in full.
+// ExtractImageRefs 从文本中提取 markdown 图片引用。
+// URL 分组支持一层配对括号，因此 https://example.com/item_(abc)/123
+// 这类 URL 能被完整捕获。
 var imageRefPattern = regexp.MustCompile(`!\[([^\]]*)\]\(([^()\s]*(?:\([^)]*\)[^()\s]*)*)\)`)
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-// DefaultConfig returns sensible defaults.
+// DefaultConfig 返回合理的默认配置。
 func DefaultConfig() SplitterConfig {
 	return SplitterConfig{
 		ChunkSize:    DefaultChunkSize,
@@ -194,7 +175,7 @@ func DefaultConfig() SplitterConfig {
 	}
 }
 
-// SplitText splits text into chunks with overlap, respecting protected patterns.
+// SplitText 按受保护模式切分文本为带重叠的块。
 func SplitText(text string, cfg SplitterConfig) []Chunk {
 	if text == "" {
 		return nil
@@ -211,35 +192,34 @@ func SplitText(text string, cfg SplitterConfig) []Chunk {
 		chunkOverlap = 0
 	}
 
-	// An explicit token limit is a hard upper bound across every splitting
-	// path, including separator exhaustion and protected spans. ChunkSize may
-	// be larger than the token budget, so clamp the merge window and split any
-	// unit that would otherwise bypass the budget.
+	// 显式 token 上界对每条切分路径都是硬约束，包括分隔符耗尽与受保护段。
+	// ChunkSize 可能大于 token 预算，因此要钳制合并窗口，并对本会绕过
+	// 预算的单元强制再切。
 	tokenBudget := tokenRuneBudget(cfg)
 	if tokenBudget > 0 && tokenBudget < chunkSize {
 		chunkSize = tokenBudget
 	}
 
-	// Step 1: Find protected spans；相邻表格行合并为整表原子段（≤chunkSize）
+	// 第 1 步：找受保护段；相邻表格行合并为整表原子段（≤chunkSize）
 	protected := mergeFittingTableSpans(text, protectedSpans(text), chunkSize)
 
-	// Step 2: Split non-protected regions by separators, keep protected as atomic units.
-	// chunkSize is forwarded so splitBySeparators can recursively apply lower-priority
-	// separators to oversize pieces (Python-parity recursive split).
+	// 第 2 步：非保护区按分隔符切分，受保护段保持原子。
+	// 传入 chunkSize，让 splitBySeparators 能对超长片段递归应用更低优先级
+	// 的分隔符（与 Python 对齐的递归切分）。
 	units := buildUnitsWithProtection(text, protected, separators, chunkSize)
 	if tokenBudget > 0 {
 		units = splitOversizeUnits(units, tokenBudget)
 	}
 
-	// Step 3: Merge units into chunks with overlap
+	// 第 3 步：带重叠地合并单元为块
 	return mergeUnits(units, chunkSize, chunkOverlap)
 }
 
-// SplitTextParentChild performs two-level chunking:
-//  1. Split text into large parent chunks (parentCfg).
-//  2. Split each parent into smaller child chunks (childCfg) for embedding.
+// SplitTextParentChild 执行两级切分：
+//  1. 先按 parentCfg 切出较大的父块。
+//  2. 再把每个父块按 childCfg 切成较小的子块用于向量化。
 //
-// The child Seq is globally unique across the entire document.
+// 子块 Seq 在整个文档范围内全局唯一。
 func SplitTextParentChild(text string, parentCfg, childCfg SplitterConfig) ParentChildResult {
 	parents := SplitText(text, parentCfg)
 	if len(parents) == 0 {
@@ -292,11 +272,9 @@ func ExtractImageRefs(text string) []ImageRef {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-// protectedSpansRune converts byte-offset protected spans to rune offsets
-// in a single forward pass over text. Used by callers that work in rune
-// space (e.g. the heuristic splitter) to avoid choosing chunk boundaries
-// that cut through protected content. byteSpans must be sorted by start
-// (protectedSpans guarantees this).
+// protectedSpansRune 把字节偏移的受保护段一次性正向扫描转换为 rune 偏移。
+// 供在 rune 空间工作的调用方使用（如启发式切分器），避免把块边界选在
+// 受保护内容中间。byteSpans 必须按 start 有序（protectedSpans 保证）。
 func protectedSpansRune(text string, byteSpans []span) []span {
 	if len(byteSpans) == 0 {
 		return nil
@@ -321,7 +299,7 @@ func protectedSpansRune(text string, byteSpans []span) []span {
 	return out
 }
 
-// protectedSpans finds all non-overlapping protected regions in text.
+// protectedSpans 找出文本中所有互不重叠的受保护区域。
 func protectedSpans(text string) []span {
 	type match struct {
 		start, end int
@@ -339,8 +317,8 @@ func protectedSpans(text string) []span {
 		return nil
 	}
 
-	// Matches are grouped by pattern, not document position. Avoid quadratic
-	// insertion sorting when a long document interleaves different patterns.
+	// 匹配结果是按模式分组而非按文档位置排序的。长文档中不同模式交错出现时，
+	// 避免二次复杂度的插入排序。
 	slices.SortFunc(all, func(a, b match) int {
 		if a.start != b.start {
 			return cmp.Compare(a.start, b.start)
@@ -348,7 +326,7 @@ func protectedSpans(text string) []span {
 		return cmp.Compare(b.end, a.end)
 	})
 
-	// Remove overlaps
+	// 去除重叠
 	var result []span
 	lastEnd := 0
 	for _, m := range all {
@@ -360,15 +338,13 @@ func protectedSpans(text string) []span {
 	return result
 }
 
-// splitBySeparators splits text by separators in priority order, recursively
-// applying the next separator to any piece that is still larger than
-// chunkSize. Mirrors the recursive priority semantics of the Python
-// reference splitter (docreader/splitter/splitter.py:_split): if `\n\n`
-// produces a piece that's still too big, `\n` (and subsequent separators)
-// are applied within that piece — not to the whole text.
+// splitBySeparators 按优先级顺序用分隔符切分文本，对仍超过 chunkSize 的
+// 片段递归应用下一个分隔符。对齐 Python 参考切分器的递归优先级语义
+// （docreader/splitter/splitter.py:_split）：若 `\n\n` 切出的片段仍过大，
+// 则在该片段内部继续用 `\n`（及后续分隔符）切，而不是对全文重切。
 //
-// chunkSize == 0 disables the recursion guard; callers that don't care
-// about size budget (e.g. a final mergeUnits-style pass) pass 0.
+// chunkSize == 0 关闭递归保护；不关心大小预算的调用方
+// （如最终的 mergeUnits 式处理）传 0。
 func splitBySeparators(text string, separators []string, chunkSize int) []string {
 	if text == "" || len(separators) == 0 {
 		return []string{text}
@@ -401,8 +377,7 @@ func splitBySeparators(text string, separators []string, chunkSize int) []string
 			continue
 		}
 
-		// Recursively split any piece that is still too large with the
-		// remaining (lower-priority) separators.
+		// 对仍超大的片段用剩余（更低优先级的）分隔符递归再切。
 		var out []string
 		remaining := separators[i+1:]
 		for _, p := range pieces {
@@ -417,20 +392,20 @@ func splitBySeparators(text string, separators []string, chunkSize int) []string
 	return []string{text}
 }
 
-// runeLen returns the number of runes in s.
+// runeLen 返回 s 的 rune 数。
 func runeLen(s string) int {
 	return utf8.RuneCountInString(s)
 }
 
-// buildUnitsWithProtection splits text into units, preserving protected spans as atomic.
-// Start/End positions in the returned units are rune offsets (not byte offsets),
-// because downstream merge logic indexes content via []rune slicing.
-// If a protected span exceeds maxProtectedSize, it will be forcibly split to prevent
-// creating chunks that are too large for downstream processing (e.g., embedding APIs).
-// chunkSize is forwarded to splitBySeparators so recursive splitting can keep pieces
-// under the budget when one separator alone leaves a piece oversize.
+// buildUnitsWithProtection 把文本切成单元，受保护段保持原子。
+// 返回单元中的 Start/End 是 rune 偏移（非字节偏移），
+// 因为下游合并逻辑用 []rune 切片索引内容。
+// 受保护段超过 maxProtectedSize 时会被强制再切，
+// 防止产生下游（如向量化 API）无法处理的过大块。
+// chunkSize 透传给 splitBySeparators，使单一分隔符切完仍超预算的片段
+// 能继续递归切小。
 func buildUnitsWithProtection(text string, protected []span, separators []string, chunkSize int) []splitUnit {
-	const maxProtectedSize = 7500 // Maximum size for a protected unit (留余量给标题等)
+	const maxProtectedSize = 7500 // 受保护单元的最大尺寸（留余量给标题等）
 
 	var units []splitUnit
 	bytePos := 0
@@ -456,9 +431,9 @@ func buildUnitsWithProtection(text string, protected []span, separators []string
 		protText := text[p.start:p.end]
 		protRuneLen := runeLen(protText)
 
-		// If protected content is too large, forcibly split it
+		// 受保护内容过大时强制再切
 		if protRuneLen > maxProtectedSize {
-			// Split into smaller chunks at line breaks or spaces
+			// 在换行或空格处切成更小的块
 			runes := []rune(protText)
 			offset := 0
 			for offset < len(runes) {
@@ -466,7 +441,7 @@ func buildUnitsWithProtection(text string, protected []span, separators []string
 				if chunkEnd > len(runes) {
 					chunkEnd = len(runes)
 				} else {
-					// Try to break at a newline or space
+					// 尝试在换行或空格处断开
 					for i := chunkEnd - 1; i > offset && i > chunkEnd-200; i-- {
 						if runes[i] == '\n' || runes[i] == ' ' {
 							chunkEnd = i + 1
@@ -485,7 +460,7 @@ func buildUnitsWithProtection(text string, protected []span, separators []string
 				offset = chunkEnd
 			}
 		} else {
-			// Normal case: keep protected content as a single unit
+			// 常规情况：受保护内容保持单一单元
 			units = append(units, splitUnit{
 				text:  protText,
 				start: runePos,
@@ -514,10 +489,10 @@ func buildUnitsWithProtection(text string, protected []span, separators []string
 	return units
 }
 
-// mergeUnits combines split units into chunks with overlap tracking.
-// Enforces an absolute maximum chunk size to prevent exceeding downstream limits (e.g., embedding APIs).
-// Active contextual headers (e.g., Markdown table headers) are prepended to new
-// chunks so that every chunk carries its own header context.
+// mergeUnits 把切分单元合并为带重叠信息的块。
+// 强制绝对最大块尺寸，防止超出下游限制（如向量化 API）。
+// 仍生效的上下文表头（如 Markdown 表头）会前置到新块，
+// 使每个块都自带表头上下文。
 func mergeUnits(units []splitUnit, chunkSize, chunkOverlap int) []Chunk {
 	if len(units) == 0 {
 		return nil
@@ -534,19 +509,19 @@ func mergeUnits(units []splitUnit, chunkSize, chunkOverlap int) []Chunk {
 	for _, u := range units {
 		uLen := runeLen(u.text)
 
-		// If this single unit exceeds absolute max, force split it further
+		// 单个单元超过绝对上限时再强制切小
 		if uLen > absoluteMaxSize {
-			// Flush current chunk if any
+			// 先落盘当前累积的块
 			if len(current) > 0 {
 				chunks = append(chunks, buildChunk(current, len(chunks)))
 				current = nil
 				curLen = 0
 			}
 
-			// Update header state even for oversized units
+			// 超大单元也要更新表头状态
 			ht.update(u.text)
 
-			// Split this oversized unit into smaller chunks
+			// 把超大单元切成更小的块
 			runes := []rune(u.text)
 			offset := 0
 			for offset < len(runes) {
@@ -574,10 +549,9 @@ func mergeUnits(units []splitUnit, chunkSize, chunkOverlap int) []Chunk {
 			continue
 		}
 
-		// Update header tracking
+		// 更新表头跟踪
 		ht.update(u.text)
-		// Flush at table boundary so the next table is not merged into a chunk
-		// that still carries the previous table's prepended header context.
+		// 表格边界处先落盘，避免下一张表被合并进仍携带上一张表表头上下文的块
 		if ht.headerEndedThisUnit && len(current) > 0 {
 			chunks = append(chunks, buildChunk(current, len(chunks)))
 			current = nil
@@ -590,23 +564,21 @@ func mergeUnits(units []splitUnit, chunkSize, chunkOverlap int) []Chunk {
 			headersLen = 0
 		}
 
-		// If adding this unit (plus reserving space for headers in a potential
-		// next chunk) would exceed chunk size, flush the current chunk.
+		// 加入本单元（并为下一块可能的表头预留空间）会超块大小时，先落盘当前块。
 		if curLen+uLen+headersLen > chunkSize && len(current) > 0 {
 			chunks = append(chunks, buildChunk(current, len(chunks)))
 
-			// Keep overlap from the end of current
+			// 从当前块尾部保留重叠
 			current, curLen = computeOverlap(current, chunkOverlap, chunkSize, uLen)
 
-			// Shrink overlap further if needed to fit headers + next unit
+			// 放不下"表头+下一单元"时进一步收缩重叠
 			if headers != "" && headersLen+uLen <= chunkSize {
 				for len(current) > 0 && curLen+uLen+headersLen > chunkSize {
 					curLen -= runeLen(current[0].text)
 					current = current[1:]
 				}
 
-				// Prepend headers if the column-name context is not already present
-				// in the overlap or the next unit being added.
+				// 列名上下文尚未出现在重叠或下一单元中时，前置表头。
 				overlapText := unitsText(current)
 				if !headerAlreadyPresent(headers, overlapText, u.text) &&
 					!headerColumnMismatch(headers, u.text) {
@@ -621,7 +593,7 @@ func mergeUnits(units []splitUnit, chunkSize, chunkOverlap int) []Chunk {
 			}
 		}
 
-		// Check if adding this unit would exceed absolute max
+		// 加入本单元是否会超过绝对上限
 		if curLen+uLen > absoluteMaxSize {
 			if len(current) > 0 {
 				chunks = append(chunks, buildChunk(current, len(chunks)))
@@ -634,7 +606,7 @@ func mergeUnits(units []splitUnit, chunkSize, chunkOverlap int) []Chunk {
 		curLen += uLen
 	}
 
-	// Flush remaining
+	// 落盘剩余
 	if len(current) > 0 {
 		chunks = append(chunks, buildChunk(current, len(chunks)))
 	}
@@ -642,7 +614,7 @@ func mergeUnits(units []splitUnit, chunkSize, chunkOverlap int) []Chunk {
 	return chunks
 }
 
-// unitsText concatenates the text of all units.
+// unitsText 把所有单元的文本拼接起来。
 func unitsText(units []splitUnit) string {
 	var sb strings.Builder
 	for _, u := range units {
@@ -651,17 +623,16 @@ func unitsText(units []splitUnit) string {
 	return sb.String()
 }
 
-// headerAlreadyPresent returns true if the column-name row from the header
-// is already present in the overlap or the next unit, preventing duplication.
+// headerAlreadyPresent 判断表头的列名行是否已出现在重叠或下一单元中，
+// 出现即返回 true，避免重复。
 func headerAlreadyPresent(headers, overlapText, unitText string) bool {
-	// Fast path: full header already in overlap or unit
+	// 快路径：完整表头已在重叠或单元中
 	if strings.Contains(overlapText, headers) || strings.Contains(unitText, headers) {
 		return true
 	}
 
-	// Extract the column-name row (first meaningful non-separator line).
-	// For a rewritten header like "| col1 | col2 |\n| --- | --- |\n",
-	// the first line is the column names.
+	// 提取列名行（第一行有意义的非分隔行）。
+	// 对改写过的表头 "| col1 | col2 |\n| --- | --- |\n"，第一行就是列名。
 	colRow := headerColumnRow(headers)
 	if colRow == "" {
 		return false
@@ -670,15 +641,15 @@ func headerAlreadyPresent(headers, overlapText, unitText string) bool {
 	return strings.Contains(overlapText, colRow) || strings.Contains(unitText, colRow)
 }
 
-// headerColumnRow extracts the column-name line from a header string.
-// Returns empty string if the header has no meaningful column names.
+// headerColumnRow 从表头字符串中提取列名行。
+// 表头没有有意义的列名时返回空串。
 func headerColumnRow(header string) string {
 	for _, line := range strings.Split(header, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.Contains(line, "---") {
 			continue
 		}
-		// Skip lines that are only pipes/whitespace (empty header rows)
+		// 跳过只含竖线/空白的行（空表头行）
 		onlyPipes := true
 		for _, r := range line {
 			if r != '|' && r != ' ' && r != '\t' {
@@ -711,9 +682,8 @@ func computeOverlap(current []splitUnit, chunkOverlap, chunkSize, nextLen int) (
 		return nil, 0
 	}
 
-	// Overlap is part of the next chunk's total size. When the incoming unit
-	// is already close to the chunk budget, shrink the search window rather
-	// than creating an oversized chunk.
+	// 重叠计入下一块的总大小。当 incoming 单元已接近块预算时，
+	// 收缩搜索窗口而不是生成超大的块。
 	maxOverlap := chunkOverlap
 	if remaining := chunkSize - nextLen; remaining < maxOverlap {
 		maxOverlap = remaining
@@ -728,9 +698,9 @@ func computeOverlap(current []splitUnit, chunkOverlap, chunkSize, nextLen int) (
 	}
 
 	windowText := unitsText(window)
-	// Coordinates before originalWindowStart are the lookbehind region. With
-	// end-exclusive offsets, requiring boundaryEnd >= originalWindowStart is
-	// equivalent to requiring the separator's final rune to be at -1 or later.
+	// originalWindowStart 之前的坐标属于回看区。在"end 不含端点"的偏移约定下，
+	// 要求 boundaryEnd >= originalWindowStart 等价于要求分隔符的最后一个
+	// rune 位于 -1 或之后。
 	originalWindowStart := runeLen(windowText) - maxOverlap
 	if originalWindowStart < 0 {
 		originalWindowStart = 0
@@ -751,11 +721,10 @@ func computeOverlap(current []splitUnit, chunkOverlap, chunkSize, nextLen int) (
 	return overlap, overlapLen
 }
 
-// semanticOverlapWindow returns at most maxLen source-backed runes from the
-// tail of current. It may slice inside the first retained splitUnit so a
-// semantic boundary inside a large paragraph remains discoverable. Synthetic
-// zero-width units (for example repeated table headers) form a hard barrier:
-// crossing them would break the Start/End-to-Content source invariant.
+// semanticOverlapWindow 从 current 尾部取至多 maxLen 个有源（source-backed）
+// 的 rune。允许在第一个保留的 splitUnit 内部切片，使大段落内部的语义边界
+// 仍可被发现。合成的零宽单元（例如重复表头）是硬屏障：跨过它们会破坏
+// Start/End 与 Content 的源文本不变量。
 func semanticOverlapWindow(current []splitUnit, maxLen int) []splitUnit {
 	if maxLen <= 0 || len(current) == 0 {
 		return nil
@@ -769,8 +738,8 @@ func semanticOverlapWindow(current []splitUnit, maxLen int) []splitUnit {
 		if uLen == 0 {
 			continue
 		}
-		// Header markers contain generated text but occupy no source range.
-		// Do not include or cross them when deriving an overlap suffix.
+		// 表头标记含生成文本但不占源文本区间。
+		// 推导重叠后缀时不包含也不跨过它们。
 		if u.start == u.end || u.end-u.start != uLen {
 			break
 		}
@@ -801,17 +770,16 @@ func semanticOverlapWindow(current []splitUnit, maxLen int) []splitUnit {
 	return window
 }
 
-// findSemanticOverlapBoundary returns the rune offset immediately after the
-// selected separator. Boundaries inside protected Markdown/code/math regions
-// are ignored, and a boundary is invalid when only whitespace follows it.
+// findSemanticOverlapBoundary 返回选中分隔符之后的 rune 偏移。
+// 受保护的 Markdown/代码/数学区域内的边界会被忽略；
+// 边界之后只剩空白时同样无效。
 func findSemanticOverlapBoundary(text string) (int, bool) {
 	return findSemanticOverlapBoundaryEndingAtOrAfter(text, 0)
 }
 
-// findSemanticOverlapBoundaryEndingAtOrAfter applies the normal priority and
-// earliest-position rules only to candidates whose end-exclusive rune offset
-// is at least minEnd. Filtering before comparison prevents an earlier but
-// ineligible lookbehind separator from hiding a later eligible boundary.
+// findSemanticOverlapBoundaryEndingAtOrAfter 只对"end 不含端点偏移 ≥ minEnd"
+// 的候选应用常规的优先级与最早位置规则。先过滤再比较，
+// 防止更早但不合格的回看区分隔符掩盖更晚的合格边界。
 func findSemanticOverlapBoundaryEndingAtOrAfter(text string, minEnd int) (int, bool) {
 	runes := []rune(text)
 	if len(runes) == 0 {
@@ -855,8 +823,7 @@ func findSemanticOverlapBoundaryEndingAtOrAfter(text string, minEnd int) (int, b
 		}
 	}
 
-	// Mark paragraph-break runes so their component newlines are not also
-	// emitted as lower-priority line-break candidates.
+	// 标记段落分隔的 rune，使其中的换行不再被重复识别为更低优先级的换行候选。
 	paragraphRune := make([]bool, len(runes))
 	for i := 0; i < len(runes); i++ {
 		switch {
@@ -905,8 +872,8 @@ func findSemanticOverlapBoundaryEndingAtOrAfter(text string, minEnd int) (int, b
 	return best.end, true
 }
 
-// trimUnitsPrefix removes prefixLen source runes while preserving the
-// remaining units' original positions. prefixLen is relative to unitsText.
+// trimUnitsPrefix 移除前 prefixLen 个源 rune，同时保留剩余单元的原始位置。
+// prefixLen 相对 unitsText 而言。
 func trimUnitsPrefix(units []splitUnit, prefixLen int) []splitUnit {
 	if prefixLen <= 0 {
 		out := make([]splitUnit, len(units))
@@ -933,10 +900,9 @@ func trimUnitsPrefix(units []splitUnit, prefixLen int) []splitUnit {
 	return out
 }
 
-// mapChildrenToSource translates offsets in parent.Content to document offsets.
-// A parent may start with a synthetic table header that occupies no source
-// positions. Keep that context in Content, but exclude it from the mapped span
-// and discard children that contain only this synthetic prefix.
+// mapChildrenToSource 把 parent.Content 内的偏移换算成文档偏移。
+// 父块可能以不占源文本位置的合成表头开头。该上下文保留在 Content 中，
+// 但不参与跨度换算；只含合成前缀的子块直接丢弃。
 func mapChildrenToSource(parent Chunk, children []Chunk) []Chunk {
 	offset := parent.End - runeLen(parent.Content)
 	out := children[:0]

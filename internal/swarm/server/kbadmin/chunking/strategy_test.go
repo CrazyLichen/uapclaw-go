@@ -40,8 +40,8 @@ func TestSplit_EmptyStrategyEqualsLegacy(t *testing.T) {
 func TestSplit_AutoStrategy_PicksHeadingForMarkdownDoc(t *testing.T) {
 	doc := strings.Repeat("# A\nbody\n## B\nbody\n## C\nbody\n## D\nbody\n", 1)
 	cfg := SplitterConfig{ChunkSize: 200, ChunkOverlap: 20, Strategy: StrategyAuto}
-	// Until heading_splitter is wired, this falls through to SplitText —
-	// just assert we get a valid result.
+	// heading_splitter 接线前这里会回退 SplitText——
+	// 只断言拿到有效结果。
 	chunks := Split(doc, cfg)
 	if len(chunks) == 0 {
 		t.Error("auto strategy should produce chunks")
@@ -69,11 +69,10 @@ short faq.`
 	}
 }
 
-// TestSplit_PreservesPositionInvariantAcrossTiers ensures every chunk's
-// (Start, End, Content) triple stays consistent — End-Start must equal the
-// rune length of Content, and runes[Start:End] must equal Content. This is
-// the contract that knowledge.go:2278+ relies on for document reconstruction
-// during summary generation.
+// TestSplit_PreservesPositionInvariantAcrossTiers 确保每块的
+// (Start, End, Content) 三元组保持一致——End-Start 必须等于 Content 的
+// rune 长度，runes[Start:End] 必须等于 Content。这是 knowledge.go:2278+
+// 在摘要生成期间重建文档所依赖的契约。
 func TestSplit_PreservesPositionInvariantAcrossTiers(t *testing.T) {
 	cases := map[string]string{
 		"heading-tier": "# Top\nintro paragraph here.\n\n## Section A\nbody A here.\n\n## Section B\nbody B here.\n\n## Section C\nbody C.",
@@ -112,10 +111,9 @@ func TestSplit_PreservesPositionInvariantAcrossTiers(t *testing.T) {
 	}
 }
 
-// Children should pick up sub-heading context when childCfg uses auto
-// strategy on a heading-rich document. Previously child splitting was
-// pinned to the recursive tier, so sub-chunks all shared the parent's
-// top-level breadcrumb regardless of inner H2/H3 structure.
+// 标题丰富的文档上 childCfg 用 auto 策略时，子块应拾取子标题上下文。
+// 此前子块切分固定在 recursive 档位，子块一律共享父块的顶层面包屑，
+// 不论内部 H2/H3 结构。
 func TestSplitParentChild_AutoStrategyEnrichesChildBreadcrumbs(t *testing.T) {
 	body := strings.Repeat("Lorem ipsum dolor sit amet. ", 40)
 	doc := "# Chapter\n" + body +
@@ -130,9 +128,8 @@ func TestSplitParentChild_AutoStrategyEnrichesChildBreadcrumbs(t *testing.T) {
 		t.Fatal("expected children")
 	}
 
-	// At least one child should carry a breadcrumb that includes a
-	// sub-heading (## Section …) — that's only possible if the child
-	// splitter re-detected headings inside the parent.
+	// 至少一个子块的面包屑应包含子标题（## Section …）——
+	// 只有子切分器在父块内部重新检测到标题时才可能。
 	saw := false
 	for _, c := range res.Children {
 		if strings.Contains(c.ContextHeader, "## Section") {
@@ -145,8 +142,8 @@ func TestSplitParentChild_AutoStrategyEnrichesChildBreadcrumbs(t *testing.T) {
 			firstHeader(res.Children), lastHeader(res.Children))
 	}
 
-	// And no breadcrumb should contain the same line twice in a row
-	// (mergeBreadcrumbs deduplicates the parent/child seam).
+	// 且面包屑不应连续出现同一行两次
+	// （mergeBreadcrumbs 对父/子接缝去重）。
 	for i, c := range res.Children {
 		lines := strings.Split(c.ContextHeader, "\n")
 		for j := 1; j < len(lines); j++ {
@@ -335,7 +332,7 @@ func TestValidateChunks_AcceptsReasonableOutput(t *testing.T) {
 func TestValidateChunks_RejectsOversized(t *testing.T) {
 	chunks := []Chunk{
 		{Content: strings.Repeat("a", 100)},
-		{Content: strings.Repeat("b", 5000)}, // > 2x chunkSize
+		{Content: strings.Repeat("b", 5000)}, // > 2 倍 chunkSize
 	}
 	if v := ValidateChunks(chunks, 5100, 1000); v.OK {
 		t.Error("chunk >2x size should be invalid")
@@ -354,7 +351,7 @@ func TestValidateChunks_TolerantTinyTail(t *testing.T) {
 }
 
 func TestNormalizeSplitterConfig_PreservesExplicitZeroOverlap(t *testing.T) {
-	// Wiki-only / atomic FAQ presets store ChunkSize>0 with ChunkOverlap=0.
+	// 纯 wiki / 原子 FAQ 预设存的是 ChunkSize>0 且 ChunkOverlap=0。
 	cfg := NormalizeSplitterConfig(SplitterConfig{ChunkSize: 2048, ChunkOverlap: 0})
 	if cfg.ChunkSize != 2048 {
 		t.Fatalf("chunk size: got %d want 2048", cfg.ChunkSize)

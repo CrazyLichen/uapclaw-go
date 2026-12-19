@@ -13,8 +13,8 @@ import (
 	tokenpkg "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/token"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/usage"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/stream"
 	sessioninterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/interfaces"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/stream"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
@@ -107,8 +107,9 @@ func (a *ReActAgent) beginContextUsageRequest(cbc *interfaces.AgentCallbackConte
 // ④report 三级回退（cbc → inputs → 能力探测构建，失败 Debug）；
 // ⑤aggregator：post_call 且 RecordSessionUsage → Record；否则 Snapshot；
 // ⑥analyzer 出快照（report 有 → AnalyzeFromReport；无 → Analyze + StringLengthCounter
-//   fallback）+ kv_cache 四段 + write_stream(index=sequence) + 打标；
-//   整体 recover 只 Warn（telemetry 永不炸 LLM 调用）。
+//
+//	fallback）+ kv_cache 四段 + write_stream(index=sequence) + 打标；
+//	整体 recover 只 Warn（telemetry 永不炸 LLM 调用）。
 func (a *ReActAgent) emitContextUsage(ctx context.Context, cbc *interfaces.AgentCallbackContext,
 	session sessioninterfaces.SessionFacade, window *ceiface.ContextWindow, params EmitParams) {
 
@@ -420,9 +421,11 @@ func (a *ReActAgent) usageModelName() string {
 
 // usageModelProvider 模型提供方。
 // Python: getattr(context_config, "model_provider", None) or
-//         self._resolve_context_engine_model_provider(self._config)（:1458-1461）
+//
+//	self._resolve_context_engine_model_provider(self._config)（:1458-1461）
+//
 // Go ContextEngineConfig 无 model_provider 字段，直接读 config.ModelProvider
-//（client_provider 回退分支不移植——Go 配置面无对应形态，偏差 D-12）。
+// （client_provider 回退分支不移植——Go 配置面无对应形态，偏差 D-12）。
 func (a *ReActAgent) usageModelProvider() string {
 	if a.config != nil {
 		return a.config.ModelProvider
