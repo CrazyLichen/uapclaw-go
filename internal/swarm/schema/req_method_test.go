@@ -12,11 +12,11 @@ import (
 // 30.8 -1：kb.task.subscribe 摘除（偏差登记：提交请求自动登记渠道）→ 286；
 // lifecycle +7：session.archive/unarchive/archived.list、project.sessions.archive/delete_archived、
 // cron.sessions.delete、project.lifecycle（web lifecycle 对齐批）→ 293；+1 session.get_metadata → 294；30.10 +1 kb.global.defaults 补登记（曾漏致 gateway unknown method）→ 295；31.5m-ui +3 kb.tag.list/create/delete → 298；
-// 领域十七 B2 +18：rsi.* 十八方法补登记（E2A→AgentRequest 转换曾报「不合法的 ReqMethod 值」）// 2026-12-12 自定义 MCP 连接器批 +8：mcp.* 八方法（Python MCP_* 自定义子集）→ 324）
+// 领域十七 B2 +18：rsi.* 十八方法补登记（E2A→AgentRequest 转换曾报「不合法的 ReqMethod 值」）// 2026-12-12 自定义 MCP 连接器批 +8：mcp.* 八方法（Python MCP_* 自定义子集）→ 334）
 func TestAllReqMethods(t *testing.T) {
 	methods := AllReqMethods()
-	if len(methods) != 324 {
-		t.Fatalf("AllReqMethods() 返回 %d 个方法，want 324", len(methods))
+	if len(methods) != 334 {
+		t.Fatalf("AllReqMethods() 返回 %d 个方法，want 334", len(methods))
 	}
 
 	// 验证无重复
