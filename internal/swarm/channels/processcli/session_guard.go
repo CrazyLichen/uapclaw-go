@@ -12,7 +12,7 @@ import (
 
 	swruntime "github.com/uapclaw/uapclaw-go/internal/swarm/runtime"
 	lifecycle "github.com/uapclaw/uapclaw-go/internal/swarm/runtime/session/lifecycle"
-	sessionpkg "github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
+	sessionpkg "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
 )
 
 // 本文件是 channels/process_cli/session_guard.py 的 Go 对应物。

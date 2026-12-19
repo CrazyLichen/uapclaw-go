@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"time"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/config"
@@ -16,7 +17,7 @@ import (
 type systemKBSpec struct {
 	ID      string
 	Name    string
-	History bool // history=true：chunker 4000/0（一条工单=一个 document 整单不切）
+	History bool // history=true：text 512/80 + 父子 4096（一条工单=一个 document 整单语义）
 }
 
 // ──────────────────────────── 常量 ────────────────────────────
@@ -82,11 +83,14 @@ func (d *Domain) upsertOneSystemKB(ctx context.Context, spec systemKBSpec, ge co
 		return d.createSystemKB(ctx, spec)
 	}
 	// 已存在 → 指纹对比（库内解析出的配置 vs 系统默认，2026-12-14 扩展：
-	// embedding 段 + enhance/caption 开关段——改开关须触发全量重解析才生效）
+	// embedding 段 + enhance/caption 开关段——改开关须触发全量重解析才生效。
+	// 2026-12-19 扩展：chunker 段——切分参数变更同样须全量重解析，否则存量
+	// 系统库永远停在旧 seed）
 	cfg := ParseKBConfig(kb.ConfigJSON)
 	if embedFingerprint(cfg.Embedding.ModelName, cfg.Embedding.BaseURL) ==
 		embedFingerprint(ge.Model, ge.BaseURL) &&
-		toggleFingerprint(cfg) == specToggleFingerprint(spec) {
+		toggleFingerprint(cfg) == specToggleFingerprint(spec) &&
+		reflect.DeepEqual(cfg.Chunker, specChunkerConfig(spec)) {
 		return nil // 指纹一致 → 跳过（幂等）
 	}
 	logger.Warn(logComponentKBSystem).
@@ -95,6 +99,12 @@ func (d *Domain) upsertOneSystemKB(ctx context.Context, spec systemKBSpec, ge co
 		Str("new_model", ge.Model).
 		Msg("system kb fingerprint changed, triggering full re-embed")
 	return d.rebuildSystemKB(ctx, spec)
+}
+
+// specChunkerConfig 系统库期望切分配置（与 systemKBConfigJSON 保持一致；
+// 含 Separators slice，比较走 reflect.DeepEqual）
+func specChunkerConfig(spec systemKBSpec) ChunkerConfig {
+	return ParseKBConfig(systemKBConfigJSON(spec)).Chunker
 }
 
 // toggleFingerprint 库内 enhance/image_caption 开关指纹（改动应触发重建）
@@ -185,9 +195,12 @@ func systemKBConfigJSON(spec systemKBSpec) string {
 	cfg := map[string]any{
 		// 31.5b：业务库切分策略 auto（WeKnora 文档画像自适应：标题/启发式/递归
 		// Tier 链——word 标题/md 结构文档走 heading 感知切分）。2026-12-10 用户
-		// 拍板：业务库开父子分块（parent_chunk_size 省略 → 默认 4096 对齐 WeKnora）
+		// 拍板：业务库开父子分块（parent_chunk_size 省略 → 默认 4096 对齐 WeKnora）。
+		// 2026-12-19 用户拍板：全部库默认 base chunk 对齐 WeKnora 512/80
+		// （chunk_size 500→512、chunk_overlap 50→80；父子开启时 chunk_size
+		// 架空——子块回落 child_chunk_size 默认 384，与 WeKnora 同款）
 		"chunker": map[string]any{
-			"type": "auto", "chunk_size": 500, "chunk_overlap": 50,
+			"type": "auto", "chunk_size": 512, "chunk_overlap": 80,
 			"enable_parent_child": true, "parent_chunk_size": 4096,
 		},
 		"embedding": map[string]any{},
@@ -211,9 +224,11 @@ func systemKBConfigJSON(spec systemKBSpec) string {
 		// 历史工单库切分定稿（31.5x）：父子分块——子块 512 精确匹配、父块
 		// 4096 承载整单全文（原 4000/0 整单不切的"全文一次带进上下文"语义
 		// 由父块回捞承接）；保持 text 型不用 auto（多父块概率高，一单一父块
-		// 语义破裂）；一条工单=一个 document 不变
+		// 语义破裂）；一条工单=一个 document 不变。2026-12-19 用户拍板：
+		// base chunk 对齐 WeKnora 512/80（overlap 50→80；父子开启时
+		// chunk_size 架空——子块回落 child_chunk_size 默认 384）
 		cfg["chunker"] = map[string]any{
-			"type": "text", "chunk_size": 512, "chunk_overlap": 50,
+			"type": "text", "chunk_size": 512, "chunk_overlap": 80,
 			"enable_parent_child": true, "parent_chunk_size": 4096,
 		}
 		// 历史库问题生成维持 2026-12-10 拍板开启（案例归档经 enhance 段

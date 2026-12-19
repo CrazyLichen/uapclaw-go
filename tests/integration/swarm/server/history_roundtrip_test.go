@@ -16,7 +16,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/swarm/e2a"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server"
-	"github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/transport"
 	isuite "github.com/uapclaw/uapclaw-go/tests/integration/suite"
 )
@@ -25,7 +25,7 @@ import (
 
 // HistoryRoundtripSuite 验证 history 记录形状足以支撑前端还原工具调用。
 //
-// 链路：swarm/server/session（写入 + 读取）→ swarm/transport（真实通道往返）
+// 链路：swarm/server/runtime/session（写入 + 读取）→ swarm/transport（真实通道往返）
 // → swarm/server（handleHistoryGet 分页过滤）。
 type HistoryRoundtripSuite struct {
 	isuite.BaseIntegrationSuite

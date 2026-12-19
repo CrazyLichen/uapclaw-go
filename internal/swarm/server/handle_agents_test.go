@@ -11,7 +11,7 @@ import (
 	pathutil "github.com/uapclaw/uapclaw-go/internal/common/utils/path"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime"
-	"github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────

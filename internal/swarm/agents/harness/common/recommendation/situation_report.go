@@ -14,7 +14,7 @@ import (
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/common/workspace"
-	swarmsession "github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
+	swarmsession "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────

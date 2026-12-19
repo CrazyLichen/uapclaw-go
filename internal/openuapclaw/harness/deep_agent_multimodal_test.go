@@ -26,16 +26,16 @@ func multimodalProbeModel(apiBase, modelName string) *llm.Model {
 func TestResolveReadImageMultimodal_CachedHit(t *testing.T) {
 	modalityprobe.ResetImageSupportCache()
 	d := newTestDeepAgent()
-	d.deepConfig = &hschema.DeepAgentConfig{
+	d.deepConfig.Store(&hschema.DeepAgentConfig{
 		Model: multimodalProbeModel("http://deepagent-hit", "m"),
-	}
+	})
 	modalityprobe.SetCachedImageSupport(modalityprobe.ProbeCacheKey{APIBase: "http://deepagent-hit", ModelName: "m"}, false)
 
 	d.resolveReadImageMultimodal()
 
-	assert.False(t, modalityprobe.IsProbeInFlight(d.deepConfig.Model)) // 未调度
+	assert.False(t, modalityprobe.IsProbeInFlight(d.deepConfig.Load().Model)) // 未调度
 	// 缓存结论不被改写
-	v := modalityprobe.GetCachedImageSupport(d.deepConfig.Model)
+	v := modalityprobe.GetCachedImageSupport(d.deepConfig.Load().Model)
 	assert.NotNil(t, v)
 	assert.False(t, *v)
 }
@@ -45,16 +45,16 @@ func TestResolveReadImageMultimodal_CachedHit(t *testing.T) {
 func TestResolveReadImageMultimodal_BackgroundProbe(t *testing.T) {
 	modalityprobe.ResetImageSupportCache()
 	d := newTestDeepAgent()
-	d.deepConfig = &hschema.DeepAgentConfig{
+	d.deepConfig.Store(&hschema.DeepAgentConfig{
 		Model: multimodalProbeModel("http://deepagent-bg", "m"),
-	}
+	})
 
 	d.resolveReadImageMultimodal()
 
 	// ScheduleImageSupportProbe 同步登记在途标记后再起 goroutine
-	assert.True(t, modalityprobe.IsProbeInFlight(d.deepConfig.Model))
+	assert.True(t, modalityprobe.IsProbeInFlight(d.deepConfig.Load().Model))
 	// 探测不写显式配置：auto 语义保持，后续主模型变更仍跟随
-	assert.Nil(t, d.deepConfig.EnableReadImageMultimodal)
+	assert.Nil(t, d.deepConfig.Load().EnableReadImageMultimodal)
 }
 
 // TestResolveReadImageMultimodal_ExplicitSkip 显式配置时直接返回（不探测）。
@@ -63,14 +63,14 @@ func TestResolveReadImageMultimodal_ExplicitSkip(t *testing.T) {
 	modalityprobe.ResetImageSupportCache()
 	d := newTestDeepAgent()
 	yes := true
-	d.deepConfig = &hschema.DeepAgentConfig{
+	d.deepConfig.Store(&hschema.DeepAgentConfig{
 		EnableReadImageMultimodal: &yes,
 		Model:                     multimodalProbeModel("http://deepagent-explicit", "m"),
-	}
+	})
 
 	d.resolveReadImageMultimodal()
 
-	assert.False(t, modalityprobe.IsProbeInFlight(d.deepConfig.Model))
+	assert.False(t, modalityprobe.IsProbeInFlight(d.deepConfig.Load().Model))
 }
 
 // TestResolveReadImageMultimodal_NoModel 无模型：debug 日志后返回。
@@ -78,18 +78,18 @@ func TestResolveReadImageMultimodal_ExplicitSkip(t *testing.T) {
 func TestResolveReadImageMultimodal_NoModel(t *testing.T) {
 	modalityprobe.ResetImageSupportCache()
 	d := newTestDeepAgent()
-	d.deepConfig = &hschema.DeepAgentConfig{}
+	d.deepConfig.Store(&hschema.DeepAgentConfig{})
 
 	d.resolveReadImageMultimodal()
 
-	assert.Nil(t, d.deepConfig.Model)
+	assert.Nil(t, d.deepConfig.Load().Model)
 }
 
 // TestResolveReadImageMultimodal_NilConfig 无配置：直接返回。
 // Python: config is None → return
 func TestResolveReadImageMultimodal_NilConfig(t *testing.T) {
 	d := newTestDeepAgent()
-	d.deepConfig = nil
+	d.deepConfig.Store(nil)
 
 	d.resolveReadImageMultimodal() // 不 panic 即通过
 }

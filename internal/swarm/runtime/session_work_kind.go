@@ -8,7 +8,7 @@ import (
 	teamharness "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/team"
 	sessionpkg "github.com/uapclaw/uapclaw-go/internal/swarm/runtime/session"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
-	swarmsession "github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
+	swarmsession "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
 )
 
 // 枚举复用 sessionpkg.SessionWorkKind（12 成员，与 Python 逐一相同），不新建。

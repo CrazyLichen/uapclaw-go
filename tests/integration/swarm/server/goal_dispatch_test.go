@@ -10,7 +10,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/config"
 	pathutil "github.com/uapclaw/uapclaw-go/internal/common/utils/path"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
-	"github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
 	isuite "github.com/uapclaw/uapclaw-go/tests/integration/suite"
 	"github.com/uapclaw/uapclaw-go/tests/integration/testhelpers"
 )
@@ -22,7 +22,7 @@ import (
 // 的结构化报错。
 //
 // 跨子系统：swarm/server（信封分发）+ swarm/runtime（prepareTurn / 门面短路）
-// + swarm/server/session（历史落盘）。
+// + swarm/server/runtime/session（历史落盘）。
 type GoalDispatchSuite struct {
 	isuite.BaseIntegrationSuite
 	// env 进程内 AgentServer 环境（E2A 信封投递 + 帧收集）

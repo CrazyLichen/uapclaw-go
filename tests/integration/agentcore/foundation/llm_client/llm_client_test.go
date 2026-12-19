@@ -159,7 +159,9 @@ func (s *LLMClientSuite) TestStreamUsageEndToEnd_持续输出与缓存用量() {
 	s.Equal("reported", req.Status)
 	s.Equal("provider_usage", req.Source)
 
-	session := usage.AggregateSessionCache([]usage.RequestKVCacheUsage{req})
+	// C-B3 聚合改状态版聚合器（24.14b）：单请求 record 后即观测
+	aggregator := usage.NewSessionKVCacheAggregator()
+	session := aggregator.Record("req-cb3", usage.CacheAggregationKey{SessionID: "s-cb3", Provider: "ark", Model: "mock-model"}, req)
 	s.Equal(1, session.CallsTotal)
 	s.Equal(1, session.CallsObserved, "应统计为「已观测」而非「未上报」")
 

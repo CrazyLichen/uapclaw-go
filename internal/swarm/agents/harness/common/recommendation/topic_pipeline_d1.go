@@ -22,7 +22,7 @@ import (
 	"sync"
 	"time"
 
-	swarmsession "github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
+	swarmsession "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
 )
 
 // ──────────────────────────── 常量 ────────────────────────────

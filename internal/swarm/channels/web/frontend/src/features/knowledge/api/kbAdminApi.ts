@@ -236,7 +236,9 @@ export function createKBAdminApi(client: WSClientShape = webClient) {
             onPhase('answer_delta', { delta: ev.delta ?? '' });
             break;
           case 'done':
-            onPhase('done', { answer: ev.answer || buffer, refs: ev.refs ?? [] });
+            // done 兜底携带 hits（2026-12-19：server_push 乱序防线二——hits 帧
+            // 可能因 gateway 排队晚于 done，done 里同样有完整命中列表）
+            onPhase('done', { answer: ev.answer || buffer, refs: ev.refs ?? [], hits: ev.hits });
             unsub();
             break;
           case 'error':

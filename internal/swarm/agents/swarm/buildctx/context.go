@@ -218,6 +218,11 @@ func NewSwarmBuildContext(p SwarmBuildContextParams) *SwarmBuildContext {
 	return c
 }
 
+// GetSessionID 返回当前会话 id。
+// Python SwarmBuildContext.session_id 属性（context.py:104）——用量记账面经
+// 鸭子探测（getattr(build_context, "session_id", None)）读取此腿。
+func (c *SwarmBuildContext) GetSessionID() string { return c.SessionID }
+
 // ToSeed 导出 per-team / per-process 可序列化字段为种子。
 // 种子经 TeamAgentSpec.build_context_seed 跨序列化边界传递；
 // FromSeed 以本地句柄重建。per-member 五字段（member_name/role/language/

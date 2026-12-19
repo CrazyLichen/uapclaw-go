@@ -689,6 +689,7 @@
       },
       "openaiAccount": "OpenAI account",
       "agentOsReadonly": "AgentOS read-only",
+      "defaultBadge": "Default",
       "keepOneModel": "At least one editable model must remain",
       "missingCustomName": "Unnamed configuration",
       "reloadAfterFailure": "Reload and verify",

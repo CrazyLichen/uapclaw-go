@@ -134,7 +134,8 @@ export function DocUploadFlow({ kbId, kbName, initialFiles, onUploaded, onClose,
   const [separators, setSeparators] = useState<string[]>([]);
   const [tokenLimit, setTokenLimit] = useState(0);
   const [languages, setLanguages] = useState<string[]>([]);
-  const [parentChild, setParentChild] = useState(false);
+  // 2026-12-19 用户拍板：新建库默认开启父子分块（对齐系统业务库）
+  const [parentChild, setParentChild] = useState(true);
   const [parentChunkSize, setParentChunkSize] = useState(4096);
   // 多模态（图像描述；WeKnora multimodalConfig 同字段）
   const [captionEnabled, setCaptionEnabled] = useState(true);

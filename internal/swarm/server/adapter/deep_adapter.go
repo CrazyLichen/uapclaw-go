@@ -51,7 +51,7 @@ import (
 	modelcommon "github.com/uapclaw/uapclaw-go/internal/swarm/common"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/skill"
-	sessionmd "github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
+	sessionmd "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/utils"
 )
 
@@ -3296,6 +3296,12 @@ func (d *DeepAdapter) buildModelCacheFromDefaults(
 	nameCounter := make(map[string]int)
 	defaultOrder = make([]string, 0, 4)
 	orderedKeys = make([]string, 0, 4)
+	// 纯名 key 回退登记：name → 组内首个成功构建的条目（模型 + 是否已按
+	// is_default=true 注册过纯名 key）。偏差 D-23.4d-18 配套：读取推断显式优先后
+	// 非默认同名组可能没有 true 条目，纯 model_name key 须回退注册组内首条，
+	// 否则 legacy model_name 解析失效（上游靠推断全 true 隐式覆盖该场景）。
+	firstByName := make(map[string]*llm.Model)
+	plainKeyRegistered := make(map[string]bool)
 
 	defaults := config.GetDefaultModels(configBase)
 	for _, entry := range defaults {
@@ -3327,11 +3333,15 @@ func (d *DeepAdapter) buildModelCacheFromDefaults(
 		cache[cacheKey] = m
 		orderedKeys = append(orderedKeys, cacheKey)
 		nameToKeys[modelName] = append(nameToKeys[modelName], cacheKey)
+		if _, exists := firstByName[modelName]; !exists {
+			firstByName[modelName] = m
+		}
 
 		// 同时用纯 model_name 作为 key 指向 is_default=true 的条目
 		if isDefault, _ := entry["is_default"].(bool); isDefault {
 			cache[modelName] = m
 			defaultOrder = append(defaultOrder, modelName)
+			plainKeyRegistered[modelName] = true
 		}
 
 		alias, _ := entry["alias"].(string)
@@ -3339,6 +3349,13 @@ func (d *DeepAdapter) buildModelCacheFromDefaults(
 			if _, exists := cache[alias]; !exists {
 				cache[alias] = m
 			}
+		}
+	}
+	// 纯名 key 回退：同名组内没有 is_default=true 条目时，纯名指向组内首条
+	// （对齐上游有效行为——推断语义下每个不同名条目都是 true、纯名恒可解析）。
+	for name, m := range firstByName {
+		if !plainKeyRegistered[name] {
+			cache[name] = m
 		}
 	}
 	return defaultOrder, orderedKeys

@@ -1,8 +1,6 @@
 package iface
 
 import (
-	common_schema "github.com/uapclaw/uapclaw-go/internal/common/schema"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/token"
 	llm_schema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 )
 
@@ -51,29 +49,3 @@ func HasValidUsageMetadata(message llm_schema.BaseMessage) bool {
 	return !stale
 }
 
-// CountCategoryTokens 独立统计三块 token：系统提示词 / 工具定义 / 对话消息。
-// 与 StatMessages 的区别：**不读 usage 基线**。StatMessages 在有基线时早退，
-// 分类字段会保持 0；而用量快照需要四类各自的数量，因此另走这条纯计数路径。
-// Python: usage/analyzer.py 的分类统计（不依赖 _stat_messages 的早退分支）
-func CountCategoryTokens(
-	messages []llm_schema.BaseMessage,
-	tools []common_schema.ToolInfoInterface,
-	counter token.TokenCounter,
-) (systemTokens int, toolsTokens int, messageTokens int) {
-	for _, message := range messages {
-		tokens := countSingleMessageTokens(message, counter)
-		if message.GetRole() == llm_schema.RoleTypeSystem {
-			systemTokens += tokens
-			continue
-		}
-		messageTokens += tokens
-	}
-	if len(tools) > 0 {
-		if counter != nil {
-			if counted, err := counter.CountTools(tools, ""); err == nil {
-				toolsTokens = counted
-			}
-		}
-	}
-	return systemTokens, toolsTokens, messageTokens
-}

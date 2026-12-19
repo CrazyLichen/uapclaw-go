@@ -23,7 +23,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness"
 	agentschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/schema"
 	agentmode "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/tools/agent_mode"
-	"github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/utils"
 )
 

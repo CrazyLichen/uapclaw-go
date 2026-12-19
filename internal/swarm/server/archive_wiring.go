@@ -13,8 +13,8 @@ import (
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	swruntime "github.com/uapclaw/uapclaw-go/internal/swarm/runtime"
-	"github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
-	"github.com/uapclaw/uapclaw-go/internal/swarm/server/session/archive"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session/archive"
 )
 
 // archiveRuntimeAdapter 把 provisioner 的删除事务桥接为 archive.Service

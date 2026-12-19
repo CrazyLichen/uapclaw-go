@@ -12,7 +12,7 @@ import (
 
 // SessionCompletionBoundary 关闭一个已完成会话前缀的确切持久历史行。
 // Python: server/runtime/session/session_history.py:68-116。
-// ⤴️ 31d：Go 侧收敛至 internal/swarm/server/session 后替换为真实类型并删除本定义
+// ⤴️ 31d：Go 侧收敛至 internal/swarm/server/runtime/session 后替换为真实类型并删除本定义
 // （HistoryStateStore 同款过渡决策，spec D-c-5）。
 type SessionCompletionBoundary struct {
 	SessionID   string  `json:"session_id"`

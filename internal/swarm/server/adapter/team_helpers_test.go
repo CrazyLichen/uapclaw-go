@@ -14,7 +14,7 @@ import (
 	coreevolution "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/evolution"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/team"
 	evolutionlogic "github.com/uapclaw/uapclaw-go/internal/swarm/server/adapter/evolution/logic"
-	sessionmd "github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
+	sessionmd "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
 )
 
 // ──────────────────────────── stripDirective 测试 ────────────────────────────

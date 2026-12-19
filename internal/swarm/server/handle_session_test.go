@@ -10,8 +10,8 @@ import (
 
 	"github.com/uapclaw/uapclaw-go/internal/common/utils/path"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
-	"github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
-	"github.com/uapclaw/uapclaw-go/internal/swarm/server/session/archive"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session/archive"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────

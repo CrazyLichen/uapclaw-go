@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/uapclaw/uapclaw-go/internal/swarm/e2a"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/transport"
@@ -518,4 +520,47 @@ func TestAgentClient_Connect_已运行时先Disconnect(t *testing.T) {
 	}
 
 	ac.Disconnect()
+}
+
+// TestAgentClient_serverPushWorker_保序 server_push 有序队列：worker 单 goroutine
+// 顺序消费，帧处理顺序 = 投递顺序（2026-12-19 缺陷修复回归——原 go 每帧一
+// goroutine 并发处理乱序，kb.search.event hits 晚于 done 到达致前端丢渲染）
+func TestAgentClient_serverPushWorker_保序(t *testing.T) {
+	ac := NewAgentClient(nil)
+	var mu sync.Mutex
+	var order []string
+	ac.SetServerPushHandler(func(msg map[string]any) {
+		// 首帧加延迟放大并发缺陷（旧实现下 done 会反超 hits）
+		if id, _ := msg["seq"].(string); id == "0" {
+			time.Sleep(50 * time.Millisecond)
+		}
+		mu.Lock()
+		order = append(order, msg["seq"].(string))
+		mu.Unlock()
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	ac.pushWg.Add(1)
+	go ac.serverPushWorker(ctx)
+
+	for _, seq := range []string{"0", "1", "2", "3"} {
+		ac.serverPushCh <- map[string]any{"seq": seq}
+	}
+	// 等 worker 消费完
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		n := len(order)
+		mu.Unlock()
+		if n == 4 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	ac.pushWg.Wait()
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.Equal(t, []string{"0", "1", "2", "3"}, order)
 }

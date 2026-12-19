@@ -82,6 +82,48 @@ models:
 	}
 }
 
+// TestHandleModelsList_ActiveModel取真实默认 偏差 D-23.4d-18：active_model 取
+// 首个 is_default=true 行而非列表首行；非默认首条 is_default 保持落库 false。
+func TestHandleModelsList_ActiveModel取真实默认(t *testing.T) {
+	usePanelConfigDir(t, `
+models:
+  defaults:
+    - model_id: mid-1
+      model_client_config:
+        model_name: qwen-max
+        api_base: http://x
+        api_key: k1
+        client_provider: OpenAI
+      is_default: false
+    - model_id: mid-2
+      model_client_config:
+        model_name: deepseek-chat
+        api_base: http://y
+        api_key: k2
+        client_provider: OpenAI
+      is_default: true
+`)
+	s, _ := newTestServer(t)
+	req := schema.NewAgentRequest("req-ml2", "web", schema.ReqMethodModelsList, json.RawMessage(`{}`))
+	resp, err := s.handleConfigPanelRequest(context.Background(), req)
+	if err != nil {
+		t.Fatalf("models.list 失败: %v", err)
+	}
+	models, ok := resp.Payload["models"].([]map[string]any)
+	if !ok || len(models) < 2 {
+		t.Fatalf("期望至少 2 条配置模型，got %v", resp.Payload["models"])
+	}
+	if models[0]["is_default"] != false {
+		t.Fatalf("非默认首条应保持落库 false，got %v", models[0]["is_default"])
+	}
+	if models[1]["is_default"] != true {
+		t.Fatalf("落库默认条应保持 true，got %v", models[1]["is_default"])
+	}
+	if resp.Payload["active_model"] != "deepseek-chat" {
+		t.Fatalf("active_model 应取真实默认行 deepseek-chat，got %v", resp.Payload["active_model"])
+	}
+}
+
 // TestHandleModelsValidate_ParamChecks 验证必填与 provider 校验文案逐字（Python :693-716）。
 func TestHandleModelsValidate_ParamChecks(t *testing.T) {
 	s, _ := newTestServer(t)

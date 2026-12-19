@@ -4,7 +4,7 @@
 //
 // 跨子系统：swarm/server/adapter（helpers 全链）→ harness_providers（注册缝 fake
 // provider + IOAdapter + CreateHarness/BuildHarnessContext）→ harness_protocol
-// （checkpoint 卡片协议）→ swarm/server/session（会话元数据绑定/checkpoint 键）→
+// （checkpoint 卡片协议）→ swarm/server/runtime/session（会话元数据绑定/checkpoint 键）→
 // swarm/server/runtime/equipment（15.18a 专家包解析）→ swarm/schema（请求/响应契约）。
 //
 // 文件目录：

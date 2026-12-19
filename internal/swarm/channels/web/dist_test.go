@@ -106,7 +106,10 @@ func TestResolveDist_用户工作区优先于内嵌(t *testing.T) {
 }
 
 // TestResolveDist_用户目录不存在回落内嵌 数据根下无 dist 时用编译期内嵌资源。
-// Python: app_web.py L61-66（包内 dist 兜底）；Go 为 go:embed
+// Python: app_web.py L61-66（包内 dist 兜底）；Go 为 go:embed。
+// 内嵌产物不入库：未 make web-build 的环境（fresh worktree/clone/CI）里内嵌
+// FS 只有 .gitkeep 占位，此时断言占位语义而非 index.html（22.5 批留观的
+// 环境性红根因即此处的硬断言，2026-12-30 改为按占位判定分支）。
 func TestResolveDist_用户目录不存在回落内嵌(t *testing.T) {
 	src, err := resolveDist(t.TempDir(), "")
 	if err != nil {
@@ -117,6 +120,10 @@ func TestResolveDist_用户目录不存在回落内嵌(t *testing.T) {
 	}
 	if src.Path != "" {
 		t.Errorf("内嵌来源 Path = %q，期望空", src.Path)
+	}
+	if isPlaceholderDist(src.FS) {
+		// 未构建形态：空壳是合法状态，占位判定已由 TestIsPlaceholderDist 覆盖。
+		return
 	}
 	if _, err := fs.ReadFile(src.FS, "index.html"); err != nil {
 		t.Errorf("内嵌资源应含 index.html：%v", err)

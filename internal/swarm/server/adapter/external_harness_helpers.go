@@ -30,7 +30,7 @@ import (
 	swarmcommon "github.com/uapclaw/uapclaw-go/internal/swarm/common"
 	schema "github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 	equipmentpkg "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/equipment"
-	session "github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
+	session "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
 	streamutils "github.com/uapclaw/uapclaw-go/internal/swarm/server/utils"
 )
 

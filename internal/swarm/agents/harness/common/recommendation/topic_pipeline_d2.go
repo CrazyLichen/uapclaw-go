@@ -16,7 +16,7 @@ import (
 
 	"github.com/uapclaw/uapclaw-go/internal/common/utils"
 
-	swarmsession "github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
+	swarmsession "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────

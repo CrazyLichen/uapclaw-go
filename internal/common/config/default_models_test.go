@@ -114,7 +114,7 @@ func TestInferIsDefault_分组语义(t *testing.T) {
 	}
 }
 
-// TestInferIsDefault_显式true保留 首个显式 true 生效其余置 false。
+// TestInferIsDefault_显式true保留 脏配置多 true 保首个其余置 false。
 func TestInferIsDefault_显式true保留(t *testing.T) {
 	entries := []map[string]any{
 		{"model_client_config": map[string]any{"model_name": "a"}, "is_default": false},
@@ -125,6 +125,45 @@ func TestInferIsDefault_显式true保留(t *testing.T) {
 	if result[0]["is_default"] != false || result[1]["is_default"] != true || result[2]["is_default"] != false {
 		t.Fatalf("explicit true keep-first failed: %v %v %v",
 			result[0]["is_default"], result[1]["is_default"], result[2]["is_default"])
+	}
+}
+
+// TestInferIsDefault_显式优先尊重落库值 不同名模型存在显式字段时不再重推。
+// 偏差语义（D-23.4d-18）：落库 A=false/B=true 读回应保持，Python 原版会盖成全 true。
+func TestInferIsDefault_显式优先尊重落库值(t *testing.T) {
+	entries := []map[string]any{
+		{"model_client_config": map[string]any{"model_name": "glm"}, "is_default": false},
+		{"model_client_config": map[string]any{"model_name": "deepseek"}, "is_default": true},
+	}
+	result := InferIsDefault(entries)
+	if result[0]["is_default"] != false || result[1]["is_default"] != true {
+		t.Fatalf("explicit values should be respected: %v %v",
+			result[0]["is_default"], result[1]["is_default"])
+	}
+	// 缺失字段的条目归 false，不参与推断
+	entries = append(entries, map[string]any{"model_client_config": map[string]any{"model_name": "qwen"}})
+	result = InferIsDefault(entries)
+	if result[2]["is_default"] != false {
+		t.Fatalf("missing field should normalize to false: %v", result[2]["is_default"])
+	}
+	// 非布尔脏值归 false
+	entries[2]["is_default"] = "yes"
+	result = InferIsDefault(entries)
+	if result[2]["is_default"] != false {
+		t.Fatalf("non-bool dirty value should normalize to false: %v", result[2]["is_default"])
+	}
+}
+
+// TestInferIsDefault_无显式字段走老配置兜底 全列表无字段时保持 Python 原推断。
+func TestInferIsDefault_无显式字段走老配置兜底(t *testing.T) {
+	entries := []map[string]any{
+		{"model_client_config": map[string]any{"model_name": "a"}},
+		{"model_client_config": map[string]any{"model_name": "b"}},
+	}
+	result := InferIsDefault(entries)
+	if result[0]["is_default"] != true || result[1]["is_default"] != true {
+		t.Fatalf("legacy fallback: singleton groups should both be true: %v %v",
+			result[0]["is_default"], result[1]["is_default"])
 	}
 }
 

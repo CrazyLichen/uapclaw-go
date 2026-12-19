@@ -17,8 +17,9 @@
 // 文件目录：
 //
 //	hot_reload/
-//	├── doc.go            # 包文档
-//	└── hot_reload_test.go # HotReloadSuite 界面切换模型与 token 上限后的跟随性
+//	├── doc.go                     # 包文档
+//	├── hot_reload_test.go        # HotReloadSuite 界面切换模型与 token 上限后的跟随性
+//	└── hot_reload_deadlock_test.go # HotReloadDeadlockSuite 热重载懒重载链路挂死回归防线
 //
 // 对应 Python 代码：jiuwenswarm/gateway/channel_manager/web/app_web_handlers.py
 // （_config_save_all / _notify_config_saved_once）与
