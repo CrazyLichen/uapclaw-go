@@ -223,3 +223,53 @@ func TestSubmitParseTask_Title默认与FileName同值_可被meta覆盖(t *testin
 		t.Fatalf("FileName 应保持 URL 派生名，got %q", doc2.FileName)
 	}
 }
+
+// TestImportURL_抽取网页标题写入DocTitle 对齐 WeKnora knowledge_process.go:4304-4306
+// extractedTitle 语义：<title> 存在则写 KBDoc.Title；FileName 保持 URL 派生名；
+// 无 <title> 时 Title 回退 FileName（WK :664-665 兜底）
+func TestImportURL_抽取网页标题写入DocTitle(t *testing.T) {
+	svc, store, dir := newDocSvcWithStore(t)
+	_ = store.KB().Create(&KBInfo{ID: "kb-iu2", Name: "n", Type: "document"})
+	svc.SetUploadsRoot(filepath.Join(dir, "kb_uploads"))
+	body := "<html><head><title>ESA9100xxx 设备手册</title></head><body>正文</body></html>"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(body))
+	}))
+	defer srv.Close()
+
+	_, doc, err := svc.ImportURL("kb-iu2", srv.URL+"/page", filepath.Join(dir, "kb_uploads"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if doc.Title != "ESA9100xxx 设备手册" {
+		t.Fatalf("Title 应为网页抽取标题，got %q", doc.Title)
+	}
+	if doc.FileName == "ESA9100xxx 设备手册" {
+		t.Fatalf("FileName 应保持 URL 派生名，got %q", doc.FileName)
+	}
+
+	// 无 <title>：Title 回退 FileName
+	srv2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("<html><body>no title</body></html>"))
+	}))
+	defer srv2.Close()
+	_, doc2, err := svc.ImportURL("kb-iu2", srv2.URL+"/plain", filepath.Join(dir, "kb_uploads"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if doc2.Title != doc2.FileName || doc2.Title == "" {
+		t.Fatalf("无 <title> 应回退 FileName，got Title=%q FileName=%q", doc2.Title, doc2.FileName)
+	}
+	// HTML 实体解码
+	srv3 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("<TITLE>A &amp; B</TITLE>"))
+	}))
+	defer srv3.Close()
+	_, doc3, err := svc.ImportURL("kb-iu2", srv3.URL+"/ent", filepath.Join(dir, "kb_uploads"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if doc3.Title != "A & B" {
+		t.Fatalf("应解码 HTML 实体，got %q", doc3.Title)
+	}
+}

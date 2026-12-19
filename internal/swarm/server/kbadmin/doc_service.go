@@ -7,11 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -468,7 +470,28 @@ func (s *DocService) ImportURL(kbID, rawURL string, root string) (*KBTask, *KBDo
 	}
 	sum := sha256.Sum256(body)
 	hash := hex.EncodeToString(sum[:])
-	return s.SubmitParseTask(kbID, name, target, int64(len(body)), hash, nil)
+	// 网页标题抽取（对齐 WeKnora knowledge_process.go:4304-4306 extractedTitle
+	// ——html <title> 写 DocTitle；无 <title> 回退 FileName；FileName 保持
+	// URL 派生名，对齐 WK Title/FileName 分列语义）
+	meta := &DocUploadMeta{}
+	if t := extractHTMLTitle(body); t != "" {
+		meta.Title = t
+	}
+	return s.SubmitParseTask(kbID, name, target, int64(len(body)), hash, nil, meta)
+}
+
+// htmlTitleRe 网页 <title> 抽取（大小写不敏感、容忍属性；首匹配即返回）
+var htmlTitleRe = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
+
+// extractHTMLTitle 抽取 html 文档 <title> 文本（对齐 WeKnora
+// knowledge_process.go:4304-4306 extractedTitle——剥离标签内文本 + HTML
+// 实体解码；无 <title>/空白返回空，调用方回退 FileName）
+func extractHTMLTitle(body []byte) string {
+	m := htmlTitleRe.FindSubmatch(body)
+	if len(m) < 2 {
+		return ""
+	}
+	return strings.TrimSpace(html.UnescapeString(string(m[1])))
 }
 
 // docEnhanceOverride 读 doc.MetaJSON 的文档级增强覆盖（31.5m；nil = 未下发）。
