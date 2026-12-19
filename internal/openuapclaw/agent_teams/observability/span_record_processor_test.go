@@ -392,8 +392,9 @@ func TestPublishSnapshot_非RecordingSpan(t *testing.T) {
 	if err := processor.AddConsumer(sink); err != nil {
 		t.Fatal(err)
 	}
-	// trace.Span 收宽面：已结束 span 不产生快照
-	processor.PublishSnapshot(span, "attributes")
+	// 已结束 span 不产生快照（ReadOnlySpan 直传）
+	ended := exp.Ended()[0]
+	processor.PublishSnapshot(ended, "attributes")
 	_, snaps, _ := sink.counts()
 	if snaps != 0 {
 		t.Fatalf("非 recording 不应扇出快照，实际 %d", snaps)

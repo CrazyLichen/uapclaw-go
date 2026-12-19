@@ -108,7 +108,9 @@ func (h *OtelCallbackHandler) OnLLMInput(ctx context.Context, data *cb.LLMCallEv
 		state.trajectoryMessagesCommitted = cloneMessageMaps(state.InitialTrajectoryMessages)
 	}
 	// Python: publish_span_snapshot(state.span, "attributes")（:555，帧通道快照面）
-	GetSpanRecordProcessor().PublishSnapshot(state.Span, "attributes")
+	if ro := asReadOnlySpan(state.Span); ro != nil {
+		GetSpanRecordProcessor().PublishSnapshot(ro, "attributes")
+	}
 	// Python: emit_context_window_commit(tracer, llm_span, messages, request_purpose)
 	EmitContextWindowCommit(h.tracer(), state.Span, state.trajectoryMessagesCommitted,
 		state.RequestPurpose)
@@ -545,7 +547,9 @@ func (h *OtelCallbackHandler) OnToolCallStarted(ctx context.Context, data *cb.To
 		authoritative.Span.SetAttributes(attribute.String(GenAIToolCallArguments,
 			RedactPrompt(serializeToolInputs(data.Inputs), h.config)))
 		// Python: publish_span_snapshot(authoritative, "attributes")（:865）
-		GetSpanRecordProcessor().PublishSnapshot(authoritative.Span, "attributes")
+		if ro := asReadOnlySpan(authoritative.Span); ro != nil {
+			GetSpanRecordProcessor().PublishSnapshot(ro, "attributes")
+		}
 		return nil
 	}
 	// Python: parent_ctx = self._get_parent_context_for_llm_tool()
@@ -573,7 +577,9 @@ func (h *OtelCallbackHandler) OnToolCallStarted(ctx context.Context, data *cb.To
 	// Python: push_tool_span(tool_name, span)
 	spanState.PushToolSpan(toolName, toolSpan)
 	// Python: publish_span_snapshot(span, "attributes")（:889）
-	GetSpanRecordProcessor().PublishSnapshot(toolSpan, "attributes")
+	if ro := asReadOnlySpan(toolSpan); ro != nil {
+		GetSpanRecordProcessor().PublishSnapshot(ro, "attributes")
+	}
 	return nil
 }
 
@@ -594,7 +600,9 @@ func (h *OtelCallbackHandler) OnToolCallFinished(ctx context.Context, data *cb.T
 		authoritative.Span.SetAttributes(attribute.String(GenAIToolCallResult,
 			RedactCompletion(serializeToolResult(data.Result), h.config)))
 		// Python: publish_span_snapshot(authoritative, "output")（:903）
-		GetSpanRecordProcessor().PublishSnapshot(authoritative.Span, "output")
+		if ro := asReadOnlySpan(authoritative.Span); ro != nil {
+			GetSpanRecordProcessor().PublishSnapshot(ro, "output")
+		}
 		return nil
 	}
 	span := spanState.PopToolSpan(toolName)
