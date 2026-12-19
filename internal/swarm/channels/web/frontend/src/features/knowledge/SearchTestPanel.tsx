@@ -14,6 +14,7 @@ import { DocLocateView } from './DocLocateView';
 import { PanelErrorBoundary } from './PanelErrorBoundary';
 import { MarkdownRenderer } from '../../components/MarkdownRenderer';
 import { parseLocators, describeLocators } from './locatorsPresentation';
+import { parseKbCiteHref } from '../../utils/citationMarkdown';
 import { getDocBlobUrl } from './docDownload';
 
 // SearchTestPanelProps 面板入参
@@ -124,6 +125,18 @@ export function SearchTestPanel({ kbId }: SearchTestPanelProps) {
   }, [kbId, query, topK, scoreThreshold, ugqState, rerankState, withAnswer]);
 
   // handleRefJump 答案引用徽标 → 滚动并高亮对应 chunk 卡片
+  // handleCitationJump <kb> 引用徽标点击 → 按ChunkID 跳对应 chunk 卡片
+  // （对齐 WeKnora citation-kb 徽标溯源语义；2026-12-30 B2 批）
+  const handleCitationJump = useCallback((chunkId: string) => {
+    const idx = (result?.hits ?? []).findIndex((h) => h.chunk_id === chunkId);
+    if (idx >= 0) {
+      setHighlightRef(idx + 1);
+      try {
+        document.querySelector(`[data-testid="search-hit-${idx}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      } catch { /* ignore */ }
+    }
+  }, [result]);
+
   const handleRefJump = useCallback((ref: KBSearchAnswerRef) => {
     setHighlightRef(ref.ref);
     const idx = (result?.hits ?? []).findIndex((h) => h.chunk_id === ref.chunk_id);
@@ -254,7 +267,17 @@ export function SearchTestPanel({ kbId }: SearchTestPanelProps) {
                   <div className="mb-1 text-xs font-medium text-text-secondary">{t('knowledge.searchAnswerTitle', { defaultValue: '回答' })}</div>
                   {/* 2026-12-15 批：回答走 markdown 渲染——模型回显 kbimg:// 占位时
                       图片可经网关端点展示（对齐 WeKnora 引用源 verbatim 渲染语义） */}
-                  <MarkdownRenderer content={result.answer} />
+                  <MarkdownRenderer
+                    content={result.answer}
+                    onLinkClick={(href) => {
+                      const cite = parseKbCiteHref(href);
+                      if (cite) {
+                        handleCitationJump(cite.chunkId);
+                        return true;
+                      }
+                      return false;
+                    }}
+                  />
                   {result.answer_refs && result.answer_refs.length > 0 && (
                     <div className="mt-2 flex flex-wrap gap-1">
                       {result.answer_refs.map((r) => (
