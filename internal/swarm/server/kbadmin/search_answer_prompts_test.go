@@ -9,32 +9,36 @@ import (
 	llm "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 )
 
-// TestRenderSearchAnswerPrompts_占位符全量渲染 五个占位符均渲染为真实值、无残留
-func TestRenderSearchAnswerPrompts_占位符全量渲染(t *testing.T) {
-	now := time.Date(2026, 12, 5, 10, 30, 0, 0, time.Local)
-	system, user, err := RenderSearchAnswerPrompts("中文", "<context id=\"1\">正文</context>", "退款流程", now)
+// TestPrepareAnswerMessagesWithModelContext 终态装配对齐 WK references.go:16-110：
+// ①system 含 ProtocolPrompt（source handling 协议）；②user 为 ModelToolResult
+// JSON（display_type=search_results，行含 knowledge_title/content）；③chunk_id
+// 编码为 chunk://N 句柄；④无占位符残留；⑤旧 [ref-N] 锚点已删（规则 8）
+func TestPrepareAnswerMessagesWithModelContext(t *testing.T) {
+	now := time.Date(2026, 12, 30, 10, 30, 0, 0, time.Local)
+	hits := []SearchHit{
+		{DocID: "d1", DocTitle: "ESA9100手册", ChunkID: "ck-1", FileName: "esa9100.pdf", Text: "正文一"},
+	}
+	system, user, reg, err := PrepareAnswerMessagesWithModelContext(hits, "kb1", "ESA9100 有哪些要求", now)
 	require.NoError(t, err)
+	require.NotNil(t, reg)
 	require.NotContains(t, system, "{{")
 	require.NotContains(t, user, "{{")
-	require.Contains(t, system, "Default response language: 中文")
-	require.Contains(t, user, "<context id=\"1\">正文</context>")
-	require.Contains(t, user, "2026-12-05 10:30:00")
-	require.Contains(t, user, "星期") // 中文星期
-	require.Contains(t, user, "退款流程")
-}
-
-// TestRenderSearchAnswerPrompts_星期映射 周日正确映射为星期日
-func TestRenderSearchAnswerPrompts_星期映射(t *testing.T) {
-	sunday := time.Date(2026, 12, 6, 0, 0, 0, 0, time.Local)
-	_, user, err := RenderSearchAnswerPrompts("中文", "c", "q", sunday)
-	require.NoError(t, err)
-	require.Contains(t, user, "星期日")
-}
-
-// TestRenderSearchAnswerPrompts_占位漏渲报错 contexts 含占位符 → 校验拦截
-func TestRenderSearchAnswerPrompts_占位漏渲报错(t *testing.T) {
-	_, _, err := RenderSearchAnswerPrompts("中文", "{{contexts}}", "q", time.Now())
-	require.ErrorContains(t, err, "占位符")
+	// ProtocolPrompt 注入（source handling 协议 + <ref/> 引用语法）
+	require.Contains(t, system, "chunk://")
+	require.Contains(t, system, `<ref id="`)
+	// 终态 = ModelToolResult 渲染（采样：WK sources.ModelOutput 对
+	// search_results 行的忠实形态为 <retrieval type="knowledge" mode="semantic">
+	// XML 树，document/chunk 节点带句柄；中间态 <context id>/<documents> 被整体替换）
+	require.Contains(t, user, `<retrieval type="knowledge" mode="semantic">`)
+	require.Contains(t, user, `title="ESA9100手册"`)
+	require.Contains(t, user, `<chunk id="chunk://1" index="0" view="full" type="text">`)
+	require.Contains(t, user, `<content>正文一</content>`)
+	require.Contains(t, user, `kb="kb://1"`)
+	require.NotContains(t, user, "<context id=")
+	require.NotContains(t, user, "[ref-")
+	// 时间与查询渲染
+	require.Contains(t, user, "2026-12-30 10:30:00")
+	require.Contains(t, user, "ESA9100 有哪些要求")
 }
 
 // TestBuildDocumentHeader 对齐 WeKnora into_chat_message.go:292-345：

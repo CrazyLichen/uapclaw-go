@@ -211,7 +211,7 @@ func (s *SearchService) StreamTest(ctx context.Context, req SearchTestRequest, s
 		push(SearchEvent{Phase: "done"})
 		return nil
 	}
-	answer, refs, aerr := s.streamAnswer(ctx, req.Query, hits, push)
+	answer, refs, aerr := s.streamAnswer(ctx, req.Query, hits, req.KBID, push)
 	if aerr != nil {
 		push(SearchEvent{Phase: "error", Error: aerr.Error(), ErrorCode: searchEventErrCode(aerr), Hits: hits})
 		return aerr
@@ -264,15 +264,19 @@ func isImageLimitError(err error) bool {
 	return strings.Contains(msg, "400") && strings.Contains(msg, "image(s) may be provided")
 }
 
-func (s *SearchService) streamAnswer(ctx context.Context, query string, hits []SearchHit, emit func(SearchEvent)) (string, []SearchAnswerRef, error) {
+func (s *SearchService) streamAnswer(ctx context.Context, query string, hits []SearchHit, kbID string, emit func(SearchEvent)) (string, []SearchAnswerRef, error) {
 	client, _ := enhanceLLMHook("")
 	if client == nil {
 		return "", nil, fmt.Errorf("generate answer: LLM 未装配（config.yaml 无默认模型）")
 	}
-	system, user, err := RenderSearchAnswerPrompts("中文", BuildSearchAnswerContext(hits), query, time.Now())
+	system, user, reg, err := PrepareAnswerMessagesWithModelContext(hits, kbID, query, time.Now())
 	if err != nil {
 		return "", nil, err
 	}
+	// 流式解码器（对齐 WK chat_completion_stream.go:127 answerDecoder）：
+	// 模型输出的 <ref id="chunk://N"/> 经 decoder 展开为 <kb> 标签并扣住
+	// 半截 tag 不出线（citations.go citationStreamExpander）。
+	answerDecoder := reg.StreamDecoder()
 	// 2026-12-14 批：vision 回答模型附命中原图（对齐 WeKnora
 	// attachContextImages——caption 可能漏掉命中点，直接给原图；严格门控
 	// supports_vision 显式 true，WeKnora ChatModelSupportsVision 同口径）。
@@ -318,9 +322,17 @@ func (s *SearchService) streamAnswer(ctx context.Context, query string, hits []S
 			return "", nil, chunk.StreamError
 		}
 		if text := chunk.Content.Text(); text != "" {
+			text = answerDecoder.Feed(text) // <ref/> 展开为 <kb>；半截 tag 扣字
+			if text == "" {
+				continue
+			}
 			b.WriteString(text)
 			emit(SearchEvent{Phase: "answer_delta", Delta: text})
 		}
+	}
+	if tail := answerDecoder.Flush(); tail != "" { // 流末尾尾差补发（WK flushDecoders 语义）
+		b.WriteString(tail)
+		emit(SearchEvent{Phase: "answer_delta", Delta: tail})
 	}
 	refs := make([]SearchAnswerRef, 0, len(hits))
 	for i := range hits {
