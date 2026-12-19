@@ -2,6 +2,7 @@ package planning
 
 import (
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 )
@@ -123,6 +124,11 @@ func orDefault(value any, def any) any {
 		return def
 	}
 	return value
+}
+
+// round3 等价 Python round(x, 3)。
+func round3(value float64) float64 {
+	return math.Round(value*1000) / 1000
 }
 
 // truncateRunes 按 rune 截断（等价 Python 字符串切片 [:n]，中文按字符计）。
