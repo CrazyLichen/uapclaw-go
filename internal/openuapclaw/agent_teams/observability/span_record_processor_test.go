@@ -344,3 +344,77 @@ func newTracedTracer(t *testing.T) trace.Tracer {
 	tracerSpans[tracer] = exp
 	return tracer
 }
+
+// TestRecordReadFaces_包装转发 record 的 RawJSON/Sequences/LogicalSizeBytes 三读面
+// 转发到 payload（Python properties :129-142/:173-181）。
+func TestRecordReadFaces_包装转发(t *testing.T) {
+	exp := tracetest.NewSpanRecorder()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(exp))
+	defer func() { _ = tp.Shutdown(testCtx()) }()
+	tracer := tp.Tracer("t")
+	span := startFixedSpan(t, tracer)
+	span.SetAttributes(attribute.String(GenAIInputMessages, `[{"role":"user","content":"hi"}]`))
+	span.End()
+
+	record, err := NewSpanRecordProcessor().buildRecord(exp.Ended()[0], 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(record.RawJSON()) == 0 {
+		t.Fatal("RawJSON 应非空")
+	}
+	if len(record.Sequences()) != 1 {
+		t.Fatalf("Sequences 应 1 条，实际 %d", len(record.Sequences()))
+	}
+	if record.LogicalSizeBytes() != int64(len(`[{"role":"user","content":"hi"}]`)) {
+		t.Fatalf("LogicalSizeBytes 不符: %d", record.LogicalSizeBytes())
+	}
+	if record.RecordRevision != 3 {
+		t.Fatal("revision 不符")
+	}
+	if record.SchemaVersion == "" || record.Lifecycle != "final" {
+		t.Fatal("默认字段不符")
+	}
+}
+
+// TestPublishSnapshot_非RecordingSpan span 已结束/非 recording → 释放租约零扇出
+// （Python :426-431 not span.is_recording() 分支）。
+func TestPublishSnapshot_非RecordingSpan(t *testing.T) {
+	exp := tracetest.NewSpanRecorder()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(exp))
+	defer func() { _ = tp.Shutdown(testCtx()) }()
+	tracer := tp.Tracer("t")
+	span := startFixedSpan(t, tracer)
+	span.End()
+
+	processor := NewSpanRecordProcessor()
+	sink := &fakeRecordSink{}
+	if err := processor.AddConsumer(sink); err != nil {
+		t.Fatal(err)
+	}
+	// trace.Span 收宽面：已结束 span 不产生快照
+	processor.PublishSnapshot(span, "attributes")
+	_, snaps, _ := sink.counts()
+	if snaps != 0 {
+		t.Fatalf("非 recording 不应扇出快照，实际 %d", snaps)
+	}
+}
+
+// TestAgentModeOf_Team推断 显式 mode 缺失时按 Team 身份推断 "team"。
+// Python: :303-311 _agent_mode
+func TestAgentModeOf_Team推断(t *testing.T) {
+	attrs := map[string]attribute.Value{
+		ATTeamID: attribute.StringValue("team-1"),
+	}
+	mode := agentModeOf(attrs)
+	if mode == nil || *mode != "team" {
+		t.Fatalf("Team 身份应推断 team，实际 %v", mode)
+	}
+	explicit := map[string]attribute.Value{
+		UCAgentMode: attribute.StringValue("agent"),
+		ATTeamID:    attribute.StringValue("team-1"),
+	}
+	if mode := agentModeOf(explicit); mode == nil || *mode != "agent" {
+		t.Fatal("显式 mode 优先于 Team 推断")
+	}
+}
