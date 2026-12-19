@@ -276,7 +276,13 @@ func (s *DocService) SubmitParseTask(kbID, fileName, finalPath string, size int6
 		}
 	}
 	now := time.Now().Unix()
-	doc := &KBDoc{ID: uuid.NewString(), KBID: kbID, FileName: fileName,
+	// Title 文档标题（对齐 WeKnora knowledge_create.go:184-185——file 上传
+	// Title=FileName 双列同值；meta.Title 显式覆盖=URL 网页标题抽取链）
+	title := fileName
+	if len(meta) > 0 && meta[0] != nil && meta[0].Title != "" {
+		title = meta[0].Title
+	}
+	doc := &KBDoc{ID: uuid.NewString(), KBID: kbID, FileName: fileName, Title: title,
 		ParseStatus: "pending", ContentHash: contentHash,
 		MetaJSON:       mustJSONString(metaWithParseOverride(size, finalPath, override)),
 		LastActivityAt: now, CreatedAt: now, UpdatedAt: now}

@@ -56,6 +56,10 @@ type KBDoc struct {
 	KBID string `gorm:"index;size:64;not null" json:"kb_id"`
 	// FileName 文件名
 	FileName string `gorm:"size:512;not null" json:"file_name"`
+	// Title 文档标题（对齐 WeKnora Knowledge.Title：file 上传与 FileName 同值；
+	// URL 导入=网页 <title> 抽取；空回退 FileName——buildDocumentHeader/
+	// 索引文本/rerank passage 消费）
+	Title string `gorm:"size:512" json:"title,omitempty"`
 	// FolderPath 文档夹路径
 	FolderPath string `gorm:"size:1024" json:"folder_path"`
 	// ParseStatus 解析状态：pending/processing/completed/failed/cancelled

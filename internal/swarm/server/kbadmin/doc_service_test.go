@@ -186,3 +186,40 @@ func TestDocService_Delete_上传源文件清理(t *testing.T) {
 	require.Error(t, err, "台账行应删除")
 	require.DirExists(t, escapeDir, "kb_uploads 外路径不应被清理")
 }
+
+// TestSubmitParseTask_Title默认与FileName同值_可被meta覆盖 file 上传 Title=FileName
+// 双列同值（对齐 WeKnora knowledge_create.go:184-185）；meta.Title 显式覆盖（URL 抽取链）
+func TestSubmitParseTask_Title默认与FileName同值_可被meta覆盖(t *testing.T) {
+	svc, store, dir := newDocSvcWithStore(t)
+	_ = store.KB().Create(&KBInfo{ID: "kb-t1", Name: "n", Type: "document"})
+	fp := filepath.Join(dir, "ESA9100手册.pdf")
+	if err := os.WriteFile(fp, []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, doc, err := svc.SubmitParseTask("kb-t1", "ESA9100手册.pdf", fp, 5, "hash-t1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if doc.Title != "ESA9100手册.pdf" {
+		t.Fatalf("Title 应默认与 FileName 同值，got %q", doc.Title)
+	}
+	if doc.FileName != "ESA9100手册.pdf" {
+		t.Fatalf("FileName 应不变，got %q", doc.FileName)
+	}
+	// meta.Title 显式覆盖（URL 网页标题抽取链写入）
+	fp2 := filepath.Join(dir, "url_abc.html")
+	if err := os.WriteFile(fp2, []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, doc2, err := svc.SubmitParseTask("kb-t1", "url_abc.html", fp2, 5, "hash-t2", nil,
+		&DocUploadMeta{Title: "ESA9100xxx 安装指南"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if doc2.Title != "ESA9100xxx 安装指南" {
+		t.Fatalf("meta.Title 应覆盖，got %q", doc2.Title)
+	}
+	if doc2.FileName != "url_abc.html" {
+		t.Fatalf("FileName 应保持 URL 派生名，got %q", doc2.FileName)
+	}
+}
