@@ -461,27 +461,27 @@ func (r *AsyncTrajectoryReader) IterSessionArchiveLines(sessionID string, yield 
 
 // archiveRow 归档遍历的一行（Python zip 元组的 Go 形态）。
 type archiveRow struct {
-	traceID             string
-	spanID              string
-	parentSpanID        *string
-	sessionID           *string
-	requestID           *string
-	runID               *string
-	agentMode           *string
-	executionSubjectID  string
-	lifecycle           string
-	recordRevision      int
-	changeSeq           int64
-	startTimeUnixNano   int64
+	traceID              string
+	spanID               string
+	parentSpanID         *string
+	sessionID            *string
+	requestID            *string
+	runID                *string
+	agentMode            *string
+	executionSubjectID   string
+	lifecycle            string
+	recordRevision       int
+	changeSeq            int64
+	startTimeUnixNano    int64
 	observedTimeUnixNano int64
-	endTimeUnixNano     int64
-	schemaVersion       string
-	source              string
-	createdAt           int64
-	rawJSON             []byte
-	rawSizeBytes        int64
-	rawSha256           string
-	updateKind          string
+	endTimeUnixNano      int64
+	schemaVersion        string
+	source               string
+	createdAt            int64
+	rawJSON              []byte
+	rawSizeBytes         int64
+	rawSha256            string
+	updateKind           string
 }
 
 // scanArchiveRow 扫描归档行。
@@ -649,8 +649,8 @@ func (r *AsyncTrajectoryReader) GetSubjectRecords(sessionID, subjectID string, s
 		return nil, err
 	}
 	type selected struct {
-		row       detailRow
-		omitted   bool
+		row     detailRow
+		omitted bool
 	}
 	var selectedMetadata []selected
 	projectedRawBytes := int64(0)
@@ -786,18 +786,18 @@ func detailRecord(row detailRow) map[string]any {
 	otlp := StrictOtlpPayloadOrNil(rawJSON)
 	references := recordSequenceReferences(otlp)
 	record := map[string]any{
-		"ingest_seq":               row.ingestSeq,
-		"change_seq":               row.ingestSeq,
-		"record_id":                row.traceID + ":" + row.spanID,
-		"trace_id":                 row.traceID,
-		"span_id":                  row.spanID,
-		"record_revision":          row.recordRevision,
-		"lifecycle":                row.lifecycle,
-		"operation":                "upsert",
-		"observed_time_unix_nano":  strconvFormatInt(row.observedTimeUnixNano),
-		"raw_size_bytes":           row.rawSizeBytes,
-		"otlp":                     otlp,
-		"raw_valid":                otlp != nil,
+		"ingest_seq":              row.ingestSeq,
+		"change_seq":              row.ingestSeq,
+		"record_id":               row.traceID + ":" + row.spanID,
+		"trace_id":                row.traceID,
+		"span_id":                 row.spanID,
+		"record_revision":         row.recordRevision,
+		"lifecycle":               row.lifecycle,
+		"operation":               "upsert",
+		"observed_time_unix_nano": strconvFormatInt(row.observedTimeUnixNano),
+		"raw_size_bytes":          row.rawSizeBytes,
+		"otlp":                    otlp,
+		"raw_valid":               otlp != nil,
 	}
 	if len(references) > 0 {
 		record["sequences"] = references
@@ -1295,12 +1295,12 @@ func cumulativeRequestUsage(facts map[string]usageFact, retired map[string]map[s
 			usageCopy[key] = value
 		}
 		result = append(result, map[string]any{
-			"trace_id":            fact.TraceID,
-			"inference_id":        fact.InferenceID,
-			"subject_id":          fact.SubjectID,
+			"trace_id":             fact.TraceID,
+			"inference_id":         fact.InferenceID,
+			"subject_id":           fact.SubjectID,
 			"start_time_unix_nano": strconvFormatInt(fact.StartTimeUnixNano),
-			"usage":               usageCopy,
-			"cumulative_usage":    cumulativeCopy,
+			"usage":                usageCopy,
+			"cumulative_usage":     cumulativeCopy,
 		})
 	}
 	return result
@@ -1425,25 +1425,25 @@ func archiveContentLines(heads []string, nodes map[string]*sequenceNodeRef, blob
 // 解析，因此行不再以解析后的 OTLP 第二次重述它。Python: :3249-3296。
 func archiveRecordLine(row archiveRow, rawJSON []byte, otlp map[string]any, references map[string][2]any) map[string]any {
 	line := map[string]any{
-		"type":                     "record",
-		"record_id":                row.traceID + ":" + row.spanID,
-		"trace_id":                 row.traceID,
-		"span_id":                  row.spanID,
-		"subject_id":               row.executionSubjectID,
-		"record_revision":          row.recordRevision,
-		"lifecycle":                row.lifecycle,
-		"operation":                "upsert",
-		"change_seq":               strconvFormatInt(row.changeSeq),
-		"start_time_unix_nano":     strconvFormatInt(row.startTimeUnixNano),
-		"observed_time_unix_nano":  strconvFormatInt(row.observedTimeUnixNano),
-		"end_time_unix_nano":       strconvFormatInt(row.endTimeUnixNano),
-		"schema_version":           row.schemaVersion,
-		"source":                   row.source,
-		"created_at":               row.createdAt,
-		"update_kind":              row.updateKind,
-		"raw_sha256":               row.rawSha256,
-		"raw_size_bytes":           row.rawSizeBytes,
-		"raw_valid":                otlp != nil,
+		"type":                    "record",
+		"record_id":               row.traceID + ":" + row.spanID,
+		"trace_id":                row.traceID,
+		"span_id":                 row.spanID,
+		"subject_id":              row.executionSubjectID,
+		"record_revision":         row.recordRevision,
+		"lifecycle":               row.lifecycle,
+		"operation":               "upsert",
+		"change_seq":              strconvFormatInt(row.changeSeq),
+		"start_time_unix_nano":    strconvFormatInt(row.startTimeUnixNano),
+		"observed_time_unix_nano": strconvFormatInt(row.observedTimeUnixNano),
+		"end_time_unix_nano":      strconvFormatInt(row.endTimeUnixNano),
+		"schema_version":          row.schemaVersion,
+		"source":                  row.source,
+		"created_at":              row.createdAt,
+		"update_kind":             row.updateKind,
+		"raw_sha256":              row.rawSha256,
+		"raw_size_bytes":          row.rawSizeBytes,
+		"raw_valid":               otlp != nil,
 	}
 	if text := string(rawJSON); isUTF8(rawJSON) {
 		line["raw_json"] = text

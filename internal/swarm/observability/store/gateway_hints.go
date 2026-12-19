@@ -16,8 +16,8 @@ const hintLogComponent = logger.ComponentChannel
 
 // 推送重试退避常量（Python: :22-24）。
 const (
-	retryDelaySeconds     = 100 * time.Millisecond
-	maxRetryDelaySeconds  = 5 * time.Second
+	retryDelaySeconds    = 100 * time.Millisecond
+	maxRetryDelaySeconds = 5 * time.Second
 )
 
 // GatewayPushSender 经既有 AgentServer 推送面发送一条提示；false/err 即推送失败。
@@ -28,13 +28,13 @@ type GatewayPushSender func(message map[string]any) bool
 // TrajectoryGatewayHintBridge 把写者线程的提交搬到 AgentServer→Gateway socket。
 // Python: :26-46。
 type TrajectoryGatewayHintBridge struct {
-	mu         sync.Mutex
-	sender     GatewayPushSender
-	pending    map[string]CommittedTraceUpdate
+	mu          sync.Mutex
+	sender      GatewayPushSender
+	pending     map[string]CommittedTraceUpdate
 	drainWakeup chan struct{}
-	wakeupMu   sync.Mutex
-	retryDelay time.Duration
-	draining   bool
+	wakeupMu    sync.Mutex
+	retryDelay  time.Duration
+	draining    bool
 }
 
 // TrajectoryGatewayHintBridge 全局单例。Python: trajectory_gateway_hint_bridge :199。
@@ -199,13 +199,13 @@ func pushMessage(update CommittedTraceUpdate) map[string]any {
 		"channel_id": "web",
 		"session_id": update.SessionID,
 		"payload": map[string]any{
-			"event_type": "trace.updated",
-			"session_id": update.SessionID,
-			"trace_id":   update.TraceID,
-			"revision":   update.Revision,
-			"frame_seq":  update.FrameSeq,
+			"event_type":  "trace.updated",
+			"session_id":  update.SessionID,
+			"trace_id":    update.TraceID,
+			"revision":    update.Revision,
+			"frame_seq":   update.FrameSeq,
 			"store_epoch": storeEpoch,
-			"lifecycle":  update.Lifecycle,
+			"lifecycle":   update.Lifecycle,
 		},
 		"is_complete": false,
 	}

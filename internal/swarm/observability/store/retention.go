@@ -441,30 +441,30 @@ func sortedKeys(m map[string]any) []string {
 
 // RetentionRow 一条当前态记录，retention 以它做规划。Python: retention.py:379-403。
 type RetentionRow struct {
-	SessionID             *string
-	TraceID               string
-	SpanID                string
-	ParentSpanID          *string
-	AgentMode             *string
-	SubjectID             string
-	SubjectKind           string
-	SubjectSessionID      *string
-	Projected             bool
-	TurnID                *string
-	TurnNumber            *int64
-	StartTimeUnixNano     int64
-	ObservedTimeUnixNano  int64
-	Lifecycle             string
-	CreatedAt             int64
-	ChangeSeq             int64
+	SessionID            *string
+	TraceID              string
+	SpanID               string
+	ParentSpanID         *string
+	AgentMode            *string
+	SubjectID            string
+	SubjectKind          string
+	SubjectSessionID     *string
+	Projected            bool
+	TurnID               *string
+	TurnNumber           *int64
+	StartTimeUnixNano    int64
+	ObservedTimeUnixNano int64
+	Lifecycle            string
+	CreatedAt            int64
+	ChangeSeq            int64
 }
 
 // TurnResolution 每条记录归属的 turn 页。Python: retention.py:406-414。
 type TurnResolution struct {
-	KeyByRecord        map[string]string
-	StartByKey         map[string]int64
-	StatedNumberByKey  map[string]int64
-	TurnIDsByTrace     map[string]map[string]bool
+	KeyByRecord       map[string]string
+	StartByKey        map[string]int64
+	StatedNumberByKey map[string]int64
+	TurnIDsByTrace    map[string]map[string]bool
 }
 
 // rowIdentity (trace_id, span_id) 身份键。
@@ -596,11 +596,11 @@ func strconvFormatInt(value int64) string {
 
 // page 一个 subject 的一个 turn 页。Python: retention.py:492-505 _Page。
 type page struct {
-	key      string
-	start    int64
-	number   *int64
-	residue  bool
-	rows     []RetentionRow
+	key     string
+	start   int64
+	number  *int64
+	residue bool
+	rows    []RetentionRow
 }
 
 // deletable 每条记录都已终态且最后一次写入早于 cutoff。Python: :502-504。
@@ -1617,16 +1617,16 @@ var conversationKeys = []string{"gen_ai.conversation.id", "session.id", "openjiu
 // langfuseObservationTypeKey / inputMessagesKey / outputMessagesKey / systemInstructionsKey /
 // toolDefinitionsKey / inferenceIDKey —— 轨迹属性键（Python: :89-111）。
 const (
-	subjectSequenceKey          = "openjiuwen.trajectory.subject_sequence"
-	sequenceEpochKey            = "openjiuwen.trajectory.sequence_epoch"
-	recordedAtKey               = "openjiuwen.trajectory.recorded_at_unix_nano"
-	eventPayloadKey             = "openjiuwen.trajectory.payload"
-	operationNameKey            = "gen_ai.operation.name"
-	langfuseObservationTypeKey  = "langfuse.observation.type"
-	inputMessagesKey            = "gen_ai.input.messages"
-	outputMessagesKey           = "gen_ai.output.messages"
-	systemInstructionsKey       = "gen_ai.system_instructions"
-	toolDefinitionsKey          = "gen_ai.tool.definitions"
+	subjectSequenceKey         = "openjiuwen.trajectory.subject_sequence"
+	sequenceEpochKey           = "openjiuwen.trajectory.sequence_epoch"
+	recordedAtKey              = "openjiuwen.trajectory.recorded_at_unix_nano"
+	eventPayloadKey            = "openjiuwen.trajectory.payload"
+	operationNameKey           = "gen_ai.operation.name"
+	langfuseObservationTypeKey = "langfuse.observation.type"
+	inputMessagesKey           = "gen_ai.input.messages"
+	outputMessagesKey          = "gen_ai.output.messages"
+	systemInstructionsKey      = "gen_ai.system_instructions"
+	toolDefinitionsKey         = "gen_ai.tool.definitions"
 )
 
 // derefOf any → 字符串（非字符串为空）。
@@ -2126,29 +2126,29 @@ type MessageDecoder func(any) []map[string]any
 // projected 说明该 subject 来自投影记录——viewer 对它的偏好高于仅列出的记录。
 // Python: :1411-1425。
 type RetiredSubject struct {
-	DisplayName             string
-	Kind                    string
-	ParentID                *string
-	SessionID               *string
-	Projected               bool
+	DisplayName               string
+	Kind                      string
+	ParentID                  *string
+	SessionID                 *string
+	Projected                 bool
 	FirstObservedTimeUnixNano int64
 }
 
 // TurnCounters 被移除页留下的 turn 编号状态。Python: :1428-1435。
 type TurnCounters struct {
-	MaxNumber     int64
-	Unnumbered    int
-	TraceTurnIDs  map[string][]string
+	MaxNumber    int64
+	Unnumbered   int
+	TraceTurnIDs map[string][]string
 }
 
 // LineageSeed 一条被移除的请求，后续 schema-v1 请求仍要与之比对。
 // Python: :1437-1444。
 type LineageSeed struct {
-	SessionKey   string
-	HandledByV2  bool
-	SetsPrompt   bool
-	Record       map[string]any
-	Sequences    map[string][2]any
+	SessionKey  string
+	HandledByV2 bool
+	SetsPrompt  bool
+	Record      map[string]any
+	Sequences   map[string][2]any
 }
 
 // RetentionCheckpoint 一个 subject 的被移除 turn 页留下的 derived 状态。
@@ -2189,12 +2189,12 @@ func (c *RetentionCheckpoint) ToState(encodeMessages MessageEncoder) map[string]
 	var subject any
 	if c.Subject != nil {
 		subject = map[string]any{
-			"display_name":                   c.Subject.DisplayName,
-			"kind":                           c.Subject.Kind,
-			"parent_id":                      c.Subject.ParentID,
-			"session_id":                     c.Subject.SessionID,
-			"projected":                      c.Subject.Projected,
-			"first_observed_time_unix_nano":  strconvFormatInt(c.Subject.FirstObservedTimeUnixNano),
+			"display_name":                  c.Subject.DisplayName,
+			"kind":                          c.Subject.Kind,
+			"parent_id":                     c.Subject.ParentID,
+			"session_id":                    c.Subject.SessionID,
+			"projected":                     c.Subject.Projected,
+			"first_observed_time_unix_nano": strconvFormatInt(c.Subject.FirstObservedTimeUnixNano),
 		}
 	}
 	v2 := map[string]any{}
@@ -2223,13 +2223,13 @@ func (c *RetentionCheckpoint) ToState(encodeMessages MessageEncoder) map[string]
 			sequenceEpoch = *state.sequenceEpoch
 		}
 		v2[subjectID] = map[string]any{
-			"event_count":        state.eventCount,
-			"sequence_epoch":     sequenceEpoch,
-			"next_sequence":      nextSequence,
-			"blocked":            state.blocked,
-			"window":             window,
+			"event_count":         state.eventCount,
+			"sequence_epoch":      sequenceEpoch,
+			"next_sequence":       nextSequence,
+			"blocked":             state.blocked,
+			"window":              window,
 			"epoch_baseline_base": epochBaselineBase,
-			"held":               held,
+			"held":                held,
 		}
 	}
 	traceTurnIDs := map[string]any{}
@@ -2252,11 +2252,11 @@ func (c *RetentionCheckpoint) ToState(encodeMessages MessageEncoder) map[string]
 			sequences[key] = map[string]any{"hash": head[0], "depth": head[1]}
 		}
 		lineage = append(lineage, map[string]any{
-			"session_key":    seed.SessionKey,
-			"handled_by_v2":  seed.HandledByV2,
-			"sets_prompt":    seed.SetsPrompt,
-			"record":         seed.Record,
-			"sequences":      sequences,
+			"session_key":   seed.SessionKey,
+			"handled_by_v2": seed.HandledByV2,
+			"sets_prompt":   seed.SetsPrompt,
+			"record":        seed.Record,
+			"sequences":     sequences,
 		})
 	}
 	requests := map[string]any{}
@@ -2268,12 +2268,12 @@ func (c *RetentionCheckpoint) ToState(encodeMessages MessageEncoder) map[string]
 		usage[key] = value
 	}
 	return map[string]any{
-		"version":  CheckpointStateVersion,
-		"subject":  subject,
+		"version": CheckpointStateVersion,
+		"subject": subject,
 		"turns": map[string]any{
-			"max_number":      c.Turns.MaxNumber,
-			"unnumbered":      c.Turns.Unnumbered,
-			"trace_turn_ids":  traceTurnIDs,
+			"max_number":     c.Turns.MaxNumber,
+			"unnumbered":     c.Turns.Unnumbered,
+			"trace_turn_ids": traceTurnIDs,
 		},
 		"requests": requests,
 		"lineage":  lineage,

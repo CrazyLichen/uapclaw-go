@@ -34,13 +34,13 @@ const TrajectoryArchiveEntryName = "trajectory.jsonl"
 
 // host 常量（Python: host.py:33-42）。
 const (
-	chunkBytes            = 2 * 1024 * 1024
-	archiveSpoolMaxBytes  = 16 * 1024 * 1024
-	archiveWriteChunk     = 1024 * 1024
-	maxHeldBlobs          = 32
-	maxSQLiteInteger      = int64(^uint64(0) >> 1)
-	maxFramePage          = 2000
-	maxSequenceRequest    = 200
+	chunkBytes           = 2 * 1024 * 1024
+	archiveSpoolMaxBytes = 16 * 1024 * 1024
+	archiveWriteChunk    = 1024 * 1024
+	maxHeldBlobs         = 32
+	maxSQLiteInteger     = int64(^uint64(0) >> 1)
+	maxFramePage         = 2000
+	maxSequenceRequest   = 200
 )
 
 // 身份哈希形态（Python: :40-42）。
@@ -52,14 +52,14 @@ var (
 
 // jsonMethods JSON 查询方法闭集。Python: _JSON_METHODS :44-55。
 var jsonMethods = map[schema.ReqMethod]bool{
-	schema.ReqMethodTrajectorySubjectsList:   true,
+	schema.ReqMethodTrajectorySubjectsList:    true,
 	schema.ReqMethodTrajectoryStreamFramesGet: true,
-	schema.ReqMethodTrajectorySequencesGet:   true,
-	schema.ReqMethodTrajectoryCheckpointsGet: true,
-	schema.ReqMethodTrajectoryUsageGet:       true,
-	schema.ReqMethodTrajectorySubjectGet:     true,
-	schema.ReqMethodTrajectoryRawGet:         true,
-	schema.ReqMethodTrajectoryArchiveOpen:    true,
+	schema.ReqMethodTrajectorySequencesGet:    true,
+	schema.ReqMethodTrajectoryCheckpointsGet:  true,
+	schema.ReqMethodTrajectoryUsageGet:        true,
+	schema.ReqMethodTrajectorySubjectGet:      true,
+	schema.ReqMethodTrajectoryRawGet:          true,
+	schema.ReqMethodTrajectoryArchiveOpen:     true,
 }
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -587,7 +587,7 @@ func (h *TrajectoryHost) closeBlob(params map[string]any) (map[string]any, error
 
 // chunkBuffer 归档写入缓冲。
 type chunkBuffer struct {
-	limit  int
+	limit   int
 	pending []byte
 }
 

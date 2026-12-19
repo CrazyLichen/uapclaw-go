@@ -8,9 +8,9 @@ import (
 	"errors"
 	"time"
 
-	agentteamsobs "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/observability"
 	"github.com/rs/zerolog"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	agentteamsobs "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/observability"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -66,11 +66,11 @@ func AddressedSequenceDataFromCore(sequence *agentteamsobs.AddressedSequence) (A
 		blobs[k] = copied
 	}
 	return AddressedSequenceData{
-		Key:    sequence.Key,
+		Key:     sequence.Key,
 		SeqHash: sequence.SeqHash,
-		Depth:  sequence.Depth,
-		Nodes:  nodes,
-		Blobs:  blobs,
+		Depth:   sequence.Depth,
+		Nodes:   nodes,
+		Blobs:   blobs,
 	}, nil
 }
 
@@ -126,17 +126,17 @@ func StreamFrameDataFromCore(record agentteamsobs.StreamFrameRecord) (StreamFram
 		return StreamFrameData{}, errors.New("frame timestamp must be non-negative")
 	}
 	return StreamFrameData{
-		SessionID:         *sessionID,
+		SessionID:          *sessionID,
 		ExecutionSubjectID: derefOr(normalizeText(record.ExecutionSubjectID, false), ""),
-		TraceID:           *traceID,
-		SpanID:            *spanID,
-		Sequence:          record.Sequence,
-		Kind:              *kind,
-		TimestampUnixNano: record.TimestampUnixNano,
-		Text:              frameText(record.Text),
-		ToolCallID:        normalizeText(record.ToolCallID, false),
-		ToolName:          normalizeText(record.ToolName, false),
-		ArgumentsDelta:    frameText(record.ArgumentsDelta),
+		TraceID:            *traceID,
+		SpanID:             *spanID,
+		Sequence:           record.Sequence,
+		Kind:               *kind,
+		TimestampUnixNano:  record.TimestampUnixNano,
+		Text:               frameText(record.Text),
+		ToolCallID:         normalizeText(record.ToolCallID, false),
+		ToolName:           normalizeText(record.ToolName, false),
+		ArgumentsDelta:     frameText(record.ArgumentsDelta),
 	}, nil
 }
 

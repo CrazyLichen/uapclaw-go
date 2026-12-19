@@ -3,6 +3,7 @@
 package store
 
 import (
+	"container/list"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -10,10 +11,9 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"container/list"
 
-	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/common/config"
+	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 )
 
 const sessionDeleteLogComponent = logger.ComponentChannel
@@ -53,17 +53,17 @@ type TrajectorySessionDeleteBackend interface {
 // 惰性启动，UI store 关闭时不存在），commit 仍删除 Session 的数据库文件——
 // 它们来自更早的运行。Python: session_delete.py:40-60。
 type TrajectorySessionDeleteLifecycle struct {
-	mu            sync.RWMutex
-	backend       TrajectorySessionDeleteBackend
-	databaseRoot  *string
-	states        map[string]deleteState
-	stateOrder    *list.List
+	mu             sync.RWMutex
+	backend        TrajectorySessionDeleteBackend
+	databaseRoot   *string
+	states         map[string]deleteState
+	stateOrder     *list.List
 	operationLocks map[string]*sessionOperation
 }
 
 // sessionOperation 每 session 的操作锁与持有/等待者计数。
 type sessionOperation struct {
-	mu   sync.Mutex
+	mu    sync.Mutex
 	users int
 }
 

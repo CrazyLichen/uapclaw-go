@@ -16,11 +16,11 @@ import (
 	"strings"
 	"time"
 
-	_ "github.com/mattn/go-sqlite3"
-	swarmSchema "github.com/uapclaw/uapclaw-go/internal/swarm/schema"
-	agentteamsobs "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/observability"
 	"github.com/google/uuid"
+	_ "github.com/mattn/go-sqlite3"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	agentteamsobs "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/observability"
+	swarmSchema "github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 )
 
 const logComponent = logger.ComponentChannel
@@ -272,10 +272,10 @@ CREATE TABLE IF NOT EXISTS trajectory_retention_checkpoints (
 // frameKindCodes 模型流帧种类 → 存储代码的闭集（store.py:341-347）。集合之外
 // 的 kind 是产出方的 bug，在这里响亮失败，而不是存成读者无法渲染的东西。
 var frameKindCodes = map[string]int{
-	"text-delta":       1,
-	"reasoning-delta":  2,
-	"tool-call-delta":  3,
-	"usage":            4,
+	"text-delta":      1,
+	"reasoning-delta": 2,
+	"tool-call-delta": 3,
+	"usage":           4,
 }
 
 // frameKindNames 代码 → 种类名（store.py:348）。
@@ -289,7 +289,7 @@ var frameKindNames = map[int]string{
 // ──────────────────────────── 结构体 ────────────────────────────
 
 // TrajectoryStore 单写者 SQLite 存储器，保留原始字节；零天即关闭过期清理
-//（store.py:399-409）。
+// （store.py:399-409）。
 type TrajectoryStore struct {
 	// DatabasePath 数据库文件路径
 	DatabasePath string
@@ -572,7 +572,7 @@ func rotateStoreEpoch(connection *sql.DB) error {
 }
 
 // abandonRunningCurrent 把上一次进程遗留的 running 当前态行标记为 abandoned
-//（store.py:1033-1064），返回处理行数。
+// （store.py:1033-1064），返回处理行数。
 func abandonRunningCurrent(connection *sql.DB) (int, error) {
 	rows, err := connection.Query(
 		`SELECT trace_id, span_id
@@ -713,7 +713,7 @@ func recordOwnerID(traceID, spanID string) string {
 }
 
 // checkpointSessionKey 按会话为 checkpoint 键控；无会话记录共享空键
-//（store.py:2644-2646）。
+// （store.py:2644-2646）。
 func checkpointSessionKey(sessionID string) string {
 	return sessionID
 }

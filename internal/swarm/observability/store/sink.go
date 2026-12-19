@@ -58,12 +58,12 @@ type TrajectoryRecordSink struct {
 
 	onCommit CommitCallback
 
-	queueMu       sync.Mutex
-	queue         *list.List
-	snapshotMu    sync.Mutex
-	snapshotOrder *list.List
+	queueMu         sync.Mutex
+	queue           *list.List
+	snapshotMu      sync.Mutex
+	snapshotOrder   *list.List
 	snapshotPending map[string]*agentteamsobs.OtlpSpanSnapshotRecord
-	frameQueue    *list.List
+	frameQueue      *list.List
 
 	workAvailable *sync.Cond
 	stateLock     sync.Mutex
@@ -685,12 +685,12 @@ type TrajectorySessionSinkRouter struct {
 	onCommit    CommitCallback
 	sinkFactory func(config.TrajectoryStoreSettings, CommitCallback) *TrajectoryRecordSink
 
-	queue      *list.List
-	queueMu    sync.Mutex
-	writers    map[string]*sessionWriter
-	writersMu  sync.Mutex
+	queue         *list.List
+	queueMu       sync.Mutex
+	writers       map[string]*sessionWriter
+	writersMu     sync.Mutex
 	orphanPending *list.List
-	orphansMu  sync.Mutex
+	orphansMu     sync.Mutex
 
 	stateLock sync.Mutex
 	statsLock sync.Mutex

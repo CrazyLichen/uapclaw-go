@@ -1077,17 +1077,17 @@ func AllReqMethods() []ReqMethod {
 		// 推荐面板（10.7.2）
 		ReqMethodRecommendation,
 		ReqMethodPromptSuggestionCancel,
-	// 轨迹查询（22.7）
-	ReqMethodTrajectorySubjectsList,
-	ReqMethodTrajectoryStreamFramesGet,
-	ReqMethodTrajectorySequencesGet,
-	ReqMethodTrajectoryCheckpointsGet,
-	ReqMethodTrajectoryUsageGet,
-	ReqMethodTrajectorySubjectGet,
-	ReqMethodTrajectoryRawGet,
-	ReqMethodTrajectoryArchiveOpen,
-	ReqMethodTrajectoryBlobRead,
-	ReqMethodTrajectoryBlobClose,
+		// 轨迹查询（22.7）
+		ReqMethodTrajectorySubjectsList,
+		ReqMethodTrajectoryStreamFramesGet,
+		ReqMethodTrajectorySequencesGet,
+		ReqMethodTrajectoryCheckpointsGet,
+		ReqMethodTrajectoryUsageGet,
+		ReqMethodTrajectorySubjectGet,
+		ReqMethodTrajectoryRawGet,
+		ReqMethodTrajectoryArchiveOpen,
+		ReqMethodTrajectoryBlobRead,
+		ReqMethodTrajectoryBlobClose,
 		// 会话素材（session_assets.py）
 		ReqMethodSessionAssetsList,
 		ReqMethodSessionAssetsRegister,
