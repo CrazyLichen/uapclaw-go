@@ -205,3 +205,19 @@ func collectRetrieve(t *testing.T, svc *SearchService, req SearchTestRequest) ([
 	})
 	return hits, err
 }
+
+// TestSearchHit_DocTitle透传 答案面 <title>/<description> 节点数据源
+// （DocTitle 空回退 FileName 由 buildDocumentHeader 处理；本层透传 doc 行字段）
+func TestSearchHit_DocTitle透传(t *testing.T) {
+	svc, store := newSearchSvc(t)
+	seedSearchCorpus(t, svc, "kbs1", "sc1", "退款政策说明", true)
+	require.NoError(t, store.Doc().Create(&KBDoc{ID: "d1", KBID: "kbs1",
+		FileName: "esa9100.pdf", Title: "ESA9100设备手册", Summary: "设备规程摘要",
+		CreatedAt: 1, UpdatedAt: 1}))
+	hits, err := collectRetrieve(t, svc, SearchTestRequest{KBID: "kbs1", Query: "退款", TopK: 3})
+	require.NoError(t, err)
+	require.NotEmpty(t, hits)
+	require.Equal(t, "ESA9100设备手册", hits[0].DocTitle)
+	require.Equal(t, "设备规程摘要", hits[0].Summary)
+	require.Equal(t, "esa9100.pdf", hits[0].FileName)
+}

@@ -94,6 +94,12 @@ type SearchHit struct {
 	ChunkID string `json:"chunk_id,omitempty"`
 	// FileName 来源文档名（回查 kb_doc；展示用，缺失留空）
 	FileName string `json:"file_name,omitempty"`
+	// DocTitle 文档标题（对齐 WK KnowledgeTitle；<documents> 头 <title> 节点源，
+	// 回查 doc.Title 透传，空由 buildDocumentHeader 回退 FileName）
+	DocTitle string `json:"title,omitempty"`
+	// Summary 文档 AI 摘要（doc.Summary 透传；<documents> 头 <description> 源，
+	// 对齐 WK Description=summary）
+	Summary string `json:"summary,omitempty"`
 	// Locators 原文定位原文（kb_chunk_meta.locators_json 原样透传，前端 parseLocators 消费）
 	Locators string `json:"locators,omitempty"`
 	// Source 召回来源徽标：generated_question（逐条精确）/ vector / sparse / hybrid（mode 级；
@@ -594,6 +600,11 @@ func (s *SearchService) retrieve(ctx context.Context, req SearchTestRequest) ([]
 			if !ok {
 				if doc, err := s.store.Doc().Get(sd.docID); err == nil {
 					name = doc.FileName
+					// 答案面 <title>/<description> 数据源（DocTitle 空回退
+					// FileName 在 buildDocumentHeader；Summary 对齐 WK
+					// Description=summary）
+					hit.DocTitle = doc.Title
+					hit.Summary = doc.Summary
 				}
 				docNames[sd.docID] = name
 			}
