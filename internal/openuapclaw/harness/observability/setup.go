@@ -225,6 +225,7 @@ func BuildAgentObservabilityConfig(cfgData map[string]any) *obs.ObservabilityCon
 		Exporter:                str("exporter", "otlp_grpc"),
 		Endpoint:                str("endpoint", "http://localhost:4317"),
 		SampleRate:              floatOf("sample_rate", 1.0),
+		MaxAttributes:           intOf("max_attributes", 200),
 		RedactPrompts:           boolOf("redact_prompts", false),
 		RedactCompletions:       boolOf("redact_completions", false),
 		AttributeValueMaxLength: intOf("attribute_value_max_length", 10240),

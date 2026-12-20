@@ -92,6 +92,7 @@ func (s *SyncAgentObservabilitySuite) Test装配缺省值() {
 	s.Equal("otlp_grpc", cfg.Exporter)
 	s.Equal(1.0, cfg.SampleRate)
 	s.Equal(10240, cfg.AttributeValueMaxLength)
+	s.Equal(200, cfg.MaxAttributes, "max_attributes 缺省 200（Python observability_runtime.py:48）")
 	s.Equal(filepath.Join(workspace.WorkspaceDir(), ".trace"), cfg.TracesDir)
 }
 
@@ -99,16 +100,18 @@ func (s *SyncAgentObservabilitySuite) Test装配缺省值() {
 func (s *SyncAgentObservabilitySuite) Test装配节覆盖() {
 	cfg := BuildAgentObservabilityConfig(map[string]any{
 		"agent_observability": map[string]any{
-			"service_name": "svc-x",
-			"exporter":     "file",
-			"sample_rate":  0.5,
-			"traces_dir":   s.dir,
+			"service_name":   "svc-x",
+			"exporter":       "file",
+			"sample_rate":    0.5,
+			"traces_dir":     s.dir,
+			"max_attributes": float64(500),
 		},
 	})
 	s.Equal("svc-x", cfg.ServiceName)
 	s.Equal("file", cfg.Exporter)
 	s.Equal(0.5, cfg.SampleRate)
 	s.Equal(s.dir, cfg.TracesDir)
+	s.Equal(500, cfg.MaxAttributes, "max_attributes 节值覆盖缺省")
 }
 
 // TestTrajectoryUIEnabled兜底拉起 trajectory_ui.enabled=true 单独拉起数据面

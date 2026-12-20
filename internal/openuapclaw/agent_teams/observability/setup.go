@@ -151,10 +151,15 @@ func InitObservability(config *ObservabilityConfig, opts ...ObservabilityOption)
 		sdktrace.TraceIDRatioBased(config.SampleRate),
 	)
 
-	// Python: _provider = TracerProvider(resource=resource, sampler=sampler)
+	// Python: runtime.py:153-155 TracerProvider(resource=..., sampler=...,
+	// span_limits=SpanLimits(max_attributes=config.max_attributes))——只覆写
+	// 属性数上限，其余 span limits 取 SDK 默认。
+	spanLimits := sdktrace.NewSpanLimits()
+	spanLimits.AttributeCountLimit = config.MaxAttributes
 	tpOpts := []sdktrace.TracerProviderOption{
 		sdktrace.WithResource(res),
 		sdktrace.WithSampler(sampler),
+		sdktrace.WithSpanLimits(spanLimits),
 	}
 
 	// 构建导出器

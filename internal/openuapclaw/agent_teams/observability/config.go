@@ -15,6 +15,10 @@ type ObservabilityConfig struct {
 	Endpoint string
 	// SampleRate 采样率（0.0 - 1.0）
 	SampleRate float64
+	// MaxAttributes 单 span 属性数上限（SpanLimits.AttributeCountLimit）。
+	// Python: extensions/observability/config.py:78 max_attributes（默认 200）；
+	// runtime.py:154 SpanLimits(max_attributes=config.max_attributes)
+	MaxAttributes int
 	// RedactPrompts 为 true 时哈希/截断 prompt 内容
 	RedactPrompts bool
 	// RedactCompletions 为 true 时哈希/截断 completion 内容
@@ -59,6 +63,7 @@ func DefaultObservabilityConfig() *ObservabilityConfig {
 		Exporter:                "otlp_grpc",
 		Endpoint:                "http://localhost:4317",
 		SampleRate:              1.0,
+		MaxAttributes:           200,
 		RedactPrompts:           false,
 		RedactCompletions:       false,
 		AttributeValueMaxLength: 8192,
