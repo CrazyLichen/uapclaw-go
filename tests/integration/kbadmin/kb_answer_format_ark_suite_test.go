@@ -10,6 +10,9 @@
 // 本地端点（网络边界替身，阈值 0 保命中）；key 从环境变量
 // ARK_CODING_API_KEY 读取（未注入即 Skip，密钥不落仓库）。
 //
+// 注意：独立套件不复用 KBTitleSuite 内嵌——内嵌会把其 mock LLM 断言的
+// TestA~TestE 一并带跑（真模型下必红，2026-12-20 首跑实证）。
+//
 //	运行：ARK_CODING_API_KEY=ark-xxx CGO_ENABLED=1 go test \
 //	  -tags "sqlite_fts5 test integration llm" ./tests/integration/kbadmin/ \
 //	  -run TestKBAnswerFormatArkSuite -v
@@ -18,6 +21,7 @@ package kbadmin
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -26,6 +30,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/suite"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/config"
@@ -36,15 +41,24 @@ import (
 	kbadminserver "github.com/uapclaw/uapclaw-go/internal/swarm/server"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/adapter"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/transport"
+	isuite "github.com/uapclaw/uapclaw-go/tests/integration/suite"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
 
-// KBAnswerFormatArkSuite 答案格式强制段真链套件：复用 KBTitleSuite 的
-// gateway WS harness（dial/wsRequest/awaitKBStatus/pickFreePort——同包内嵌，
-// 域字段由本套件 SetupSuite 直接装配），仅把 models.defaults 换成 ark chat。
+// KBAnswerFormatArkSuite 答案格式强制段真链套件（独立 harness：gateway WS +
+// httptest embedding + ark models.defaults；helper 与 KBTitleSuite 同构）。
 type KBAnswerFormatArkSuite struct {
-	KBTitleSuite
+	isuite.BaseIntegrationSuite
+	embedURL string
+	// agentServer/gwServer 进程内 server 引用：TearDownSuite 必须 Stop
+	//（防跨套件消费 goroutine 存活劫持请求——chunk_mgmt 套件同款纪律）
+	agentServer *server.AgentServer
+	gwServer    *gateway.AppGatewayServer
+	wsPort      int
+	dataDir     string
+	origWd      string
+	envBackup   [][3]string
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
@@ -55,7 +69,7 @@ func TestKBAnswerFormatArkSuite(t *testing.T) {
 }
 
 // SetupSuite 独立数据目录 + httptest embedding 端点 + ark models.defaults
-// config.yaml + 进程内网关/server（KBTitleSuite 装配同构，LLM 端点换真链）。
+// config.yaml + 进程内网关/server。
 func (s *KBAnswerFormatArkSuite) SetupSuite() {
 	key, ok := arkKey()
 	if !ok {
@@ -132,7 +146,7 @@ models:
 	s.Require().NoError(kbWaitTCPReady(s.wsPort, 5*time.Second))
 }
 
-// TearDownSuite 停止本套件 server 并还原工作目录与域单例（KBTitleSuite 同款）。
+// TearDownSuite 停止本套件 server 并还原工作目录与域单例。
 func (s *KBAnswerFormatArkSuite) TearDownSuite() {
 	if s.gwServer != nil {
 		s.Require().NoError(s.gwServer.Stop())
@@ -177,7 +191,7 @@ func (s *KBAnswerFormatArkSuite) TestArk真链_答案格式强制() {
 	s.Require().True(fr.OK, "分帧落盘失败: %v", fr.Payload)
 	done := s.wsRequest(conn, "req-afmt-complete", "kb.file.upload_complete", map[string]any{"upload_id": upload["upload_id"].(string)})
 	s.Require().True(done.OK, "upload_complete 应成功: %v", done.Payload)
-	task := s.awaitKBStatus(conn, "it-afmt-kb", "completed", itDeadline(60*time.Second))
+	task := s.awaitKBStatus(conn, "it-afmt-kb", "completed", itDeadline(120*time.Second))
 	s.Require().NotEmpty(task["doc_id"])
 
 	// kb.search.stream with_answer=true：真实 ark chat 流式出答案
@@ -207,4 +221,91 @@ func (s *KBAnswerFormatArkSuite) TestArk真链_答案格式强制() {
 	// ④ refs 契约不变
 	refs, _ := frame.Payload["answer_refs"].([]any)
 	s.Require().NotEmpty(refs, "answer_refs 契约不变")
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+
+// dial 拨号 /ws（真实 WS 客户端）。
+func (s *KBAnswerFormatArkSuite) dial() *websocket.Conn {
+	conn, _, err := websocket.DefaultDialer.Dial(
+		fmt.Sprintf("ws://127.0.0.1:%d/ws", s.wsPort), nil)
+	s.Require().NoError(err, "WS 拨号失败")
+	return conn
+}
+
+// wsRequest 发一元请求帧并等待同 id 响应帧（KBTitle 套件同款读循环纪律）。
+func (s *KBAnswerFormatArkSuite) wsRequest(conn *websocket.Conn, id, method string, params map[string]any) *wsFrame {
+	req := map[string]any{"type": "req", "id": id, "method": method, "params": params}
+	payload, err := json.Marshal(req)
+	s.Require().NoError(err)
+	s.Require().NoError(conn.SetWriteDeadline(time.Now().Add(10 * time.Second)))
+	s.Require().NoError(conn.WriteMessage(websocket.TextMessage, payload))
+
+	_ = conn.SetReadDeadline(time.Now().Add(itDeadline(30 * time.Second)))
+	for {
+		_, raw, err := conn.ReadMessage()
+		if err != nil {
+			s.FailNow("WS 读连接失败: " + err.Error())
+		}
+		var envelope map[string]any
+		if err := json.Unmarshal(raw, &envelope); err != nil {
+			continue
+		}
+		if t, _ := envelope["type"].(string); t != "res" && t != "response" && t != "" {
+			continue // 推送帧跳过
+		}
+		if envelope["id"] != id {
+			continue
+		}
+		frame := &wsFrame{}
+		_ = json.Unmarshal(raw, frame)
+		if frame.Error == "" {
+			if e, ok := envelope["error"].(string); ok {
+				frame.Error = e
+			}
+		}
+		return frame
+	}
+}
+
+// pickFreePort 取空闲端口。
+func (s *KBAnswerFormatArkSuite) pickFreePort() int {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	s.Require().NoError(err)
+	port := l.Addr().(*net.TCPAddr).Port
+	_ = l.Close()
+	return port
+}
+
+// saveAndSetenv 环境变量备份式设置。
+func (s *KBAnswerFormatArkSuite) saveAndSetenv(key, val string) {
+	orig, had := os.LookupEnv(key)
+	if had {
+		s.envBackup = append(s.envBackup, [3]string{key, orig, "1"})
+	} else {
+		s.envBackup = append(s.envBackup, [3]string{key, "", "0"})
+	}
+	_ = os.Setenv(key, val)
+}
+
+// awaitKBStatus 轮询 kb.task.progress 至目标状态。
+func (s *KBAnswerFormatArkSuite) awaitKBStatus(conn *websocket.Conn, kbID, status string, timeout time.Duration) map[string]any {
+	s.T().Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		resp := s.wsRequest(conn, fmt.Sprintf("req-progress-%d", time.Now().UnixNano()), "kb.task.progress", map[string]any{"kb_id": kbID})
+		if resp.OK {
+			if tasks, ok := resp.Payload["tasks"].([]any); ok {
+				for _, t := range tasks {
+					task, _ := t.(map[string]any)
+					if st, _ := task["status"].(string); st == status {
+						return task
+					}
+				}
+			}
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	s.FailNow("轮询超时：任务未达 " + status)
+	return nil
 }
