@@ -91,6 +91,38 @@ func trimTrailingNewline(data []byte) []byte {
 	return data
 }
 
+// orDefaultAny 等价 Python `x or default`（nil/空串回默认）。
+func orDefaultAny(value, def any) any {
+	if value == nil {
+		return def
+	}
+	if str, ok := value.(string); ok && str == "" {
+		return def
+	}
+	return value
+}
+
+// firstNonNilValue 返回首个非 nil 参数（等价 Python  取值序）。
+func firstNonNilValue(values ...any) any {
+	for _, value := range values {
+		if value != nil {
+			return value
+		}
+	}
+	return nil
+}
+
+// jsonMarshalNoEscape 等价 json.dumps(ensure_ascii=False)（紧凑单行）。
+func jsonMarshalNoEscape(value any) ([]byte, error) {
+	buf := &bytes.Buffer{}
+	encoder := json.NewEncoder(buf)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(value); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
 // hexToken 临时文件随机后缀（等价 uuid4().hex）。
 func hexToken() string {
 	var buf [16]byte
@@ -98,4 +130,9 @@ func hexToken() string {
 		buf[i] = hexRandByte()
 	}
 	return fmt.Sprintf("%x", buf[:])
+}
+
+// jsonUnmarshalInto 泛化 Unmarshal（llm.go remarshal 消费）。
+func jsonUnmarshalInto(data []byte, out any) error {
+	return json.Unmarshal(data, out)
 }
