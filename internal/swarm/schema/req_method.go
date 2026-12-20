@@ -121,6 +121,10 @@ const (
 	ReqMethodSessionCreate ReqMethod = "session.create"
 	// ReqMethodSessionSwitch 切换会话
 	ReqMethodSessionSwitch ReqMethod = "session.switch"
+	// ReqMethodSymphonyGraphStatus Symphony 图谱状态查询（16.6a 批二偏差新-d）
+	ReqMethodSymphonyGraphStatus ReqMethod = "symphony.graph_status"
+	// ReqMethodSymphonyGraph Symphony 公开图谱载荷查询（16.6a 批二偏差新-d）
+	ReqMethodSymphonyGraph ReqMethod = "symphony.graph"
 	// ReqMethodSessionPlanStatus 只读查询会话是否处于计划模式
 	ReqMethodSessionPlanStatus ReqMethod = "session.plan_status"
 	// ReqMethodSessionDelete 删除会话

@@ -191,7 +191,8 @@ func (e *SymphonyGraphEngine) FlushObservations(timeout float64) error {
 
 // Close 排空并停止门面持有的观测 worker（对齐 graph_engine.py:175）
 //
-// 偏差 D-16-2-b：⤴️16.10 观测层落地后实装
+// 偏差 D-16-2-b：⤴️16.10 观测层落地后实装排空——当前无观测 worker，
+// 排空零 worker 为成功（Python observation_service.close() 在真实服务上同样无错）。
 func (e *SymphonyGraphEngine) Close() error {
-	return fmt.Errorf("observation service is not implemented yet (deferred to 16.10)")
+	return nil
 }

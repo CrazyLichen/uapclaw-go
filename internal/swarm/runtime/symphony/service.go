@@ -1,0 +1,711 @@
+package symphony
+
+// service.go SwarmSymphonyService 主体（一比一对齐 service.py:212-1246 主体段；
+// 候选/flow 段见 service_candidates.go，web/log 段见 service_web.go——偏差 新-c）。
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	coresymphony "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration/language"
+	swarmcommon "github.com/uapclaw/uapclaw-go/internal/swarm/common"
+)
+
+// SwarmSymphonyService 持有所有 Agent 工具共用的进程级 Symphony runtime
+// （对齐 service.py:212）。
+
+// SwarmSymphonyService 主体结构。
+type SwarmSymphonyService struct {
+	// buildGuard 构建守卫（asyncio.Lock → mutex，D-16.6a-1 同族）
+	buildGuard sync.Mutex
+	// activeBuildID 在途构建标识（空=无）
+	activeBuildID string
+	// runtime 缓存的默认 runtime
+	runtime *SymphonyRuntimeType
+	// runtimeKey runtime 缓存键（service.py:533 key 元组展开承载）
+	runtimeKey string
+	// closing 关闭中
+	closing bool
+	// closeOnce 关闭单次
+	closeOnce sync.Once
+	// statusMu/status* 状态缓存族（对齐 _graph_status_* 字段）
+	statusMu           sync.Mutex
+	statusCacheKey     *GraphStatusCacheKey
+	statusCachePayload map[string]any
+	statusCacheCreated time.Time
+	statusGeneration   int
+	// notifiedCandidates 已通知候选（(recipe_id,version)→"id:ver"）
+	notifiedCandidates map[string]bool
+	// installReceipts 安装回执
+	installReceipts map[string]map[string]any
+	// configProvider 配置读取缝（测试注入；nil 走 symphony_config 默认）
+	ConfigProvider func() (*swarmcommon.SymphonyConfig, error)
+}
+
+// NewSwarmSymphonyService 构造（对齐 service.py:214 __init__ 全字段）。
+func NewSwarmSymphonyService() *SwarmSymphonyService {
+	return &SwarmSymphonyService{
+		notifiedCandidates: map[string]bool{},
+		installReceipts:    map[string]map[string]any{},
+	}
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+
+// LoadServiceConfig 配置读取（对齐 load_symphony_config 调用点；注入缝承载）。
+func (s *SwarmSymphonyService) LoadServiceConfig() (*swarmcommon.SymphonyConfig, error) {
+	if s.ConfigProvider != nil {
+		return s.ConfigProvider()
+	}
+	// swarm/common.LoadSymphonyConfig 经 SetSymphonyConfigLoader 注入缝承载
+	return swarmcommon.LoadSymphonyConfig(nil)
+}
+
+// GraphStatus 服务级状态（对齐 service.py:240 graph_status 五步）。
+func (s *SwarmSymphonyService) GraphStatus(ctx context.Context) (map[string]any, error) {
+	config, err := s.LoadServiceConfig()
+	if err != nil {
+		return nil, err
+	}
+	skillsRoot := config.Paths.SkillsRoot
+	graphDir := config.Paths.GraphDir
+	s.repairInterruptedBuildState(graphDir)
+	cacheKey := GraphStatusCacheKeyOf(config, skillsRoot, graphDir)
+	graphPayload := s.cachedGraphStatus(config, skillsRoot, graphDir, cacheKey)
+	return ComposeGraphStatusPayload(graphPayload, graphDir), nil
+}
+
+// cachedGraphStatus 仅缓存昂贵扫描（对齐 service.py:265 _cached_graph_status）。
+func (s *SwarmSymphonyService) cachedGraphStatus(
+	config *swarmcommon.SymphonyConfig,
+	skillsRoot, graphDir string,
+	cacheKey *GraphStatusCacheKey,
+) map[string]any {
+	s.statusMu.Lock()
+	cached := s.statusCachePayload
+	fresh := s.graphStatusCacheIsFresh(cacheKey)
+	s.statusMu.Unlock()
+	if fresh && cached != nil {
+		return cached
+	}
+	buildStatus := func() map[string]any {
+		// Freshness follows the model identity captured by the published graph.
+		// The current default model is an online planning concern and must not
+		// make that graph stale merely because it changed.（注释原文）
+		result, err := GraphStatus(skillsRoot, graphDir, nil, config, nil)
+		if err != nil {
+			return map[string]any{"success": false, "detail": fmt.Sprintf("%v", err)}
+		}
+		return result.ToDict()
+	}
+	s.statusMu.Lock()
+	defer s.statusMu.Unlock()
+	cached = s.statusCachePayload
+	if s.graphStatusCacheIsFresh(cacheKey) && cached != nil {
+		return cached
+	}
+	generation := s.statusGeneration
+	payload := buildStatus()
+	if generation == s.statusGeneration {
+		s.statusCacheKey = cacheKey
+		s.statusCachePayload = payload
+		s.statusCacheCreated = time.Now()
+	}
+	return payload
+}
+
+// graphStatusCacheIsFresh 缓存新鲜判定（对齐 service.py:298）。
+func (s *SwarmSymphonyService) graphStatusCacheIsFresh(cacheKey *GraphStatusCacheKey) bool {
+	if !s.statusCacheKey.Equal(cacheKey) || s.statusCachePayload == nil {
+		return false
+	}
+	age := time.Since(s.statusCacheCreated).Seconds()
+	return age < GraphStatusCacheTTLSeconds
+}
+
+// invalidateGraphStatusCache 构建改变输入后丢弃缓存（对齐 service.py:307）。
+func (s *SwarmSymphonyService) invalidateGraphStatusCache() {
+	s.statusGeneration++
+	s.statusCacheKey = nil
+	s.statusCachePayload = nil
+	s.statusCacheCreated = time.Time{}
+}
+
+// RefreshGraph 构建或刷新（对齐 service.py:314 refresh_graph）。
+func (s *SwarmSymphonyService) RefreshGraph(ctx context.Context, force bool, progress func(map[string]any), llmConfig *LLMConfig) map[string]any {
+	return s.buildGraph(ctx, force, progress, false, nil, llmConfig)
+}
+
+// StartRefreshGraph 启动或复用进程级后台构建（对齐 service.py:327；
+// asyncio task → goroutine，activeBuildID 承载）。
+func (s *SwarmSymphonyService) StartRefreshGraph(ctx context.Context, force bool) map[string]any {
+	config, err := s.LoadServiceConfig()
+	if err != nil {
+		return map[string]any{"success": false, "detail": fmt.Sprintf("%v", err)}
+	}
+	graphDir := config.Paths.GraphDir
+	s.buildGuard.Lock()
+	s.invalidateGraphStatusCache()
+	running := s.activeBuildID != ""
+	if running {
+		s.buildGuard.Unlock()
+		payload := map[string]any{
+			"success": true, "background": true, "build_status": "running",
+			"graph_dir": graphDir, "detail": "技能总谱已在后台构建中。",
+		}
+		for key, value := range BuildLogPayload(graphDir, 80) {
+			payload[key] = value
+		}
+		if progress, isMap := payload["build_progress"].(map[string]any); !isMap || progress["status"] != "running" {
+			payload["build_progress"] = StartingBuildProgress()
+		}
+		return payload
+	}
+	buildLogger := NewBuildProcessLogger(filepath.Join(graphDir, buildLogFilename), nil)
+	buildLogger.Reset()
+	buildLogger.Record("update.start", map[string]any{"skills_root": config.Paths.SkillsRoot, "out_dir": graphDir, "force": force})
+	s.activeBuildID = NewRunID()
+	go func() {
+		s.buildGraph(ctx, force, nil, true, config, nil)
+	}()
+	s.buildGuard.Unlock()
+	payload := map[string]any{
+		"success": true, "background": true, "build_status": "running",
+		"graph_dir": graphDir, "detail": "技能总谱后台构建已启动。",
+	}
+	for key, value := range BuildLogPayload(graphDir, 80) {
+		payload[key] = value
+	}
+	return payload
+}
+
+// CancelBuild 取消构建（对齐 service.py:371）。
+func (s *SwarmSymphonyService) CancelBuild(ctx context.Context) map[string]any {
+	config, err := s.LoadServiceConfig()
+	if err != nil {
+		return map[string]any{"success": false, "detail": fmt.Sprintf("%v", err)}
+	}
+	graphDir := config.Paths.GraphDir
+	s.buildGuard.Lock()
+	running := s.activeBuildID != ""
+	if running {
+		s.activeBuildID = ""
+		s.invalidateGraphStatusCache()
+	}
+	s.buildGuard.Unlock()
+	if !running {
+		RepairInterruptedBuildLog(graphDir)
+		s.invalidateGraphStatusCache()
+		payload := map[string]any{
+			"success": false, "graph_dir": graphDir, "cancelled": false,
+			"build_status": "idle", "detail": "当前没有正在运行的技能总谱构建。",
+		}
+		for key, value := range BuildLogPayload(graphDir, 80) {
+			payload[key] = value
+		}
+		payload["build_status"] = "idle"
+		return payload
+	}
+	payload := map[string]any{
+		"success": true, "graph_dir": graphDir, "cancelled": true,
+		"build_status": "cancelled", "detail": "已取消技能总谱构建，已完成的缓存和 checkpoint 会保留。",
+	}
+	for key, value := range BuildLogPayload(graphDir, 80) {
+		payload[key] = value
+	}
+	return payload
+}
+
+// Graph Web UI 消费形态的公开图谱工件（对齐 service.py:412 graph）。
+func (s *SwarmSymphonyService) Graph(ctx context.Context) map[string]any {
+	config, cfgErr := s.LoadServiceConfig()
+	graphDir := ""
+	if cfgErr == nil {
+		graphDir = config.Paths.GraphDir
+		s.repairInterruptedBuildState(graphDir)
+	}
+	var payload map[string]any
+	artifact, readErr := s.readGraphArtifact(graphDir)
+	if cfgErr != nil || readErr != nil {
+		payload = map[string]any{
+			"success": false, "graph_dir": graphDir,
+			"detail": "技能总谱不存在或不完整，请先构建总谱。",
+		}
+		if readErr != nil {
+			payload["error"] = fmt.Sprintf("%v", readErr)
+		}
+	} else {
+		minEdge := 0.0
+		disabled := []string{}
+		if cfgErr == nil {
+			minEdge = config.Orchestration.MinEdgeConfidence
+		}
+		payload = WebGraphPayload(artifact, graphDir, minEdge, disabled, config.Paths.SkillsRoot)
+	}
+	for key, value := range BuildLogPayload(graphDir, 80) {
+		payload[key] = value
+	}
+	PreferBuildFailureDetail(payload)
+	return payload
+}
+
+// Plan 编排规划（对齐 service.py:455 plan 七步；runtime.graph_engine.plan →
+// 批一 engine.Plan 门面委派）。
+func (s *SwarmSymphonyService) Plan(ctx context.Context, query string, mode string, candidateSkillIDs []string, progress func(map[string]any), llmConfig *LLMConfig) map[string]any {
+	query = strings.TrimSpace(query)
+	if query == "" {
+		return map[string]any{"success": false, "detail": "query is required"}
+	}
+	candidateIDs := CandidateIDsFromSkillIDs(candidateSkillIDs)
+	config, cfgErr := s.LoadServiceConfig()
+	if cfgErr != nil {
+		return map[string]any{"success": false, "detail": fmt.Sprintf("%v", cfgErr)}
+	}
+	requestedMode := strings.TrimSpace(orDefaultString(mode, config.Orchestration.Mode))
+	// 对齐 service.py:477：模式合法性预检（orchestration_config_from_swarm raise → detail）
+	if _, modeErr := OrchestrationConfigFromSwarm(config, requestedMode); modeErr != nil {
+		return map[string]any{"success": false, "detail": fmt.Sprintf("%v", modeErr)}
+	}
+	status, statusErr := s.GraphStatus(ctx)
+	if statusErr != nil {
+		return map[string]any{"success": false, "detail": fmt.Sprintf("%v", statusErr)}
+	}
+	if status["success"] == false {
+		return map[string]any{"success": false, "detail": "Skill Score status check failed before planning", "graph_status": status}
+	}
+	var graphBuild map[string]any
+	if GraphNeedsBuild(status) {
+		graphBuild = s.RefreshGraph(ctx, false, progress, llmConfig)
+		if graphBuild["success"] == false {
+			failure := map[string]any{
+				"success": false, "detail": "Skill Score build failed before planning",
+				"graph_status": status, "graph_build": graphBuild,
+			}
+			if graphBuild["reason"] == "graph_preparing" {
+				failure["reason"] = "graph_preparing"
+				failure["retryable"] = false
+				failure["build_status"] = "running"
+				failure["operation"] = "plan"
+				failure["detail"] = orDefaultString(pyStrOf(graphBuild["detail"]), pyStrOf(failure["detail"]))
+			}
+			return failure
+		}
+		graphBuild["rebuilt"] = true
+	}
+	transientRuntime := llmConfig != nil
+	runtime, runtimeErr := s.runtimeFor(config, llmConfig)
+	var payload map[string]any
+	if runtimeErr != nil {
+		payload = map[string]any{"success": false, "detail": fmt.Sprintf("%v", runtimeErr)}
+	} else {
+		graphEngine := runtime.GraphEngine
+		publicPayload, planErr := graphEngine.Plan(ctx, query, candidateIDs, ResolveOrchestrationLanguageFromConfig(), nil, nil, runtime.GraphScopeID, "", "", requestedMode, nil)
+		if planErr != nil {
+			payload = map[string]any{"success": false, "detail": fmt.Sprintf("%v", planErr)}
+		} else {
+			payload = publicPayload
+		}
+	}
+	if transientRuntime && runtime != nil {
+		_ = runtime.Aclose()
+	}
+	if payload == nil {
+		return map[string]any{"success": false, "detail": "Symphony orchestration returned an invalid payload", "graph_status": status}
+	}
+	if payload["success"] == false {
+		merged := map[string]any{"success": false, "graph_status": status}
+		if graphBuild != nil {
+			merged["graph_build"] = graphBuild
+		}
+		for key, value := range payload {
+			merged[key] = value
+		}
+		return merged
+	}
+	plannedGraph, isMap := payload["planned_graph"].(map[string]any)
+	if !isMap {
+		missing := map[string]any{"success": false, "detail": "Symphony orchestration returned no planned_graph", "graph_status": status}
+		if graphBuild != nil {
+			missing["graph_build"] = graphBuild
+		}
+		return missing
+	}
+	result := map[string]any{"success": true, "planned_graph": plannedGraph}
+	if graphBuild != nil {
+		result["graph_build"] = graphBuild
+	}
+	return result
+}
+
+// SubmitEvolutionAndNotify 提交 Rail 图对并投递新安装候选（对齐 service.py:615；
+// Flow 段 16.8 未实装——submit_evolution 桩化后本方法降级 no-op）。
+func (s *SwarmSymphonyService) SubmitEvolutionAndNotify(ctx context.Context, plannedGraph, executionGraph map[string]any, sessionID, captureMode, channelID string) error {
+	config, err := s.LoadServiceConfig()
+	if err != nil {
+		return err
+	}
+	if !config.Enabled || !swarmcommon.EvolutionFlowEnabled(config) {
+		return nil
+	}
+	// runtime.submit_evolution → 16.10 观测桩错误承载（D-16.6a-b2-1）——
+	// Python 在此处捕获异常仅 Warn，Go 同形降级
+	runtime, runtimeErr := s.runtimeFor(config, nil)
+	if runtimeErr != nil {
+		return nil
+	}
+	_, _ = runtime.SubmitEvolution(plannedGraph, executionGraph, sessionID, captureMode)
+	return nil
+}
+
+// Start Flow 恢复启动（对齐 service.py:687 start；Flow 未实装 → no-op）。
+func (s *SwarmSymphonyService) Start(ctx context.Context) error {
+	config, err := s.LoadServiceConfig()
+	if err != nil {
+		return err
+	}
+	if !config.Enabled || !swarmcommon.EvolutionFlowEnabled(config) {
+		return nil
+	}
+	_, err = s.runtimeFor(config, nil)
+	return err
+}
+
+// RuntimeFor Rail 装配的进程级 runtime（对齐 service.py:610 runtime property）。
+func (s *SwarmSymphonyService) RuntimeFor(ctx context.Context) (*SymphonyRuntimeType, error) {
+	config, err := s.LoadServiceConfig()
+	if err != nil {
+		return nil, err
+	}
+	return s.runtimeFor(config, nil)
+}
+
+// Close 关闭（对齐 service.py:943 close）。
+func (s *SwarmSymphonyService) Close() error {
+	var err error
+	s.closeOnce.Do(func() {
+		s.closing = true
+		if s.runtime != nil {
+			err = s.runtime.Close()
+			s.runtime = nil
+			s.runtimeKey = ""
+		}
+	})
+	return err
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+
+// buildGraph 构建主链（对齐 service.py:491 _build_graph，步骤序照搬；
+// probe → service_build_graph → 取消/失败载荷族）。
+func (s *SwarmSymphonyService) buildGraph(ctx context.Context, force bool, progress func(map[string]any), prestarted bool, config *swarmcommon.SymphonyConfig, llmConfig *LLMConfig) map[string]any {
+	if config == nil {
+		loaded, err := s.LoadServiceConfig()
+		if err != nil {
+			return map[string]any{"success": false, "detail": fmt.Sprintf("%v", err)}
+		}
+		config = loaded
+	}
+	skillsRoot := config.Paths.SkillsRoot
+	graphDir := config.Paths.GraphDir
+	currentTask := NewRunID()
+	s.buildGuard.Lock()
+	activeTask := s.activeBuildID
+	if activeTask != "" && activeTask != currentTask {
+		s.buildGuard.Unlock()
+		payload := map[string]any{
+			"success": false, "graph_dir": graphDir, "reason": "graph_preparing",
+			"retryable": false, "build_status": "running",
+			"detail": "已有技能总谱构建正在运行，请等待完成或先取消当前构建。",
+		}
+		for key, value := range BuildLogPayload(graphDir, 80) {
+			payload[key] = value
+		}
+		return payload
+	}
+	s.activeBuildID = currentTask
+	s.invalidateGraphStatusCache()
+	s.buildGuard.Unlock()
+	progressDispatcher := NewOrderedProgressDispatcher(progress)
+	progressDispatcher.Start()
+	buildLogger := NewBuildProcessLogger(filepath.Join(graphDir, buildLogFilename), progressDispatcher)
+	defer func() {
+		s.invalidateGraphStatusCache()
+		progressDispatcher.Close()
+		// 仅清理本任务占用（后台 goroutine 与 CancelBuild 竞态防护）
+		s.buildGuard.Lock()
+		if s.activeBuildID == currentTask {
+			s.activeBuildID = ""
+		}
+		s.buildGuard.Unlock()
+	}()
+	if !prestarted {
+		buildLogger.Reset()
+		buildLogger.Record("update.start", map[string]any{"skills_root": skillsRoot, "out_dir": graphDir, "force": force})
+	}
+	// 对齐 service.py:618-640：模型探测
+	if llmConfig == nil {
+		resolved, resolveErr := LLMConfigFromDefaultModel()
+		if resolveErr != nil {
+			buildLogger.Record("update.failed", map[string]any{"error": fmt.Sprintf("%v", resolveErr), "detail": fmt.Sprintf("%v", resolveErr), "failure_stage": "model.probe"})
+			payload := map[string]any{"success": false, "graph_dir": graphDir, "detail": fmt.Sprintf("%v", resolveErr)}
+			for key, value := range BuildLogPayload(graphDir, 80) {
+				payload[key] = value
+			}
+			return payload
+		}
+		llmConfig = resolved
+	}
+	modelName := llmConfig.Model
+	buildLogger.Record("model.probe.start", map[string]any{"model": modelName})
+	if probeErr := ProbeModelConnection(ctx, llmConfig); probeErr != nil {
+		errorText := strings.TrimSpace(probeErr.Error())
+		detail := fmt.Sprintf("主模型连接测试未通过：%s", errorText)
+		buildLogger.Record("update.failed", map[string]any{"error": errorText, "detail": detail, "failure_stage": "model.probe"})
+		payload := map[string]any{"success": false, "graph_dir": graphDir, "detail": detail, "error": errorText}
+		for key, value := range BuildLogPayload(graphDir, 80) {
+			payload[key] = value
+		}
+		return payload
+	}
+	buildLogger.Record("model.probe.done", map[string]any{"model": modelName})
+	// 对齐 service.py:641-647：service_build_graph 委派
+	select {
+	case <-ctx.Done():
+		if BuildProgress(ReadBuildLog(graphDir, 80))["status"] != "cancelled" {
+			buildLogger.Record("update.cancelled", nil)
+		}
+		payload := map[string]any{
+			"success": false, "graph_dir": graphDir, "cancelled": true,
+			"build_status": "cancelled", "detail": "技能总谱构建已取消，可再次执行增量构建继续。",
+		}
+		for key, value := range BuildLogPayload(graphDir, 80) {
+			payload[key] = value
+		}
+		return payload
+	default:
+	}
+	result, buildErr := BuildGraphEntry(skillsRoot, graphDir, llmConfig, force, buildLogger.Record, config, nil, true)
+	if buildErr != nil {
+		errorText := strings.TrimSpace(buildErr.Error())
+		detail := fmt.Sprintf("Symphony 总谱构建失败: %s", errorText)
+		buildLogger.Record("update.failed", map[string]any{"error": errorText, "detail": detail})
+		payload := map[string]any{"success": false, "graph_dir": graphDir, "detail": detail, "error": errorText}
+		for key, value := range BuildLogPayload(graphDir, 80) {
+			payload[key] = value
+		}
+		return payload
+	}
+	resultDict := result.ToDict()
+	if resultDict["success"] != true {
+		resultDict["success"] = false
+		buildLogger.Record("update.failed", resultDict)
+		for key, value := range BuildLogPayload(graphDir, 80) {
+			resultDict[key] = value
+		}
+		return resultDict
+	}
+	buildLogger.Record("update.done", resultDict)
+	for key, value := range BuildLogPayload(graphDir, 80) {
+		resultDict[key] = value
+	}
+	return resultDict
+}
+
+// runtimeFor runtime 获取（对齐 service.py:542 _runtime_for；
+// llm_config 显式 → transient；默认 → 缓存键复用/重建）。
+func (s *SwarmSymphonyService) runtimeFor(config *swarmcommon.SymphonyConfig, llmConfig *LLMConfig) (*SymphonyRuntimeType, error) {
+	if s.closing {
+		return nil, fmt.Errorf("Symphony service is closing")
+	}
+	if llmConfig != nil {
+		return s.createRuntime(config, llmConfig, false)
+	}
+	defaultLLM, err := LLMConfigFromDefaultModel()
+	if err != nil {
+		return nil, err
+	}
+	llmSignature := LLMConfigSignature(defaultLLM)
+	key := strings.Join([]string{
+		config.Paths.GraphDir,
+		config.Orchestration.Mode,
+		fmt.Sprintf("%d", config.Orchestration.TopK),
+		fmt.Sprintf("%d", config.Orchestration.MaxDepth),
+		fmt.Sprintf("%v", config.Orchestration.MinEdgeConfidence),
+		fmt.Sprintf("%v", swarmcommon.EvolutionFlowEnabled(config)),
+		llmSignature,
+	}, "\x00")
+	if s.runtime == nil || s.runtimeKey != key {
+		previousRuntime := s.runtime
+		if previousRuntime != nil && previousRuntime.FlowEngine != nil {
+			// A Flow store has exactly one process owner.（注释原文）
+			return previousRuntime, nil
+		}
+		if previousRuntime != nil {
+			s.retireRuntime(previousRuntime)
+		}
+		created, createErr := s.createRuntime(config, defaultLLM, true)
+		if createErr != nil {
+			return nil, createErr
+		}
+		s.runtime = created
+		s.runtimeKey = key
+	}
+	return s.runtime, nil
+}
+
+// createRuntime 创建 runtime（对齐 service.py:566 _create_runtime；
+// Flow 段 16.8 未实装——flow_engine 恒 nil，偏差 D-16.6a-b2-1）。
+func (s *SwarmSymphonyService) createRuntime(config *swarmcommon.SymphonyConfig, llmConfig *LLMConfig, withFlow bool) (*SymphonyRuntimeType, error) {
+	model, err := ModelFromConfig(llmConfig)
+	if err != nil {
+		return nil, err
+	}
+	orchestrationCfg, err := OrchestrationConfigFromSwarm(config, "")
+	if err != nil {
+		return nil, err
+	}
+	observer := symphonyObserverAdapterOf(ModelResponseObserverFromConfig(llmConfig))
+	return coresymphony.NewSymphonyRuntime(
+		config.Paths.GraphDir,
+		[]any{},
+		model,
+		observer,
+		orchestrationCfg,
+		nil,
+		GraphConfigFromSwarm(config),
+		nil,
+		nil,
+		GraphScopeID(config.Paths.GraphDir),
+	)
+}
+
+// retireRuntime 关闭被替换 runtime（对齐 service.py:580；同步形态承载）。
+func (s *SwarmSymphonyService) retireRuntime(runtime *SymphonyRuntimeType) {
+	if runtime.FlowEngine == nil {
+		_ = runtime.Close()
+		return
+	}
+	_ = runtime.Aclose()
+}
+
+// repairInterruptedBuildState 修复中断构建（对齐 service.py:1019；
+// checkpoint 残留 → cancelled 化，build log 修复）。
+func (s *SwarmSymphonyService) repairInterruptedBuildState(graphDir string) {
+	if RepairInterruptedBuildLog(graphDir) {
+		return
+	}
+	resumeFrom := LatestIncompleteBuild(graphDir)
+	if resumeFrom == "" {
+		return
+	}
+	checkpoint := NewBuildCheckpoint(resumeFrom)
+	if checkpoint.IsRunning() {
+		checkpoint.RecordCancelled("process_interrupted")
+	}
+}
+
+// readGraphArtifact 读图工件（对齐 service.py:990 _read_graph_artifact）。
+func (s *SwarmSymphonyService) readGraphArtifact(graphDir string) (map[string]any, error) {
+	runtime, err := newIdentityRuntime(graphDir)
+	if err != nil {
+		return nil, err
+	}
+	return runtime.Orchestration().Read("")
+}
+
+// GraphScopeID 作用域 ID（对齐 service.py:89 _graph_scope_id：
+// f"jiuwenswarm-{sha256(str(graph_dir.resolve())[:20]}"；品牌映射 jiuwenswarm→uapclawswarm）。
+func GraphScopeID(graphDir string) string {
+	return "uapclawswarm-" + StableIdentitySha256(graphDir)[:20]
+}
+
+// ResolveOrchestrationLanguageFromConfig 语言归一（对齐 service.py:1446；
+// get_config().preferred_language 默认 zh——注入缝承载，缺省 zh）。
+func ResolveOrchestrationLanguageFromConfig() string {
+	return orchestrationLanguageFromValue("zh")
+}
+
+// orchestrationLanguageFromValue 值归一（language 子包转发）。
+func orchestrationLanguageFromValue(value string) string {
+	return language.ResolveOrchestrationLanguage(value)
+}
+
+// LLMConfigFromDefaultModel 默认模型解析（对齐 llm.py:50 from_default_model；
+// 经 configProvider 注入面读 config.yaml，GetDefaultModels 真身）。
+func LLMConfigFromDefaultModel() (*LLMConfig, error) {
+	// 对齐 from_default_model 内 get_config()：注入缝缺失时回空（报错文案与 Python 一致）
+	config := map[string]any{}
+	if loaded, loadErr := swarmcommon.ConfigProvider(); loadErr == nil && loaded != nil {
+		config = loaded
+	}
+	models := mappingAnyLocal(config["models"])
+	defaultsList := []any{}
+	if items, isList := models["defaults"].([]any); isList && len(items) > 0 {
+		defaultsList = items
+	} else if _, isMap := models["default"].(map[string]any); isMap {
+		defaultsList = []any{models["default"]}
+	}
+	if len(defaultsList) == 0 {
+		return nil, fmt.Errorf("No JiuwenSwarm default model is configured in config.yaml.")
+	}
+	var entry map[string]any
+	for _, item := range defaultsList {
+		m, isMap := item.(map[string]any)
+		if !isMap {
+			continue
+		}
+		if m["is_default"] == true {
+			entry = m
+			break
+		}
+	}
+	if entry == nil {
+		first, _ := defaultsList[0].(map[string]any)
+		entry = first
+	}
+	return LLMConfigFromModelEntry(entry)
+}
+
+// GraphNeedsBuild 状态是否需构建（对齐 service.py:1260 _graph_needs_build；
+// stale/missing/empty 三态——status.success ∧ exists ∧ ¬stale → false）。
+func GraphNeedsBuild(status map[string]any) bool {
+	if status["success"] != true {
+		return true
+	}
+	if status["exists"] != true {
+		return true
+	}
+	return status["stale"] == true
+}
+
+// orDefaultString 空串回默认。
+func orDefaultString(value, def string) string {
+	if value == "" {
+		return def
+	}
+	return value
+}
+
+// ensureDirFor 确保目录（保留供加载面）。
+func ensureDirFor(path string) error {
+	return os.MkdirAll(filepath.Dir(path), 0o755)
+}
+
+var (
+	_ = os.Stat
+	_ = sync.Once{}
+)
+
+// mappingAnyLocal 非 dict 回空 dict（本包局部承载）。
+func mappingAnyLocal(value any) map[string]any {
+	if m, ok := value.(map[string]any); ok {
+		return m
+	}
+	return map[string]any{}
+}

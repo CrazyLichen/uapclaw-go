@@ -20,6 +20,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/swarm/e2a"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/observability/turn"
 	swruntime "github.com/uapclaw/uapclaw-go/internal/swarm/runtime"
+	swruntimesymphony "github.com/uapclaw/uapclaw-go/internal/swarm/runtime/symphony"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/adapter"
 	personalcontext "github.com/uapclaw/uapclaw-go/internal/swarm/server/personal_context"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime"
@@ -47,6 +48,9 @@ type streamTaskEntry struct {
 // 支持 ChannelTransport（进程内）和将来的 WebSocketTransport（跨进程）。
 // Python: jiuwenswarm/server/agent_server.py (AgentWebSocketServer)
 type AgentServer struct {
+	// symphonyService Symphony 应用装配服务（16.6a 批二偏差新-d；
+	// 装配入口 SetSymphonyService——16.11 集成批接线）
+	symphonyService *swruntimesymphony.SwarmSymphonyService
 	// config 配置实例
 	config *config.Config
 	// transport 传输通道（AgentTransport 接口，支持 ChannelTransport 和将来的 WebSocketTransport）
