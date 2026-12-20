@@ -1,0 +1,51 @@
+package server
+
+// symphony_graph_ws.go Symphony 图谱状态/载荷 RPC handler（16.6a 批二最小 handler，
+// 偏差 新-d：Python service.py 无独立 WS 模块——`_web_graph_payload`/
+// `graph_status` 的通道消费面；method 常量本批落，WS 转发接线随 16.11）。
+
+import (
+	"context"
+	"fmt"
+
+	swruntimesymphony "github.com/uapclaw/uapclaw-go/internal/swarm/runtime/symphony"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
+)
+
+// handleSymphonyGraphStatus 处理 symphony.graph_status：返回 graph_status 载荷
+// （缓存扫描 + 实时 build 进度——service.GraphStatus 委派）。
+func (s *AgentServer) handleSymphonyGraphStatus(ctx context.Context, request *schema.AgentRequest) (*schema.AgentResponse, error) {
+	if s.symphonyService == nil {
+		return nil, fmt.Errorf("Symphony service is not initialized")
+	}
+	payload, err := s.symphonyService.GraphStatus(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &schema.AgentResponse{
+		RequestID: request.RequestID,
+		ChannelID: request.ChannelID,
+		OK:        true,
+		Payload:   payload,
+	}, nil
+}
+
+// handleSymphonyGraph 处理 symphony.graph：返回 Web UI 消费的公开图谱载荷
+// （service.Graph 委派）。
+func (s *AgentServer) handleSymphonyGraph(ctx context.Context, request *schema.AgentRequest) (*schema.AgentResponse, error) {
+	if s.symphonyService == nil {
+		return nil, fmt.Errorf("Symphony service is not initialized")
+	}
+	payload := s.symphonyService.Graph(ctx)
+	return &schema.AgentResponse{
+		RequestID: request.RequestID,
+		ChannelID: request.ChannelID,
+		OK:        true,
+		Payload:   payload,
+	}, nil
+}
+
+// SetSymphonyService 注入 Symphony 应用装配服务（16.11 集成批接线入口）。
+func (s *AgentServer) SetSymphonyService(service *swruntimesymphony.SwarmSymphonyService) {
+	s.symphonyService = service
+}
