@@ -455,3 +455,10 @@ func expandUser(p string) string {
 	}
 	return p
 }
+
+// SetSymphonyConfigLoader 注入 config.yaml 读取缝（对齐 load_symphony_config
+// 内部 from jiuwenswarm.common.config import get_config 的语言层承载——
+// server 侧装配时注入真身，未注入时回空配置）。
+func SetSymphonyConfigLoader(loader func() (map[string]any, error)) {
+	configProvider = loader
+}
