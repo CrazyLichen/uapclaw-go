@@ -2,6 +2,7 @@ package symphony
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -39,9 +40,7 @@ func TestServicePlan_空Query与坏Mode(t *testing.T) {
 
 func TestServicePlan_未构建触发Refresh链(t *testing.T) {
 	svc := NewSwarmSymphonyService()
-	svc.ConfigProvider = func() (*swarmcommon.SymphonyConfig, error) {
-		return swarmcommon.DefaultSymphonyConfig(), nil
-	}
+	withTempConfig(t, svc)
 	// 空根：graph_status success（missing）→ needs_build → refresh（probe 无模型 → 失败）
 	payload := svc.Plan(context.Background(), "q", "", nil, nil, nil)
 	if payload["success"] != false {
@@ -55,6 +54,7 @@ func TestServicePlan_未构建触发Refresh链(t *testing.T) {
 
 func TestServiceGraph_空根形态(t *testing.T) {
 	svc := NewSwarmSymphonyService()
+	withTempConfig(t, svc)
 	payload := svc.Graph(context.Background())
 	if payload["success"] != false {
 		t.Fatalf("空根 = %v", payload)
@@ -66,6 +66,7 @@ func TestServiceGraph_空根形态(t *testing.T) {
 
 func TestServiceCancelBuild_空根Idle(t *testing.T) {
 	svc := NewSwarmSymphonyService()
+	withTempConfig(t, svc)
 	payload := svc.CancelBuild(context.Background())
 	if payload["success"] != false || payload["build_status"] != "idle" {
 		t.Fatalf("payload = %v", payload)
@@ -74,6 +75,7 @@ func TestServiceCancelBuild_空根Idle(t *testing.T) {
 
 func TestServiceStartRefreshGraph_空根启动(t *testing.T) {
 	svc := NewSwarmSymphonyService()
+	withTempConfig(t, svc)
 	payload := svc.StartRefreshGraph(context.Background(), false)
 	// 后台启动（build 会因无模型失败，但启动载荷应 running）
 	if payload["success"] != true || payload["build_status"] != "running" {
@@ -144,5 +146,17 @@ func TestGraphScopeID_品牌前缀(t *testing.T) {
 func TestLLMConfigFromDefaultModel_无配置报错(t *testing.T) {
 	if _, err := LLMConfigFromDefaultModel(); err == nil || !strings.Contains(err.Error(), "No JiuwenSwarm default model") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// withTempConfig 测试配置注入（TempDir 路径——禁止向源码树写构建副产物）。
+func withTempConfig(t *testing.T, svc *SwarmSymphonyService) {
+	t.Helper()
+	root := t.TempDir()
+	config := swarmcommon.SymphonyConfigFromDict(map[string]any{
+		"paths": map[string]any{"skills_root": filepath.Join(root, "skills"), "graph_dir": filepath.Join(root, "graph")},
+	})
+	svc.ConfigProvider = func() (*swarmcommon.SymphonyConfig, error) {
+		return config, nil
 	}
 }
