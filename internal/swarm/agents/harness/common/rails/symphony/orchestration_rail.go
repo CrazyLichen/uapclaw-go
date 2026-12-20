@@ -1244,7 +1244,7 @@ func (r *SymphonyOrchestrationRail) terminateGraphBuildTimeout(cbc *agentinterfa
 }
 
 // removeGraphToolsAfterTimeout 超时后摘除图谱工具（Python :917-929 读
-	// ctx.extra 标记；Go 改 rail.graphTimeoutFlags，D-16.6b-5b）。
+// ctx.extra 标记；Go 改 rail.graphTimeoutFlags，D-16.6b-5b）。
 func (r *SymphonyOrchestrationRail) removeGraphToolsAfterTimeout(cbc *agentinterfaces.AgentCallbackContext) {
 	token := r.routeTokenForCBC(cbc)
 	if token == "" || !r.graphTimeoutFlags[token] {
