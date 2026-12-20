@@ -456,6 +456,14 @@ func expandUser(p string) string {
 	return p
 }
 
+// ConfigProvider 读取当前配置读取缝（测试/装配面取值用）。
+func ConfigProvider() (map[string]any, error) {
+	if configProvider == nil {
+		return nil, nil
+	}
+	return configProvider()
+}
+
 // SetSymphonyConfigLoader 注入 config.yaml 读取缝（对齐 load_symphony_config
 // 内部 from jiuwenswarm.common.config import get_config 的语言层承载——
 // server 侧装配时注入真身，未注入时回空配置）。
