@@ -126,8 +126,8 @@ func TestSymphonyGraphEngine_观测桩_不panic且返回未实现(t *testing.T) 
 	if err := engine.FlushObservations(30); err == nil {
 		t.Fatal("FlushObservations 桩应返回未实现")
 	}
-	if err := engine.Close(); err == nil {
-		t.Fatal("Close 桩应返回未实现")
+	if err := engine.Close(); err != nil {
+		t.Fatalf("Close 零 worker 排空应 nil: %v", err)
 	}
 }
 

@@ -1,6 +1,7 @@
 package symphony
 
 import (
+	"context"
 	"testing"
 
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/shared/fingerprint"
@@ -9,17 +10,17 @@ import (
 
 func TestScanResultProvider_三方法(t *testing.T) {
 	provider := &ScanResultCapabilityProvider{Result: &fingerprint.ScanResult{}}
-	caps, err := provider.Capabilities()
+	caps, err := provider.Capabilities(context.Background())
 	if err != nil || len(caps) != 0 {
 		t.Fatalf("Capabilities: %v %v", caps, err)
 	}
 	// 空扫描结果 SourceSnapshot 可为 nil（scanner BuildSourceSnapshot 空集语义）
-	snapshot, err := provider.SourceSnapshot()
+	snapshot, err := provider.SourceSnapshot(context.Background())
 	if err != nil {
 		t.Fatalf("SourceSnapshot: %v", err)
 	}
 	_ = snapshot
-	snap2, caps2, err := provider.InventorySnapshot()
+	snap2, caps2, err := provider.InventorySnapshot(context.Background())
 	if err != nil {
 		t.Fatalf("InventorySnapshot: %v", err)
 	}

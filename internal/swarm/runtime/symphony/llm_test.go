@@ -83,7 +83,7 @@ func TestLLMConfigFromModelEntry_校验链(t *testing.T) {
 	// 思考族键剥离
 	withThinking := map[string]any{
 		"model_client_config": map[string]any{"client_provider": "llm_OpenAI", "api_key": "k", "api_base": "http://x"},
-		"model_config_obj":   map[string]any{"model_name": "m", "thinking": map[string]any{"type": "auto"}, "enable_thinking": true, "extra_body": map[string]any{"reasoning_effort": "high"}},
+		"model_config_obj":    map[string]any{"model_name": "m", "thinking": map[string]any{"type": "auto"}, "enable_thinking": true, "extra_body": map[string]any{"reasoning_effort": "high"}},
 	}
 	cfg2, err := LLMConfigFromModelEntry(withThinking)
 	if err != nil {

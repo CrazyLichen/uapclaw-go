@@ -64,8 +64,8 @@ var (
 	tokenUsageTracker = NewLLMTokenUsageTracker()
 	// usageStage 当前统计 stage（ContextVar → context；批内无跨请求并发消费，
 	// 以 mutex+变量承载并注明语言层差异 D-16.6a-2 同族）
-	usageMu      sync.RWMutex
-	usageStage   = "unknown"
+	usageMu        sync.RWMutex
+	usageStage     = "unknown"
 	usageOperation any
 )
 
@@ -184,10 +184,10 @@ func CreateModelResponseObserver(config *LLMConfig) func(response any, stage str
 		restore := LLMUsageContext(stage, operation)
 		defer restore()
 		opText := pyStrOf(operation)
-	if opText == "" {
-		opText = "orchestration"
-	}
-	recordUsageFromResponse(config, response, opText)
+		if opText == "" {
+			opText = "orchestration"
+		}
+		recordUsageFromResponse(config, response, opText)
 	}
 }
 

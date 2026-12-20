@@ -4,6 +4,7 @@ package symphony
 // （一比一对齐 adapter.py 162 行）。
 
 import (
+	"context"
 	"strings"
 
 	corellm "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
@@ -23,45 +24,57 @@ type ScanResultCapabilityProvider struct {
 }
 
 // FingerprintArtifactCapabilityProvider 经 CapabilityProvider 暴露单个不可变
-// 指纹工件（对齐 adapter.py:41）。
+// 指纹工件（对齐 adapter.py:41；Python artifact.fingerprints 即 core
+// CapabilityFingerprint 元组——Go 直取 models.FingerprintArtifact）。
 type FingerprintArtifactCapabilityProvider struct {
 	// Artifact 指纹工件
-	Artifact orchestration.FingerprintArtifactLike
+	Artifact *models.FingerprintArtifact
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 
 // Capabilities 能力列表（对齐 adapter.py:28 capabilities；Go 无 async——批一同步约定）。
-func (p *ScanResultCapabilityProvider) Capabilities() ([]*models.CapabilityDescriptor, error) {
+func (p *ScanResultCapabilityProvider) Capabilities(ctx context.Context) ([]*models.CapabilityDescriptor, error) {
 	return p.Result.Capabilities, nil
 }
 
 // SourceSnapshot 源快照（对齐 adapter.py:31；Go scanner 既有 SourceSnapshot 方法）。
-func (p *ScanResultCapabilityProvider) SourceSnapshot() (*models.SourceSnapshot, error) {
+func (p *ScanResultCapabilityProvider) SourceSnapshot(ctx context.Context) (*models.SourceSnapshot, error) {
 	return p.Result.SourceSnapshot(), nil
 }
 
 // InventorySnapshot 原子库存（对齐 adapter.py:34）。
-func (p *ScanResultCapabilityProvider) InventorySnapshot() (*models.SourceSnapshot, []*models.CapabilityDescriptor, error) {
+func (p *ScanResultCapabilityProvider) InventorySnapshot(ctx context.Context) (*models.SourceSnapshot, []*models.CapabilityDescriptor, error) {
 	return p.Result.SourceSnapshot(), p.Result.Capabilities, nil
 }
 
-// Capabilities 能力列表（对齐 adapter.py:47；指纹工件形态——工件返回
-// fingerprint.Fingerprint 与 CapabilityFingerprint 二元组，适配器取前者）。
-func (p *FingerprintArtifactCapabilityProvider) Capabilities() ([]*fingerprint.Fingerprint, error) {
-	fingerprints, _ := p.Artifact.Fingerprints()
-	return fingerprints, nil
+// InventoryFingerprints 指纹形态原子库存（adapter.py:53 以 Fingerprint 列表承载，
+// 供 core 指纹服务直连）。
+func (p *ScanResultCapabilityProvider) InventoryFingerprints(ctx context.Context) (*models.SourceSnapshot, []*models.CapabilityDescriptor, error) {
+	return p.InventorySnapshot(ctx)
+}
+
+// Capabilities 能力列表（对齐 adapter.py:47；指纹工件形态）。
+func (p *FingerprintArtifactCapabilityProvider) Capabilities(ctx context.Context) ([]*models.CapabilityFingerprint, error) {
+	out := make([]*models.CapabilityFingerprint, 0, len(p.Artifact.Fingerprints))
+	for i := range p.Artifact.Fingerprints {
+		out = append(out, &p.Artifact.Fingerprints[i])
+	}
+	return out, nil
 }
 
 // SourceSnapshot 源快照（对齐 adapter.py:50）。
-func (p *FingerprintArtifactCapabilityProvider) SourceSnapshot() (*models.SourceSnapshot, error) {
-	return p.Artifact.SourceSnapshot(), nil
+func (p *FingerprintArtifactCapabilityProvider) SourceSnapshot(ctx context.Context) (*models.SourceSnapshot, error) {
+	return p.Artifact.SourceSnapshot, nil
 }
 
 // InventorySnapshot 原子库存（对齐 adapter.py:53）。
-func (p *FingerprintArtifactCapabilityProvider) InventorySnapshot() (*models.SourceSnapshot, []*fingerprint.Fingerprint, error) {
-	fingerprints, _ := p.Artifact.Fingerprints()
-	return p.Artifact.SourceSnapshot(), fingerprints, nil
+func (p *FingerprintArtifactCapabilityProvider) InventorySnapshot(ctx context.Context) (*models.SourceSnapshot, []*models.CapabilityFingerprint, error) {
+	capabilities, err := p.Capabilities(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	return p.Artifact.SourceSnapshot, capabilities, nil
 }
 
 // FingerprintSettingsFromSwarm 应用配置 → core 指纹契约（对齐 adapter.py:59；
