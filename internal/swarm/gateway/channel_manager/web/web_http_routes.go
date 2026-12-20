@@ -360,6 +360,9 @@ func RegisterWebHTTPAPIRoutes(r chi.Router, wc *WebChannel) {
 	})
 
 	registerMappedRoutes(r, wc, mappedRoutesList)
+
+	// ─── 轨迹 HTTP 读面（22.7，trajectory_http.py 同位挂载）───
+	RegisterTrajectoryHTTPRoutes(r, wc)
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────

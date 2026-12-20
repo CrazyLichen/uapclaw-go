@@ -120,28 +120,74 @@ func recordIdentity(traceID, spanID string) string {
 	return strings.ToLower(strings.TrimSpace(traceID)) + "\x00" + strings.ToLower(strings.TrimSpace(spanID))
 }
 
+// TrajectorySinkRecord sink 路由记录的封闭联合面（final/snapshot/frame 三类）。
+// Python 侧鸭子式传入 record 对象；Go 侧以适配器收敛为强类型联合（替代原
+// any 口径），身份/归属/类别读取全部走方法，写者侧经类型断言还原原始记录。
+type TrajectorySinkRecord interface {
+	// RecordKind 记录类别：recordKindFinal / recordKindSnapshot / recordKindFrame。
+	RecordKind() string
+	// Identity 归一化的 (trace_id, span_id)。
+	Identity() (traceID, spanID string)
+	// OwnerSessions (session_id, execution_subject_session_id) 归属。
+	OwnerSessions() (sessionID, subjectSessionID string)
+}
+
+// finalTrajectoryRecord 终态 Core 记录适配器。
+type finalTrajectoryRecord struct{ record agentteamsobs.OtlpSpanRecord }
+
+// RecordKind 类别常量。
+func (f finalTrajectoryRecord) RecordKind() string { return recordKindFinal }
+
+// Identity 归一化 (trace_id, span_id)。
+func (f finalTrajectoryRecord) Identity() (string, string) {
+	return strings.ToLower(strings.TrimSpace(f.record.TraceID)), strings.ToLower(strings.TrimSpace(f.record.SpanID))
+}
+
+// OwnerSessions 归属会话。
+func (f finalTrajectoryRecord) OwnerSessions() (string, string) {
+	return strings.TrimSpace(derefOr(f.record.SessionID, "")), strings.TrimSpace(derefOr(f.record.ExecutionSubjectSessionID, ""))
+}
+
+// snapshotTrajectoryRecord 存活快照适配器。
+type snapshotTrajectoryRecord struct{ record agentteamsobs.OtlpSpanSnapshotRecord }
+
+// RecordKind 类别常量。
+func (s snapshotTrajectoryRecord) RecordKind() string { return recordKindSnapshot }
+
+// Identity 归一化 (trace_id, span_id)。
+func (s snapshotTrajectoryRecord) Identity() (string, string) {
+	return strings.ToLower(strings.TrimSpace(s.record.TraceID)), strings.ToLower(strings.TrimSpace(s.record.SpanID))
+}
+
+// OwnerSessions 归属会话。
+func (s snapshotTrajectoryRecord) OwnerSessions() (string, string) {
+	return strings.TrimSpace(derefOr(s.record.SessionID, "")), strings.TrimSpace(derefOr(s.record.ExecutionSubjectSessionID, ""))
+}
+
+// frameTrajectoryRecord 模型流帧适配器。
+type frameTrajectoryRecord struct{ record agentteamsobs.StreamFrameRecord }
+
+// RecordKind 类别常量。
+func (f frameTrajectoryRecord) RecordKind() string { return recordKindFrame }
+
+// Identity 归一化 (trace_id, span_id)。
+func (f frameTrajectoryRecord) Identity() (string, string) {
+	return strings.ToLower(strings.TrimSpace(f.record.TraceID)), strings.ToLower(strings.TrimSpace(f.record.SpanID))
+}
+
+// OwnerSessions 归属会话。
+func (f frameTrajectoryRecord) OwnerSessions() (string, string) {
+	return strings.TrimSpace(derefOr(f.record.SessionID, "")), strings.TrimSpace(derefOr(f.record.ExecutionSubjectSessionID, ""))
+}
+
 // recordOwnerIsConsistent 拒收执行会话属于其他会话的 subagent 记录。
 // Python: sink.py:56-64。
-func recordOwnerIsConsistent(record any) bool {
-	sessionID, subjectSession := ownerSessionsOf(record)
+func recordOwnerIsConsistent(record TrajectorySinkRecord) bool {
+	sessionID, subjectSession := record.OwnerSessions()
 	if sessionID == "" || subjectSession == "" || subjectSession == sessionID {
 		return true
 	}
 	return strings.HasPrefix(subjectSession, sessionID+"_sub_")
-}
-
-// ownerSessionsOf 提取 (session_id, execution_subject_session_id)。
-func ownerSessionsOf(record any) (string, string) {
-	switch r := record.(type) {
-	case agentteamsobs.OtlpSpanRecord:
-		return strings.TrimSpace(derefOr(r.SessionID, "")), strings.TrimSpace(derefOr(r.ExecutionSubjectSessionID, ""))
-	case agentteamsobs.OtlpSpanSnapshotRecord:
-		return strings.TrimSpace(derefOr(r.SessionID, "")), strings.TrimSpace(derefOr(r.ExecutionSubjectSessionID, ""))
-	case agentteamsobs.StreamFrameRecord:
-		return strings.TrimSpace(derefOr(r.SessionID, "")), strings.TrimSpace(derefOr(r.ExecutionSubjectSessionID, ""))
-	default:
-		return "", ""
-	}
 }
 
 // Start 在写者线程上初始化 SQLite 并放开快速消费。初始化失败或超时报错。
@@ -199,7 +245,7 @@ func (s *TrajectoryRecordSink) stopRequestedClosed() bool {
 // 哈希与 SQLite 工作都留在写者线程，因此满队保持常数成本决策，无人需要的
 // 载荷永不被编码。Python: :141-175 consume。
 func (s *TrajectoryRecordSink) Consume(record agentteamsobs.OtlpSpanRecord) {
-	if !recordOwnerIsConsistent(record) {
+	if !recordOwnerIsConsistent(finalTrajectoryRecord{record}) {
 		s.increment("failed", 1)
 		logger.Warn(sinkLogComponent).
 			Str("session_id", derefOr(record.SessionID, "")).
@@ -232,7 +278,7 @@ func (s *TrajectoryRecordSink) Consume(record agentteamsobs.OtlpSpanRecord) {
 			Msg("Trajectory queue is full; SQLite fan-out dropped the record while other configured exporters remain unaffected")
 		return
 	}
-	s.queue.PushBack(queuedItem{payload: record, kind: recordKindFinal})
+	s.queue.PushBack(queuedItem{payload: finalTrajectoryRecord{record}})
 	s.workAvailable.Signal()
 	s.stateLock.Unlock()
 	s.increment("accepted", 1)
@@ -240,8 +286,7 @@ func (s *TrajectoryRecordSink) Consume(record agentteamsobs.OtlpSpanRecord) {
 
 // queuedItem 队列条目。
 type queuedItem struct {
-	payload any
-	kind    string
+	payload TrajectorySinkRecord
 }
 
 // removeFromSnapshotOrder 从快照顺序表移除。
@@ -258,7 +303,7 @@ func (s *TrajectoryRecordSink) removeFromSnapshotOrder(identity string) {
 // 此处不读载荷：之后被合并掉的快照绝不该付出一次 OTLP 编码。
 // Python: :177-232 consume_snapshot。
 func (s *TrajectoryRecordSink) ConsumeSnapshot(record agentteamsobs.OtlpSpanSnapshotRecord) {
-	if !recordOwnerIsConsistent(record) {
+	if !recordOwnerIsConsistent(snapshotTrajectoryRecord{record}) {
 		s.increment("failed", 1)
 		return
 	}
@@ -327,7 +372,7 @@ func (s *TrajectoryRecordSink) moveToSnapshotEnd(identity string) {
 // 与 consume_snapshot 不同，这里不合并：一帧陈述一段后文不再重述的增量，
 // 丢一帧就是读者在 span 结束前无法填补的空洞。Python: :234-268。
 func (s *TrajectoryRecordSink) ConsumeStreamFrame(record agentteamsobs.StreamFrameRecord) {
-	if !recordOwnerIsConsistent(record) {
+	if !recordOwnerIsConsistent(frameTrajectoryRecord{record}) {
 		s.increment("failed", 1)
 		return
 	}
@@ -504,7 +549,7 @@ func (s *TrajectoryRecordSink) takeBatch(timeout time.Duration) []queuedItem {
 		s.snapshotOrder.Remove(s.snapshotOrder.Front())
 		if snapshot, ok := s.snapshotPending[identity]; ok {
 			delete(s.snapshotPending, identity)
-			batch = append(batch, queuedItem{payload: *snapshot, kind: recordKindSnapshot})
+			batch = append(batch, queuedItem{payload: snapshotTrajectoryRecord{*snapshot}})
 		}
 	}
 	if s.queue.Len() > 0 || s.snapshotOrder.Len() > 0 {
@@ -556,10 +601,10 @@ func (s *TrajectoryRecordSink) writeBatch(batch []queuedItem, frameBatch []agent
 		var record TraceRecordData
 		var err error
 		switch payload := item.payload.(type) {
-		case agentteamsobs.OtlpSpanRecord:
-			record, err = TraceRecordDataFromCore(payload, "processor", nil)
-		case agentteamsobs.OtlpSpanSnapshotRecord:
-			record, err = TraceRecordDataFromCoreSnapshot(payload, "processor_snapshot", nil)
+		case finalTrajectoryRecord:
+			record, err = TraceRecordDataFromCore(payload.record, "processor", nil)
+		case snapshotTrajectoryRecord:
+			record, err = TraceRecordDataFromCoreSnapshot(payload.record, "processor_snapshot", nil)
 		default:
 			err = errors.New("unknown queued payload kind")
 		}
@@ -757,24 +802,24 @@ func (r *TrajectorySessionSinkRouter) Start(timeout time.Duration) error {
 
 // Consume 以一次常数成本入队接受一条终态 Core 记录。Python: :606-608。
 func (r *TrajectorySessionSinkRouter) Consume(record agentteamsobs.OtlpSpanRecord) {
-	r.consume(record, recordKindFinal)
+	r.consume(finalTrajectoryRecord{record})
 }
 
 // ConsumeSnapshot 以一次常数成本入队接受一条存活快照。Python: :610-612。
 func (r *TrajectorySessionSinkRouter) ConsumeSnapshot(record agentteamsobs.OtlpSpanSnapshotRecord) {
-	r.consume(record, recordKindSnapshot)
+	r.consume(snapshotTrajectoryRecord{record})
 }
 
 // ConsumeStreamFrame 以一次常数成本入队接受一条模型流帧。
 func (r *TrajectorySessionSinkRouter) ConsumeStreamFrame(record agentteamsobs.StreamFrameRecord) {
-	r.consume(record, recordKindFrame)
+	r.consume(frameTrajectoryRecord{record})
 }
 
 // consume 统一入队入口。Python: :727-781 _consume。
-func (r *TrajectorySessionSinkRouter) consume(record any, kind string) {
-	isFinal := kind == recordKindFinal
-	sessionID, subjectSession := ownerSessionsOf(record)
-	traceID, spanID := payloadIdentityOf(record)
+func (r *TrajectorySessionSinkRouter) consume(record TrajectorySinkRecord) {
+	isFinal := record.RecordKind() == recordKindFinal
+	sessionID, subjectSession := record.OwnerSessions()
+	traceID, spanID := record.Identity()
 	if sessionID != strings.TrimSpace(sessionID) || traceID == "" || spanID == "" {
 		r.increment("failed", 1)
 		return
@@ -814,7 +859,7 @@ func (r *TrajectorySessionSinkRouter) consume(record any, kind string) {
 		}
 		return
 	}
-	r.queue.PushBack(routedItem{sessionID: sessionID, payload: record, kind: kind})
+	r.queue.PushBack(routedItem{sessionID: sessionID, payload: record})
 	r.queueMu.Unlock()
 	r.stateLock.Unlock()
 	r.increment("accepted", 1)
@@ -824,22 +869,7 @@ func (r *TrajectorySessionSinkRouter) consume(record any, kind string) {
 // routedItem 路由队列条目。
 type routedItem struct {
 	sessionID string
-	payload   any
-	kind      string
-}
-
-// payloadIdentityOf 提取 (trace_id, span_id)。
-func payloadIdentityOf(record any) (string, string) {
-	switch r := record.(type) {
-	case agentteamsobs.OtlpSpanRecord:
-		return strings.ToLower(strings.TrimSpace(r.TraceID)), strings.ToLower(strings.TrimSpace(r.SpanID))
-	case agentteamsobs.OtlpSpanSnapshotRecord:
-		return strings.ToLower(strings.TrimSpace(r.TraceID)), strings.ToLower(strings.TrimSpace(r.SpanID))
-	case agentteamsobs.StreamFrameRecord:
-		return strings.ToLower(strings.TrimSpace(r.TraceID)), strings.ToLower(strings.TrimSpace(r.SpanID))
-	default:
-		return "", ""
-	}
+	payload   TrajectorySinkRecord
 }
 
 // run 路由主循环。Python: :783-823 _run。
@@ -881,7 +911,7 @@ func (r *TrajectorySessionSinkRouter) run() {
 				r.bufferOrphan(routed)
 				return
 			}
-			traceID, _ := payloadIdentityOf(routed.payload)
+			traceID, _ := routed.payload.Identity()
 			r.writersMu.Lock()
 			writer, ok := r.writers[routed.sessionID]
 			if !ok {
@@ -896,12 +926,12 @@ func (r *TrajectorySessionSinkRouter) run() {
 			// 在路由锁外交接：每次 consume 都是有界非阻塞入队，自己计数丢弃。
 			for _, routedRecord := range routedItems {
 				switch payload := routedRecord.payload.(type) {
-				case agentteamsobs.OtlpSpanRecord:
-					sink.Consume(payload)
-				case agentteamsobs.OtlpSpanSnapshotRecord:
-					sink.ConsumeSnapshot(payload)
-				case agentteamsobs.StreamFrameRecord:
-					sink.ConsumeStreamFrame(payload)
+				case finalTrajectoryRecord:
+					sink.Consume(payload.record)
+				case snapshotTrajectoryRecord:
+					sink.ConsumeSnapshot(payload.record)
+				case frameTrajectoryRecord:
+					sink.ConsumeStreamFrame(payload.record)
 				}
 			}
 		}()
@@ -1168,17 +1198,17 @@ func (r *TrajectorySessionSinkRouter) retireIdleRoutes() {
 // bufferOrphan 扣住无会话的子记录，直到会话所有的 span 揭示其路由。
 // Python: :870-889 _buffer_orphan。
 func (r *TrajectorySessionSinkRouter) bufferOrphan(item routedItem) {
-	// ⚠️ 22.7 留观：帧序号本应并入孤儿缓冲键（帧是增量的，只按 span 键控会让
-	// 每个新帧挤掉前一个，在流里留下空洞），当前 identity 未参与任何路由，
-	// 属未接线死代码——staticcheck SA4006 强制，按规则 8 删除；帧键控接线由
-	// 22.7 批回填。
+	// 22.7 合并裁决：孤儿按 trace 分桶——run 循环在会话 span 揭示归属时经
+	// takeOrphansLocked(traceID) 一次性取走同 trace 全部孤儿，帧不会被后续
+	// 帧挤掉；identity 构造从未被读取（22.6 留观的"帧序号并入键"诉求已由
+	// trace 分桶语义满足），lint 轮删除的死代码不恢复。
 	r.orphansMu.Lock()
 	if r.orphanPending.Len() >= r.settings.QueueSize {
 		oldest := r.orphanPending.Front()
 		r.orphanPending.Remove(oldest)
 		evicted := oldest.Value.(routedItem)
 		r.increment("dropped", 1)
-		if evicted.kind == recordKindFinal {
+		if evicted.payload.RecordKind() == recordKindFinal {
 			r.increment("dropped_final", 1)
 		}
 	}
@@ -1193,7 +1223,7 @@ func (r *TrajectorySessionSinkRouter) takeOrphansLocked(traceID string) []routed
 	var toRemove []*list.Element
 	for element := r.orphanPending.Front(); element != nil; element = element.Next() {
 		routed := element.Value.(routedItem)
-		itemTraceID, _ := payloadIdentityOf(routed.payload)
+		itemTraceID, _ := routed.payload.Identity()
 		if itemTraceID == traceID {
 			items = append(items, routed)
 			toRemove = append(toRemove, element)
@@ -1211,7 +1241,7 @@ func (r *TrajectorySessionSinkRouter) dropAllOrphans() {
 	count := r.orphanPending.Len()
 	finalCount := 0
 	for element := r.orphanPending.Front(); element != nil; element = element.Next() {
-		if element.Value.(routedItem).kind == recordKindFinal {
+		if element.Value.(routedItem).payload.RecordKind() == recordKindFinal {
 			finalCount++
 		}
 	}
