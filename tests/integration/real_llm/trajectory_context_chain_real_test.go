@@ -229,6 +229,7 @@ func (s *TrajectoryContextChainRealSuite) Test真实LLM_轨迹全链_采集归�
 	// ①归档：TrajectoryRail.AfterInvoke 落 store
 	arch := s.latestArchive(fix)
 	s.Require().NotNil(arch.SessionID(), "归档应携带会话归属")
+
 	s.Assert().Equal("e2e_228_chain_session", *arch.SessionID(), "归档应归属本会话")
 
 	// ②采集：归档轨迹含 llm 类 span（采集链把会话 span 送进 builder）
@@ -244,10 +245,17 @@ func (s *TrajectoryContextChainRealSuite) Test真实LLM_轨迹全链_采集归�
 	}
 	s.Assert().True(hasLLM, "采集链应捕获 llm 类 span")
 
-	// ③投影：22.8 上下文链重建。agent 级直调场景归档增量缺窗口 commit 事件
-	// （采集面缺口，见 spec §9），投影按 Python 语义回退 raw prompt 并报
-	// missing_context_window issue——断言回退路径的投影契约（消息与对话一致）
-	// 而非窗口回放路径（该路径由整服务套件 trajectory_pipeline_e2e 覆盖）。
+	// ③投影：22.8 上下文链重建。临时探针：回放 issues 与 byInference 大小
+	for _, sp := range trajectory.IterSpans(arch.ToOTLP()) {
+		if sp["name"] == "context.window.commit" {
+			attrs := trajectory.SpanAttributes(sp)
+			raw := fmt.Sprint(attrs["uapclaw.trajectory.payload"])
+			s.T().Logf("COMMIT payload raw (first 600): %s", raw[:min(600, len(raw))])
+		}
+	}
+	replay := trajectory.ReplayWindows(arch.ToOTLP())
+	s.T().Logf("REPLAY issues=%v byInference=%d windows=%d", replay.Issues,
+		len(replay.ByInference), len(replay.Windows))
 	messages, issues, perr := trajectory.ProjectTrajectoryMessages(arch, nil, false)
 	s.Require().NoError(perr, "投影不应报错")
 	var missingWindow bool

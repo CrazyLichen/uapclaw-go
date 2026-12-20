@@ -1246,6 +1246,27 @@ func normalizeMessages(messages any) []map[string]any {
 	switch v := messages.(type) {
 	case string:
 		return []map[string]any{{"role": "user", "content": v}}
+	case model_clients.MessagesParam:
+		// MessagesParam 消息载体（model.Invoke 事件路径，2026-12-20 22.8 实施期
+		// 修复）：InvokeInput/LLMInput 事件携带此 struct——无此分支则落 default
+		// 包成一条空 role 消息，窗口 commit 塞进非法消息（读回 contextMessage
+		// 校验 role 必填 → v2.invalid_context_commit → 窗口永不冻结，投影恒走
+		// raw prompt 回退）。Python: kwargs["messages"] 可为 str/list[dict]/
+		// list[BaseMessage]，handler 均可归一——Go 的 struct 载体等价归一。
+		if v.IsDicts() {
+			return v.Dicts()
+		}
+		if v.IsMessages() {
+			result := make([]map[string]any, 0, len(v.Messages()))
+			for _, item := range v.Messages() {
+				result = append(result, llmschema.BaseMessageToMap(item))
+			}
+			return result
+		}
+		if v.IsText() {
+			return []map[string]any{{"role": "user", "content": v.Text()}}
+		}
+		return nil
 	case []map[string]any:
 		return v
 	case []llmschema.BaseMessage:

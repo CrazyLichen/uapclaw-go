@@ -333,9 +333,26 @@ func compactedWindow(previous, messages []map[string]any) []map[string]any {
 func contextWindowCommitPayload(sessionID, subjectID string, messages []map[string]any, requestPurpose string) (string, int, map[string]any) {
 	windowID := hexUUID()
 	epoch, sequence, baseWindowID, delta, isBaseline := AdvanceContextWindow(sessionID, subjectID, windowID, messages)
+	// nil slice → JSON null（2026-12-20 22.8 实施期修复）：Python delta 恒为
+	// list（json.dumps([]) → "[]"），读回侧 commitPayload 校验 delta 必须是
+	// list——null 会判 v2.invalid_context_commit 使窗口永不冻结（真链实证：
+	// baseline 提交 delta 为 nil，投影恒走 raw prompt 回退）。对齐 Python
+	// 序列化语义，发射端归一空数组。
+	if delta == nil {
+		delta = []map[string]any{}
+	}
+	// base_window_id 空串 → nil（2026-12-20 22.8 实施期修复）：Python baseline
+	// 提交的 base_window_id 为 None（json null），Go 空串在读回校验
+	// commitPayload 的 `baseWindowID != nil` 分支会被视为已设置 → baseline
+	// 且 base_window_id 非 nil → v2.invalid_context_commit（窗口永不冻结）。
+	// 对齐 Python None 语义。
+	var baseWindowIDAny any
+	if baseWindowID != "" {
+		baseWindowIDAny = baseWindowID
+	}
 	payload := map[string]any{
 		"window_id":       windowID,
-		"base_window_id":  baseWindowID,
+		"base_window_id":  baseWindowIDAny,
 		"complete":        true,
 		"delta":           delta,
 		"request_purpose": requestPurpose,
