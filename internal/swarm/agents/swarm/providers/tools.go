@@ -24,7 +24,7 @@ import (
 // providers_tools.go（e10③ scoped 拆分壳）迁入——规则 8 回收。
 //
 // 基座缺口：xiaoyi 28 工具（⤴️10.6.24e）、
-// symphony toolkit（⤴️领域十六）、a4p tools（⤴️15.20/领域）、visual_gen
+// a4p tools（⤴️15.20/领域）、visual_gen
 // （Python visual_gen_enabled/configured 无 Go 基座 ⤴️15.20）、
 // mark_stateless（Go tool.Tool 无无状态标志位 ⤴️15.20 登记偏差）。
 

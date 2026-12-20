@@ -272,7 +272,8 @@ func TestBuildSessionMessagingRoute_leaderOnly(t *testing.T) {
 	assert.True(t, isRail, "返回类型应为 SessionMessagingRouteRail")
 }
 
-// TestBuildSymphonyOrchestration_leaderOnly leader-only 门控（领域十六缝）。
+// TestBuildSymphonyOrchestration_leaderOnly leader-only 门控（16.6b 桩缝已转
+// 真身：leader 产出 SymphonyOrchestrationRail，teammate 返回 nil）。
 func TestBuildSymphonyOrchestration_leaderOnly(t *testing.T) {
 	providers.RegisterMemberRailProviders()
 	provider, ok := hschema.LookupRailProvider("swarm.symphony_orchestration_prompt")
