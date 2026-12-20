@@ -197,18 +197,14 @@ func (r *SkillCreateRail) OnBeforeInvoke(_ context.Context, _ *agentinterfaces.A
 }
 
 // OnAfterTaskIteration 捕获轨迹并在确定性强信号出现时入队一次性 follow-up。
-// 对齐 Python: _on_after_task_iteration（skill_create_rail.py:113-121）。
-// 偏差（语言层）：Python 由回调机制传入 trajectory 参数；Go 接口无此参数，
-// 从 Builder 构建当前轨迹（与 team_skill_create_rail.go 同款读面）。
+// 对齐 Python: _on_after_task_iteration（skill_create_rail.py:113-121）——
+// Python 基类钩子直接传 trajectory 参数（drain 后的窗口投影）；Go 接口无
+// 此参数，经 CurrentWindowTrajectory 读同一投影（22.8 采集面回收）。
 func (r *SkillCreateRail) OnAfterTaskIteration(_ context.Context, cbc *agentinterfaces.AgentCallbackContext) error {
 	if cbc == nil {
 		return nil
 	}
-	if builder := r.Builder(); builder != nil {
-		if traj, err := builder.Build(); err == nil {
-			r.currentTrajectory = traj
-		}
-	}
+	r.currentTrajectory = r.CurrentWindowTrajectory()
 	r.maybeEnqueueCreationFollowUp(cbc)
 	return nil
 }

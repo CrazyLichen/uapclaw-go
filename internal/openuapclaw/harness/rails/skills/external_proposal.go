@@ -95,9 +95,9 @@ func (r *TeamSkillCreateRail) ProposeFromExternalEvidence(proposalKey, reusableG
 	r.EmitHostEvent(r.buildExternalApprovalEvent(proposal))
 
 	// Python: 证据级提案取代同轨迹窗口的通用完成自检
-	// 偏差（语言层）：Go 侧 builder 持有会话 id（Python: self._trajectory.session_id）
-	if builder := r.Builder(); builder != nil {
-		sessionID := builder.SessionID()
+	// 2026-12-20 22.8 采集面回收：会话 ID 改经 capture 读面
+	// （Python: self._trajectory.session_id 语义）。
+	if sessionID := r.CurrentCaptureSessionID(); sessionID != "" {
 		if max, ok := r.proposedSpawnCounts[sessionID]; !ok || r.countSpawnMemberCalls() > max {
 			r.proposedSpawnCounts[sessionID] = r.countSpawnMemberCalls()
 		}

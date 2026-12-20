@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/trajectory"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/controller"
@@ -127,18 +128,21 @@ func TestCountSpawnMemberCalls_无Builder(t *testing.T) {
 	assert.Equal(t, 0, r.countSpawnMemberCalls())
 }
 
-// TestCountSpawnMemberCalls_有Builder 验证有 builder 和步骤时正确计数
-func TestCountSpawnMemberCalls_有Builder(t *testing.T) {
+// TestCountSpawnMemberCalls_有窗口轨迹 验证窗口轨迹含 spawn_member 步骤时正确计数
+func TestCountSpawnMemberCalls_有窗口轨迹(t *testing.T) {
 	r := NewTeamSkillCreateRail("/tmp/skills")
 
-	// 手动设置 builder 和步骤
+	// 手动构造窗口轨迹并注入（22.8 采集面回收：SetBuilder 面删除）
 	builder := mustNewTestBuilder("test-session", "online")
 	builder.RecordTestStep(trajectory.TestStep{Kind: "tool", ToolName: "spawn_member"})
 	builder.RecordTestStep(trajectory.TestStep{Kind: "tool", ToolName: "other_tool"})
 	builder.RecordTestStep(trajectory.TestStep{Kind: "tool", ToolName: "spawn_member_team_a"})
-
-	// 需要设置 builder — 同包测试可直接访问非导出字段
-	r.SetBuilder(builder)
+	traj, err := builder.Build()
+	require.NoError(t, err)
+	invokeCbc := &agentinterfaces.AgentCallbackContext{}
+	invokeCbc.SetInputs(&agentinterfaces.InvokeInputs{ConversationID: "test-session"})
+	require.NoError(t, r.BeforeInvoke(context.Background(), invokeCbc))
+	r.InjectAgentScopeTrajectoryForTest("test-session", traj)
 
 	count := r.countSpawnMemberCalls()
 	assert.Equal(t, 2, count) // "spawn_member" 和 "spawn_member_team_a"

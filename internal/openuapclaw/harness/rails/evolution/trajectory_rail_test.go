@@ -35,7 +35,7 @@ func TestTrajectoryRail_收集轨迹(t *testing.T) {
 	err := rail.BeforeInvoke(context.Background(), cbc)
 	require.NoError(t, err)
 
-	// 记录 LLM 步骤
+	// 记录 LLM 步骤（推送 + drain 合并，等价 AfterModelCall 全链；22.8 采集面回收）
 	modelInputs := &agentinterfaces.ModelCallInputs{
 		Messages: []llmschema.BaseMessage{llmschema.NewUserMessage("hi")},
 		Response: llmschema.NewAssistantMessage("hello"),
@@ -44,9 +44,14 @@ func TestTrajectoryRail_收集轨迹(t *testing.T) {
 	cbcModel.SetInputs(modelInputs)
 	err = rail.AfterModelCall(context.Background(), cbcModel)
 	require.NoError(t, err)
+	pushTestSpan(t, rail.EvolutionRail, "chat m", map[string]string{"gen_ai.operation.name": "chat"})
+	_, _, issues, derr := rail.drainForHook(rail.currentCapture, "", true)
+	require.NoError(t, derr)
+	assert.Nil(t, issues)
 
-	// 验证 builder 有 span（span 模型）
-	traj := rail.buildTrajectory()
+	// 验证窗口投影含 span
+	traj, terr := rail.projectScopeWindow(rail.currentCapture)
+	require.NoError(t, terr)
 	assert.NotNil(t, traj)
 	assert.Len(t, trajectory.IterSpans(traj), 1)
 }

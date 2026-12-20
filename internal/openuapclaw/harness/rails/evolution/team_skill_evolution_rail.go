@@ -1434,22 +1434,22 @@ func (r *TeamSkillEvolutionRail) isActiveRequestSubject(ctx context.Context, ski
 	return r.isTeamSkill(ctx, skillName)
 }
 
-// currentBuilderSessionID 返回当前轨迹构造器的会话 ID。
-// Python: TeamSkillEvolutionRail._current_builder_session_id()
+// currentBuilderSessionID 返回当前采集会话 ID。
+// 2026-12-20 22.8 采集面回收：原 Python `_current_builder_session_id` 为
+// 无源引用（Python 全文 grep 0 命中），会话 ID 改经 currentCapture 承载
+// （before_invoke 登记的 scope 定位符）。
 func (r *TeamSkillEvolutionRail) currentBuilderSessionID() string {
-	if r.Builder() == nil {
+	if r.currentCapture == nil {
 		return ""
 	}
-	return r.Builder().SessionID()
+	return r.currentCapture.sessionID
 }
 
-// buildTrajectory 从基类 builder 构建轨迹。
-// Python: TeamSkillEvolutionRail._build_trajectory()
+// buildTrajectory 返回当前 scope 窗口投影。
+// 2026-12-20 22.8 采集面回收：窗口轨迹由 scope_windows 累积订阅增量承载
+// （Python: _project_window），builder 面同批删除。
 func (r *TeamSkillEvolutionRail) buildTrajectory() *trajectory.Trajectory {
-	if r.Builder() == nil {
-		return nil
-	}
-	traj, err := r.Builder().Build()
+	traj, err := r.projectScopeWindow(r.currentCapture)
 	if err != nil {
 		logger.Warn(logComponent).Err(err).Msg("[TeamSkillEvolutionRail] trajectory build failed")
 		return nil

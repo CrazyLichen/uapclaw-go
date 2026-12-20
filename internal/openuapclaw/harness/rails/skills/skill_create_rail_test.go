@@ -33,14 +33,34 @@ func TestSkillCreateRail_同轮不重复提示(t *testing.T) {
 	require.Len(t, ctl.followUps, 1)
 }
 
+// injectWindowTrajectory 构造带工具 step 的窗口轨迹并注入 agent scope
+// （22.8 采集面回收：SetBuilder 面删除，注入窗口承载；须先 BeforeInvoke
+// 使 currentCapture.scopeKey 匹配 sessionID）。返回 builder 供追加 step 后重建注入。
+func injectWindowTrajectory(t *testing.T, rail *SkillCreateRail, sessionID string, toolNames []string) *trajectory.TrajectoryBuilder {
+	t.Helper()
+	builder := mustNewTestBuilder(sessionID, "test")
+	appendSteps(t, builder, toolNames)
+	injectBuilderWindow(t, rail, sessionID, builder)
+	return builder
+}
+
+// injectBuilderWindow 把 builder 当前内容作为窗口轨迹注入 agent scope。
+func injectBuilderWindow(t *testing.T, rail *SkillCreateRail, sessionID string, builder *trajectory.TrajectoryBuilder) {
+	t.Helper()
+	traj, err := builder.Build()
+	require.NoError(t, err)
+	invokeCbc := &agentinterfaces.AgentCallbackContext{}
+	invokeCbc.SetInputs(&agentinterfaces.InvokeInputs{ConversationID: sessionID})
+	require.NoError(t, rail.BeforeInvoke(context.Background(), invokeCbc))
+	rail.InjectAgentScopeTrajectoryForTest(sessionID, traj)
+}
+
 // TestSkillCreateRail_复提示快照 对齐 prompted_snapshot 判定：
 // before_invoke 重置后新增 4 次有效调用（≥ REPROMPT_TOOL_CALL_THRESHOLD）→ 再次入队；
 // 新增量不足（1 次）→ 不入队。
 func TestSkillCreateRail_复提示快照(t *testing.T) {
-	builder := mustNewTestBuilder("sess-1", "test")
-	appendSteps(t, builder, effectiveToolNames(10))
 	rail := NewSkillCreateRail(t.TempDir())
-	rail.SetBuilder(builder)
+	builder := injectWindowTrajectory(t, rail, "sess-1", effectiveToolNames(10))
 	ctl := &fakeController{}
 	cbc := agentinterfaces.NewAgentCallbackContext(&fakeLoopAgent{ctl: ctl}, nil, nil)
 
@@ -49,11 +69,13 @@ func TestSkillCreateRail_复提示快照(t *testing.T) {
 	require.NoError(t, rail.OnBeforeInvoke(context.Background(), cbc))
 	// 新增量 1 次（< 4）：复提示不触发
 	appendSteps(t, builder, []string{"read_file"})
+	injectBuilderWindow(t, rail, "sess-1", builder)
 	rail.currentTrajectory = nil // 强制重捕获
 	require.NoError(t, rail.OnAfterTaskIteration(context.Background(), cbc))
 	require.Len(t, ctl.followUps, 1)
 	// 新增量累计 4 次：复提示触发
 	appendSteps(t, builder, []string{"write_file", "bash", "code"})
+	injectBuilderWindow(t, rail, "sess-1", builder)
 	rail.currentTrajectory = nil
 	require.NoError(t, rail.OnAfterTaskIteration(context.Background(), cbc))
 	require.Len(t, ctl.followUps, 2)
@@ -195,9 +217,7 @@ func appendSteps(t *testing.T, builder *trajectory.TrajectoryBuilder, names []st
 func newSkillCreateRailForTest(t *testing.T, toolNames []string) (*SkillCreateRail, *agentinterfaces.AgentCallbackContext, *fakeController) {
 	t.Helper()
 	rail := NewSkillCreateRail(t.TempDir())
-	builder := mustNewTestBuilder("sess-1", "test")
-	appendSteps(t, builder, toolNames)
-	rail.SetBuilder(builder)
+	injectWindowTrajectory(t, rail, "sess-1", toolNames)
 	ctl := &fakeController{}
 	agent := &fakeLoopAgent{ctl: ctl}
 	cbc := agentinterfaces.NewAgentCallbackContext(agent, nil, nil)
@@ -208,9 +228,7 @@ func newSkillCreateRailForTest(t *testing.T, toolNames []string) (*SkillCreateRa
 func newSkillCreateRailForTestNoAgent(t *testing.T) (*SkillCreateRail, *agentinterfaces.AgentCallbackContext, *fakeController) {
 	t.Helper()
 	rail := NewSkillCreateRail(t.TempDir())
-	builder := mustNewTestBuilder("sess-1", "test")
-	appendSteps(t, builder, effectiveToolNames(10))
-	rail.SetBuilder(builder)
+	injectWindowTrajectory(t, rail, "sess-1", effectiveToolNames(10))
 	ctl := &fakeController{}
 	cbc := agentinterfaces.NewAgentCallbackContext(&fakeLoopAgent{ctl: nil}, nil, nil)
 	return rail, cbc, ctl

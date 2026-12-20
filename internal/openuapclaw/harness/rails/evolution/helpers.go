@@ -155,3 +155,74 @@ func toolInfoToMap(tool cschema.ToolInfoInterface) map[string]any {
 		"parameters":  tool.GetParameters(),
 	}
 }
+
+// enrichLatestLLM 把 token 字段挂到增量轨迹最新的 llm span 上（返回新轨迹）。
+// Python: evolution_rail.py:825 _enrich_latest_llm——token 三字段缺省时原样返回；
+// iter_spans 返回的是脱离投影，须在私有 payload 树中定位可变副本后重建不可变轨迹。
+func enrichLatestLLM(traj *trajectory.Trajectory, response *llmschema.AssistantMessage) *trajectory.Trajectory {
+	if traj == nil {
+		return nil
+	}
+	_, promptIDs, completionIDs, logprobs := splitResponseTokenFields(response)
+	if promptIDs == nil && completionIDs == nil && logprobs == nil {
+		return traj
+	}
+	payload := traj.ToOTLP()
+	var target map[string]any
+	for _, resourceSpan := range payload["resourceSpans"].([]any) {
+		resourceMap, _ := resourceSpan.(map[string]any)
+		scopeSpans, _ := resourceMap["scopeSpans"].([]any)
+		for _, scopeSpan := range scopeSpans {
+			scopeMap, _ := scopeSpan.(map[string]any)
+			spans, _ := scopeMap["spans"].([]any)
+			for _, span := range spans {
+				spanMap, ok := span.(map[string]any)
+				if !ok {
+					continue
+				}
+				if trajectory.SpanCategory(spanMap) != "llm" {
+					continue
+				}
+				// Python: target is None or span_sort_key(span) >= span_sort_key(target)
+				if target == nil || !sortKeyLess(trajectory.SpanSortKeyOf(spanMap), trajectory.SpanSortKeyOf(target)) {
+					target = spanMap
+				}
+			}
+		}
+	}
+	if target == nil {
+		return traj
+	}
+	attrs := trajectory.SpanAttributes(target)
+	if promptIDs != nil {
+		attrs[trajectory.RLPromptTokenIDs] = promptIDs
+	}
+	if completionIDs != nil {
+		attrs[trajectory.RLCompletionTokenIDs] = completionIDs
+	}
+	if logprobs != nil {
+		attrs[trajectory.RLLogprobs] = logprobs
+	}
+	target["attributes"] = trajectory.AttributesFromMap(attrs)
+	rebuilt, err := trajectory.FromOTLP(payload)
+	if err != nil {
+		logger.Warn(logComponent).Err(err).Msg("enrich latest llm rebuild failed")
+		return traj
+	}
+	return rebuilt
+}
+
+// sortKeyLess 判定 a 的排序键是否严格小于 b（稳定时间序）。
+// Python: span_sort_key 元组比较。
+func sortKeyLess(a, b trajectory.SpanSortKey) bool {
+	if a.StartTime != b.StartTime {
+		return a.StartTime < b.StartTime
+	}
+	if a.EndTime != b.EndTime {
+		return a.EndTime < b.EndTime
+	}
+	if a.TraceID != b.TraceID {
+		return a.TraceID < b.TraceID
+	}
+	return a.SpanID < b.SpanID
+}

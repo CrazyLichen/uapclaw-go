@@ -140,13 +140,14 @@ func (r *TeamSkillCreateRail) NotifyTeamCompleted(cbc *agentinterfaces.AgentCall
 		return false
 	}
 
-	builder := r.Builder()
-	if builder == nil {
-		logger.Warn(logComponent).Msg("TeamSkillCreateRail notify_team_completed: no trajectory builder")
+	// 2026-12-20 22.8 采集面回收：会话 ID 改经 capture 读面（无活跃采集时跳过）
+	sessionID := r.CurrentCaptureSessionID()
+	if sessionID == "" {
+		logger.Warn(logComponent).Msg("TeamSkillCreateRail notify_team_completed: no active trajectory capture")
 		return false
 	}
 
-	r.completedSessionID = builder.SessionID()
+	r.completedSessionID = sessionID
 	logger.Debug(logComponent).
 		Str("session_id", r.completedSessionID).
 		Msg("TeamSkillCreateRail marked team completed")
@@ -228,11 +229,8 @@ func WithTeamSkillCreateLanguage(lang string) TeamSkillCreateRailOption {
 // maybeEnqueueCreationFollowUp 检测并提议团队技能创建。
 // 对齐 Python: _maybe_enqueue_creation_follow_up(ctx)
 func (r *TeamSkillCreateRail) maybeEnqueueCreationFollowUp(cbc *agentinterfaces.AgentCallbackContext) {
-	builder := r.Builder()
-	sessionID := ""
-	if builder != nil {
-		sessionID = builder.SessionID()
-	}
+	// 2026-12-20 22.8 采集面回收：会话 ID 改经 capture 读面
+	sessionID := r.CurrentCaptureSessionID()
 	spawnCount := r.countSpawnMemberCalls()
 
 	if !r.canEnqueueCreationFollowUp(sessionID, spawnCount) {
@@ -294,8 +292,9 @@ func (r *TeamSkillCreateRail) canEnqueueCreationFollowUp(sessionID string, spawn
 // detectUsedTeamSkill 检测轨迹中是否已使用了团队技能。
 // 对齐 Python: _detect_used_team_skill()
 func (r *TeamSkillCreateRail) detectUsedTeamSkill() string {
-	builder := r.Builder()
-	if builder == nil {
+	// 2026-12-20 22.8 采集面回收：读面改窗口轨迹投影
+	traj := r.CurrentWindowTrajectory()
+	if traj == nil {
 		return ""
 	}
 
@@ -307,7 +306,7 @@ func (r *TeamSkillCreateRail) detectUsedTeamSkill() string {
 	// 收集 skill_tool 调用参数和所有文本
 	var skillToolPayloads []string
 	var texts []string
-	for _, tool := range toolSpansOf(builder) {
+	for _, tool := range toolSpansOf(traj) {
 		if tool.Name == "skill_tool" {
 			skillToolPayloads = append(skillToolPayloads, argsJSONString(tool.Args))
 		}
@@ -341,13 +340,9 @@ func (r *TeamSkillCreateRail) buildFollowUpPrompt() string {
 // countSpawnMemberCalls 计算 spawn_member 工具调用次数。
 // 对齐 Python: _count_spawn_member_calls()
 func (r *TeamSkillCreateRail) countSpawnMemberCalls() int {
-	builder := r.Builder()
-	if builder == nil {
-		return 0
-	}
-
+	// 2026-12-20 22.8 采集面回收：读面改窗口轨迹投影
 	count := 0
-	for _, tool := range toolSpansOf(builder) {
+	for _, tool := range toolSpansOf(r.CurrentWindowTrajectory()) {
 		if strings.Contains(tool.Name, "spawn_member") {
 			count++
 		}

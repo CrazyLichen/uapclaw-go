@@ -914,10 +914,13 @@ func (r *SkillEvolutionRail) activeReviewSubject(ctx context.Context, skillName 
 // handleEvolutionFromSignals，requires_approval=true、emit_host_events=false）；
 // 上游删除该编排壳后，被动链由 signal 回调驱动，测试经本钩子直达真实 staging。
 // 显式跳过 detectActiveRequestSignals：其 DetectUserIntent 为 LLM 调用，
-// 消耗测试台本且是否触发取决于 builder 状态（不确定）；本钩子的 userIntent
+// 消耗测试台本且是否触发取决于窗口状态（不确定）；本钩子的 userIntent
 // 显式给定，detect 的信号面在此语义下冗余。
 func (r *SkillEvolutionRail) StageEvolutionFromSignalsForTest(ctx context.Context, skillName, userIntent string, autoApprove bool) (*experience.ExperienceApprovalRequest, *stream.OutputSchema, error) {
-	traj := r.buildTrajectory()
+	traj, terr := r.projectScopeWindow(r.currentCapture)
+	if terr != nil {
+		logger.Warn(logComponent).Err(terr).Msg("scope window projection failed")
+	}
 	var messages []map[string]any
 	var signals []*signal.EvolutionSignal
 

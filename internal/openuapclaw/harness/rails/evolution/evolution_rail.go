@@ -12,7 +12,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/utils"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/trajectory"
 	obs "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/observability"
-	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	cb "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner/callback"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/stream"
 	agentinterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
@@ -46,8 +45,10 @@ type EvolutionRail struct {
 	// currentCapture 当前 invoke 采集（Python: _invoke_capture ContextVar 的
 	// 显式化，D-25.2b-4）
 	currentCapture *invokeCapture
-	// builder 轨迹构造器（跨 invoke 复用）
-	builder *trajectory.TrajectoryBuilder
+	// builder 轨迹构造器已删除（2026-12-20 22.8 采集面回收）：Python
+	// EvolutionRail 无 builder（grep 全文 0 命中），窗口轨迹由 scope_windows
+	// 累积订阅增量承载（_merge_clean_increment/_project_window）；Go 侧
+	// 读面对应 projectWindow（rail_scope.go），手动组装面与 builder 游标同批删除。
 	// maxTrajectorySteps 最大轨迹步骤数
 	maxTrajectorySteps int
 	// evolutionTrigger 演化触发时机
@@ -163,10 +164,27 @@ func (r *EvolutionRail) DisabledSkills() map[string]bool {
 	return r.disabledSkills
 }
 
-// Builder 返回当前轨迹构造器（子类需要）。
-// Python: EvolutionRail.builder property
-func (r *EvolutionRail) Builder() *trajectory.TrajectoryBuilder {
-	return r.builder
+// CurrentWindowTrajectory 返回当前采集 scope 的窗口投影（子类跨包读面）。
+// Python: 子类经继承读 _project_window(self._current_capture())（evolution_rail.py:578）；
+// Go 跨包（rails/skills 子 rail）以导出方法承载同一归属
+// （规则 12.3 偏差：Python 无对应公共方法，2026-12-20 22.8 采集面回收引入）。
+func (r *EvolutionRail) CurrentWindowTrajectory() *trajectory.Trajectory {
+	traj, err := r.projectScopeWindow(r.currentCapture)
+	if err != nil {
+		logger.Warn(logComponent).Err(err).Msg("scope window projection failed")
+		return nil
+	}
+	return traj
+}
+
+// CurrentCaptureSessionID 返回当前采集会话 ID（子类跨包读面）。
+// Python: 子类经继承读 self._current_capture().session_id；
+// Go 跨包以导出方法承载同一归属（同上偏差登记）。
+func (r *EvolutionRail) CurrentCaptureSessionID() string {
+	if r.currentCapture == nil {
+		return ""
+	}
+	return r.currentCapture.sessionID
 }
 
 // 【12-04 迁移注记】SetTrajectorySink / publishTrajectorySnapshot /
@@ -298,9 +316,11 @@ func (r *EvolutionRail) GetCallbacks() map[agentinterfaces.AgentCallbackEvent]cb
 	return callbacks
 }
 
-// BeforeInvoke 在每次 invoke 开始时初始化轨迹收集。
+// BeforeInvoke 在每次 invoke 开始时创建 invoke 局部 processor 订阅。
 // Final 回调——子类不应覆写，通过 ext.OnBeforeInvoke 扩展。
-// Python: EvolutionRail.before_invoke(ctx)
+// Python: EvolutionRail.before_invoke(ctx)（"Create one invoke-local
+// processor subscription"）；2026-12-20 22.8 采集面回收：builder 构造/
+// 复用段删除（Python 无 builder），订阅面 beginScopeCapture 承载。
 func (r *EvolutionRail) BeforeInvoke(ctx context.Context, cbc *agentinterfaces.AgentCallbackContext) error {
 	inputs, ok := cbc.Inputs().(*agentinterfaces.InvokeInputs)
 	if !ok {
@@ -315,14 +335,6 @@ func (r *EvolutionRail) BeforeInvoke(ctx context.Context, cbc *agentinterfaces.A
 		sessionID = "unknown"
 	}
 
-	// Python: 复用同 session 的 builder
-	if r.builder != nil && r.BuilderSessionID() == sessionID {
-		logger.Debug(logComponent).
-			Str("session_id", sessionID).
-			Msg("reusing existing trajectory builder")
-		return r.ext.OnBeforeInvoke(ctx, cbc)
-	}
-
 	// Python: 捕获 member_id 用于团队轨迹聚合
 	memberID := ""
 	if agent := cbc.Agent(); agent != nil {
@@ -331,120 +343,25 @@ func (r *EvolutionRail) BeforeInvoke(ctx context.Context, cbc *agentinterfaces.A
 		}
 	}
 
-	// 构建 meta
-	meta := map[string]any{}
-	if r.memberRole != "" {
-		meta["member_role"] = r.memberRole
-	}
-
-	maxSpans := 0 // 0 = 无上限（对齐 Python max_trajectory_spans 默认 None）
-	if r.maxTrajectorySteps > 0 {
-		maxSpans = r.maxTrajectorySteps
-	}
-	var memberIDPtr *string
-	if memberID != "" {
-		memberIDPtr = &memberID
-	}
-	builder, buildErr := trajectory.NewTrajectoryBuilder(sessionID, "online",
-		nil, memberIDPtr, nil, meta, maxSpans, nil, nil)
-	if buildErr != nil {
-		logger.Error(logComponent).Str("session_id", sessionID).Err(buildErr).
-			Msg("trajectory builder construction failed")
-		return buildErr
-	}
-	r.builder = builder
 	r.beginScopeCapture(sessionID, memberID, r.teamID)
 
 	logger.Debug(logComponent).
 		Str("session_id", sessionID).
 		Str("member_id", memberID).
 		Str("member_role", r.memberRole).
-		Msg("creating new trajectory builder")
+		Msg("trajectory capture subscription created")
 
 	return r.ext.OnBeforeInvoke(ctx, cbc)
 }
 
-// AfterModelCall 在每次模型调用后记录 LLM 步骤并触发演化扩展点。
+// AfterModelCall 在每次模型调用后排空订阅增量并触发演化扩展点。
 // Final 回调——子类不应覆写，通过 ext.OnAfterModelCall 扩展。
-// Python: EvolutionRail.after_model_call(ctx)
+// Python: EvolutionRail.after_model_call(ctx)（"Drain the current subscription,
+// enrich RL fields, then hook"）。
 func (r *EvolutionRail) AfterModelCall(ctx context.Context, cbc *agentinterfaces.AgentCallbackContext) error {
-	if r.builder == nil {
-		return nil
-	}
-
 	inputs, ok := cbc.Inputs().(*agentinterfaces.ModelCallInputs)
 	if !ok {
 		return nil
-	}
-
-	// 12-04 span 模型迁移：LLM 步骤构造为规范 GenAI span（WriteLLMExchange 属性），
-	// 经 builder.RecordSpan 累积（等价 Python 的 span 采集面）。
-	// Python: evolution_rail.py after_model_call 的 window 增量收集语义。
-	if len(inputs.Messages) > 0 || inputs.Response != nil {
-		modelName := "unknown"
-		if cbc.Agent() != nil {
-			if config := cbc.Agent().Config(); config != nil {
-				if m := config.ModelName(); m != "" {
-					modelName = m
-				}
-			}
-		}
-
-		responseDict, promptTokenIDs, completionTokenIDs, logprobs := splitResponseTokenFields(inputs.Response)
-		if responseDict == nil {
-			responseDict = map[string]any{}
-		}
-
-		prompts := make([]map[string]any, 0, len(inputs.Messages))
-		for _, msg := range inputs.Messages {
-			if msgMap := llmschema.BaseMessageToMap(msg); msgMap != nil {
-				prompts = append(prompts, msgMap)
-			}
-		}
-		// completion：响应消息（response dict 或首条回复文本）。
-		completions := []map[string]any{{"role": "assistant", "content": responseToTextAttr(responseDict)}}
-
-		attrs := map[string]any{
-			"gen_ai.operation.name": "chat",
-			"gen_ai.request.model":  modelName,
-		}
-		for key, value := range trajectory.WriteLLMExchange(prompts, completions) {
-			attrs[key] = value
-		}
-		if usage, ok := responseDict["usage"].(map[string]any); ok {
-			for _, pair := range []struct{ key, attr string }{
-				{"prompt_tokens", "gen_ai.usage.input_tokens"},
-				{"completion_tokens", "gen_ai.usage.output_tokens"},
-			} {
-				if v, exists := usage[pair.key]; exists {
-					attrs[pair.attr] = v
-				}
-			}
-		}
-		if len(promptTokenIDs) > 0 {
-			attrs[trajectory.RLPromptTokenIDs] = promptTokenIDs
-		}
-		if len(completionTokenIDs) > 0 {
-			attrs[trajectory.RLCompletionTokenIDs] = completionTokenIDs
-		}
-		if len(logprobs) > 0 {
-			attrs[trajectory.RLLogprobs] = logprobs
-		}
-		if len(inputs.Tools) > 0 {
-			tools := make([]any, 0, len(inputs.Tools))
-			for _, tool := range inputs.Tools {
-				tools = append(tools, toolInfoToMap(tool))
-			}
-			attrs["gen_ai.tool.definitions"] = tools
-		}
-
-		errRecord := r.builder.RecordSpan(map[string]any{
-			"name":       fmt.Sprintf("chat %s", modelName),
-			"attributes": attrs,
-		})
-		if errRecord != nil {
-			logger.Warn(logComponent).Err(errRecord).Msg("llm span record failed")
-		}
 	}
 
 	// Python: after_model_call 以 merge=False drain，随后把 enrich 后的
@@ -457,10 +374,10 @@ func (r *EvolutionRail) AfterModelCall(ctx context.Context, cbc *agentinterfaces
 	}
 	logCaptureIssues(issues)
 	if r.currentCapture != nil && increment != nil && len(issues) == 0 {
-		// Go 的 token 字段在记录时已挂 span（inputs.Response 就地可得），
-		// Python 的 _enrich_latest_llm 后处理等价物无需再补。
-		if merged, merr := r.mergeAdditions(r.currentCapture,
-			trajectory.IterSpans(increment.ToOTLP())); merr == nil {
+		// Python: enriched_increment = self._enrich_latest_llm(increment, inputs.response)
+		enriched := enrichLatestLLM(increment, inputs.Response)
+		// Python: trajectory = self._merge_clean_increment(capture, enriched_increment)
+		if merged, merr := r.mergeIncrement(r.currentCapture, enriched); merr == nil {
 			window = merged
 		} else {
 			logger.Warn(logComponent).Err(merr).Msg("llm increment window merge failed")
@@ -483,39 +400,14 @@ func (r *EvolutionRail) AfterModelCall(ctx context.Context, cbc *agentinterfaces
 	return nil
 }
 
-// AfterToolCall 在每次工具调用后记录 Tool 步骤并触发演化扩展点。
+// AfterToolCall 在每次工具调用后排空订阅增量并触发演化扩展点。
 // Final 回调——子类不应覆写，通过 ext.OnAfterToolCall 扩展。
-// Python: EvolutionRail.after_tool_call(ctx)
+// Python: EvolutionRail.after_tool_call(ctx)（"Drain the current subscription,
+// then invoke the tool hook"）。
 func (r *EvolutionRail) AfterToolCall(ctx context.Context, cbc *agentinterfaces.AgentCallbackContext) error {
-	if r.builder == nil {
-		logger.Debug(logComponent).Msg("after_tool_call skipped: trajectory builder is nil")
-		return nil
-	}
-
-	inputs, ok := cbc.Inputs().(*agentinterfaces.ToolCallInputs)
-	if !ok {
-		return nil
-	}
-
-	// 12-04 span 模型迁移：工具步骤构造为规范 GenAI 工具 span。
-	if inputs.ToolName != "" {
-		attrs := map[string]any{
-			"gen_ai.operation.name":      "execute_tool",
-			"gen_ai.tool.name":           inputs.ToolName,
-			"gen_ai.tool.call.arguments": argsToJSONAttr(inputs.ToolArgs),
-			"gen_ai.tool.call.result":    argsToJSONAttr(inputs.ToolResult),
-			"gen_ai.tool.call.id":        "",
-		}
-		if err := r.builder.RecordSpan(map[string]any{
-			"name":       fmt.Sprintf("execute_tool %s", inputs.ToolName),
-			"attributes": attrs,
-		}); err != nil {
-			logger.Warn(logComponent).Err(err).Msg("tool span record failed")
-		}
-	}
-
-	// 12-04：scope 窗口增量（D-25.2b-11 collector 源）。
-	// 2026-11-21 审计修复：改经 drainForHook（required="tool"）。
+	// 12-04：scope 窗口增量。2026-11-21 审计修复：改经 drainForHook（required="tool"）。
+	// 2026-12-20 22.8 采集面回收：手动组装的 execute_tool span 段删除——
+	// 工具 span 经 processor 订阅（llm/tool/event 全类别）进入增量，与 Python 一致。
 	window, _, issues, derr := r.drainForHook(r.currentCapture, "tool", true)
 	if derr != nil {
 		logger.Warn(logComponent).Err(derr).Msg("scope window drain failed")
@@ -568,9 +460,6 @@ func (r *EvolutionRail) AfterTaskIteration(ctx context.Context, cbc *agentinterf
 // Final 回调——子类不应覆写，通过 ext.OnAfterInvoke 扩展。
 // Python: EvolutionRail.after_invoke(ctx)
 func (r *EvolutionRail) AfterInvoke(ctx context.Context, cbc *agentinterfaces.AgentCallbackContext) error {
-	if r.builder == nil {
-		return nil
-	}
 	// 2026-11-21 审计修复（17.6 基座缺口 1-6）：对齐 Python after_invoke——
 	// 最终 drain（gate 生效）→ ext 扩展点（TrajectoryRail 归档挂点）→
 	// 触发（trajectory 非 nil 才触发）→ finally 释放订阅。
@@ -622,56 +511,32 @@ func (r *EvolutionRail) resolveSessionID(cbc *agentinterfaces.AgentCallbackConte
 	return ""
 }
 
-// buildTrajectory 从 builder 构建轨迹并 snapshot steps。
-// Python: _build_trajectory()
-// Python 实现：trajectory = self._builder.build(); trajectory.steps = list(trajectory.steps)
-func (r *EvolutionRail) buildTrajectory() *trajectory.Trajectory {
-	if r.builder == nil {
-		return nil
-	}
-	traj, err := r.builder.Build()
-	if err != nil {
-		logger.Warn(logComponent).Err(err).Msg("trajectory build failed")
-		return nil
-	}
-	return traj
-}
-
-// BuilderSessionID 返回当前 builder 的会话标识（无 builder 返回空）。
-func (r *EvolutionRail) BuilderSessionID() string {
-	if r.builder == nil {
-		return ""
-	}
-	return r.builder.SessionID()
-}
-
 // ──────────────────────────── 非导出函数（drain/gate 链） ────────────────────────────
 
-// drainForHook 排空一次增量并应用 clean-window quality gate。
+// drainForHook 排空一次订阅增量并应用 clean-window quality gate。
 // Python: evolution_rail.py:777 _drain_for_hook。
 // 返回 (窗口轨迹, 增量轨迹, 质量问题清单, 错误)；gate 生效时窗口为 nil。
-// 偏差登记（D-25.2b-11 既有拍板的延伸）：增量源=builder 游标而非
-// processor.Drain 订阅——processor 转换 issues 不接入，quality issues 由
-// captureQualityIssues 等价实现；回收条件同 D-25.2b-11。
+// 2026-12-20 22.8 采集面回收（原 D-25.2b-11 偏差销账）：增量权威源=
+// processor.Drain 订阅（Python: _trajectory_span_processor.drain(capture.subscription)，
+// 含全部订阅类别 llm/tool/event——context.window.commit 事件由此进窗口），
+// 原 builder 游标增量源（collectScopeIncrement）与手动组装面删除。
 func (r *EvolutionRail) drainForHook(capture *invokeCapture, requiredCategory string,
 	merge bool) (*trajectory.Trajectory, *trajectory.Trajectory, []map[string]any, error) {
 	if capture == nil {
 		return nil, nil, nil, nil
 	}
-	additions, err := r.collectScopeIncrement(capture)
-	if err != nil {
-		return nil, nil, nil, err
+	// Python: increment, issues = self._trajectory_span_processor.drain(capture.subscription)
+	processor := r.scopeProcessor()
+	if processor == nil {
+		return nil, nil, nil, nil
 	}
-	increment, err := incrementFromAdditions(additions)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	var issues []map[string]any
+	increment, drainIssues := processor.Drain(capture.subscription)
+	issues := drainIssues
 	if increment != nil {
 		// Python: self._record_execution_increment(capture, increment)
 		r.recordExecutionIncrement(increment)
 		// Python: issues = tuple(issues) + self._capture_quality_issues(increment)
-		issues = captureQualityIssues(increment)
+		issues = append(issues, captureQualityIssues(increment)...)
 	}
 	// Python: RSITrajectoryRail._drain_for_hook 覆写收集 capture_issues——
 	// Go 经可选观察接口在 gate 判定前回调（含空清单）。
@@ -701,7 +566,7 @@ func (r *EvolutionRail) drainForHook(capture *invokeCapture, requiredCategory st
 		}
 	}
 	if increment != nil && merge {
-		window, err := r.mergeAdditions(capture, additions)
+		window, err := r.mergeIncrement(capture, increment)
 		if err != nil {
 			return nil, increment, nil, err
 		}
@@ -914,13 +779,6 @@ func (r *EvolutionRail) collectPendingHostEvents() []*stream.OutputSchema {
 	return events
 }
 
-// resetTrajectoryBuilder 重置当前轨迹构造器。
-// Python: _reset_trajectory_builder()
-// Python 注释：子类在自身生命周期边界使用此方法，例如上传 RL episode 后。
-func (r *EvolutionRail) resetTrajectoryBuilder() {
-	r.builder = nil
-}
-
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
 // stringPtr 返回字符串指针，空字符串返回 nil。
@@ -1010,11 +868,4 @@ func (r *EvolutionRail) GetExtension() EvolutionExtension { return r.ext }
 // Python 子类经继承访问；Go 跨包（rails/skills 子 rail）以导出方法承载同一归属。
 func (r *EvolutionRail) TrajectoryToMessages(traj *trajectory.Trajectory) []map[string]any {
 	return trajectoryToMessages(traj)
-}
-
-// SetBuilder 注入轨迹组装器（跨包子类的测试注入缝）。
-// Python: 测试同模块白盒写 rail._trajectory；Go 白盒访问不跨包，以导出
-// setter 承载同语义（规则 12.3 偏差：Python 无对应公共方法）。
-func (r *EvolutionRail) SetBuilder(builder *trajectory.TrajectoryBuilder) {
-	r.builder = builder
 }

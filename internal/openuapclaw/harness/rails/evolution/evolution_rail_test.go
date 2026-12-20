@@ -27,7 +27,6 @@ func TestNewEvolutionRail_默认值(t *testing.T) {
 	assert.Equal(t, TriggerAfterInvoke, rail.evolutionTrigger)
 	assert.True(t, rail.asyncEvolution)
 	assert.Empty(t, rail.DisabledSkills())
-	assert.Nil(t, rail.Builder())
 }
 
 func TestNewEvolutionRail_WithTrajectoryStore(t *testing.T) {
@@ -110,54 +109,40 @@ func TestGetCallbacks_注册5个事件(t *testing.T) {
 
 // ──────────────────────────── EvolutionRail BeforeInvoke 测试 ────────────────────────────
 
-func TestBeforeInvoke_创建新Builder(t *testing.T) {
+func TestBeforeInvoke_创建采集订阅(t *testing.T) {
 	rail := NewEvolutionRail(noOpExtension{})
 	cbc := &agentinterfaces.AgentCallbackContext{}
 	cbc.SetInputs(&agentinterfaces.InvokeInputs{ConversationID: "sess-1"})
 
 	err := rail.BeforeInvoke(context.Background(), cbc)
 	assert.NoError(t, err)
-	assert.NotNil(t, rail.Builder())
+	// 2026-12-20 22.8 采集面回收：builder 面（构造/复用）删除，
+	// 订阅面由 beginScopeCapture 承载（Python before_invoke 仅订阅）。
+	assert.NotNil(t, rail.currentCapture)
+	assert.NotNil(t, rail.currentCapture.subscription)
 }
 
-func TestBeforeInvoke_同Session复用Builder(t *testing.T) {
+func TestBeforeInvoke_每次invoke新订阅(t *testing.T) {
 	rail := NewEvolutionRail(noOpExtension{})
 	cbc := &agentinterfaces.AgentCallbackContext{}
 	cbc.SetInputs(&agentinterfaces.InvokeInputs{ConversationID: "sess-1"})
 
-	// 第一次 invoke 创建 builder
+	// 第一次 invoke 创建订阅
 	err := rail.BeforeInvoke(context.Background(), cbc)
 	require.NoError(t, err)
-	firstBuilder := rail.Builder()
+	firstCapture := rail.currentCapture
 
-	// 第二次同 session 复用
+	// 第二次 invoke 创建新订阅（Python: invoke-local subscription）
 	err = rail.BeforeInvoke(context.Background(), cbc)
 	require.NoError(t, err)
-	assert.Equal(t, firstBuilder, rail.Builder())
-}
-
-func TestBeforeInvoke_不同Session创建新Builder(t *testing.T) {
-	rail := NewEvolutionRail(noOpExtension{})
-	cbc1 := &agentinterfaces.AgentCallbackContext{}
-	cbc1.SetInputs(&agentinterfaces.InvokeInputs{ConversationID: "sess-1"})
-
-	err := rail.BeforeInvoke(context.Background(), cbc1)
-	require.NoError(t, err)
-	firstBuilder := rail.Builder()
-
-	cbc2 := &agentinterfaces.AgentCallbackContext{}
-	cbc2.SetInputs(&agentinterfaces.InvokeInputs{ConversationID: "sess-2"})
-
-	err = rail.BeforeInvoke(context.Background(), cbc2)
-	require.NoError(t, err)
-	assert.NotEqual(t, firstBuilder, rail.Builder())
+	assert.NotEqual(t, firstCapture, rail.currentCapture)
 }
 
 // ──────────────────────────── EvolutionRail AfterModelCall 测试 ────────────────────────────
 
 func TestAfterModelCall_记录LLM步骤(t *testing.T) {
 	rail := NewEvolutionRail(noOpExtension{})
-	// 先创建 builder
+	// 先创建订阅（22.8 采集面回收：builder 面删除）
 	cbc := &agentinterfaces.AgentCallbackContext{}
 	cbc.SetInputs(&agentinterfaces.InvokeInputs{ConversationID: "sess-1"})
 	require.NoError(t, rail.BeforeInvoke(context.Background(), cbc))
@@ -178,7 +163,7 @@ func TestAfterModelCall_记录LLM步骤(t *testing.T) {
 	assert.NoError(t, err)
 }
 
-func TestAfterModelCall_builder为空跳过(t *testing.T) {
+func TestAfterModelCall_无采集时跳过(t *testing.T) {
 	rail := NewEvolutionRail(noOpExtension{})
 	cbc := &agentinterfaces.AgentCallbackContext{}
 	cbc.SetInputs(&agentinterfaces.ModelCallInputs{})
@@ -208,7 +193,7 @@ func TestAfterToolCall_记录Tool步骤(t *testing.T) {
 	assert.NoError(t, err)
 }
 
-func TestAfterToolCall_builder为空跳过(t *testing.T) {
+func TestAfterToolCall_无采集时跳过(t *testing.T) {
 	rail := NewEvolutionRail(noOpExtension{})
 	cbc := &agentinterfaces.AgentCallbackContext{}
 	cbc.SetInputs(&agentinterfaces.ToolCallInputs{ToolName: "search"})
@@ -220,12 +205,13 @@ func TestAfterToolCall_builder为空跳过(t *testing.T) {
 
 func TestAfterInvoke_保存轨迹(t *testing.T) {
 	rail := NewEvolutionRail(noOpExtension{})
-	// 先创建 builder
+	// 先创建订阅（22.8 采集面回收：builder 面删除）
 	cbc := &agentinterfaces.AgentCallbackContext{}
 	cbc.SetInputs(&agentinterfaces.InvokeInputs{ConversationID: "sess-1"})
 	require.NoError(t, rail.BeforeInvoke(context.Background(), cbc))
+	capture := rail.currentCapture
 
-	// 记录一些步骤
+	// 记录一些步骤（推送 + drain 合并；22.8 采集面回收）
 	modelInputs := &agentinterfaces.ModelCallInputs{
 		Messages: []llmschema.BaseMessage{llmschema.NewUserMessage("hello")},
 		Response: llmschema.NewAssistantMessage("world"),
@@ -233,6 +219,10 @@ func TestAfterInvoke_保存轨迹(t *testing.T) {
 	cbcModel := &agentinterfaces.AgentCallbackContext{}
 	cbcModel.SetInputs(modelInputs)
 	require.NoError(t, rail.AfterModelCall(context.Background(), cbcModel))
+	pushTestSpan(t, rail, "chat m", map[string]string{"gen_ai.operation.name": "chat"})
+	_, _, issues, derr := rail.drainForHook(rail.currentCapture, "", true)
+	require.NoError(t, derr)
+	assert.Nil(t, issues)
 
 	// after_invoke 保存轨迹
 	cbcInvoke := &agentinterfaces.AgentCallbackContext{}
@@ -240,8 +230,10 @@ func TestAfterInvoke_保存轨迹(t *testing.T) {
 	err := rail.AfterInvoke(context.Background(), cbcInvoke)
 	assert.NoError(t, err)
 
-	// 通过 buildTrajectory 验证 span 已被记录
-	traj := rail.buildTrajectory()
+	// 经窗口投影验证 span 已被记录（AfterInvoke 收口后窗口保留；
+	// 22.8 采集面回收：builder 面删除）
+	traj, terr := rail.projectScopeWindow(capture)
+	require.NoError(t, terr)
 	assert.NotNil(t, traj)
 	assert.NotEmpty(t, trajectory.IterSpans(traj))
 }
@@ -272,19 +264,6 @@ func TestCleanupBackgroundTasks_无任务(t *testing.T) {
 	assert.NoError(t, err)
 }
 
-// ──────────────────────────── EvolutionRail resetTrajectoryBuilder 测试 ────────────────────────────
-
-func TestResetTrajectoryBuilder(t *testing.T) {
-	rail := NewEvolutionRail(noOpExtension{})
-	cbc := &agentinterfaces.AgentCallbackContext{}
-	cbc.SetInputs(&agentinterfaces.InvokeInputs{ConversationID: "sess-1"})
-	require.NoError(t, rail.BeforeInvoke(context.Background(), cbc))
-	assert.NotNil(t, rail.Builder())
-
-	rail.resetTrajectoryBuilder()
-	assert.Nil(t, rail.Builder())
-}
-
 // ──────────────────────────── EvolutionRail resolveSessionID 测试 ────────────────────────────
 
 func TestResolveSessionID_从Session获取(t *testing.T) {
@@ -306,23 +285,31 @@ func TestResolveSessionID_回退到ConversationID(t *testing.T) {
 	assert.Equal(t, "from-input", sid)
 }
 
-// ──────────────────────────── EvolutionRail buildTrajectory 测试 ────────────────────────────
+// ──────────────────────────── EvolutionRail 窗口投影测试（22.8 采集面回收） ────────────────────────────
 
-func TestBuildTrajectory_nilBuilder(t *testing.T) {
-	rail := NewEvolutionRail(noOpExtension{})
-	assert.Nil(t, rail.buildTrajectory())
+// projectScopeWindowForTest 当前采集 scope 的窗口投影（nil 安全）。
+func (r *EvolutionRail) projectScopeWindowForTest(t *testing.T) *trajectory.Trajectory {
+	t.Helper()
+	traj, err := r.projectScopeWindow(r.currentCapture)
+	require.NoError(t, err)
+	return traj
 }
 
-func TestBuildTrajectory_正常构建(t *testing.T) {
+func TestWindowProjection_订阅增量累积(t *testing.T) {
 	rail := NewEvolutionRail(noOpExtension{})
 	cbc := &agentinterfaces.AgentCallbackContext{}
 	cbc.SetInputs(&agentinterfaces.InvokeInputs{ConversationID: "sess-1"})
 	require.NoError(t, rail.BeforeInvoke(context.Background(), cbc))
 
-	// 记录一个 LLM span（span 模型）
-	require.NoError(t, rail.Builder().RecordTestStep(trajectory.TestStep{Kind: "llm", Messages: baseMsgMaps([]llmschema.BaseMessage{llmschema.NewUserMessage("hi")})}))
+	// 经 processor 推送一个 llm span（真实订阅路由面）
+	pushTestSpan(t, rail, "chat m", map[string]string{"gen_ai.operation.name": "chat"})
 
-	traj := rail.buildTrajectory()
+	// drain（AfterModelCall 等价语义）→ 窗口合并
+	_, _, issues, err := rail.drainForHook(rail.currentCapture, "", true)
+	require.NoError(t, err)
+	assert.Nil(t, issues)
+
+	traj := rail.projectScopeWindowForTest(t)
 	assert.NotNil(t, traj)
 	assert.Equal(t, "sess-1", *traj.SessionID())
 	assert.Len(t, trajectory.IterSpans(traj), 1)
@@ -374,8 +361,8 @@ func TestAfterInvoke_同步模式触发演化(t *testing.T) {
 	cbc.SetInputs(&agentinterfaces.InvokeInputs{ConversationID: "sess-sync"})
 	require.NoError(t, rail.BeforeInvoke(context.Background(), cbc))
 
-	// 记录 span 使 builder 非空（span 模型）
-	rail.Builder().RecordTestStep(trajectory.TestStep{Kind: "llm", Messages: baseMsgMaps([]llmschema.BaseMessage{llmschema.NewUserMessage("hi")})})
+	// 经 processor 推送 llm span（22.8 采集面回收：注入面改订阅路由）
+	pushTestSpan(t, rail, "chat m", map[string]string{"gen_ai.operation.name": "chat"})
 
 	err := rail.AfterInvoke(context.Background(), cbc)
 	assert.NoError(t, err)

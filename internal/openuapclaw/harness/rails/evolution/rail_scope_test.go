@@ -7,6 +7,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/attribute"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/trajectory"
 	agentinterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
 )
@@ -20,16 +24,42 @@ func newScopeTestRail(t *testing.T, sessionID string) *EvolutionRail {
 	cbc := &agentinterfaces.AgentCallbackContext{}
 	cbc.SetInputs(&agentinterfaces.InvokeInputs{ConversationID: sessionID})
 	require.NoError(t, rail.BeforeInvoke(context.Background(), cbc))
-	require.NotNil(t, rail.builder)
+	require.NotNil(t, rail.currentCapture)
+	require.NotNil(t, rail.currentCapture.subscription)
 	return rail
 }
 
-// recordToolSpan 经 AfterToolCall 记录一个工具 span（走真实钩子链）。
+// pushTestSpan 经真实 otel provider 推送一个 canonical span（processor OnEnd
+// → 订阅 pending），22.8 采集面回收后的统一测试注入面（builder 已删除）。
+// 注意：不 Shutdown provider——sdk Shutdown 会调用 processor.Shutdown 清空
+// 全部订阅（含 rail 的活跃订阅）。
+func pushTestSpan(t *testing.T, rail *EvolutionRail, name string, attrs map[string]string) {
+	t.Helper()
+	proc, ok := rail.scopeProcessor().(*trajectory.TrajectorySpanProcessor)
+	require.True(t, ok)
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(proc))
+	opts := make([]trace.SpanStartOption, 0, len(attrs))
+	for k, v := range attrs {
+		opts = append(opts, trace.WithAttributes(attribute.String(k, v)))
+	}
+	_, span := tp.Tracer("evolution-test").Start(context.Background(), name, opts...)
+	span.End()
+	_ = tp
+}
+
+// recordToolSpan 经 processor 推送一个工具 span 并 drain 合并进窗口
+// （等价真实 AfterToolCall 钩子全链：订阅路由 + drain + merge）。
 func recordToolSpan(t *testing.T, rail *EvolutionRail, toolName string) {
 	t.Helper()
-	cbc := &agentinterfaces.AgentCallbackContext{}
-	cbc.SetInputs(&agentinterfaces.ToolCallInputs{ToolName: toolName})
-	require.NoError(t, rail.AfterToolCall(context.Background(), cbc))
+	pushTestSpan(t, rail, "execute_tool "+toolName, map[string]string{
+		"gen_ai.operation.name":   "execute_tool",
+		"gen_ai.tool.name":        toolName,
+		"gen_ai.tool.call.id":     "",
+		"gen_ai.tool.call.result": `"ok"`,
+	})
+	_, _, issues, err := rail.drainForHook(rail.currentCapture, "", true)
+	require.NoError(t, err)
+	assert.Nil(t, issues)
 }
 
 // TestScopeWindow_跨钩子增量合并 多个钩子的 span 合并进同一窗口。
@@ -119,7 +149,7 @@ func TestScopeWindow_裁剪上限(t *testing.T) {
 	cbc.SetInputs(&agentinterfaces.InvokeInputs{ConversationID: "sess-trim"})
 	require.NoError(t, rail.BeforeInvoke(context.Background(), cbc))
 	recordToolSpan(t, rail, "t1")
-	t.Logf("DBG after t1: builder=%d window=%d", len(rail.builder.Spans()), func() int {
+	t.Logf("DBG after t1: window=%d", func() int {
 		w, _ := rail.projectScopeWindow(rail.currentCapture)
 		if w == nil {
 			return -1

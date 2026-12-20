@@ -33,19 +33,18 @@ type invokeCapture struct {
 }
 
 // scopeWindowState 一个 scope 的窗口与其游标。
-// Python: _scope_windows[key] = Trajectory；cursor 为 Go 侧 builder 增量游标
-// （D-25.2b-11 附属状态，Python 无对应）。
+// Python: _scope_windows[key] = Trajectory。
 type scopeWindowState struct {
 	trajectory *trajectory.Trajectory
-	// consumed 已并入窗口的 spanId 集（增量游标；builder 列表会重排，
-	// 索引游标不可用——D-25.2b-11 附属状态）。
-	consumed map[string]struct{}
 }
 
 // ScopeProcessorLike rail 需要的进程级 processor 面（订阅/退订）。
 type ScopeProcessorLike interface {
 	Subscribe(includeCategories []string, traceID string) (*trajectory.SubscriptionHandle, error)
 	Unsubscribe(handle *trajectory.SubscriptionHandle)
+	// Drain 排空订阅 pending buffer（Python: processor.drain(subscription)——
+	// 22.8 采集面回收：增量权威源，含全部订阅类别）。
+	Drain(handle *trajectory.SubscriptionHandle) (*trajectory.Trajectory, []map[string]any)
 }
 
 // ──────────────────────────── 枚举 ────────────────────────────
@@ -58,6 +57,19 @@ type scopeProcessorLike = ScopeProcessorLike
 // 需要"成员读 SKILL.md 证据"的轨迹前置，经此面注入以驱动守卫。
 func (r *EvolutionRail) InjectScopeTrajectoryForTest(sessionID, teamID string, traj *trajectory.Trajectory) {
 	key := scopeKeyOf("team", sessionID, "")
+	r.scopeMu.Lock()
+	if r.scopeWindows == nil {
+		r.scopeWindows = map[string]*scopeWindowState{}
+	}
+	r.scopeWindows[key] = &scopeWindowState{trajectory: traj}
+	r.scopeMu.Unlock()
+}
+
+// InjectAgentScopeTrajectoryForTest 测试注入 agent scope 轨迹（22.8 采集面
+// 回收后 rails/skills 子包测试的统一注入面；builder 已删除）。
+// 调用方须先以同 sessionID 完成 BeforeInvoke 使 currentCapture.scopeKey 匹配。
+func (r *EvolutionRail) InjectAgentScopeTrajectoryForTest(sessionID string, traj *trajectory.Trajectory) {
+	key := scopeKeyOf("agent", sessionID, "")
 	r.scopeMu.Lock()
 	if r.scopeWindows == nil {
 		r.scopeWindows = map[string]*scopeWindowState{}
@@ -237,55 +249,10 @@ func (r *EvolutionRail) scopeProcessor() ScopeProcessorLike {
 	return nil
 }
 
-// collectScopeIncrement 收集自上次消费以来的 builder 新增 spans 并标记已消费。
-// Python: evolution_rail.py _drain_for_hook 的 subscription drain 段
-// （increment, issues = processor.drain(subscription)）——D-25.2b-11 拍板下
-// 增量源为 builder 游标（偏差登记见文件头），issues 由 captureQualityIssues
-// 等价实现。
-// 2026-11-21 审计修复（17.6 基座缺口 1）：原 mergeScopeIncrement 的"收集+合并"
-// 两步拆分——收集先行（消费即标记，gate 丢弃时不重放），合并由 drainForHook
-// 在 quality gate 通过后执行。
-func (r *EvolutionRail) collectScopeIncrement(capture *invokeCapture) ([]map[string]any, error) {
-	if capture == nil || r.builder == nil {
-		return nil, nil
-	}
-	spans := r.builder.Spans()
-	r.scopeMu.Lock()
-	defer r.scopeMu.Unlock()
-	state := r.scopeWindows[capture.scopeKey]
-	if state == nil {
-		state = &scopeWindowState{}
-		r.scopeWindows[capture.scopeKey] = state
-	}
-	// 12-04：builder 列表按 span_sort_key 排序（Python builder.record_span 同款），
-	// 索引游标失效——改用已消费 spanId 集合做增量游标。
-	additions := make([]map[string]any, 0, len(spans))
-	for _, span := range spans {
-		spanID := fmt.Sprint(span["spanId"])
-		if _, consumed := state.consumed[spanID]; consumed {
-			continue
-		}
-		if state.consumed == nil {
-			state.consumed = map[string]struct{}{}
-		}
-		state.consumed[spanID] = struct{}{}
-		additions = append(additions, span)
-	}
-	return additions, nil
-}
-
-// incrementFromAdditions 把增量 spans 包成增量轨迹（空增量返回 nil）。
-// Python: processor.drain 返回的 increment 轨迹等价物。
-func incrementFromAdditions(additions []map[string]any) (*trajectory.Trajectory, error) {
-	if len(additions) == 0 {
-		return nil, nil
-	}
-	return trajectory.MergeTrajectories(additionsToPayload(additions))
-}
-
-// mergeAdditions 把增量合并进 scope 窗口并裁剪（clean-window gate 通过后调用）。
-// Python: evolution_rail.py _merge_clean_increment（L732-740）。
-func (r *EvolutionRail) mergeAdditions(capture *invokeCapture, additions []map[string]any) (*trajectory.Trajectory, error) {
+// mergeIncrement 把增量轨迹合并进 scope 窗口并裁剪。
+// Python: evolution_rail.py:732 _merge_clean_increment（merge_trajectories +
+// trim_trajectory_window + 写回 scope_windows）。
+func (r *EvolutionRail) mergeIncrement(capture *invokeCapture, increment *trajectory.Trajectory) (*trajectory.Trajectory, error) {
 	if capture == nil {
 		return nil, nil
 	}
@@ -296,7 +263,7 @@ func (r *EvolutionRail) mergeAdditions(capture *invokeCapture, additions []map[s
 		state = &scopeWindowState{}
 		r.scopeWindows[capture.scopeKey] = state
 	}
-	merged, err := r.mergeWindowLocked(state.trajectory, additions)
+	merged, err := r.mergeWindowLocked(state.trajectory, increment)
 	if err != nil {
 		return nil, err
 	}
@@ -306,13 +273,17 @@ func (r *EvolutionRail) mergeAdditions(capture *invokeCapture, additions []map[s
 
 // mergeWindowLocked 窗口合并 + 裁剪（持锁调用）。
 // Python: _merge_clean_increment 的 merge_trajectories + trim_trajectory_window。
-func (r *EvolutionRail) mergeWindowLocked(current *trajectory.Trajectory, additions []map[string]any) (*trajectory.Trajectory, error) {
+func (r *EvolutionRail) mergeWindowLocked(current *trajectory.Trajectory, increment *trajectory.Trajectory) (*trajectory.Trajectory, error) {
+	if increment == nil {
+		return current, nil
+	}
+	incrementPayload := additionsToPayload(trajectory.IterSpans(increment.ToOTLP()))
 	var merged *trajectory.Trajectory
 	var err error
 	if current != nil {
-		merged, err = trajectory.MergeTrajectories(current, additionsToPayload(additions))
+		merged, err = trajectory.MergeTrajectories(current.ToOTLP(), incrementPayload)
 	} else {
-		merged, err = trajectory.MergeTrajectories(additionsToPayload(additions))
+		merged, err = trajectory.MergeTrajectories(incrementPayload)
 	}
 	if err != nil {
 		return nil, err

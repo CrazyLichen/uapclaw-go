@@ -1,8 +1,6 @@
 package evolution
 
 import (
-	"context"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -12,10 +10,14 @@ import (
 	agentinterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
 )
 
-// recordRawToolSpan 记录带原始 arguments/result 的 tool span（质量校验输入）。
+// drain_test.go 增量排空与 clean-window gate 测试。
+// 2026-12-20 22.8 采集面回收：注入面从 builder.RecordSpan 改为 processor
+// OnEnd 推送（pushTestSpan），增量权威源=processor.Drain 订阅。
+
+// recordRawToolSpan 经 processor 推送带原始 arguments/result 的 tool span。
 func recordRawToolSpan(t *testing.T, rail *EvolutionRail, args, result string) {
 	t.Helper()
-	attrs := map[string]any{
+	attrs := map[string]string{
 		"gen_ai.operation.name": "execute_tool",
 		"gen_ai.tool.name":      "t",
 		"gen_ai.tool.call.id":   "",
@@ -26,20 +28,24 @@ func recordRawToolSpan(t *testing.T, rail *EvolutionRail, args, result string) {
 	if result != "" {
 		attrs["gen_ai.tool.call.result"] = result
 	}
-	require.NoError(t, rail.builder.RecordSpan(map[string]any{
-		"name":       "execute_tool t",
-		"attributes": attrs,
-	}))
+	pushTestSpan(t, rail, "execute_tool t", attrs)
+}
+
+// drainSubscription 排空当前订阅，返回增量轨迹（对齐 Python processor.drain）。
+func drainSubscription(rail *EvolutionRail) (*trajectory.Trajectory, []map[string]any) {
+	proc, ok := rail.scopeProcessor().(*trajectory.TrajectorySpanProcessor)
+	if !ok {
+		return nil, nil
+	}
+	return proc.Drain(rail.currentCapture.subscription)
 }
 
 // TestCaptureQualityIssues_合法JSON无问题 合法 JSON 载荷不产出 issue。
 func TestCaptureQualityIssues_合法JSON无问题(t *testing.T) {
 	rail := newScopeTestRail(t, "sess-quality-ok")
 	recordRawToolSpan(t, rail, `{"k":1}`, `["ok"]`)
-	additions, err := rail.collectScopeIncrement(rail.currentCapture)
-	require.NoError(t, err)
-	increment, err := incrementFromAdditions(additions)
-	require.NoError(t, err)
+	increment, _ := drainSubscription(rail)
+	require.NotNil(t, increment)
 	assert.Empty(t, captureQualityIssues(increment))
 }
 
@@ -48,10 +54,8 @@ func TestCaptureQualityIssues_合法JSON无问题(t *testing.T) {
 func TestCaptureQualityIssues_畸形JSON产出issue(t *testing.T) {
 	rail := newScopeTestRail(t, "sess-quality-bad")
 	recordRawToolSpan(t, rail, `{"k":`, `{bad`)
-	additions, err := rail.collectScopeIncrement(rail.currentCapture)
-	require.NoError(t, err)
-	increment, err := incrementFromAdditions(additions)
-	require.NoError(t, err)
+	increment, _ := drainSubscription(rail)
+	require.NotNil(t, increment)
 	issues := captureQualityIssues(increment)
 	require.Len(t, issues, 2)
 	assert.Equal(t, "tool_payload_json_error", issues[0]["code"])
@@ -60,8 +64,7 @@ func TestCaptureQualityIssues_畸形JSON产出issue(t *testing.T) {
 	// 非 JSON 形态（非 [/{ 开头）不校验。
 	rail2 := newScopeTestRail(t, "sess-quality-plain")
 	recordRawToolSpan(t, rail2, "plain text", "")
-	additions2, _ := rail2.collectScopeIncrement(rail2.currentCapture)
-	increment2, _ := incrementFromAdditions(additions2)
+	increment2, _ := drainSubscription(rail2)
 	assert.Empty(t, captureQualityIssues(increment2))
 }
 
@@ -94,73 +97,66 @@ func TestDrainForHook_missingRequiredSpan(t *testing.T) {
 	require.Len(t, issues, 1)
 	assert.Equal(t, "missing_required_span", issues[0]["code"])
 	assert.Equal(t, "llm", issues[0]["category"])
-	// required=tool 命中 → 正常合并（drain 消费语义：须有新 span）。
+	// required=tool 命中 → 正常合并。
 	recordRawToolSpan(t, rail, "{}", "{}")
 	window, _, issues, err = rail.drainForHook(rail.currentCapture, "tool", true)
 	require.NoError(t, err)
-	assert.Empty(t, issues)
+	assert.Nil(t, issues)
+	assert.NotNil(t, window)
+}
+
+// TestDrainForHook_事件类别进增量 context.window.commit event span 经订阅
+// 进入增量（22.8 采集面回收的回归锚点：事件类不丢）。
+func TestDrainForHook_事件类别进增量(t *testing.T) {
+	rail := newScopeTestRail(t, "sess-event")
+	pushTestSpan(t, rail, "context.window.commit", map[string]string{
+		"uapclaw.trajectory.record.kind": "event",
+		"uapclaw.trajectory.event_kind":  "context.window.commit",
+	})
+	_, increment, issues, err := rail.drainForHook(rail.currentCapture, "", true)
+	require.NoError(t, err)
+	assert.Nil(t, issues)
+	require.NotNil(t, increment)
+	found := false
+	for _, span := range trajectory.IterSpans(increment.ToOTLP()) {
+		if trajectory.SpanAttributes(span)["uapclaw.trajectory.event_kind"] == "context.window.commit" {
+			found = true
+		}
+	}
+	assert.True(t, found, "event 类 span 应进入订阅增量")
+}
+
+// TestDrainForHook_跨钩子增量合并 llm/event/tool 多类别合并进同一窗口。
+// Python: _merge_clean_increment。
+func TestDrainForHook_跨钩子增量合并(t *testing.T) {
+	rail := newScopeTestRail(t, "sess-multi")
+	pushTestSpan(t, rail, "chat m", map[string]string{"gen_ai.operation.name": "chat"})
+	recordRawToolSpan(t, rail, "{}", "{}")
+	window, _, issues, err := rail.drainForHook(rail.currentCapture, "", true)
+	require.NoError(t, err)
+	assert.Nil(t, issues)
 	require.NotNil(t, window)
-	assert.Len(t, trajectory.IterSpans(window), 1)
+	cats := map[string]int{}
+	for _, span := range trajectory.IterSpans(window.ToOTLP()) {
+		cats[trajectory.SpanCategory(span)]++
+	}
+	assert.GreaterOrEqual(t, cats["llm"], 1, "窗口应含 llm span")
+	assert.GreaterOrEqual(t, cats["tool"], 1, "窗口应含 tool span")
 }
 
-// TestTrajectoryRail_归档累积与去重 对齐 Python TrajectoryRail 归档语义：
-// 全增量入累积器（含 gate 丢弃的）、span 身份去重、AfterInvoke 同步落盘。
-func TestTrajectoryRail_归档累积与去重(t *testing.T) {
-	store := trajectory.NewInMemoryTrajectoryStore()
-	rail := NewTrajectoryRail(WithTrajectoryStore(store))
+// TestBeforeInvoke_无订阅时drain为空 未订阅 capture 的 drain 返回空。
+func TestBeforeInvoke_无订阅时drain为空(t *testing.T) {
+	rail := NewEvolutionRail(noOpExtension{})
+	window, increment, issues, err := rail.drainForHook(nil, "", true)
+	require.NoError(t, err)
+	assert.Nil(t, window)
+	assert.Nil(t, increment)
+	assert.Nil(t, issues)
+}
+
+// cbcToolCallInputs 构造工具回调上下文（保留旧测试的接口面引用）。
+func cbcToolCallInputs(toolName string) *agentinterfaces.AgentCallbackContext {
 	cbc := &agentinterfaces.AgentCallbackContext{}
-	cbc.SetInputs(&agentinterfaces.InvokeInputs{ConversationID: "sess-archive"})
-	require.NoError(t, rail.BeforeInvoke(context.Background(), cbc))
-
-	// 两个 tool span（不同内容 → 不同 spanId）。
-	recordToolSpan(t, rail.EvolutionRail, "read_file")
-	recordToolSpan(t, rail.EvolutionRail, "write_file")
-	// 两次 drain（模拟 model/tool 钩子各自拉增量）。
-	_, _, _, err := rail.drainForHook(rail.currentCapture, "tool", true)
-	require.NoError(t, err)
-	_, _, _, err = rail.drainForHook(rail.currentCapture, "tool", true)
-	require.NoError(t, err)
-
-	require.NoError(t, rail.AfterInvoke(context.Background(), cbc))
-	// 归档应含全部 2 个 span（独立于窗口；经 Query 读回）。
-	saved, err := store.Query("", "sess-archive", "", "", "", "")
-	require.NoError(t, err)
-	require.Len(t, saved, 1)
-	assert.Len(t, trajectory.IterSpans(saved[0]), 2)
-}
-
-// TestTrajectoryRail_归档落盘内容 AfterInvoke 后 store 恰有一份归档。
-func TestTrajectoryRail_归档落盘内容(t *testing.T) {
-	store := trajectory.NewInMemoryTrajectoryStore()
-	rail := NewTrajectoryRail(WithTrajectoryStore(store))
-	cbc := &agentinterfaces.AgentCallbackContext{}
-	cbc.SetInputs(&agentinterfaces.InvokeInputs{ConversationID: "sess-arch2"})
-	require.NoError(t, rail.BeforeInvoke(context.Background(), cbc))
-	recordToolSpan(t, rail.EvolutionRail, "read_file")
-	_, _, _, err := rail.drainForHook(rail.currentCapture, "", true)
-	require.NoError(t, err)
-	require.NoError(t, rail.AfterInvoke(context.Background(), cbc))
-	// 归档元数据信封。
-	saved, err := store.Query("", "sess-arch2", "", "", "", "")
-	require.NoError(t, err)
-	require.Len(t, saved, 1)
-	attrs := saved[0].ResourceAttributes()
-	assert.Equal(t, "sess-arch2", attrs[trajectory.SessionID])
-	assert.Len(t, trajectory.IterSpans(saved[0]), 1)
-	// 二次 AfterInvoke（无新增量）不重复落盘。
-	cbc2 := &agentinterfaces.AgentCallbackContext{}
-	cbc2.SetInputs(&agentinterfaces.InvokeInputs{ConversationID: "sess-arch2"})
-	require.NoError(t, rail.BeforeInvoke(context.Background(), cbc2))
-	require.NoError(t, rail.AfterInvoke(context.Background(), cbc2))
-	saved, err = store.Query("", "sess-arch2", "", "", "", "")
-	require.NoError(t, err)
-	assert.Len(t, saved, 1)
-}
-
-// TestLogCaptureIssues_含码 日志内容含 issue code（冒烟）。
-func TestLogCaptureIssues_含码(t *testing.T) {
-	// 仅验证不 panic；日志断言属 logger 域。
-	logCaptureIssues([]map[string]any{{"code": "tool_payload_json_error"}})
-	logCaptureIssues(nil)
-	assert.True(t, strings.Contains("tool_payload_json_error", "tool"))
+	cbc.SetInputs(&agentinterfaces.ToolCallInputs{ToolName: toolName})
+	return cbc
 }

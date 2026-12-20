@@ -23,14 +23,11 @@ type toolSpanInfo struct {
 	Output any
 }
 
-// toolSpansOf 提取 builder 轨迹中的全部工具 span。
+// toolSpansOf 提取窗口轨迹中的全部工具 span。
 // Python: iter_spans(traj) 过滤 category=="tool" 后 read_tool_call。
-func toolSpansOf(builder *trajectory.TrajectoryBuilder) []toolSpanInfo {
-	if builder == nil {
-		return nil
-	}
-	traj, err := builder.Build()
-	if err != nil || traj == nil {
+// 2026-12-20 22.8 采集面回收：输入从 builder 改为窗口轨迹（builder 面删除）。
+func toolSpansOf(traj *trajectory.Trajectory) []toolSpanInfo {
+	if traj == nil {
 		return nil
 	}
 	var result []toolSpanInfo
