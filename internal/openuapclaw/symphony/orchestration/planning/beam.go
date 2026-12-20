@@ -933,20 +933,14 @@ func (p *BidirectionalBeamPlanner) finalRerankPlanPayload(selection map[string]a
 			"name":            pyString(orDefaultAny(skill["name"], currentSkillID)),
 			"inputs":          anySliceOfAny(skill["inputs"]),
 			"outputs":         anySliceOfAny(skill["outputs"]),
-			"missing_inputs":  anySliceOfAny(sourceStep["missing_inputs"]),
-			"filled_inputs":   anySliceOfAny(sourceStep["filled_inputs"]),
+			"missing_inputs":  sourceStep["missing_inputs"],
+			"filled_inputs":   sourceStep["filled_inputs"],
 			"reason":          orDefaultAny(stepReasons[currentSkillID], ""),
 		})
 	}
 	rawMissingInputs := []map[string]any{}
 	for _, step := range steps {
-		if items, ok := step["missing_inputs"].([]any); ok {
-			for _, item := range items {
-				if m, isMap := item.(map[string]any); isMap {
-					rawMissingInputs = append(rawMissingInputs, m)
-				}
-			}
-		}
+		rawMissingInputs = append(rawMissingInputs, mapSliceOfAny(step["missing_inputs"])...)
 	}
 	missingInputs := dedupeDictItems(rawMissingInputs)
 	edgeByKey := map[[2]string]map[string]any{}

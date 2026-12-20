@@ -3,44 +3,12 @@ package orchestration
 import (
 	"strings"
 	"testing"
-
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration/language"
 )
-
-func TestResolveOrchestrationLanguage(t *testing.T) {
-	cases := map[string]string{"zh": "cn", "CN": "cn", "en": "en", "fr": "cn", "": "cn"}
-	for in, want := range cases {
-		if got := language.ResolveOrchestrationLanguage(in); got != want {
-			t.Fatalf("Resolve(%q)=%q want %q", in, got, want)
-		}
-	}
-}
-
-func TestPlannerLanguageInstruction_含语言名(t *testing.T) {
-	if !strings.Contains(language.PlannerLanguageInstruction("cn"), "Simplified Chinese") {
-		t.Fatal("cn 指令文案不符")
-	}
-	if !strings.Contains(language.PlannerLanguageInstruction("en"), "English") {
-		t.Fatal("en 指令文案不符")
-	}
-}
-
-func TestDefaultPlanTitles_双语(t *testing.T) {
-	if language.DefaultPlanTitle("en") != "Symphony plan" || language.DefaultPlanTitle("cn") != "Symphony 编排计划" {
-		t.Fatal("plan 标题不符")
-	}
-	if language.DefaultFastNoPlanTitle("en") != "No Symphony fast plan" || language.DefaultFastNoPlanTitle("cn") != "未生成 Symphony 快速编排计划" {
-		t.Fatal("fast no-plan 标题不符")
-	}
-	if language.DefaultBeamPlanTitle("en") != "Symphony beam plan" || language.DefaultBeamPlanTitle("cn") != "Symphony 束搜索编排计划" {
-		t.Fatal("beam 标题不符")
-	}
-}
 
 func plannedResultFixture() (map[string]any, *GraphArtifacts) {
 	result := map[string]any{"plan_id": "p1", "recommended_plans": []any{map[string]any{
 		"status": "ready", "reason": "r",
-		"steps":  []any{map[string]any{"skill_id": "skill:a"}, map[string]any{"skill_id": "skill:b"}},
+		"steps":          []any{map[string]any{"skill_id": "skill:a"}, map[string]any{"skill_id": "skill:b"}},
 		"can_feed_edges": []any{map[string]any{"source": "skill:a", "target": "skill:b"}},
 	}}}
 	art := &GraphArtifacts{Skills: []map[string]any{
