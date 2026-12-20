@@ -16,22 +16,22 @@ import (
 
 // 默认值族（对齐 symphony_config.py:12-31 逐条）。
 const (
-	DefaultFingerprintExtractionWorkers    = 1
-	DefaultFingerprintExtractionBatchSize  = 1
-	DefaultFingerprintScanMaxDepthIsSet    = false // DEFAULT_FINGERPRINT_SCAN_MAX_DEPTH = None
-	DefaultBuildWorkers                    = 1
-	DefaultBuildMatcherBatchSize           = 12
-	DefaultBuildMaxCandidatesPerSkillRel   = 32
-	DefaultBuildRequireConsensus           = false
-	DefaultBuildMinEdgeConfidence          = 0.5
-	DefaultSymphonyEnabled                 = false
-	DefaultEvolutionEnabled                = false
-	DefaultFlowMinSuccesses                = 3
-	DefaultFlowMinPackSuccessRate          = 0.8
-	DefaultOrchestrationMode               = "fast"
-	DefaultOrchestrationTopK               = 3
-	DefaultOrchestrationMaxDepth           = 4
-	DefaultOrchestrationMinEdgeConfidence  = 0.5
+	DefaultFingerprintExtractionWorkers   = 1
+	DefaultFingerprintExtractionBatchSize = 1
+	DefaultFingerprintScanMaxDepthIsSet   = false // DEFAULT_FINGERPRINT_SCAN_MAX_DEPTH = None
+	DefaultBuildWorkers                   = 1
+	DefaultBuildMatcherBatchSize          = 12
+	DefaultBuildMaxCandidatesPerSkillRel  = 32
+	DefaultBuildRequireConsensus          = false
+	DefaultBuildMinEdgeConfidence         = 0.5
+	DefaultSymphonyEnabled                = false
+	DefaultEvolutionEnabled               = false
+	DefaultFlowMinSuccesses               = 3
+	DefaultFlowMinPackSuccessRate         = 0.8
+	DefaultOrchestrationMode              = "fast"
+	DefaultOrchestrationTopK              = 3
+	DefaultOrchestrationMaxDepth          = 4
+	DefaultOrchestrationMinEdgeConfidence = 0.5
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────

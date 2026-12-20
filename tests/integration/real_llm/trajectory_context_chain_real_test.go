@@ -15,15 +15,15 @@ import (
 
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/signal"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/trajectory"
+	obs "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/observability"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/observability/demand"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session"
 	agentinterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
 	agentschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/schema"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/observability/demand"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness"
 	hconfig "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/harness_config"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/evolution"
-	obs "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/observability"
 	obssetup "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/observability"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/evolution"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/skills"
 	isuite "github.com/uapclaw/uapclaw-go/tests/integration/suite"
 )

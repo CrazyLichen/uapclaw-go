@@ -1726,40 +1726,51 @@ func (h *OtelCallbackHandler) structuredMessage(message map[string]any, isOutput
 	}
 
 	// 工具调用（OpenAI 形状把 name/arguments 嵌在 function 下；原生的直接携带）
-	if rawCalls := messageFieldOf(message, "tool_calls"); rawCalls != nil {
-		calls, _ := rawCalls.([]any)
-		for _, rawCall := range calls {
+	// tool_calls 载体两种形态并存：BaseMessageToMap 产 []map[string]any
+	//（schema/message.go:327），provider 归一路径产 []any——只断言 []any 会
+	// 静默丢掉 assistant 工具调用（2026-12-20 技能演化触发链断裂根因，
+	// 22.8 订阅化后经轨迹回放暴露）。
+	var calls []map[string]any
+	switch rawCalls := messageFieldOf(message, "tool_calls").(type) {
+	case []any:
+		calls = make([]map[string]any, 0, len(rawCalls))
+		for _, rawCall := range rawCalls {
 			call, ok := rawCall.(map[string]any)
 			if !ok {
 				call = map[string]any{}
 			}
-			function, _ := call["function"].(map[string]any)
-			var arguments any
-			if call["arguments"] != nil {
-				arguments = call["arguments"]
-			} else if function != nil {
-				arguments = function["arguments"]
-			}
-			rawArguments := coerceMessageContent(arguments)
-			redactedArguments := redact(rawArguments)
-			part := map[string]any{
-				"type":      "tool_call",
-				"arguments": jsonValueIfUnchanged(rawArguments, redactedArguments),
-			}
-			if toolID, _ := call["id"].(string); toolID != "" {
-				part["id"] = toolID
-			}
-			toolName := ""
-			if name, _ := call["name"].(string); name != "" {
-				toolName = name
-			} else if function != nil {
-				toolName, _ = function["name"].(string)
-			}
-			if toolName != "" {
-				part["name"] = toolName
-			}
-			parts = append(parts, part)
+			calls = append(calls, call)
 		}
+	case []map[string]any:
+		calls = rawCalls
+	}
+	for _, call := range calls {
+		function, _ := call["function"].(map[string]any)
+		var arguments any
+		if call["arguments"] != nil {
+			arguments = call["arguments"]
+		} else if function != nil {
+			arguments = function["arguments"]
+		}
+		rawArguments := coerceMessageContent(arguments)
+		redactedArguments := redact(rawArguments)
+		part := map[string]any{
+			"type":      "tool_call",
+			"arguments": jsonValueIfUnchanged(rawArguments, redactedArguments),
+		}
+		if toolID, _ := call["id"].(string); toolID != "" {
+			part["id"] = toolID
+		}
+		toolName := ""
+		if name, _ := call["name"].(string); name != "" {
+			toolName = name
+		} else if function != nil {
+			toolName, _ = function["name"].(string)
+		}
+		if toolName != "" {
+			part["name"] = toolName
+		}
+		parts = append(parts, part)
 	}
 
 	structured := map[string]any{"role": role, "parts": parts}

@@ -207,8 +207,8 @@ func (s *FullCycleSuite) TestRecorderClose与Restart恢复() {
 		}
 	}
 	s.Require().NotEmpty(commitPayload, "重启后的观测请求应推进窗口链")
-	s.Require().Contains(commitPayload, `"delta":null`,
-		"恢复的记忆应使 um-1 重放无变更（未被重述为 harness 自有）: %s", commitPayload)
+	s.Require().Contains(commitPayload, `"delta":[]`,
+		"恢复的记忆应使 um-1 重放无变更（未被重述为 harness 自有；Python delta 恒 list，无变更即空数组）: %s", commitPayload)
 	// 已提交窗口确实携带这条消息与 origin
 	window := observability.CurrentContextWindowMessages("itest-session", "member-1")
 	s.Require().NotEmpty(window)
