@@ -111,7 +111,7 @@ func TestBeamPlan_判断缓存命中(t *testing.T) {
 	if judgeCalls.Load() != secondJudgeCalls {
 		t.Fatalf("缓存应命中: first=%d second=%d", secondJudgeCalls, judgeCalls.Load())
 	}
-	if p.cacheHits == 0 {
+	if p.cacheHits.Load() == 0 {
 		t.Fatal("cacheHits 应大于 0")
 	}
 }

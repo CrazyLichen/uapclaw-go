@@ -39,7 +39,10 @@ func TestStableHash(t *testing.T) {
 	if StableHash(map[string]any{"a": 1.5}) == "" {
 		t.Fatal("哈希非空")
 	}
-	if StableHash(map[string]any{"a": 1.5}) != StableHash(map[string]any{"a": 1.5}) {
+	// 两个变量分别哈希，避免 SA4000 同表达式判定
+	h1 := StableHash(map[string]any{"a": 1.5})
+	h2 := StableHash(map[string]any{"a": 1.5})
+	if h1 != h2 {
 		t.Fatal("应稳定")
 	}
 }

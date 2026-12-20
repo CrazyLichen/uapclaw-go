@@ -325,13 +325,18 @@ type BidirectionalBeamPlanner struct {
 	outgoingEdges         map[string][]int
 	incomingEdges         map[string][]int
 	judgementCache        map[[4]string]*SemanticJudgement
-	cacheHits             int
-	cacheMisses           int
-	judgeSemaphore        chan struct{}
+	// cacheMu 保护 judgementCache 与命中/未命中计数：judgeGroups 并发调用
+	// cacheGet/cacheSet，无锁并发读写 map 有 panic 风险。
+	cacheMu sync.Mutex
+	// cacheHits/cacheMisses 判断缓存命中/未命中计数；JudgeExpansions 经
+	// judgeGroups 并发执行，Python 单线程事件循环下自增天然安全，Go 须原子。
+	cacheHits      atomic.Int64
+	cacheMisses    atomic.Int64
+	judgeSemaphore chan struct{}
 	// llmCallCount 判断阶段 LLM 调用计数；judgeGroups 并发执行（errgroup），
 	// Python 单线程事件循环下 self.llm_call_count += 1 天然安全，Go 须原子。
 	llmCallCount            atomic.Int64
-	finalRerankCallCount    int
+	finalRerankCallCount    atomic.Int64
 	judgeFailures           []string
 	requiredOutputTypes     map[string]bool
 	currentExpansions       map[string]*NeighborExpansion
@@ -397,7 +402,7 @@ func NewBidirectionalBeamPlanner(
 // Plan 双向束搜索主循环（对齐 beam.py:367 plan 七步）。
 func (p *BidirectionalBeamPlanner) Plan(ctx context.Context, query string) (map[string]any, error) {
 	p.beamGraph = NewBeamSearchGraph(p.skillByID)
-	p.finalRerankCallCount = 0
+	p.finalRerankCallCount.Store(0)
 	p.requiredOutputTypes = requiredOutputTypesFromQuery(query)
 	querySignature := querySignature(query)
 	frontier := p.initialStates()
@@ -486,7 +491,7 @@ func (p *BidirectionalBeamPlanner) Plan(ctx context.Context, query string) (map[
 			uniqueSkillIDs[id] = true
 		}
 	}
-	validationDetails := make([]string, 0, len(p.judgeFailures))
+	var validationDetails []string
 	if len(p.judgeFailures) > 10 {
 		validationDetails = p.judgeFailures[:10]
 	} else {
@@ -497,7 +502,7 @@ func (p *BidirectionalBeamPlanner) Plan(ctx context.Context, query string) (map[
 		"language":                p.language,
 		"graph_dir":               p.artifacts.GraphDir(),
 		"planning_mode":           "bidirectional_beam",
-		"llm_call_count":          int(p.llmCallCount.Load()) + p.finalRerankCallCount,
+		"llm_call_count":          int(p.llmCallCount.Load()) + int(p.finalRerankCallCount.Load()),
 		"candidate_skill_count":   len(uniqueSkillIDs),
 		"candidate_edge_count":    len(p.eligibleEdges),
 		"dynamic_overlay_used":    p.runtimeSummary["applied_edges"] != 0,
@@ -517,11 +522,11 @@ func (p *BidirectionalBeamPlanner) Plan(ctx context.Context, query string) (map[
 			"validated_count":      len(recommendedPlans),
 			"candidate_count":      len(uniqueSkillIDs),
 			"judge_llm_call_count": int(p.llmCallCount.Load()),
-			"judge_cache_hits":     p.cacheHits,
-			"judge_cache_misses":   p.cacheMisses,
+			"judge_cache_hits":     int(p.cacheHits.Load()),
+			"judge_cache_misses":   int(p.cacheMisses.Load()),
 			"final_rerank": map[string]any{
 				"applied":                finalRerank["applied"],
-				"llm_call_count":         p.finalRerankCallCount,
+				"llm_call_count":         int(p.finalRerankCallCount.Load()),
 				"cross_plan_skill_merge": finalRerank["cross_plan_skill_merge"],
 				"error":                  finalRerank["error"],
 			},
@@ -658,7 +663,7 @@ func (p *BidirectionalBeamPlanner) finalRerankPlans(ctx context.Context, query s
 	}
 
 	payload := p.finalRerankPayload(query, recommendedPlans, seedSkillIDs)
-	p.finalRerankCallCount++
+	p.finalRerankCallCount.Add(1)
 	payloadJSON, err := jsonMarshalNoEscape(payload)
 	if err != nil {
 		return withRerankError(base, fmt.Sprintf("marshal: %v", err))
@@ -990,17 +995,22 @@ func (p *BidirectionalBeamPlanner) finalRerankPlanPayload(selection map[string]a
 // cacheGet 缓存读取（对齐 beam.py:889）。
 func (p *BidirectionalBeamPlanner) cacheGet(querySignature string, expansion *NeighborExpansion) *SemanticJudgement {
 	key := cacheKey(querySignature, expansion)
+	// judgeGroups 并发调用本函数，缓存 map 与命中/未命中计数须加锁
+	p.cacheMu.Lock()
+	defer p.cacheMu.Unlock()
 	cached, exists := p.judgementCache[key]
 	if !exists {
-		p.cacheMisses++
+		p.cacheMisses.Add(1)
 		return nil
 	}
-	p.cacheHits++
+	p.cacheHits.Add(1)
 	return cached
 }
 
 // cacheSet 缓存写入（对齐 beam.py:901）。
 func (p *BidirectionalBeamPlanner) cacheSet(querySignature string, expansion *NeighborExpansion, judgement *SemanticJudgement) {
+	p.cacheMu.Lock()
+	defer p.cacheMu.Unlock()
 	p.judgementCache[cacheKey(querySignature, expansion)] = judgement
 }
 
@@ -1318,9 +1328,10 @@ func (p *BidirectionalBeamPlanner) mergeConvergedStates(states []*BeamState) []*
 	merged := append([]*BeamState{}, deduped...)
 	var forward, backward []*BeamState
 	for _, state := range deduped {
-		if state.LastDirection == "forward" {
+		switch state.LastDirection {
+		case "forward":
 			forward = append(forward, state)
-		} else if state.LastDirection == "backward" {
+		case "backward":
 			backward = append(backward, state)
 		}
 	}
@@ -2018,6 +2029,3 @@ func compactPlansForRerank(plans []map[string]any) []map[string]any {
 	}
 	return out
 }
-
-// 并发护栏：judgeGroups 内 results 切片并发写按 index 隔离（无共享写冲突）。
-var _ = sync.Once{}

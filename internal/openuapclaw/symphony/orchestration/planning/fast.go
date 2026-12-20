@@ -745,7 +745,7 @@ func (p *FastOneShotPlanner) materializeSelection(
 	skillByID := p.artifacts.SkillByID()
 
 	// 对齐 fast.py:489：selection.get("can_feed_edges") or [] —— nil 回空列表
-	var rawEdges any = selection["can_feed_edges"]
+	var rawEdges = selection["can_feed_edges"]
 	if rawEdges == nil {
 		rawEdges = []any{}
 	}

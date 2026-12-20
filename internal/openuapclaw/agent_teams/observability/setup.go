@@ -159,7 +159,7 @@ func InitObservability(config *ObservabilityConfig, opts ...ObservabilityOption)
 	tpOpts := []sdktrace.TracerProviderOption{
 		sdktrace.WithResource(res),
 		sdktrace.WithSampler(sampler),
-		sdktrace.WithSpanLimits(spanLimits),
+		sdktrace.WithRawSpanLimits(spanLimits),
 	}
 
 	// 构建导出器
