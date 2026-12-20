@@ -169,10 +169,19 @@ func ProbeModelConnection(ctx context.Context, config *LLMConfig) error {
 		if err != nil {
 			return nil, err
 		}
-		// 对齐 Python probe_configured_model_connection 的 .content 属性读取链
-		// （AssistantMessage.Content → map 形态承载）
-		// AssistantMessage.Content 为 MessageContent 联合——Text 文本形态承载
-		return map[string]any{"content": response.Content.Text()}, nil
+		// 对齐 Python probe_configured_model_connection 的属性读取链：
+		// .content / .reasoning_content（reasoning 模型小额预算可能只产思维链）
+		// / .usage_metadata.output_tokens（端点有效性证明）——map 形态承载
+		probeResponse := map[string]any{"content": response.Content.Text()}
+		if response.ReasoningContent != "" {
+			probeResponse["reasoning_content"] = response.ReasoningContent
+		}
+		if response.UsageMetadata != nil {
+			probeResponse["usage_metadata"] = map[string]any{
+				"output_tokens": response.UsageMetadata.OutputTokens,
+			}
+		}
+		return probeResponse, nil
 	}
 	_, probeErr := swarmcommon.ProbeModelConnection(invoker, []int{ModelConnectionProbeMaxTokens}, map[string]any{
 		"timeout": ModelConnectionProbeTimeoutSeconds,

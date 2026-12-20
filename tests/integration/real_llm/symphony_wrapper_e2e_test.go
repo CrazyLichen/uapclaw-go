@@ -8,18 +8,22 @@ package real_llm
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/suite"
 
+	"github.com/uapclaw/uapclaw-go/internal/common/dotenv"
 	swarmcommon "github.com/uapclaw/uapclaw-go/internal/swarm/common"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/runtime/symphony"
-	isuite "github.com/uapclaw/uapclaw-go/tests/integration/suite"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/server/control/configpanel"
 )
 
 // SymphonyWrapperE2ESuite 服务级编排包装层 e2e。
 type SymphonyWrapperE2ESuite struct {
-	isuite.RealLLMSuite
+	suite.Suite
 }
 
 // TestSymphonyWrapperE2ESuite 套件入口。
@@ -29,20 +33,47 @@ func TestSymphonyWrapperE2ESuite(t *testing.T) {
 
 // TestWrapperBuildStatusPlanRealService 真模型全链。
 func (s *SymphonyWrapperE2ESuite) TestWrapperBuildStatusPlanRealService() {
-	s.SkipIfNoRealLLM()
-	// 真端点 LLMConfig（probe/构建/plan 全走真实协议端）
-	s.Require().NotNil(s.RealClientConfig)
+	// 三档真模型（31.6b KReal 契约同款）：LLM_API_KEY/LLM_API_BASE/LLM_MODEL env
+	// → 本机部署 .env（ark coding deepseek-v4.1-flash，对齐 swarm config get_config
+	// 的 env 装载语义）→ 内置智谱免费档 glm-4.5-flash
+	apiKey := os.Getenv("LLM_API_KEY")
+	apiBase := os.Getenv("LLM_API_BASE")
+	modelName := os.Getenv("LLM_MODEL")
+	if apiKey == "" {
+		envConfig := loadSwarmEnvConfig()
+		if envConfig.apiKey != "" {
+			apiKey = envConfig.apiKey
+			apiBase = envConfig.apiBase
+			modelName = envConfig.modelName
+		}
+	}
+	if apiKey == "" {
+		apiKey = configpanel.ZhipuBuiltinAPIKey
+		apiBase = configpanel.ZhipuAPIBase
+		modelName = "glm-4.5-flash"
+	}
 	llmConfig := &symphony.LLMConfig{
-		Model:             s.RealModelConfig.ModelName,
-		ModelClientConfig: map[string]any{"client_provider": "llm_OpenAI", "api_key": s.RealClientConfig.APIKey, "api_base": s.RealClientConfig.APIBase},
-		ModelConfigObj:    map[string]any{"model_name": s.RealModelConfig.ModelName},
+		Model:             modelName,
+		ModelClientConfig: map[string]any{"client_provider": "llm_OpenAI", "api_key": apiKey, "api_base": apiBase},
+		ModelConfigObj:    map[string]any{"model_name": modelName},
 	}
 	root := s.T().TempDir()
+	// 技能目录 fixture（scanner 需要 skills_root 存在且含 SKILL.md）
+	for _, name := range []string{"alpha", "beta"} {
+		dir := filepath.Join(root, "skills", name)
+		s.Require().NoError(os.MkdirAll(dir, 0o755))
+		s.Require().NoError(os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("---\nname: "+name+"\ndescription: D\n---\nbody"), 0o644))
+	}
 	svc := symphony.NewSwarmSymphonyService()
-	// 真模型注入：ConfigProvider 提供路径 + probe/构建/plan 全走真模型
-	config := swarmcommon.DefaultSymphonyConfig()
-	config.Paths.SkillsRoot = root + "/skills"
-	config.Paths.GraphDir = root + "/graph"
+	// 真模型注入：ConfigProvider 提供路径 + models.defaults（LLMConfigFromDefaultModel 消费）
+	config := swarmcommon.SymphonyConfigFromDict(map[string]any{
+		"paths": map[string]any{"skills_root": root + "/skills", "graph_dir": root + "/graph"},
+		"models": map[string]any{"defaults": []any{map[string]any{
+			"is_default":          true,
+			"model_client_config": map[string]any{"client_provider": "llm_OpenAI", "api_key": apiKey, "api_base": apiBase},
+			"model_config_obj":    map[string]any{"model_name": modelName},
+		}}},
+	})
 	svc.ConfigProvider = func() (*swarmcommon.SymphonyConfig, error) {
 		return config, nil
 	}
@@ -59,4 +90,29 @@ func (s *SymphonyWrapperE2ESuite) TestWrapperBuildStatusPlanRealService() {
 		s.Equal("planned_graph", plannedGraph["graph"].(map[string]any)["type"])
 	}
 	s.Require().NoError(svc.Close())
+}
+
+// loadSwarmEnvConfig 读本机部署 .env 的模型端点（对齐 swarm config env 装载；
+// key 只在本进程内存使用，不落日志）。
+func loadSwarmEnvConfig() (result struct{ apiKey, apiBase, modelName string }) {
+	candidates := []string{
+		"/root/.uapclaw/config/.env",
+		os.Getenv("HOME") + "/.uapclaw/config/.env",
+	}
+	for _, path := range candidates {
+		if _, statErr := os.Stat(path); statErr != nil {
+			continue
+		}
+		_ = dotenv.Load(path)
+		apiKey := strings.TrimSpace(os.Getenv("API_KEY"))
+		apiBase := strings.TrimSpace(os.Getenv("API_BASE"))
+		modelName := strings.TrimSpace(os.Getenv("MODEL_NAME"))
+		if apiKey != "" && apiBase != "" && modelName != "" {
+			result.apiKey = apiKey
+			result.apiBase = apiBase
+			result.modelName = modelName
+			return result
+		}
+	}
+	return result
 }
