@@ -795,9 +795,19 @@ func (d *DeepAgent) attachRunContexts(ctx context.Context) context.Context {
 		d.configMu.RLock()
 		state := d.spanState
 		d.configMu.RUnlock()
-		if state != nil {
-			ctx = observability.WithSpanState(ctx, state)
+		if state == nil {
+			// 兜底初始化（2026-12-20 22.8 实施期发现）：Invoke 直调路径不经
+			// Start/AttachObservabilityContext，d.spanState 恒 nil → ctx 无
+			// SpanState → LLM 回调 SpanStateFromCtx 为 nil → llm span 永不创建
+			//（真链实证：订阅/归档/投影全空）。Python contextvar 自动传播
+			// span_context，invoke 路径等价语义要求此处无条件兜底（与
+			// AttachObservabilityContext / Start 的初始化分支同款）。
+			state = observability.InitSpanState()
+			d.configMu.Lock()
+			d.spanState = state
+			d.configMu.Unlock()
 		}
+		ctx = observability.WithSpanState(ctx, state)
 	}
 	// 22.3a：ctx 级 session 绑定（Python _current_session_ctx 随 Start 设置后自动继承；
 	// Go 逐入口重新挂载，等价 contextvar 传播）。

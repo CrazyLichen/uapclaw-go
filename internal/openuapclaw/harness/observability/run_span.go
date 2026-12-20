@@ -124,6 +124,13 @@ func OpenAgentRunSpan(ctx context.Context, sessionID, mode, requestID, runID, tu
 		trace.WithAttributes(attrs...),
 		trace.WithSpanKind(trace.SpanKindServer),
 	)
+	// nonRecordingSpan 守卫（2026-12-20 22.8 实施期发现）：provider 存在但
+	// 采样/关断组合下 Start 仍返回 nonRecordingSpan（值形态接口，不可比较），
+	// 注册进根表后 UnregisterRunRootSpan 的 == 比较会 panic（recordingSpan
+	// 为指针形态可比较）。非 recording 根不注册、不携带。
+	if !span.IsRecording() {
+		return ctx, nil
+	}
 	// 注册为运行根：父查找在创建 LLM/tool span 时能命中。session id 同时进
 	// 共享注册表与本地兜底表——supervisor 任务可能不继承 ContextVar。
 	obs.SetRootSpan(span, sessionID)

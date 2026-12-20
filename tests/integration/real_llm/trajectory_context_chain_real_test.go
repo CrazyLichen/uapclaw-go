@@ -22,6 +22,8 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness"
 	hconfig "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/harness_config"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/evolution"
+	obs "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/observability"
+	obssetup "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/observability"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/skills"
 	isuite "github.com/uapclaw/uapclaw-go/tests/integration/suite"
 )
@@ -122,6 +124,17 @@ func (s *TrajectoryContextChainRealSuite) newEvolutionAgent(sessionID string, si
 	proc := demandSpanProcessorOf()
 	s.Require().NotNil(proc, "进程级 trajectory span processor 应已构造")
 
+	// 观测 acquire（对齐 Python OR 门语义：订阅收 span 依赖 processor 挂进
+	// 全局 provider——agent 级直调不经 SyncAgentObservability，测试显式 acquire）。
+	if _, err := obssetup.AcquireObservability(&obs.ObservabilityConfig{
+		Enabled:    true,
+		Exporter:   "file",
+		SampleRate: 1.0,
+		TracesDir:  filepath.Join(s.T().TempDir(), "traces"),
+	}); err != nil {
+		s.Require().NoError(err, "观测 acquire 失败")
+	}
+
 	skillsDir := s.T().TempDir()
 
 	// 演进 rail（生产装配 API：configuration.go ConfigureSkillEvolution；
@@ -162,8 +175,22 @@ func (s *TrajectoryContextChainRealSuite) invokeOnce(fix *evoAgentFixture, sessi
 	)
 	s.Require().NoError(sess.PreRun(fix.ctx))
 
-	_, err := fix.agent.Invoke(fix.ctx, map[string]any{"query": query},
+	// 根 span 接线对齐 Python RSI case_backend 运行方先例（open_agent_run_span
+	// 在跑 agent 前显式开启）：无根 span 则 OtelCallbackHandler 跳过 LLM/tool
+	// span 创建（run_span.go 机制），订阅面因此收不到 span。
+	runCtx, rootSpan := obssetup.OpenAgentRunSpan(fix.ctx, sessionID, "agent", "", "", "", 0, nil)
+	answer := ""
+	var runErr error
+	defer func() { obssetup.CloseAgentRunSpan(rootSpan, sessionID, &answer, runErr, "", "") }()
+
+	result, err := fix.agent.Invoke(runCtx, map[string]any{"query": query},
 		agentinterfaces.WithSession(sess))
+	runErr = err
+	if err == nil && result != nil {
+		if out, ok := result["output"].(string); ok {
+			answer = out
+		}
+	}
 	s.Require().NoError(err, "Agent 运行失败")
 }
 
