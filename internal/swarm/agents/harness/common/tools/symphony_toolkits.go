@@ -50,6 +50,14 @@ const (
 	composeServiceTimeoutS = 3300.0
 )
 
+// 请求级绑定 extra 键（Python ContextVar 语言的 Go 调用级载体，D-16.6b-1/5）。
+
+// SymphonyRequestLLMRefExtraKey 请求级 LLM 配置引用 extra 键（rail 写、工具读）。
+const SymphonyRequestLLMRefExtraKey = "_symphony_request_llm_config_ref"
+
+// SymphonyToolProgressExtraKey 工具进度回调 extra 键（stream handler 写、工具读）。
+const SymphonyToolProgressExtraKey = "_symphony_tool_progress_token"
+
 // ──────────────────────────── 全局变量 ────────────────────────────
 
 var (
@@ -155,8 +163,8 @@ func (t *SymphonyToolkit) GetTools(ctx context.Context, config map[string]any) [
 			},
 			false),
 		t.makeTool("symphony_refresh_graph",
-			("Extract installed Skill features and refresh the Skill Graph. "+
-				"If a result reports graph_build_timeout or manual_graph_build, "+
+			("Extract installed Skill features and refresh the Skill Graph. " +
+				"If a result reports graph_build_timeout or manual_graph_build, " +
 				"do not call this tool or symphony_compose_graph again in this round."),
 			nil,
 			func(toolCtx context.Context, _ map[string]any) (map[string]any, error) {
@@ -164,19 +172,19 @@ func (t *SymphonyToolkit) GetTools(ctx context.Context, config map[string]any) [
 			},
 			true),
 		t.makeTool("symphony_compose_graph",
-			("Compose an execution plan for a task that requires multiple installed "+
-				"skills or an ordered skill workflow. Discovery, comparison, and "+
-				"recommendation alone do not require this tool. Pass only shortlisted "+
-				"exact skill IDs in candidate_skill_ids; omit that argument when the "+
-				"user requested a plan but no candidate is known. Before composing, use "+
-				"discovery metadata directly; do not call skill_tool, read_file, or read "+
-				"any SKILL.md. The tool may refresh a missing or stale graph before "+
-				"composing. Use its returned plan and ask for any missing inputs it "+
-				"reports. When the plan is ready, choose one currently executable Skill, "+
-				"read only that Skill's SKILL.md immediately before executing it, and do "+
-				"not preload all selected Skill instructions. When the plan needs input "+
-				"or no plan is available, do not read Skills merely for orchestration. "+
-				"If it returns graph_build_timeout or manual_graph_build, do not retry "+
+			("Compose an execution plan for a task that requires multiple installed " +
+				"skills or an ordered skill workflow. Discovery, comparison, and " +
+				"recommendation alone do not require this tool. Pass only shortlisted " +
+				"exact skill IDs in candidate_skill_ids; omit that argument when the " +
+				"user requested a plan but no candidate is known. Before composing, use " +
+				"discovery metadata directly; do not call skill_tool, read_file, or read " +
+				"any SKILL.md. The tool may refresh a missing or stale graph before " +
+				"composing. Use its returned plan and ask for any missing inputs it " +
+				"reports. When the plan is ready, choose one currently executable Skill, " +
+				"read only that Skill's SKILL.md immediately before executing it, and do " +
+				"not preload all selected Skill instructions. When the plan needs input " +
+				"or no plan is available, do not read Skills merely for orchestration. " +
+				"If it returns graph_build_timeout or manual_graph_build, do not retry " +
 				"graph tools in the same round."),
 			[]*schema.Param{
 				{Name: "query", Description: "The user's original task, without retrieval commands or internal notes.", Type: schema.ParamTypeString, Required: true},
@@ -209,8 +217,22 @@ func (t *SymphonyToolkit) GetTools(ctx context.Context, config map[string]any) [
 // Card 返回工具卡。
 func (s *symphonyTool) Card() *tool.ToolCard { return s.card }
 
-// Invoke 一次性执行（Python LocalFunction.invoke）。
-func (s *symphonyTool) Invoke(ctx context.Context, inputs map[string]any, _ ...tool.ToolOption) (map[string]any, error) {
+// AcceptsToolCallbackContext 声明需要执行期回调上下文（rail 绑定注入缝）。
+func (s *symphonyTool) AcceptsToolCallbackContext() bool { return true }
+
+// Invoke 一次性执行：从调用级 extra 读 rail 绑定的请求级模型引用与进度
+// 回调并注入 ctx（Python ContextVar before_tool_call 作用域等价，D-16.6b-5）。
+func (s *symphonyTool) Invoke(ctx context.Context, inputs map[string]any, opts ...tool.ToolOption) (map[string]any, error) {
+	o := tool.NewToolCallOptions(opts...)
+	if o.CallbackContext != nil {
+		extra := o.CallbackContext.Extra()
+		if ref, ok := extra[SymphonyRequestLLMRefExtraKey].(string); ok && ref != "" {
+			ctx = swarmsymphony.BindRequestLLMConfig(ctx, ref)
+		}
+		if cb, ok := extra[SymphonyToolProgressExtraKey].(ToolProgressCallback); ok && cb != nil {
+			ctx = BindToolProgress(ctx, cb)
+		}
+	}
 	return s.invoke(ctx, inputs)
 }
 
@@ -258,8 +280,8 @@ func (t *SymphonyToolkit) callService(ctx context.Context, operation string, kwa
 			}
 		}
 		return map[string]any{
-			"success": false,
-			"reason":  "graph_build_timeout",
+			"success":   false,
+			"reason":    "graph_build_timeout",
 			"timed_out": true,
 			"retryable": false,
 			"operation": operation,
@@ -362,10 +384,10 @@ func (t *SymphonyToolkit) makeTool(name, description string, params []*schema.Pa
 // symphonyDisabledPayload 禁用 payload（Python _disabled_payload :127-134）。
 func symphonyDisabledPayload(method string) map[string]any {
 	return map[string]any{
-		"success": false,
+		"success":  false,
 		"disabled": true,
-		"method":  method,
-		"detail":  "Symphony is disabled by config: symphony.enabled=false",
+		"method":   method,
+		"detail":   "Symphony is disabled by config: symphony.enabled=false",
 	}
 }
 

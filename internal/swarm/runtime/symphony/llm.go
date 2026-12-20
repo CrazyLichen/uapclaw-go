@@ -59,6 +59,10 @@ var (
 // requestLLMConfigRefKeyType context 键类型。
 type requestLLMConfigRefKeyType struct{}
 
+// SYMPHONYLLMConfigRefKey run_context.extra 里的请求级配置引用键
+// （Python SYMPHONY_LLM_CONFIG_REF_KEY = "_symphony_llm_config_ref"，llm.py）。
+const SYMPHONYLLMConfigRefKey = "_symphony_llm_config_ref"
+
 // ──────────────────────────── 导出函数 ────────────────────────────
 
 // LLMConfigFromModelEntry 由单条解析出的 Jiuwen 模型条目构造（对齐 llm.py:82
