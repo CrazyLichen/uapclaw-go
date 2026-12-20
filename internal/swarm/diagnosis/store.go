@@ -2,6 +2,7 @@ package diagnosis
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -179,7 +180,12 @@ func uuidHex(n int) string {
 
 // isPermissionError 判断错误是否为权限类（对齐 Python PermissionError 捕获）
 func isPermissionError(err error) bool {
-	return os.IsPermission(err)
+	if os.IsPermission(err) {
+		return true
+	}
+	// os.IsPermission 不识别裸实现 Permission() 的错误类型
+	var p interface{ Permission() bool }
+	return errors.As(err, &p) && p.Permission()
 }
 
 // allocateOrdinalUnlocked 无锁 ordinal 预留（Python store.py:117-130 主体）
