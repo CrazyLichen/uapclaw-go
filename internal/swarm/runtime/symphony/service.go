@@ -437,8 +437,11 @@ func (s *SwarmSymphonyService) buildGraph(ctx context.Context, force bool, progr
 	defer func() {
 		s.invalidateGraphStatusCache()
 		progressDispatcher.Close()
+		// 仅清理本任务占用（后台 goroutine 与 CancelBuild 竞态防护）
 		s.buildGuard.Lock()
-		s.activeBuildID = ""
+		if s.activeBuildID == currentTask {
+			s.activeBuildID = ""
+		}
 		s.buildGuard.Unlock()
 	}()
 	if !prestarted {
@@ -638,6 +641,9 @@ func orchestrationLanguageFromValue(value string) string {
 func LLMConfigFromDefaultModel() (*LLMConfig, error) {
 	// 对齐 from_default_model 内 get_config()：注入缝缺失时回空（报错文案与 Python 一致）
 	config := map[string]any{}
+	if loaded, loadErr := swarmcommon.ConfigProvider(); loadErr == nil && loaded != nil {
+		config = loaded
+	}
 	models := mappingAnyLocal(config["models"])
 	defaultsList := []any{}
 	if items, isList := models["defaults"].([]any); isList && len(items) > 0 {

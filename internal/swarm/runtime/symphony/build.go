@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"sync"
 	"time"
 
 	corellm "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
@@ -352,6 +353,9 @@ func (b *SymphonyGraphBuilder) Build(
 	newState := b.stateBuilder.NextState(scanResult.Capabilities, currentHashes, fingerprintsByID, oldState, removedPaths)
 	preparedGraph := map[string]any{}
 	graphResolution := map[string]any{}
+	// graphResolution 并发保护：Python 单线程事件循环无此问题——
+	// Go 进度事件（分发 goroutine）与 prepare_artifact（构建 goroutine）并发读写
+	var graphResolutionMu sync.Mutex
 
 	prepareArtifact := func(versionDir string) error {
 		// Complete the version before agent-core switches current.json（注释原文）
@@ -365,9 +369,11 @@ func (b *SymphonyGraphBuilder) Build(
 		edgeCount := lenOfAny(graphPayload["edges"])
 		relationReused, relationResolved := RelationCacheCounts(graphPayload, force)
 		graphDiagnostics := mapSliceAny(graphPayload["diagnostics"])
+		graphResolutionMu.Lock()
 		candidateCount := NonnegativeInt(graphResolution["candidate_count"], 0)
 		matchCount := NonnegativeInt(graphResolution["match_count"], edgeCount)
 		acceptedMatchCount := NonnegativeInt(graphResolution["accepted_match_count"], edgeCount)
+		graphResolutionMu.Unlock()
 		checkpoint.Record("graph.done", "running", map[string]any{"edge_count": edgeCount, "relation_reused_count": relationReused, "relation_resolved_count": relationResolved})
 		RecordBuildLog(buildLog, "graph.build.done", map[string]any{
 			"candidate_count": candidateCount, "match_count": matchCount,
@@ -392,9 +398,19 @@ func (b *SymphonyGraphBuilder) Build(
 		return nil
 	}
 
+	// 偏差 D-16.6a-b2-3：Python capability_provider 传 CapabilityProvider 对象
+	// （FingerprintArtifactCapabilityProvider）；Go orchestration LoadInventory
+	// 契约为 []any/callable——以 callable 返回指纹列表承载
+	fingerprintProvider := func() ([]any, error) {
+		items := make([]any, 0, len(fingerprintArtifact.Fingerprints))
+		for i := range fingerprintArtifact.Fingerprints {
+			items = append(items, &fingerprintArtifact.Fingerprints[i])
+		}
+		return items, nil
+	}
 	runtime, err := coresymphony.NewSymphonyRuntime(
 		outputDir,
-		&FingerprintArtifactCapabilityProvider{Artifact: fingerprintArtifact},
+		fingerprintProvider,
 		modelOrNil(llmConfig),
 		observerOrNil(llmConfig),
 		mustBuildOrchestrationConfig(runtimeConfig),
@@ -412,6 +428,8 @@ func (b *SymphonyGraphBuilder) Build(
 	var progress coreorchestration.ProgressCallback
 	if progressAdapter != nil {
 		progress = func(item coreorchestration.OrchestrationProgress) any {
+			graphResolutionMu.Lock()
+			defer graphResolutionMu.Unlock()
 			progressAdapter(item)
 			return nil
 		}

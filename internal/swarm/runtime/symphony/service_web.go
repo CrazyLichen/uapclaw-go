@@ -770,8 +770,23 @@ func (d *OrderedProgressDispatcher) run() {
 	}
 }
 
-// Close 排空后停止（对齐 close）。
+// Close 排空后停止（对齐 close：先 queue.join 再停 worker）。
 func (d *OrderedProgressDispatcher) Close() {
+	for {
+		select {
+		case event := <-d.queue:
+			if event == nil {
+				continue
+			}
+			func() {
+				defer func() { _ = recover() }()
+				d.callback(event)
+			}()
+			continue
+		default:
+		}
+		break
+	}
 	d.mu.Lock()
 	if d.workerOn {
 		close(d.done)

@@ -181,6 +181,11 @@ func (c *LLMConfig) CreateModel() (*corellm.Model, error) {
 	if err := remarshal(clientKwargs, clientConfig); err != nil {
 		return nil, err
 	}
+	// client_id 为 core 实例注册 UUID（Python core 自动生成）——Go 显式必填，
+	// 以配置稳定哈希派生（不跨进程复用语义由调用方 model 缓存承担）
+	if strings.TrimSpace(clientConfig.ClientID) == "" {
+		clientConfig.ClientID = "symphony-" + StableIdentitySha256(clientKwargs)[:12]
+	}
 	requestConfig := &schema.ModelRequestConfig{}
 	if err := remarshal(requestKwargs, requestConfig); err != nil {
 		return nil, err

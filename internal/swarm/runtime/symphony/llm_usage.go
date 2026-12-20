@@ -162,10 +162,17 @@ func ProbeModelConnection(ctx context.Context, config *LLMConfig) error {
 			invokeOpts = append(invokeOpts, model_clients.WithInvokeTimeout(float64(timeout)))
 		}
 		invokeOpts = append(invokeOpts, model_clients.WithInvokeMaxTokens(maxTokens))
-		return model.Invoke(ctx, model_clients.NewDictsMessagesParam([]map[string]any{
+		response, err := model.Invoke(ctx, model_clients.NewDictsMessagesParam([]map[string]any{
 			{"role": "system", "content": "ping"},
 			{"role": "user", "content": "connection probe"},
 		}), invokeOpts...)
+		if err != nil {
+			return nil, err
+		}
+		// 对齐 Python probe_configured_model_connection 的 .content 属性读取链
+		// （AssistantMessage.Content → map 形态承载）
+		// AssistantMessage.Content 为 MessageContent 联合——Text 文本形态承载
+		return map[string]any{"content": response.Content.Text()}, nil
 	}
 	_, probeErr := swarmcommon.ProbeModelConnection(invoker, []int{ModelConnectionProbeMaxTokens}, map[string]any{
 		"timeout": ModelConnectionProbeTimeoutSeconds,
