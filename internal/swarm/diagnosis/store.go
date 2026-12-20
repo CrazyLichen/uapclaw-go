@@ -88,9 +88,11 @@ func (s *DiagnosisStore) directory(sessionID string) (string, error) {
 	if !common.IsValidSessionID(sessionID) {
 		return "", fmt.Errorf("invalid session_id")
 	}
-	root, err := filepath.EvalSymlinks(s.sessionsDirFunc())
-	if err != nil {
-		return "", err
+	// Python Path.resolve() 对不存在的路径宽容（仅词法解析）；
+	// EvalSymlinks 在根目录尚未创建时失败，回退为词法路径继续校验。
+	root, evalErr := filepath.EvalSymlinks(s.sessionsDirFunc())
+	if evalErr != nil {
+		root = filepath.Clean(s.sessionsDirFunc())
 	}
 	dir, err := filepath.EvalSymlinks(filepath.Join(root, sessionID))
 	if err != nil && !os.IsNotExist(err) {

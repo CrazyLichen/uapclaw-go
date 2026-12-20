@@ -158,6 +158,8 @@ func (h *DiagnosisHost) errorResponse(request *schema.AgentRequest, err error) *
 	logger.Error(logComponent).
 		Err(err).
 		Str("method", string(request.ReqMethod)).
+		Str("err_text", err.Error()).
+		Str("err_type", fmt.Sprintf("%T", err)).
 		Msg("[diagnosis] request failed")
 	message := err.Error()
 	if message == "" {

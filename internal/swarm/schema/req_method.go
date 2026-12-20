@@ -1108,6 +1108,13 @@ func AllReqMethods() []ReqMethod {
 		ReqMethodTrajectoryArchiveOpen,
 		ReqMethodTrajectoryBlobRead,
 		ReqMethodTrajectoryBlobClose,
+		// 诊断（22.9）
+		ReqMethodDiagnosisRun,
+		ReqMethodDiagnosisList,
+		ReqMethodDiagnosisGet,
+		ReqMethodDiagnosisCancel,
+		ReqMethodDiagnosisDelete,
+		ReqMethodDiagnosisTtseTrigger,
 		// 会话素材（session_assets.py）
 		ReqMethodSessionAssetsList,
 		ReqMethodSessionAssetsRegister,
