@@ -16,6 +16,10 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/stream"
 	agentinterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails"
+
+	"go.opentelemetry.io/otel/attribute"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -185,6 +189,24 @@ func (r *EvolutionRail) CurrentCaptureSessionID() string {
 		return ""
 	}
 	return r.currentCapture.sessionID
+}
+
+// PushSpanForTest 经真实 otel provider 推送一个 canonical span（跨包测试
+// 注入面；22.8 采集面回收后 builder 注入面删除，订阅路由为唯一入口）。
+// 注意：不 Shutdown provider——sdk Shutdown 会调 processor.Shutdown 清空
+// 全部订阅（含 rail 的活跃订阅）。
+func (r *EvolutionRail) PushSpanForTest(name string, attrs map[string]string) {
+	proc, ok := r.scopeProcessor().(*trajectory.TrajectorySpanProcessor)
+	if !ok {
+		return
+	}
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(proc))
+	opts := make([]trace.SpanStartOption, 0, len(attrs))
+	for k, v := range attrs {
+		opts = append(opts, trace.WithAttributes(attribute.String(k, v)))
+	}
+	_, span := tp.Tracer("evolution-test").Start(context.Background(), name, opts...)
+	span.End()
 }
 
 // 【12-04 迁移注记】SetTrajectorySink / publishTrajectorySnapshot /

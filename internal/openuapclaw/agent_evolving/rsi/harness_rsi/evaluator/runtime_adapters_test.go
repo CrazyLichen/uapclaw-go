@@ -141,10 +141,11 @@ func stubToolContext() *agentinterfaces.AgentCallbackContext {
 	return stubContext(&agentinterfaces.ToolCallInputs{ToolName: "t"})
 }
 
-// recordRSIToolSpan 直接注入 builder tool span（不经过 AfterToolCall 消费）。
+// recordRSIToolSpan 经订阅推送 tool span（22.8 采集面回收：builder 注入面
+// 删除，订阅路由为唯一入口；随后 AfterToolCall drain 消费）。
 func recordRSIToolSpan(t *testing.T, rail *evolution.EvolutionRail, args, result string) {
 	t.Helper()
-	attrs := map[string]any{
+	attrs := map[string]string{
 		"gen_ai.operation.name": "execute_tool",
 		"gen_ai.tool.name":      "t",
 		"gen_ai.tool.call.id":   "",
@@ -155,12 +156,7 @@ func recordRSIToolSpan(t *testing.T, rail *evolution.EvolutionRail, args, result
 	if result != "" {
 		attrs["gen_ai.tool.call.result"] = result
 	}
-	if err := rail.Builder().RecordSpan(map[string]any{
-		"name":       "execute_tool t",
-		"attributes": attrs,
-	}); err != nil {
-		t.Fatal(err)
-	}
+	rail.PushSpanForTest("execute_tool t", attrs)
 }
 
 // TestRSITrajectoryRail_计数与问题采集 对齐 Python RSITrajectoryRail 三件。
