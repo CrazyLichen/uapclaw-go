@@ -274,6 +274,13 @@ func (r *SymphonyOrchestrationRail) AfterInvoke(_ context.Context, cbc *agentint
 		return nil
 	}
 	scope := state.scope
+	// Python try/finally：无论提前返回路径如何，收尾段必执行。
+	defer func() {
+		r.pausedStatesLock.Lock()
+		defer r.pausedStatesLock.Unlock()
+		r.finishQuarantineLocked(scope, cbc)
+		r.cleanupScopeGenerationLocked(scope)
+	}()
 	var result any
 	if inputs, ok := cbc.Inputs().(*agentinterfaces.InvokeInputs); ok {
 		result = any(inputs.Result)
@@ -292,10 +299,6 @@ func (r *SymphonyOrchestrationRail) AfterInvoke(_ context.Context, cbc *agentint
 		return nil
 	}
 	r.pauseState(state, componentIDs)
-	r.pausedStatesLock.Lock()
-	defer r.pausedStatesLock.Unlock()
-	r.finishQuarantineLocked(scope, cbc)
-	r.cleanupScopeGenerationLocked(scope)
 	return nil
 }
 

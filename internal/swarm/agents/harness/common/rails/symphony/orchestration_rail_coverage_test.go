@@ -9,11 +9,14 @@ import (
 	"testing"
 
 	cschema "github.com/uapclaw/uapclaw-go/internal/common/schema"
+	context_engine "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine"
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/interaction"
 	agentinterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/prompts"
 	saschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/schema"
 	teamtools "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/tools"
+	swarmcommon "github.com/uapclaw/uapclaw-go/internal/swarm/common"
 	swarmsymphony "github.com/uapclaw/uapclaw-go/internal/swarm/runtime/symphony"
 )
 
@@ -238,10 +241,11 @@ func TestOrchestrationRail_InvalidateStateScope迟到回调(t *testing.T) {
 		t.Fatal("迟到状态应失效")
 	}
 	rail.pausedStatesLock.Lock()
-	gen := rail.scopeGenerations[state1.scope]
+	_, genLeft := rail.scopeGenerations[state1.scope]
 	rail.pausedStatesLock.Unlock()
-	if gen != 1 {
-		t.Fatalf("迟到回调不应推进世代: %d", gen)
+	// 收尾段（cleanupScopeGenerationLocked）已把完结 scope 的世代清掉
+	if genLeft {
+		t.Fatal("迟到回调不应留下世代残留")
 	}
 	// 第二轮接管 scope（round1 已收尾，无隔离）
 	invokeCbc2 := newInvokeCBC(sess, "第二轮")
@@ -503,7 +507,8 @@ func TestOrchestrationRail_通用助手(t *testing.T) {
 	}, sess2)
 	// 生产语义：invoke setup 把 run_context 镜像进 cbc.extra（react_invoke.go:622）
 	cbc.SetExtra("run_context", runContext)
-	toolCbc := cbc.ForkForToolCall(&llmschema.ToolCall{ID: "c", Name: "symphony_read_graph"})
+	// _GRAPH_TOOL_NAMES 仅含 compose/refresh（Python :41-46，read_graph 不入集）
+	toolCbc := cbc.ForkForToolCall(&llmschema.ToolCall{ID: "c", Name: "symphony_refresh_graph"})
 	rail3.bindRequestModel(toolCbc)
 	if v, _ := toolCbc.GetExtra(teamtools.SymphonyRequestLLMRefExtraKey); v != "ref-1" {
 		t.Fatalf("引用应入 extra: %v", v)
@@ -511,5 +516,194 @@ func TestOrchestrationRail_通用助手(t *testing.T) {
 	rail3.resetRequestModel(toolCbc)
 	if _, ok := toolCbc.GetExtra(teamtools.SymphonyRequestLLMRefExtraKey); ok {
 		t.Fatal("reset 后应清除")
+	}
+}
+
+// TestRetrievalCompactProcessor_接口边角 配置接口三方法、状态/添加通道不介入、
+// Config 访问器（processor Config/SaveState/LoadState/OnAddMessages 等）。
+func TestRetrievalCompactProcessor_接口边角(t *testing.T) {
+	proc := NewSymphonyRetrievalCompactProcessor(nil)
+	if proc.Config() == nil {
+		t.Fatal("缺省配置应非 nil")
+	}
+	if err := proc.Config().Validate(); err != nil {
+		t.Fatalf("占位配置应合法: %v", err)
+	}
+	proc.Config().SetModelDefaults(nil, nil)
+	if proc.Config().GetModel() != nil {
+		t.Fatal("无模型字段应 nil")
+	}
+	if proc.SaveState() != nil {
+		t.Fatal("无状态应 nil")
+	}
+	proc.LoadState(nil) // 不 panic 即通过
+	messages := []llmschema.BaseMessage{llmschema.NewUserMessage("u")}
+	event, out, err := proc.OnAddMessages(context.Background(), nil, messages)
+	if err != nil || event != nil || len(out) != 1 {
+		t.Fatalf("添加通道不介入: %v %v %v", event, out, err)
+	}
+	triggered, err := proc.TriggerAddMessages(context.Background(), nil, messages)
+	if err != nil || triggered {
+		t.Fatalf("添加通道不触发: %v %v", triggered, err)
+	}
+}
+
+// TestRetrievalCompactProcessor_工厂注册真实创建 经注册表工厂创建实例
+// （init 注册链 + 配置类型不匹配分支）。
+func TestRetrievalCompactProcessor_工厂注册真实创建(t *testing.T) {
+	factory, ok := context_engine.GetProcessorFactory(processorTypeSymphony)
+	if !ok {
+		t.Fatal("应已注册")
+	}
+	proc, err := factory(&SymphonyRetrievalCompactProcessorConfig{})
+	if err != nil || proc.ProcessorType() != processorTypeSymphony {
+		t.Fatalf("工厂创建: %v", err)
+	}
+	_, err = factory(&toolkitConfigStub{})
+	if err == nil {
+		t.Fatal("配置类型不匹配应报错")
+	}
+}
+
+// TestOrchestrationRail_Quarantine收尾与世代清理 隔离区收尾与世代清理分支
+// （finishQuarantineLocked/cleanupScopeGenerationLocked 未覆盖半区）。
+func TestOrchestrationRail_Quarantine收尾与世代清理(t *testing.T) {
+	ctx := context.Background()
+	rail := NewSymphonyOrchestrationRail(nil, nil)
+	sess := newRailSession(t)
+	// 重叠 invoke → 隔离
+	invokeCbc1 := newInvokeCBC(sess, "第一轮")
+	if err := rail.BeforeInvoke(ctx, invokeCbc1); err != nil {
+		t.Fatal(err)
+	}
+	invokeCbc2 := newInvokeCBC(sess, "第二轮")
+	if err := rail.BeforeInvoke(ctx, invokeCbc2); err != nil {
+		t.Fatal(err)
+	}
+	rail.pausedStatesLock.Lock()
+	_, quarantined := rail.quarantinedScopes[stateScopeOf(invokeCbc1)]
+	rail.pausedStatesLock.Unlock()
+	if !quarantined {
+		t.Fatal("重叠应进入隔离区")
+	}
+	// 两轮都收尾 → 隔离区清空 + 世代清理（popOuterState 由 AfterInvoke 内部执行）
+	rail.AfterInvoke(ctx, invokeCbc1)
+	rail.AfterInvoke(ctx, invokeCbc2)
+	rail.pausedStatesLock.Lock()
+	_, stillQuarantined := rail.quarantinedScopes[stateScopeOf(invokeCbc1)]
+	_, genLeft := rail.scopeGenerations[stateScopeOf(invokeCbc1)]
+	rail.pausedStatesLock.Unlock()
+	if stillQuarantined {
+		t.Fatal("全部收尾后隔离区应清空")
+	}
+	if genLeft {
+		t.Fatal("完结 scope 世代应清理")
+	}
+}
+
+// TestOrchestrationRail_Guidance真实builder 经真实 builder 注入/移除提示段
+// （syncOrchestrationGuidance 真链）。
+func TestOrchestrationRail_Guidance真实builder(t *testing.T) {
+	rail := NewSymphonyOrchestrationRail(nil, nil)
+	sess := newRailSession(t)
+	builder := prompts.NewSystemPromptBuilder()
+	rail.systemPromptBuilder = builder
+	cbc := agentinterfaces.NewAgentCallbackContext(nil, &agentinterfaces.ModelCallInputs{
+		Tools: []cschema.ToolInfoInterface{&cschema.ToolInfo{Name: "symphony_compose_graph"}},
+	}, sess)
+	// 开关关 → 移除
+	swarmcommon.SetSymphonyConfigLoader(func() (map[string]any, error) {
+		return map[string]any{"symphony": map[string]any{"enabled": false}}, nil
+	})
+	rail.syncOrchestrationGuidance(cbc)
+	if builder.HasSection(rail.sectionName) {
+		t.Fatal("开关关不应注入")
+	}
+	// 开关开 → 注入
+	swarmcommon.SetSymphonyConfigLoader(func() (map[string]any, error) {
+		return map[string]any{"symphony": map[string]any{"enabled": true}}, nil
+	})
+	rail.syncOrchestrationGuidance(cbc)
+	if !builder.HasSection(rail.sectionName) {
+		t.Fatal("开关开应注入")
+	}
+	if !strings.Contains(builder.GetSection(rail.sectionName).Content["cn"], "Skill Orchestration Contract") {
+		t.Fatal("契约段内容缺失")
+	}
+	rail.Uninit(nil)
+	if builder.HasSection(rail.sectionName) {
+		t.Fatal("Uninit 应移除节")
+	}
+}
+
+// stateScopeOf 从 invoke 回调提取 scope（测试承载）。
+func stateScopeOf(cbc *agentinterfaces.AgentCallbackContext) invokeScope {
+	scope := NewSymphonyOrchestrationRail(nil, nil).scopeForCBC(cbc)
+	if scope == nil {
+		return invokeScope{}
+	}
+	return *scope
+}
+
+// toolkitConfigStub 非本处理器配置的替身（触发类型不匹配分支）。
+type toolkitConfigStub struct{}
+
+func (c *toolkitConfigStub) Validate() error { return nil }
+func (c *toolkitConfigStub) SetModelDefaults(_ *llmschema.ModelRequestConfig, _ *llmschema.ModelClientConfig) {
+}
+func (c *toolkitConfigStub) GetModel() *llmschema.ModelRequestConfig { return nil }
+
+// TestRetrievalCompactProcessor_Config直调与truthy 配置方法直调 + truthy
+// 全类型分支（覆盖率收口）。
+func TestRetrievalCompactProcessor_Config直调与truthy(t *testing.T) {
+	cfg := &SymphonyRetrievalCompactProcessorConfig{}
+	cfg.SetModelDefaults(nil, nil)
+	if cfg.GetModel() != nil {
+		t.Fatal("无模型字段应 nil")
+	}
+	proc := &SymphonyRetrievalCompactProcessor{config: cfg}
+	proc.LoadState(map[string]any{})
+	if proc.SaveState() != nil {
+		t.Fatal("无状态应 nil")
+	}
+	// truthy 分支：bool/数值/非空串/其他类型
+	if truthy(false) || !truthy(true) || !truthy(1) || truthy(0) ||
+		truthy("") || !truthy("s") || truthy([]any{}) || !truthy(struct{}{}) {
+		t.Fatal("truthy 分支")
+	}
+}
+
+// TestRetrievalCompactProcessor_解析与计数 分支收口：json 直解、归一化
+// True/False/None、candidateCount int/float/list/dict 形态。
+func TestRetrievalCompactProcessor_解析与计数(t *testing.T) {
+	// json 直解分支
+	if v := parsePayload(`{"a":1}`); v == nil {
+		t.Fatal("json 应直解")
+	}
+	// 归一化三分支
+	if v := parsePayload(`{'a': True, 'b': False, 'c': None}`); v == nil {
+		t.Fatal("Python 字面量应归一")
+	}
+	if parsePayload("") != nil || parsePayload("   ") != nil {
+		t.Fatal("空串应 nil")
+	}
+	if parsePayload("plain text") != nil {
+		t.Fatal("纯文本应 nil")
+	}
+	// candidateCount 形态
+	if c := candidateCountOf(map[string]any{"skill_tree": map[string]any{"candidate_count": 3}}); c == nil || *c != 3 {
+		t.Fatal("int 形态")
+	}
+	if c := candidateCountOf(map[string]any{"skill_tree": map[string]any{"candidate_count": 3.0}}); c == nil || *c != 3 {
+		t.Fatal("float 形态")
+	}
+	if c := candidateCountOf(map[string]any{"skill_tree": map[string]any{"candidates": []any{1, 2}}}); c == nil || *c != 2 {
+		t.Fatal("list 形态")
+	}
+	if c := candidateCountOf(map[string]any{"skill_tree": map[string]any{"candidates": map[string]any{}}}); c == nil || *c != 0 {
+		t.Fatal("dict 形态")
+	}
+	if candidateCountOf(map[string]any{"skill_tree": map[string]any{}}) != nil {
+		t.Fatal("无候选应 nil")
 	}
 }
