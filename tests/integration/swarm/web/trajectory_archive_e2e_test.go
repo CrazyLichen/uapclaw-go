@@ -8,6 +8,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,7 +22,21 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/config"
 	obs "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/observability"
 	harnessobs "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/observability"
+	gatewayweb "github.com/uapclaw/uapclaw-go/internal/swarm/gateway/channel_manager/web"
 )
+
+// TrajectorySubjectsURL/TrajectoryArchiveURL 引 gatewayweb 常量。
+var (
+	_ = gatewayweb.TrajectoryHTTPAPIPrefix
+)
+
+func TrajectorySubjectsURL(sessionID string) string { // 前向声明占位，真实实现见文件尾
+	return gatewayweb.TrajectoryHTTPAPIPrefix + "/sessions/" + sessionID + "/subjects?after_revision=0"
+}
+
+func TrajectoryArchiveURL(sessionID string) string {
+	return gatewayweb.TrajectoryHTTPAPIPrefix + "/sessions/" + sessionID + "/archive"
+}
 
 // TrajectoryArchiveE2ESuite 22.7 真实服务 e2e：真实网关 + AgentServer + mockllm
 // 全链跑会话，轨迹库真实拉起（SyncTrajectoryRuntime），然后经 WS RPC 断言
@@ -50,6 +66,21 @@ func (s *TrajectoryArchiveE2ESuite) SetupSuite() {
 	s.T().Logf("observability provider existed=%v traces_dir=%s", existed, s.tracesDir)
 
 	s.HTTPDispatchE2ESuite.SetupSuite()
+
+	// 开启 trajectory_ui（根因修复：模板末行无换行符，直接 append 会拼出
+	// "is_default: truetrajectory_ui:" 使整个 config.yaml 解析失败——22.7 留观
+	// 两挂点（accepted=0 + TRAJECTORY_DISABLED）的真因即此，spec §8.4/8.5 误判
+	// 为 Config.Save 覆写竞态）。
+	cfgPath := filepath.Join(s.dataDir, "config", "config.yaml")
+	raw, err := os.ReadFile(cfgPath)
+	s.Require().NoError(err, "读取 config.yaml 不应失败")
+	if !strings.Contains(string(raw), "trajectory_ui:") {
+		if len(raw) > 0 && raw[len(raw)-1] != '\n' {
+			raw = append(raw, '\n')
+		}
+		s.Require().NoError(os.WriteFile(cfgPath,
+			append(raw, []byte("trajectory_ui:\n  enabled: true\n")...), 0o644))
+	}
 }
 
 // TearDownSuite 关停轨迹 runtime 并释放装配。
@@ -104,12 +135,10 @@ func (s *TrajectoryArchiveE2ESuite) callTrajectory(method string, params map[str
 // Test真实WS全链查询与zip导出 会话轮 → subjects.list → subject.get →
 // usage.get → checkpoints.get → archive.open + blob.read 重组 zip。
 func (s *TrajectoryArchiveE2ESuite) TestA真实WS全链查询与zip导出() {
-	// ⚠️ 留观 skip（22.7 部分交付）：两个未闭合挂点见 spec §8「已知偏差」——
-	// ①trajectory_ui 开启下真实 chat 轮 history 不收敛（疑 SyncAgentObservability
-	//   每 run 的 runtime 重启在 run 路径内阻塞/重置 span 链）；
-	// ②router accepted=0（processor→sink 断链，疑 provider 挂载时序）。
-	// 骨架与断言链保留，闭合后移除本 skip。
-	s.T().Skip("22.7 e2e 留观：见 spec 2026-12-19-22.7-archive-v2-design.md §8")
+	// 22.7 留观两挂点已闭合：真因是 SetupSuite 追加 trajectory_ui 时未补换行
+	// 导致 config.yaml 整体解析失败（见 SetupSuite 注释），非 runtime 重启阻塞
+	// 或 processor→sink 断链。runtime 由 chat 轮的 SyncAgentObservability 依
+	// 有效配置真实拉起，host 读活配置（Python host.py:114-121 同语义）。
 	base := s.baseURL()
 
 	// ① 建会话 + SSE 聊天（真实网关 → AgentServer → mockllm 全链）。
@@ -126,19 +155,7 @@ func (s *TrajectoryArchiveE2ESuite) TestA真实WS全链查询与zip导出() {
 	// ② subjects.list（轮询收敛：sink 经事件队列落库，批窗口后可见）。
 	var subjects []any
 	s.Require().Eventually(func() bool {
-		// 配置节可能被并发的 Config.Save 用启动期内存快照整体覆写（观察到的
-		// 竞态），轮询期间幂等补写并重新同步 runtime。
-		cfgPath := filepath.Join(s.dataDir, "config", "config.yaml")
-		raw, _ := os.ReadFile(cfgPath)
-		if !strings.Contains(string(raw), "trajectory_ui:") {
-			_ = os.WriteFile(cfgPath, append(raw, []byte("trajectory_ui:\n  enabled: true\n")...), 0o644)
-		}
-		settings := config.LoadTrajectoryStoreSettings(map[string]any{
-			"trajectory_ui": map[string]any{"enabled": true},
-		})
-		harnessobs.SyncTrajectoryRuntime(&settings, nil, "agent")
-		// host 钉住同一份启用设置（观察到的 Config.Save 覆写竞态旁路：
-		// Python host.py 构造期钉住 settings 的同款能力）。
+		// 观测路由器统计（落库经 sink 批窗口，轮询收敛可见）。
 		if rs := harnessobs.GetTrajectoryRuntimeSink(); rs != nil {
 			st := rs.Stats()
 			s.T().Logf("router: accepted=%d committed=%d dropped=%d failed=%d queued=%d",
@@ -198,7 +215,9 @@ func (s *TrajectoryArchiveE2ESuite) TestA真实WS全链查询与zip导出() {
 	// ⑥ archive.open + blob.read 分块重组 zip → 解包校验 trajectory.jsonl。
 	frame = s.callTrajectory("trajectory.archive.open", map[string]any{"session_id": sid})
 	s.Require().True(frame.OK, "archive.open 应成功: %+v", frame.Payload)
-	openResult, _ := frame.Payload["result"].(map[string]any)
+	// Python _archive 恒走 _hold 裸信封（host.py:387-398），不经 _json_body 的
+	// result 包装；chunked/export_id/size 直在 payload 顶层。
+	openResult := frame.Payload
 	s.Require().NotNil(openResult)
 	chunked, _ := openResult["chunked"].(bool)
 	if !chunked {
@@ -216,7 +235,8 @@ func (s *TrajectoryArchiveE2ESuite) TestA真实WS全链查询与zip导出() {
 		blobFrame := s.callTrajectory("trajectory.blob.read",
 			map[string]any{"export_id": exportID, "offset": offset})
 		s.Require().True(blobFrame.OK, "blob.read 应成功")
-		blobResult, _ := blobFrame.Payload["result"].(map[string]any)
+		// Python _read_blob 返回裸 {data,next_offset,done}（host.py:411-424）。
+		blobResult := blobFrame.Payload
 		s.Require().NotNil(blobResult)
 		data, _ := blobResult["data"].(string)
 		decoded, decErr := base64.StdEncoding.DecodeString(data)
@@ -265,3 +285,57 @@ func (b *nonEmptyBuffer) Write(p []byte) { b.data = append(b.data, p...) }
 
 // Bytes 返回内容。
 func (b *nonEmptyBuffer) Bytes() []byte { return b.data }
+
+// TestB轨迹HTTP读面 HTTP 面：/api/trajectory subjects 查询 + archive zip 下载。
+// Python trajectory_http.py attach_trajectory_routes 八条 GET 路由的冒烟对齐。
+func (s *TrajectoryArchiveE2ESuite) TestB轨迹HTTP读面() {
+	base := s.baseURL()
+
+	// 建会话 + SSE 聊天产生轨迹。
+	status, body := s.postJSON(base+"/api/v1/sessions", []byte("{}"))
+	s.Require().Equal(201, status)
+	sid, _ := body["data"].(map[string]any)["session_id"].(string)
+	s.Require().NotEmpty(sid)
+	sseStatus, frames := s.postSSE(base+"/api/v1/chat/completions", []byte(
+		fmt.Sprintf(`{"session_id":%q,"query":"你好","mode":"agent","enable_streaming":true}`, sid)))
+	s.Require().Equal(200, sseStatus)
+	s.Require().NotEmpty(frames)
+
+	// ① HTTP subjects 查询（Python _json_query：剥 result 后 200 JSON）。
+	s.Require().Eventually(func() bool {
+		resp, err := http.Get(base + TrajectorySubjectsURL(sid))
+		if err != nil {
+			return false
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != 200 {
+			rawBody, _ := io.ReadAll(resp.Body)
+			s.T().Logf("HTTP subjects status=%d body=%s", resp.StatusCode, string(rawBody))
+			return false
+		}
+		var payload struct {
+			Items []any `json:"items"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+			s.T().Logf("HTTP subjects decode err=%v", err)
+			return false
+		}
+		return len(payload.Items) > 0
+	}, 40*time.Second, 1*time.Second, "HTTP subjects 应返回非空主体")
+
+	// ② HTTP archive zip 下载（Python export_archive：application/zip + attachment）。
+	resp, err := http.Get(base + TrajectoryArchiveURL(sid))
+	s.Require().NoError(err, "HTTP archive 下载不应失败")
+	defer resp.Body.Close()
+	s.Require().Equal(200, resp.StatusCode, "HTTP archive 应 200")
+	s.Require().Equal("application/zip", resp.Header.Get("Content-Type"))
+	s.Require().Contains(resp.Header.Get("Content-Disposition"),
+		fmt.Sprintf("attachment; filename=\"trajectory-%s.trajectory.zip\"", sid))
+	zipBytes, readErr := io.ReadAll(resp.Body)
+	s.Require().NoError(readErr)
+	s.Require().Greater(len(zipBytes), 0, "HTTP zip 应非空")
+	zipReader, zipErr := zip.NewReader(bytes.NewReader(zipBytes), int64(len(zipBytes)))
+	s.Require().NoError(zipErr, "HTTP 下载应为合法 zip")
+	s.Require().Len(zipReader.File, 1, "zip 应恰一个条目")
+	s.Require().Equal("trajectory.jsonl", zipReader.File[0].Name)
+}
