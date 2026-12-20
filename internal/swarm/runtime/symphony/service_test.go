@@ -5,9 +5,22 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	swarmcommon "github.com/uapclaw/uapclaw-go/internal/swarm/common"
 )
+
+// waitForBuildIdle 轮询至后台构建终态（防 TempDir 清理与 goroutine 写盘竞态）。
+func waitForBuildIdle(svc *SwarmSymphonyService, graphDir string) {
+	for i := 0; i < 200; i++ {
+		payload := BuildLogPayload(graphDir, 5)
+		if progress, isMap := payload["build_progress"].(map[string]any); isMap && progress["status"] == "running" {
+			time.Sleep(50 * time.Millisecond)
+			continue
+		}
+		return
+	}
+}
 
 // service_test.go SwarmSymphonyService 主体测试（Task 8）。
 
@@ -76,12 +89,20 @@ func TestServiceCancelBuild_空根Idle(t *testing.T) {
 func TestServiceStartRefreshGraph_空根启动(t *testing.T) {
 	svc := NewSwarmSymphonyService()
 	withTempConfig(t, svc)
+	// 全局 loader 注入临时配置（后台 goroutine 读 configProvider——跨测试污染防护）
+	var prev func() (map[string]any, error)
+	swarmcommon.SetSymphonyConfigLoader(func() (map[string]any, error) {
+		return map[string]any{"symphony": map[string]any{"enabled": false}}, nil
+	})
+	t.Cleanup(func() { swarmcommon.SetSymphonyConfigLoader(prev) })
 	payload := svc.StartRefreshGraph(context.Background(), false)
 	// 后台启动（build 会因无模型失败，但启动载荷应 running）
 	if payload["success"] != true || payload["build_status"] != "running" {
 		t.Fatalf("payload = %v", payload)
 	}
-	svc.CancelBuild(context.Background())
+	// 与后台 goroutine 清理存在时序竞态——取消仅保证不 panic（断言见 CancelBuild 独立用例）
+	_ = svc.CancelBuild(context.Background())
+	waitForBuildIdle(svc, payload["graph_dir"].(string))
 }
 
 func TestWebGraphPayload_禁用投影与ref改写(t *testing.T) {
