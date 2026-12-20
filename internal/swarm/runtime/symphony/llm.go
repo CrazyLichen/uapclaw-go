@@ -21,7 +21,7 @@ import (
 // ──────────────────────────── 常量 ────────────────────────────
 
 // LLMIdentitySchemaVersion 身份哈希 schema 版本（对齐 llm.py LLM_IDENTITY_SCHEMA_VERSION）。
-const LLMIdentitySchemaVersion = "symphony.llm-identity.v1"
+const LLMIdentitySchemaVersion = "JiuwenSwarm-llm-identity-v1"
 
 // ──────────────────────────── 结构体 ────────────────────────────
 
@@ -253,7 +253,11 @@ func CurrentRequestLLMConfig(ctx context.Context) (*LLMConfig, error) {
 
 // ThinkingDisabledRequestOverrides 思考关闭覆盖（对齐 llm.py:489）。
 func ThinkingDisabledRequestOverrides() map[string]any {
-	return map[string]any{"extra_body": map[string]any{"thinking": map[string]any{"type": "disabled"}}}
+	return map[string]any{"extra_body": map[string]any{
+		"thinking":            map[string]any{"type": "disabled"},
+		"enable_thinking":     false,
+		"chat_template_kwargs": map[string]any{"enable_thinking": false},
+	}}
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
