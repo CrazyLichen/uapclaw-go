@@ -145,9 +145,12 @@ func (e *SymphonyGraphEngine) CancelBuild(ctx context.Context) (*GraphArtifactSt
 //
 // 偏差 D-16-2-b：观测快照为降级桩——dynamicGraphEnabled=false 走 Python 的
 // snapshot=None 路径；true 分支结构落位但观测服务未实装（⤴️16.10）
-// 偏差 D-16-2-c：service.Plan 本批未实施（⤴️16.6），转发返回未实现错误
+// D-16-2-c 已回收（16.6a 批一）：service.Plan 真身见 service_plan.go；
+// 门面参数保持 graphScopeID/mergedRevision（getSnapshot 桩消费面 ⤴️16.10），
+// mergedRevision 映射 Python plan 的 graph_revision，snapshot.Overlay 映射
+// graph_snapshot（spec §3.9 签名重整）。
 func (e *SymphonyGraphEngine) Plan(ctx context.Context, query string, candidateIDs []string, language string, progress ProgressCallback, disabledCapabilityIDs []string, graphScopeID, mergedRevision, taskClusterID, mode string, progressCallback ProgressCallback) (OrchestrationPlan, error) {
-	var snapshot *GraphSnapshot
+	var snapshotPayload map[string]any
 	if e.dynamicGraphEnabled {
 		s, err := e.getSnapshot(graphScopeID, mergedRevision)
 		if err != nil {
@@ -157,13 +160,12 @@ func (e *SymphonyGraphEngine) Plan(ctx context.Context, query string, candidateI
 			logger.Warn(logComponent).
 				Err(err).
 				Msg("Symphony observation snapshot is unavailable; planning with the current static graph.")
-		} else {
-			snapshot = s
+		} else if s != nil {
+			snapshotPayload = s.Overlay
 		}
 	}
 	return e.orchestrationService.Plan(ctx, query, candidateIDs, language, progress,
-		disabledCapabilityIDs, graphScopeID, mergedRevision, taskClusterID, mode, progressCallback,
-		snapshot)
+		disabledCapabilityIDs, nil, mergedRevision, snapshotPayload, taskClusterID, mode, progressCallback)
 }
 
 // SubmitObservation 追加一条规范执行观测供异步学习（对齐 graph_engine.py:156）

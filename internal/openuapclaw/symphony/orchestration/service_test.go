@@ -274,11 +274,21 @@ func TestCancelBuild(t *testing.T) {
 	}
 }
 
-// TestPlanForwardStub plan 保持 D-16-2-c 转发
-func TestPlanForwardStub(t *testing.T) {
-	service, _ := newTestService(t, false)
-	_, err := service.Plan(context.Background(), "q", nil, "cn", nil, nil, "", "", "", "", nil, nil)
-	if err == nil || err.Error() != "OrchestrationService.plan is not implemented until 16.6 (D-16-2-c)." {
-		t.Errorf("plan 应为转发桩: %v", err)
+// TestPlanRequiresModel model 缺失报错（16.6a 批一：D-16-2-c 桩已回收）
+func TestPlanRequiresModel(t *testing.T) {
+	root := t.TempDir()
+	config, _ := DefaultOrchestrationConfig()
+	service, err := NewOrchestrationService(ServiceParams{
+		GraphArtifactRoot:  root,
+		CapabilityProvider: nil,
+		Model:              nil,
+		Config:             config,
+	})
+	if err != nil {
+		t.Fatalf("构造失败: %v", err)
+	}
+	_, err = service.Plan(context.Background(), "q", nil, "cn", nil, nil, nil, "", nil, "", "", nil)
+	if err == nil || err.Error() != "Symphony planning requires a model." {
+		t.Errorf("plan 应报模型缺失: %v", err)
 	}
 }

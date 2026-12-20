@@ -86,12 +86,16 @@ func TestSymphonyGraphEngine_Build_force透传(t *testing.T) {
 	}
 }
 
-// TestSymphonyGraphEngine_Plan_false路径不触观测 dynamicGraphEnabled=false → plan 转发桩
+// TestSymphonyGraphEngine_Plan_false路径不触观测 dynamicGraphEnabled=false →
+// 不触观测快照，错误来自 service.Plan 真身链（16.6a 批一 D-16-2-c 已回收）
 func TestSymphonyGraphEngine_Plan_false路径不触观测(t *testing.T) {
 	_, engine := newFacadeTestService(t)
 	_, err := engine.Plan(context.Background(), "q", nil, "cn", nil, nil, "default", "", "", "", nil)
-	if err == nil || !strings.Contains(err.Error(), "not implemented until 16.6") {
-		t.Fatalf("plan 应为 D-16-2-c 转发桩: %v", err)
+	if err == nil {
+		t.Fatal("无 artifact 应报错")
+	}
+	if strings.Contains(err.Error(), "observation") {
+		t.Fatalf("false 路径不应触观测: %v", err)
 	}
 }
 

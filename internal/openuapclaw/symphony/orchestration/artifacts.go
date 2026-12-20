@@ -35,6 +35,20 @@ type GraphArtifacts struct {
 	IoNameVocab map[string]any
 }
 
+// SkillByID 返回 id→能力字典（对齐 artifacts.py:36 GraphArtifacts.skill_by_id；
+// 空 id 剔除，16.6a 批一 planning 层消费）。
+func (a *GraphArtifacts) SkillByID() map[string]map[string]any {
+	out := make(map[string]map[string]any, len(a.Skills))
+	for _, item := range a.Skills {
+		id, _ := item["id"].(string)
+		if id == "" {
+			continue
+		}
+		out[id] = item
+	}
+	return out
+}
+
 // GraphArtifactStore 版本化、原子的图谱工件存储。
 // 对齐 artifacts.py:40
 type GraphArtifactStore struct {
