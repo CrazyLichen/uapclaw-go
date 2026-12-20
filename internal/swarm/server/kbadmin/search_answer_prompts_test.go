@@ -26,6 +26,11 @@ func TestPrepareAnswerMessagesWithModelContext(t *testing.T) {
 	// ProtocolPrompt 注入（source handling 协议 + <ref/> 引用语法）
 	require.Contains(t, system, "chunk://")
 	require.Contains(t, system, `<ref id="`)
+	// 格式强制段（2026-12-20 批 D-KB-T-8：LightRAG 路线——MUST Markdown +
+	// 固定参考资料节；拼接顺序 base → format → protocol）
+	require.Contains(t, system, "MUST use Markdown formatting")
+	require.Contains(t, system, "### 参考资料")
+	require.Contains(t, system, "- [n] 文档标题")
 	// 终态 = ModelToolResult 渲染（采样：WK sources.ModelOutput 对
 	// search_results 行的忠实形态为 <retrieval type="knowledge" mode="semantic">
 	// XML 树，document/chunk 节点带句柄；中间态 <context id>/<documents> 被整体替换）

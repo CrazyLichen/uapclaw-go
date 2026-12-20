@@ -1,12 +1,18 @@
 package kbadmin
 
 // search_answer_prompts 检索测试答案渲染提示词。
-// 原样搬运 Tencent/WeKnora（MIT License）config/prompt_templates/
+// base 段原样搬运 Tencent/WeKnora（MIT License）config/prompt_templates/
 // system_prompt.yaml(default_kb) 与 context_template.yaml(default_context)
 // 的 content 字段，未做翻译或改写（2026-12-05 检索测试对齐 spec §1.3 拍板）。
 // 来源版本：Tencent/WeKnora main（2026-12-05 抓取）。
 // 表示说明：原文含反引号（markdown 代码段），故用逐行 quoted 字面量
 // 拼接，运行时字符串与原文逐字节一致（含空行）。
+//
+// 2026-12-20 批：base 段之后追加 Go 侧新增的答案格式强制段
+// kbAnswerFormatMandate（LightRAG 路线——参考 lightrag/prompt.py
+// rag_response 的 Formatting & References 硬性要求，用户拍板不换 WK
+// expert_assistant 模板）。偏差登记见 spec 2026-12-30-kb-title-weknora-
+// alignment-design.md 已知偏差 D-KB-T-8。
 
 import (
 	"fmt"
@@ -26,6 +32,20 @@ const wkKBAnswerSystemPrompt = "You are WeKnora, a knowledge-base question-answe
 	"If the materials do not answer the question, say what is missing and give a useful next step. Do not claim that the absence of a retrieval result proves something does not exist." + "\n" +
 	"Use the response format and level of detail requested by the user. Runtime instructions define source handling, citation syntax, and image presentation." + "\n" +
 	"Default response language: {{language}}; follow an explicit request for another language." + "\n"
+
+// kbAnswerFormatMandate 答案格式强制段（Go 侧新增，非 WK/非搬运——
+// LightRAG lightrag/prompt.py rag_response §3/§4 等价移植）：①MUST use
+// Markdown（标题/加粗/列表硬性要求，修「答案无结构」）；②固定参考资料节
+// （### 参考资料 + `- [n] 文档标题`，n 对齐 chunk://N 句柄编号与
+// SearchAnswerRef.Ref 同源）；③节后禁输出（LightRAG "Do not generate
+// anything after the reference section"）。引用语法本身仍由 ProtocolPrompt
+// 管辖（本段不碰 <ref/> 协议）。
+const kbAnswerFormatMandate = "\n" +
+	"\n## Output format (system-owned)\n" +
+	"- Your answer MUST use Markdown formatting for clarity and structure: organize the response with headings, highlight key points in bold, and use bullet points for enumerations.\n" +
+	"- Answer in the same language as the user request (default: 中文).\n" +
+	"- End the answer with a `### 参考资料` section listing the sources that support the answer. Put each entry on its own line in the form `- [n] 文档标题`, where n matches the number of the source handle you cited for that document. List at most 5 entries and only documents you actually cited.\n" +
+	"- Do not output anything after the 参考资料 section.\n"
 
 // wkKBAnswerContextTemplate WK 问答上下文模板原文（context_template.yaml default_context）
 const wkKBAnswerContextTemplate = "## Reference materials (source data)" + "\n" +
@@ -96,7 +116,10 @@ func PrepareAnswerMessagesWithModelContext(hits []SearchHit, kbID, query string,
 		},
 	}))
 
-	system = strings.ReplaceAll(wkKBAnswerSystemPrompt, "{{language}}", "中文") + reg.ProtocolPrompt()
+	// system = WK default_kb 原文 + Go 侧格式强制段（D-KB-T-8）+ ProtocolPrompt
+	// （源协议与引用语法——两段拼接顺序固定：base → format → protocol）
+	system = strings.ReplaceAll(wkKBAnswerSystemPrompt, "{{language}}", "中文") +
+		kbAnswerFormatMandate + reg.ProtocolPrompt()
 	if strings.Contains(system, "{{") || strings.Contains(user, "{{") {
 		return "", "", nil, fmt.Errorf("检索答案 prompt 渲染后仍残留占位符")
 	}

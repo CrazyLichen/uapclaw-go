@@ -94,6 +94,7 @@
 | D-KB-T-4 | web_rows / web 命中不移植 | 本仓 KB 无 web 检索源 | web 源引入时补 |
 | D-KB-T-5 | url 标题抽取以 html `<title>` 为准（WK extractedTitle 语义子集） | WK 抽取实现细节（正文清洗链）随移植面在 B2 复核；B1 先解「无标题」 | B2 复核抽取语义 |
 | D-KB-T-6 | citations 协议（ProtocolPrompt/`<ref/>`/registry）B1 不引入 | B1 只对齐中间态渲染；终态 tool-result JSON + 引用协议随 B2 | B2 落地 |
+| D-KB-T-8 | 答案 system prompt 在 WK default_kb 原文之后追加 Go 侧格式强制段 `kbAnswerFormatMandate`（MUST use Markdown + 固定 `### 参考资料` 节 + 节后禁输出；引用语法仍由 ProtocolPrompt 管辖） | 2026-12-20 用户拍板（LightRAG 路线）：检索测试答案无结构化要求导致输出「部分渲染」；WK 默认模板无格式要求、非默认模板（expert_assistant 等）结构化为软要求且引入模板选择面，LightRAG rag_response（lightrag/prompt.py:334）的硬性格式强制确定性最高。base 段与 user 侧 `<retrieval>` XML、ProtocolPrompt、B1/B2 其余对拍面零改动 | 提示词模板选择面（WK 6 套 system_prompt.yaml + prompt_id 配置切换）落地收编时，格式段归属重估（挂账 plan 31.5ab 行） |
 
 ## 4. 实施顺序与登记
 
