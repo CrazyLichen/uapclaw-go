@@ -292,3 +292,48 @@ func TestPlanRequiresModel(t *testing.T) {
 		t.Errorf("plan 应报模型缺失: %v", err)
 	}
 }
+
+// TestOrchestrationStatus_Expected快照合并构建身份 DEFECT-16.6a-b2-4 复现：
+// Python service.py:118-121 status 的 else 分支必须把 expected_snapshot 与
+// matcher_identity 合并（_merge_build_identity）后再交 store.status 判定；
+// 构建期写入产物的 source_snapshot 恒含 symphony_graph_build 身份键，
+// expected 缺该键则永不相等 → 恒 stale。Go 侧缺失该合并分支即本缺陷。
+func TestOrchestrationStatus_Expected快照合并构建身份(t *testing.T) {
+	root := t.TempDir()
+	config, err := DefaultOrchestrationConfig()
+	if err != nil {
+		t.Fatalf("配置: %v", err)
+	}
+	service, err := NewOrchestrationService(ServiceParams{
+		GraphArtifactRoot: root,
+		Model:             nil,
+		Config:            config,
+	})
+	if err != nil {
+		t.Fatalf("构造: %v", err)
+	}
+	// 模拟构建期：产物 source_snapshot = 基础快照 + 构建身份合并（同 config/model）
+	baseSnapshot := map[string]any{"snapshot_id": "snap1"}
+	identity, err := service.matcherIdentity()
+	if err != nil {
+		t.Fatalf("matcherIdentity: %v", err)
+	}
+	merged, err := service.mergeBuildIdentity(baseSnapshot, identity)
+	if err != nil {
+		t.Fatalf("mergeBuildIdentity: %v", err)
+	}
+	store := NewGraphArtifactStore(root)
+	payload := minimalGraphPayload("v1")
+	payload["source_snapshot"] = merged
+	if _, err := store.Publish(payload, "v1"); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	// expected 只含基础快照（status 调用方形态，同 build.py:209-233）
+	status, err := service.Status(baseSnapshot, false)
+	if err != nil {
+		t.Fatalf("Status: %v", err)
+	}
+	if !status.Fresh {
+		t.Fatalf("合并构建身份后应 fresh，实得 stale（DEFECT-16.6a-b2-4）: %+v", status)
+	}
+}
