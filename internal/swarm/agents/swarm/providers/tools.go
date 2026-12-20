@@ -1,6 +1,7 @@
 package providers
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -432,7 +433,13 @@ func buildSymphonyTools(view *buildctx.SwarmBuildContext) []tool.Tool {
 	if view.Role != "leader" {
 		return nil
 	}
-	// Python: SymphonyToolkit().get_tools(config)——基座 ⤴️领域十六
+	// Python: SymphonyToolkit().get_tools(config)（tools.py:480-490）
+	// 构造失败 warning + 空表。
+	toolkit := teamtools.NewSymphonyToolkit(nil, nil)
+	tools := toolkit.GetTools(context.Background(), view.Config)
+	if len(tools) > 0 {
+		return tools
+	}
 	return nil
 }
 
