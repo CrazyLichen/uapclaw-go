@@ -1,0 +1,23 @@
+// Package symphony 提供 jiuwenswarm runtime/symphony 包装层的 Go 移植
+// （16.6a 批二）：SwarmSymphonyService 应用装配、graph 构建运行时、
+// 请求级 LLM 配置、graph 运行态与 swarm↔core 配置适配。
+//
+// 文件目录（service.py/build.py 单文件按 Python 功能段拆分——偏差 新-c，
+// 对照表可核）：
+//
+//	symphony/
+//	├── doc.go                  # 包文档
+//	├── jsonfs.go              # JSON 文件读写（Python 各文件内联形态承载，spec D7）
+//	├── graph_storage.go       # ← graph_storage.py（工件目录解析/存在性/build runs）
+//	├── llm.go                 # ← llm.py:27-325（LLMConfig/请求级绑定）
+//	├── llm_usage.go           # ← llm.py:327-606（用量/probe/observer）
+//	├── graph_state.go         # ← graph_state.py
+//	├── adapter.go             # ← adapter.py（swarm↔core 适配）
+//	├── build.go               # ← build.py:62-561（builder/状态/入口）
+//	├── build_support.go       # ← build.py:562-872 + service.py 缓存/digest 段
+//	├── service.go             # ← service.py:70-1246 主体段
+//	├── service_candidates.go # ← service.py 候选追问/flow 段
+//	└── service_web.go        # ← service.py web payload/build log 段
+//
+// 对应 Python 代码：jiuwenswarm/runtime/symphony/
+package symphony
