@@ -29,8 +29,11 @@ const PLATFORM_ALIASES: Record<string, FrontendPlatform | null> = {
 };
 
 const HIDDEN_NAV_ITEMS_BY_PLATFORM: Record<FrontendPlatform, readonly SidebarNavKey[]> = {
-  web: ['sessions', 'connectorMarket'],
-  harmony: ['sessions', 'updatepanel', 'connectorMarket', 'experiments'],
+  // 2026-12-20 裁决：connectorMarket 从两平台隐藏名单移除——12-12 自定义 MCP 裁决已放出
+  // "扩展（我的MCP）"入口（d11dc62df 开了 flag 但漏删本名单，属残留）；市场族入口仍在
+  // ConnectorMarket/index.tsx 内部摘除，仅侧边栏入口恢复。
+  web: ['sessions'],
+  harmony: ['sessions', 'updatepanel', 'experiments'],
 };
 
 export function normalizeFrontendPlatform(value: unknown): FrontendPlatform | null {
