@@ -24,7 +24,7 @@
 //	├── approval_runtime.go             # EvolutionApprovalRuntime 结构体 + 4 方法
 //	├── extension.go                    # EvolutionExtension 接口（10 方法）+ ExecutionIncrementRecorder 可选接口 + noOpExtension 默认实现 + EvolutionTriggerPoint 枚举
 //	├── evolution_rail.go               # EvolutionRail 基类 + 构造选项 + 回调注册 + drainForHook（quality gate/missing_required_span/recordExecutionIncrement）+ 异步演化
-//	├── rail_scope.go                   # scope 窗口/订阅机械（collect/merge 拆分 + drainForHook 增量源）
+//	├── rail_scope.go                   # scope 窗口/订阅机械（订阅创建/退订 + mergeIncrement 窗口合并 + drainForHook 增量源=processor.Drain，22.8 采集面回收）
 //	├── context_evolution_rail.go       # ContextEvolutionRail 上下文演化轨道（Priority=50+记忆注入+自动总结）
 //	├── trajectory_rail.go              # TrajectoryRail 同步执行轨迹归档轨道（Priority=10，accumulator+身份去重+AfterInvoke 至多一次落盘）
 //	├── skill_evolution_rail.go         # SkillEvolutionRail 单 Agent 技能演进护栏（Priority=80）+ Sharing 集成
