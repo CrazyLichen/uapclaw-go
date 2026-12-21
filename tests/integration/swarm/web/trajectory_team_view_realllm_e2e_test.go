@@ -267,9 +267,8 @@ func (s *TrajectoryTeamViewRealE2ESuite) TestB_真链用量归属与D8() {
 	// usage.get：成本时间线消费面。行契约对齐 Python _cumulative_request_usage
 	// （reader.go cumulativeRequestUsage）：trace_id/inference_id/subject_id/
 	// start_time_unix_nano/usage/cumulative_usage。token 值取自 llm span 的
-	// gen_ai.usage.* 属性——真链下该 span 被强制收口（usage 属性晚于终态快照），
-	// token 空是 D-22.9-10 挂账（⤴️22.3/22.4 span 生命周期域），此处断言行与
-	// 归属键存在。
+	// gen_ai.usage.* 属性——Model.stream 自然耗尽触发 LLM_STREAM_COMPLETED
+	// （D-22.9-10 修复：缺失发射点已补，finalize 正常执行）后 token 应非空。
 	var usageRow map[string]any
 	s.Require().Eventually(func() bool {
 		frame := s.callTrajectory("trajectory.usage.get", map[string]any{"session_id": sid})
@@ -286,13 +285,19 @@ func (s *TrajectoryTeamViewRealE2ESuite) TestB_真链用量归属与D8() {
 			if m == nil {
 				continue
 			}
-			if inferenceID, _ := m["inference_id"].(string); inferenceID != "" {
-				usageRow = m
-				return true
+			inferenceID, _ := m["inference_id"].(string)
+			if inferenceID == "" {
+				continue
 			}
+			usageMap, _ := m["usage"].(map[string]any)
+			if len(usageMap) == 0 {
+				continue
+			}
+			usageRow = m
+			return true
 		}
 		return false
-	}, 90*time.Second, 2*time.Second, "usage.get 应含带 inference_id 的请求用量行")
+	}, 90*time.Second, 2*time.Second, "usage.get 应含带 token 计数的请求用量行（LLM_STREAM_COMPLETED 收尾）")
 	if usageRow != nil {
 		raw, _ := json.Marshal(usageRow)
 		s.T().Logf("usage 行: %s", string(raw))

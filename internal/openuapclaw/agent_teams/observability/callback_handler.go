@@ -1071,6 +1071,17 @@ func extractUsageMetadata(response any) *llmschema.UsageMetadata {
 	if u, ok := response.(*llmschema.UsageMetadata); ok {
 		return u
 	}
+	// Python: getattr(response, "usage_metadata", None)——AssistantMessage 与
+	// 流式 AssistantMessageChunk 都携带 usage_metadata 属性。⚠️ 22.9 真链实证：
+	// 此前仅处理 *UsageMetadata 与 usageHolder 接口，两类载体全部落 nil，
+	// 流式 per-chunk 与 LLM_STREAM_COMPLETED 收尾路径的 usage 四键从未发射
+	//（golden 对拍走 data.Usage 直传分支未覆盖此函数，D-22.9-13）。
+	if m, ok := response.(*llmschema.AssistantMessage); ok {
+		return m.UsageMetadata
+	}
+	if c, ok := response.(*llmschema.AssistantMessageChunk); ok {
+		return c.UsageMetadata
+	}
 	// 尝试通过接口提取
 	type usageHolder interface {
 		GetUsageMetadata() *llmschema.UsageMetadata
