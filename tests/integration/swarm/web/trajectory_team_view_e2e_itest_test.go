@@ -141,11 +141,10 @@ func (s *TrajectoryTeamViewE2ESuite) createAndChatSession(query string) string {
 }
 
 // TestA诊断生命周期_真链 HTTP 代理走真实网关→AgentServer 全链。
-// 语义对拍：live 会话在本 harness 下只有 running 的 agent root span（与 22.7
-// archive e2e 数据形态一致），full scope 无完结步 → run 500 EMPTY_SCOPE——
-// 与 Python resolve_ranges :397 语义一致，断言该契约成立。
-// 生命周期断言（run 202→终态→list→delete）依赖 llm/tool span 落链（22.6/22.3
-// 域复核），⤴️ 回填；unit 层已由 host_test/service_test 全链覆盖（桩引擎）。
+// 前置收敛：subjects.list 非空即本轮 llm/tool span 已落链（与 subjects 同一
+// 轨迹 store），full scope 存在完结步 → run 正常启动（202 + record），生命周期
+// 走 cancel(200) → delete(204) 闭环；无记录时 list 为空集、删除未知 id 报
+// NOT_FOUND（错误码闭集走真实 Worker）。
 // 留观：HTTP GET /diagnoses 代理在本 harness 下返回空载荷 500（POST 同面正常），
 // 转发面待核——e2e 的 list/delete 断言走 WS 转发面（trajectory.* 同模式）。
 func (s *TrajectoryTeamViewE2ESuite) TestA诊断生命周期_真链() {
@@ -167,21 +166,53 @@ func (s *TrajectoryTeamViewE2ESuite) TestA诊断生命周期_真链() {
 		return len(items) > 0
 	}, 40*time.Second, 1*time.Second, "subjects.list 应收敛非空")
 
-	// run：full scope → 500 EMPTY_SCOPE（无完结步，语义对拍）。
-	runResp, err := http.Post(base+"/api/trajectory/sessions/"+sid+"/diagnoses",
-		"application/json", strings.NewReader(`{"scope":{"kind":"full"},"locale":"zh"}`))
-	s.Require().NoError(err)
-	defer func() { _ = runResp.Body.Close() }()
-	s.Require().Equal(500, runResp.StatusCode, "live 会话无完结步应 EMPTY_SCOPE")
-	var errBody map[string]any
-	s.Require().NoError(json.NewDecoder(runResp.Body).Decode(&errBody))
-	s.Require().Equal("EMPTY_SCOPE", errBody["code"])
-
-	// list：空集形状成立（无记录）——WS 转发面（GET 代理面留观，见函数注释）。
+	// list：run 前空集形状成立（无记录）——WS 转发面（GET 代理面留观，见函数注释）。
 	frame := s.callTrajectory("diagnosis.list", map[string]any{"session_id": sid})
 	s.Require().True(frame.OK, "diagnosis.list 应成功: %+v", frame.Payload)
 	items := diagnosisListItems(frame.Payload)
 	s.Require().Empty(items, "无诊断记录时 list 为空集")
+
+	// run：full scope 启动诊断。完结步落链存在文件导出时延（与 subjects 同源
+	// 轨迹 store），EMPTY_SCOPE 为暂态——轮询重试直至 run 正常启动（202 + record）。
+	var record map[string]any
+	started := false
+	for attempt := 0; attempt < 30 && !started; attempt++ {
+		runResp, err := http.Post(base+"/api/trajectory/sessions/"+sid+"/diagnoses",
+			"application/json", strings.NewReader(`{"scope":{"kind":"full"},"locale":"zh"}`))
+		s.Require().NoError(err)
+		var payload map[string]any
+		s.Require().NoError(json.NewDecoder(runResp.Body).Decode(&payload), "run 应返回 JSON 载荷")
+		_ = runResp.Body.Close()
+		if runResp.StatusCode == 202 {
+			record = payload
+			started = true
+			break
+		}
+		if code, _ := payload["code"].(string); code == "EMPTY_SCOPE" {
+			time.Sleep(time.Second)
+			continue
+		}
+		s.Require().Fail(fmt.Sprintf("run 非预期失败: status=%d payload=%v", runResp.StatusCode, payload))
+	}
+	s.Require().True(started, "full scope 最终应启动诊断（完结步落链后）")
+	diagnosisID, _ := record["diagnosis_id"].(string)
+	s.Require().NotEmpty(diagnosisID, "run 应返回 diagnosis_id")
+
+	// cancel：终止运行（无论引擎是否已自行到终态均收敛为可删除的终态记录）。
+	cancelResp, err := http.Post(base+"/api/trajectory/sessions/"+sid+"/diagnoses/"+diagnosisID+"/cancel",
+		"application/json", nil)
+	s.Require().NoError(err)
+	_ = cancelResp.Body.Close()
+	s.Require().Equal(200, cancelResp.StatusCode, "cancel 运行中记录应成功")
+
+	// delete：终态记录可删除 → 204。
+	delReq, err := http.NewRequest(http.MethodDelete,
+		base+"/api/trajectory/sessions/"+sid+"/diagnoses/"+diagnosisID, nil)
+	s.Require().NoError(err)
+	delResp, err := http.DefaultClient.Do(delReq)
+	s.Require().NoError(err)
+	_ = delResp.Body.Close()
+	s.Require().Equal(204, delResp.StatusCode, "终态记录删除应 204")
 
 	// delete 不存在 id → NOT_FOUND（错误码闭集走真实 Worker）。
 	del := s.callTrajectory("diagnosis.delete", map[string]any{
