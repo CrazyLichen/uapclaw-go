@@ -20,8 +20,8 @@ const (
 	ProgressEvent = "trajectory.diagnosis.progress"
 	// StatusEvent status 推送事件名
 	StatusEvent = "trajectory.diagnosis.status"
-	// cancelWaitSeconds 取消等待秒数
-	cancelWaitSeconds = 5 * time.Second
+	// cancelWait 取消等待时长
+	cancelWait = 5 * time.Second
 )
 
 // ttsePassthroughCodes TTSE 失败码中直接透传给用户的闭集（Python service.py:89）
@@ -813,7 +813,7 @@ func (s *DiagnosisService) Cancel(sessionID string, diagnosisID string) (*Diagno
 		}
 		select {
 		case <-state.done:
-		case <-time.After(cancelWaitSeconds):
+		case <-time.After(cancelWait):
 		}
 		return s.load(sessionID, diagnosisID)
 	}
@@ -1014,7 +1014,7 @@ func (s *DiagnosisService) Shutdown() {
 	for _, done := range dones {
 		select {
 		case <-done:
-		case <-time.After(cancelWaitSeconds):
+		case <-time.After(cancelWait):
 		}
 	}
 }
