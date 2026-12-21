@@ -249,10 +249,38 @@ func (s *TrajectoryTeamViewE2ESuite) TestD_团队泳道归属契约() {
 		return false
 	}, 120*time.Second, 2*time.Second, "团队会话落库应收敛（records≥4）")
 
-	// ② subject 化断言（team_leader/team_member 主体 + execution_subject 归属键）
-	// ⤴️ 22.3 前置障碍（D-22.9-12）：runRound 回调上下文拿不到 harness 身份，
-	// 成员 span 的 execution_subject 身份/主体化未接线——团队泳道成员化与
-	// 调度时间线契约（控制事件 span 发射面两侧后端均未实现，前端先行）一并挂账。
+	// ② subject 化断言（D-22.9-12① 修复后解锁）：成员轮入口绑 execution_subject
+	//（对齐 Python TeamAgent._observability_execution_scope）+ OnAgentInvokeInput
+	// 盖章（rail.py:1210）→ 成员主体出现在 subjects.list（team_leader/team_member），
+	// 记录带 execution_subject 归属键（泳道 label 消费面）。
+	var memberSubjectID string
+	s.Require().Eventually(func() bool {
+		frame := s.callTrajectory("trajectory.subjects.list",
+			map[string]any{"session_id": sid, "after_revision": 0})
+		if !frame.OK {
+			return false
+		}
+		result, _ := frame.Payload["result"].(map[string]any)
+		if result == nil {
+			return false
+		}
+		items, _ := result["items"].([]any)
+		for _, item := range items {
+			m, _ := item.(map[string]any)
+			if m == nil {
+				continue
+			}
+			kind, _ := m["kind"].(string)
+			subjectID, _ := m["subject_id"].(string)
+			if (kind == "team_leader" || kind == "team_member") && subjectID != "" {
+				memberSubjectID = subjectID
+				return true
+			}
+		}
+		return false
+	}, 120*time.Second, 2*time.Second, "成员 span 主体化后应出现 team_leader/team_member 主体")
+	s.Require().NotEmpty(memberSubjectID)
+	s.Require().True(strings.HasPrefix(memberSubjectID, "team-member:"), "成员主体应带 team-member 前缀")
 }
 
 // teamPostSSE 团队轮 SSE 读取（180s；postSSE 同构放宽超时）。

@@ -20,6 +20,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/utils"
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	cb "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner/callback"
+	execsubject "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/execution_subject"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -703,6 +704,21 @@ func (h *OtelCallbackHandler) OnAgentInvokeInput(ctx context.Context, data *cb.G
 	// Python: if query: span.set_attribute(AT_AGENT_INPUT, redact_prompt(query, self._config))
 	if query != "" {
 		agentSpan.SetAttributes(attribute.String(ATAgentInput, RedactPrompt(query, h.config)))
+	}
+	// 成员执行主体归属盖章（Python: rail.py:1210 on_agent_invoke_input——
+	// current_execution_subject() 非空时向 agent span 盖 execution_subject.*
+	// 五属性，轨迹查看器据此主体化成员泳道；subject 由 TeamAgent 成员轮
+	// 入口绑进 ctx，Go 以 ctx 值注入替代 ContextVar，D-22.9-14）。
+	if subject := execsubject.ExecutionSubjectFromCtx(ctx); subject != nil {
+		agentSpan.SetAttributes(attribute.String(UCExecutionSubjectID, subject.SubjectID))
+		agentSpan.SetAttributes(attribute.String(UCExecutionSubjectDisplayName, subject.DisplayName))
+		agentSpan.SetAttributes(attribute.String(UCExecutionSubjectKind, subject.Kind))
+		if subject.ParentSubjectID != "" {
+			agentSpan.SetAttributes(attribute.String(UCExecutionSubjectParentID, subject.ParentSubjectID))
+		}
+		if subject.SessionID != "" {
+			agentSpan.SetAttributes(attribute.String(UCExecutionSubjectSessionID, subject.SessionID))
+		}
 	}
 	// Python: push_agent_span(agent_id, span)
 	spanState.PushAgentSpan(agentID, agentSpan)

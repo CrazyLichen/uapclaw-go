@@ -25,7 +25,7 @@ import (
 
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/observability"
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness"
+	execsubject "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/execution_subject"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness_protocol"
 )
 
@@ -53,7 +53,7 @@ type requestIdentity struct {
 // HarnessTrajectoryRecorder 把一次 harness 的 HarnessEvent 流转为轨迹 span。
 // Python: trajectory.py:146-193
 type HarnessTrajectoryRecorder struct {
-	subject           *harness.ExecutionSubject
+	subject           *execsubject.ExecutionSubject
 	agentName         string
 	agentMode         string
 	tracer            trace.Tracer
@@ -107,7 +107,7 @@ var requestParameterAttributes = map[string]string{
 // NewHarnessTrajectoryRecorder 构造 recorder。
 // Python: trajectory.py:163-193 __init__（ValueError → Go error，偏差 D-15.11-h）
 func NewHarnessTrajectoryRecorder(
-	subject *harness.ExecutionSubject,
+	subject *execsubject.ExecutionSubject,
 	agentName, agentMode string,
 	tracer trace.Tracer,
 	config *observability.ObservabilityConfig,
@@ -139,7 +139,7 @@ func NewHarnessTrajectoryRecorder(
 // 返回 (nil, nil) 表示可观测性未初始化。
 // Python: trajectory.py:196-221 create（返回 None）
 func CreateHarnessTrajectoryRecorder(
-	subject *harness.ExecutionSubject,
+	subject *execsubject.ExecutionSubject,
 	agentName, agentMode string,
 	attributes map[string]attribute.Value,
 ) (*HarnessTrajectoryRecorder, error) {
@@ -153,7 +153,7 @@ func CreateHarnessTrajectoryRecorder(
 
 // Subject 返回记录归属的执行主体。
 // Python: trajectory.py:224-226
-func (r *HarnessTrajectoryRecorder) Subject() *harness.ExecutionSubject {
+func (r *HarnessTrajectoryRecorder) Subject() *execsubject.ExecutionSubject {
 	return r.subject
 }
 
