@@ -72,7 +72,7 @@ type SessionContext struct {
 
 // runState 一次运行中诊断的可变状态（Python service.py:108 _RunState）
 type runState struct {
-	record       *DiagnosisRecord
+	record *DiagnosisRecord
 	// recordMu 保护 record 的跨 goroutine 访问：record 变更只发生在引擎任务
 	// goroutine（run/finish/onEngineEvent 等），外部读侧（Start 快照/load/
 	// ListSummaries）必须持 RLock。Python 侧由 asyncio 单线程天然串行，Go 侧
