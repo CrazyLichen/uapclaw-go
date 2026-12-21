@@ -2378,8 +2378,10 @@ func requestUsageFactFromPayload(payload map[string]any, traceID string, startTi
 		return nil
 	}
 	// viewer 按它读到的 inference id（精确字符串值）把累计用量接到请求上，
-	// 因此按同一方式键控。
-	inferenceValue, hasInference := attributeEntriesMap["openjiuwen.inference.id"]
+	// 因此按同一方式键控。⚠️ 22.9 真链实证修复：读发射面 semconv 常量
+	// （uapclaw.*）——22.3 改名后此处残留 openjiuwen.* 旧键致 usage 恒空
+	// （D-22.9-9）。
+	inferenceValue, hasInference := attributeEntriesMap[agentteamsobs.UCInferenceID]
 	inferenceID := ""
 	if inferenceMap, isMap := inferenceValue.(map[string]any); hasInference && isMap {
 		inferenceID, _ = inferenceMap["stringValue"].(string)
@@ -2387,7 +2389,7 @@ func requestUsageFactFromPayload(payload map[string]any, traceID string, startTi
 	if strings.TrimSpace(inferenceID) == "" {
 		return nil
 	}
-	subjectID := strings.TrimSpace(asString(attributes["openjiuwen.execution.subject.id"]))
+	subjectID := strings.TrimSpace(asString(attributes[agentteamsobs.UCExecutionSubjectID]))
 	if subjectID == "" {
 		subjectID = "main"
 	}
