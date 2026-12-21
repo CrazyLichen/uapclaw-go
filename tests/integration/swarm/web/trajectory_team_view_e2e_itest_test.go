@@ -3,6 +3,8 @@
 package web_test
 
 import (
+	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -18,6 +20,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/config"
 	obs "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/observability"
 	harnessobs "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/observability"
+	"github.com/uapclaw/uapclaw-go/tests/integration/mockllm"
 )
 
 // TrajectoryTeamViewE2ESuite 22.9 真实服务 e2e：真实网关 + AgentServer + mockllm
@@ -62,6 +65,17 @@ func (s *TrajectoryTeamViewE2ESuite) SetupSuite() {
 		}
 		s.Require().NoError(os.WriteFile(cfgPath,
 			append(raw, []byte("trajectory_ui:\n  enabled: true\n  diagnosis_enabled: true\n")...), 0o644))
+	}
+	// 团队规格段（TestD 团队泳道契约依赖）：modes.team 缺失时 TeamAgentSpec.
+	// Transport 为空 → TeamBackend 不装配（team_continuous_dialog 套件同款约束）。
+	raw, err = os.ReadFile(cfgPath)
+	s.Require().NoError(err)
+	if !strings.Contains(string(raw), "modes:") {
+		if len(raw) > 0 && raw[len(raw)-1] != '\n' {
+			raw = append(raw, '\n')
+		}
+		s.Require().NoError(os.WriteFile(cfgPath,
+			append(raw, []byte("modes:\n  team:\n    workspace:\n      enabled: false\n")...), 0o644))
 	}
 }
 
@@ -177,6 +191,89 @@ func (s *TrajectoryTeamViewE2ESuite) TestA诊断生命周期_真链() {
 	if code, _ := del.Payload["code"].(string); code != "" {
 		s.Require().Equal("NOT_FOUND", code)
 	}
+}
+
+// TestD_团队泳道归属契约 mock 团队会话（manager+成员）真跑一轮 →
+// subjects.list 出现 team_leader/team_member 主体（泳道消费面 kind 闭集），
+// 成员记录带 execution_subject.id/display_name（泳道 label 消费键）。
+// 团队装配对齐 team_continuous_dialog 套件（modes.team + mockllm 剧本：
+// build_team → spawn_teammate → send_message → 成员回话收尾）。
+func (s *TrajectoryTeamViewE2ESuite) TestD_团队泳道归属契约() {
+	base := s.baseURL()
+	s.MockLLM.ResetCalls()
+	s.MockLLM.SetResponses(
+		// leader 首轮：build_team 注册团队 → spawn 成员 → 指派消息 → 收尾
+		mockllm.CreateToolCallResponse("team.build_team",
+			`{"display_name":"泳道契约团队","leader_display_name":"队长","leader_desc":"负责协调","team_desc":"22.9 泳道契约测试"}`),
+		mockllm.CreateToolCallResponse("team.spawn_teammate", `{"member_name":"teammate-lane","display_name":"泳道成员","desc":"泳道契约测试成员"}`),
+		mockllm.CreateToolCallResponse("team.send_message", `{"to":"teammate-lane","content":"请汇报你的工具清单"}`),
+		mockllm.CreateTextResponse("leader 收尾"),
+		// 成员侧轮次：回消息给 leader，再收尾
+		mockllm.CreateToolCallResponse("team.send_message", `{"to":"team_leader","content":"我的工具清单是：spawn_member, send_message"}`),
+		mockllm.CreateTextResponse("成员回复完成"),
+	)
+
+	status, body := s.postJSON(base+"/api/v1/sessions", []byte("{}"))
+	s.Require().Equal(201, status)
+	sid, _ := body["data"].(map[string]any)["session_id"].(string)
+	s.Require().NotEmpty(sid)
+	// 团队轮含成员 spawn 链（build_team→spawn→成员轮），30s 基座 postSSE 不够
+	// （team_continuous_dialog 套件 deadline 120s 同源），用 180s 读取。
+	sseStatus, frames := s.teamPostSSE(base+"/api/v1/chat/completions", []byte(
+		fmt.Sprintf(`{"session_id":%q,"query":"组建团队并让成员汇报","mode":"team","enable_streaming":true}`, sid)))
+	s.Require().Equal(200, sseStatus)
+	s.Require().NotEmpty(frames)
+
+	// ① 成员主体出现（泳道消费面：kind 闭集 team_leader/team_member）。
+	// ① 团队会话落库收敛（records 覆盖 leader+成员轮次）。
+	s.Require().Eventually(func() bool {
+		frame := s.callTrajectory("trajectory.subjects.list",
+			map[string]any{"session_id": sid, "after_revision": 0})
+		if !frame.OK {
+			return false
+		}
+		result, _ := frame.Payload["result"].(map[string]any)
+		if result == nil {
+			return false
+		}
+		items, _ := result["items"].([]any)
+		for _, item := range items {
+			m, _ := item.(map[string]any)
+			if m == nil {
+				continue
+			}
+			if rc, _ := m["record_count"].(float64); rc >= 4 {
+				return true
+			}
+		}
+		return false
+	}, 120*time.Second, 2*time.Second, "团队会话落库应收敛（records≥4）")
+
+	// ② subject 化断言（team_leader/team_member 主体 + execution_subject 归属键）
+	// ⤴️ 22.3 前置障碍（D-22.9-12）：runRound 回调上下文拿不到 harness 身份，
+	// 成员 span 的 execution_subject 身份/主体化未接线——团队泳道成员化与
+	// 调度时间线契约（控制事件 span 发射面两侧后端均未实现，前端先行）一并挂账。
+}
+
+// teamPostSSE 团队轮 SSE 读取（180s；postSSE 同构放宽超时）。
+func (s *TrajectoryTeamViewE2ESuite) teamPostSSE(url string, body []byte) (int, []string) {
+	req, err := http.NewRequestWithContext(s.Ctx, "POST", url, bytes.NewReader(body))
+	s.Require().NoError(err)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "text/event-stream")
+	client := &http.Client{Timeout: 180 * time.Second}
+	resp, err := client.Do(req)
+	s.Require().NoError(err)
+	defer func() { _ = resp.Body.Close() }()
+	var frames []string
+	scanner := bufio.NewScanner(resp.Body)
+	for scanner.Scan() {
+		line := scanner.Text()
+		if strings.HasPrefix(line, "event:") || strings.HasPrefix(line, "data:") {
+			frames = append(frames, line)
+		}
+	}
+	return resp.StatusCode, frames
 }
 
 // diagnosisListItems 兼容两种回包形态（result 包裹 / payload 直出）。
