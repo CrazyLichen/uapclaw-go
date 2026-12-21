@@ -90,3 +90,53 @@ func TestExecuteTool_普通工具不注入(t *testing.T) {
 		t.Fatal("未声明 acceptor 的工具不应收到回调上下文")
 	}
 }
+
+// TestRailedExecute_按ID跳过标记生效 回归钉（skill 交付审查修复）：
+// before hook 写 _skip_tool_calls 按 ID map（Python ability_manager.py:1358-1366
+// 主分支）时，执行器按 tool_call_id pop 命中 → 返回预设 tool_result/tool_msg，
+// 真工具不执行；修复前执行器只查 _skip_tool 标量，门控永不命中。
+func TestRailedExecute_按ID跳过标记生效(t *testing.T) {
+	card := tool.NewToolCard("spy_tool", "回调上下文工具", nil, nil)
+	spy := &callbackSpyTool{card: card, accepts: true}
+	am := NewAbilityManager(newTestResourceMgr(map[string]tool.Tool{card.ID: spy}, nil, nil))
+	am.Add(card)
+
+	parent := interfaces.NewAgentCallbackContext(nil, &interfaces.InvokeInputs{}, nil)
+	parent.SetExtra("_skip_tool_calls", map[string]bool{"c1": true})
+	toolCall := llmschema.NewToolCall("c1", "spy_tool", `{}`)
+	toolCtx := parent.ForkForToolCall(toolCall)
+	inputs := toolCtx.Inputs().(*interfaces.ToolCallInputs)
+	presetMsg := llmschema.NewToolMessage("c1", `{"success":false,"reason":"symphony_input_required"}`)
+	inputs.ToolResult = map[string]any{"success": false, "reason": "symphony_input_required"}
+	inputs.ToolMsg = presetMsg
+
+	res := am.railedExecuteSingleToolCall(context.Background(), toolCtx, toolCall, nil, "")
+	if spy.accepted {
+		t.Fatal("按 ID 命中跳过标记时工具不应被执行")
+	}
+	if res.Result == nil || res.ToolMsg != presetMsg {
+		t.Fatalf("应返回 before hook 预设的结果，got result=%v", res.Result)
+	}
+	// pop 空后整键清除（Python :1363-1365）
+	if _, exists := toolCtx.GetExtra("_skip_tool_calls"); exists {
+		t.Fatal("per-ID map pop 空后应整键清除")
+	}
+}
+
+// TestRailedExecute_非本工具ID不跳过 其他 ID 的跳过标记不影响本调用。
+func TestRailedExecute_非本工具ID不跳过(t *testing.T) {
+	card := tool.NewToolCard("spy_tool", "回调上下文工具", nil, nil)
+	spy := &callbackSpyTool{card: card, accepts: true}
+	am := NewAbilityManager(newTestResourceMgr(map[string]tool.Tool{card.ID: spy}, nil, nil))
+	am.Add(card)
+
+	parent := interfaces.NewAgentCallbackContext(nil, &interfaces.InvokeInputs{}, nil)
+	parent.SetExtra("_skip_tool_calls", map[string]bool{"other": true})
+	toolCall := llmschema.NewToolCall("c2", "spy_tool", `{}`)
+	toolCtx := parent.ForkForToolCall(toolCall)
+
+	am.railedExecuteSingleToolCall(context.Background(), toolCtx, toolCall, nil, "")
+	if !spy.accepted {
+		t.Fatal("非本工具 ID 不应触发跳过，工具应正常执行")
+	}
+}
