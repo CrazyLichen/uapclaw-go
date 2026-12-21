@@ -17,6 +17,7 @@ import (
 	"unicode"
 
 	"github.com/blevesearch/bleve/v2/analysis"
+	"github.com/blevesearch/bleve/v2/analysis/token/lowercase"
 	"github.com/blevesearch/bleve/v2/registry"
 	"github.com/go-ego/gse"
 )
@@ -129,14 +130,21 @@ func gseTokenizerConstructor(_ map[string]interface{}, _ *registry.Cache) (analy
 	return &gseTokenizer{}, nil
 }
 
-// gseAnalyzerConstructor analyzer 管线构造（tokenizer 单件、无 filter——
-// mapping DefaultAnalyzer / 查询 SetAnalyzer 引用的是 analyzer 名）
+// gseAnalyzerConstructor analyzer 管线构造（tokenizer 单件 + lowercase 归一
+// filter——对齐 WeKnora ES standard analyzer 自带小写归一（mapping.go content
+// 字段 analyzer=standard），否则索引侧 "esa9100"（文件名小写）与查询侧
+// "ESA9100"（用户大写输入）term 级互不命中；2026-12-21 实测修复）；
+// mapping DefaultAnalyzer / 查询 SetAnalyzer 引用的是 analyzer 名。
+// ⚠️ 既有存量索引为未归一词项，与本 analyzer 不兼容——需重建/重解析后生效。
 func gseAnalyzerConstructor(_ map[string]interface{}, _ *registry.Cache) (analysis.Analyzer, error) {
 	tok, err := gseTokenizerConstructor(nil, nil)
 	if err != nil {
 		return nil, err
 	}
-	return &analysis.DefaultAnalyzer{Tokenizer: tok}, nil
+	return &analysis.DefaultAnalyzer{
+		Tokenizer:    tok,
+		TokenFilters: []analysis.TokenFilter{lowercase.NewLowerCaseFilter()},
+	}, nil
 }
 
 func init() {
