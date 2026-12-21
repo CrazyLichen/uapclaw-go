@@ -158,9 +158,10 @@ func messageText(raw any) (string, bool) {
 				continue
 			}
 			partType := stringOr(part["type"], "")
-			if partType == "tool_call" || partType == "tool-call" {
+			switch partType {
+			case "tool_call", "tool-call":
 				hasToolCalls = true
-			} else if partType == "text" {
+			case "text":
 				if content, ok := part["content"].(string); ok {
 					texts = append(texts, content)
 				}

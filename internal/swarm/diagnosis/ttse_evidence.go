@@ -13,7 +13,7 @@ func BuildTtseConversation(snapshot *TrajectorySnapshot, subjectID string, start
 			continue
 		}
 		for _, record := range subject.Records {
-			if !(startNano <= record.StartNano && record.StartNano <= endNano) {
+			if startNano > record.StartNano || record.StartNano > endNano {
 				continue
 			}
 			envelope := map[string]any{

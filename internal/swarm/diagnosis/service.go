@@ -979,7 +979,7 @@ func (s *DiagnosisService) trigger(ctx context.Context, sessionID string, diagno
 		id := fmt.Sprintf("%v", payload["id"])
 		entry, hasEntry := rawResults[id]
 		outcome := TtseTriggerOutcomeFailed
-		var message *string = ptrStringOf("no result returned")
+		var message = ptrStringOf("no result returned")
 		if hasEntry {
 			if entryMap, ok := entry.(map[string]any); ok {
 				if resultStr := stringOr(entryMap["result"], ""); resultStr != "" {

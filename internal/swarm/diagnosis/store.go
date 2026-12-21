@@ -29,8 +29,8 @@ const (
 	indexFile = "index.json"
 	// readAttempts 读取重试上限（Python store.py _READ_ATTEMPTS）
 	readAttempts = 5
-	// readRetrySeconds 读取重试间隔秒（Python store.py _READ_RETRY_SECONDS）
-	readRetrySeconds = 10 * time.Millisecond
+	// readRetry 读取重试间隔（Python store.py _READ_RETRY_SECONDS）
+	readRetry = 10 * time.Millisecond
 	// replaceAttempts rename 重试上限（Python store.py _REPLACE_ATTEMPTS）
 	replaceAttempts = 10
 )
@@ -164,7 +164,7 @@ func (s *DiagnosisStore) atomicWrite(path string, payload string) error {
 	for attempt := 0; attempt < replaceAttempts; attempt++ {
 		if err := os.Rename(temporary, path); err != nil {
 			if isPermissionError(err) && attempt+1 < replaceAttempts {
-				time.Sleep(readRetrySeconds)
+				time.Sleep(readRetry)
 				continue
 			}
 			return err
@@ -235,7 +235,7 @@ func (s *DiagnosisStore) read(path string) (*DiagnosisRecord, error) {
 				return nil, nil
 			}
 			if isPermissionError(err) && attempt+1 < readAttempts {
-				time.Sleep(readRetrySeconds)
+				time.Sleep(readRetry)
 				continue
 			}
 			break
