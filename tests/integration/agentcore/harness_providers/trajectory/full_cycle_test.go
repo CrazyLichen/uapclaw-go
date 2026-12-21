@@ -13,7 +13,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/observability"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness"
+	execsubject "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/execution_subject"
 	harnessprotocol "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness_protocol"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness_providers"
 )
@@ -41,7 +41,7 @@ func (s *FullCycleSuite) newFakeProviderHarness() *harnessFor {
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exp))
 	s.T().Cleanup(func() { _ = tp.Shutdown(context.Background()) })
 	tracer := tp.Tracer(harness_providers.TracerName)
-	subject := &harness.ExecutionSubject{
+	subject := &execsubject.ExecutionSubject{
 		SubjectID: "member-1", DisplayName: "外部成员", Kind: "member",
 		SessionID: "itest-session", ParentSubjectID: "team-root",
 	}
