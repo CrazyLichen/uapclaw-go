@@ -171,9 +171,13 @@ func diagnosisFetch(req *http.Request, wc *WebChannel, method string, params map
 	ok, _ := body["ok"].(bool)
 	data, _ := body["data"].(map[string]any)
 	if ok && data != nil {
+		// Worker 载荷直接透传（Python proxy 成功分支原样返回 payload）：
+		// run/get/cancel 回 record、list 回 {"items":[...]}、ttse 回 {"results":...}，
+		// 均无 result 包裹；仅 trajectory.* RPC 有 result 包裹形态，二者兼容。
 		if result, isMap := data["result"].(map[string]any); isMap {
 			return true, result
 		}
+		return true, data
 	}
 	return false, body
 }

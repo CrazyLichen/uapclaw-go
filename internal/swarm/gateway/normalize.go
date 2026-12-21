@@ -94,6 +94,11 @@ var ForwardReqMethods = map[string]bool{
 	"schedule.logs":                  true,
 	"schedule.cancel":                true,
 	"schedule.delete":                true,
+	// command.compact（22.9 e2e 实证补齐）：前端 /compact 走 WS RPC，
+	// Python _FORWARD_REQ_METHODS 含 command.goal/btw/compact/mcp/workflows；
+	// Go 服务端仅 command.compact 有 AgentServer case（handle_message.go），
+	// 其余四件服务端管线未实施，先不收编（D-22.9-8 挂账，见 spec §6）。
+	"command.compact":                true,
 }
 
 // ForwardNoLocalHandlerMethods 仅转发、无本地 handler 的方法集合。
@@ -160,6 +165,9 @@ var ForwardNoLocalHandlerMethods = map[string]bool{
 	"agents.enable":                  true,
 	"agents.disable":                 true,
 	"agents.tools_list":              true,
+	// command.compact 仅转发、无本地 handler（22.9 e2e 实证补齐，对齐 Python
+	// _FORWARD_NO_LOCAL_HANDLER_METHODS；应答经消息处理器回路按 reqID 投递）。
+	"command.compact":                true,
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
