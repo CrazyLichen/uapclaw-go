@@ -73,6 +73,11 @@ type SessionContext struct {
 // runState 一次运行中诊断的可变状态（Python service.py:108 _RunState）
 type runState struct {
 	record       *DiagnosisRecord
+	// recordMu 保护 record 的跨 goroutine 访问：record 变更只发生在引擎任务
+	// goroutine（run/finish/onEngineEvent 等），外部读侧（Start 快照/load/
+	// ListSummaries）必须持 RLock。Python 侧由 asyncio 单线程天然串行，Go 侧
+	// 以读写锁等价替代。
+	recordMu     sync.RWMutex
 	snapshot     *TrajectorySnapshot
 	ranges       []SubjectRange
 	index        *ScopeIndex
@@ -335,7 +340,9 @@ func (s *DiagnosisService) ListSummaries(sessionID string) ([]DiagnosisSummary, 
 	if running == nil {
 		return summaries, nil
 	}
+	running.recordMu.RLock()
 	live := running.record.ToSummary()
+	running.recordMu.RUnlock()
 	merged := make([]DiagnosisSummary, 0, len(summaries)+1)
 	inserted := false
 	for _, item := range summaries {
@@ -365,8 +372,15 @@ func (s *DiagnosisService) load(sessionID string, diagnosisID string) (*Diagnosi
 	s.mu.Lock()
 	running := s.running[sessionID]
 	s.mu.Unlock()
-	if running != nil && running.record.DiagnosisID == diagnosisID && !running.finishing {
-		return deepCopyRecord(running.record), nil
+	if running != nil && !running.finishing {
+		running.recordMu.RLock()
+		liveRecord := running.record
+		if liveRecord.DiagnosisID == diagnosisID {
+			copied := deepCopyRecord(liveRecord)
+			running.recordMu.RUnlock()
+			return copied, nil
+		}
+		running.recordMu.RUnlock()
 	}
 	if !IsValidDiagnosisID(diagnosisID) {
 		return nil, NewDiagnosisHostError("NOT_FOUND", "diagnosis not found", 404)
@@ -423,7 +437,10 @@ func (s *DiagnosisService) Start(ctx context.Context, sessionID string, request 
 		defer close(state.done)
 		s.run(runCtx, sessionID, state)
 	}()
-	return deepCopyRecord(state.record), nil
+	state.recordMu.RLock()
+	snapshot := deepCopyRecord(state.record)
+	state.recordMu.RUnlock()
+	return snapshot, nil
 }
 
 // prepare 装载快照、解析区间并创建运行记录（Python service.py:419 _prepare）
@@ -542,7 +559,9 @@ func (s *DiagnosisService) run(ctx context.Context, sessionID string, state *run
 				Str("code", engineErr.Code).
 				Msg("[diagnosis] engine reported failure")
 			finalStatus = DiagnosisStatusFailed
+			state.recordMu.Lock()
 			record.Error = &DiagnosisError{Code: engineErr.Code, Message: engineErr.Message}
+			state.recordMu.Unlock()
 		} else {
 			logger.Error(logComponent).
 				Err(runErr).
@@ -553,11 +572,15 @@ func (s *DiagnosisService) run(ctx context.Context, sessionID string, state *run
 			if message == "" {
 				message = fmt.Sprintf("%T", runErr)
 			}
+			state.recordMu.Lock()
 			record.Error = &DiagnosisError{Code: "INTERNAL_ERROR", Message: message}
+			state.recordMu.Unlock()
 		}
 	} else {
 		filtered := FilterEngineResult(raw, state.index, state.context.ModeProfile)
+		state.recordMu.Lock()
 		applyResult(record, filtered)
+		state.recordMu.Unlock()
 	}
 	s.finish(sessionID, state, finalStatus)
 }
@@ -565,6 +588,7 @@ func (s *DiagnosisService) run(ctx context.Context, sessionID string, state *run
 // finish 收尾：running 阶段转 failed、落终态并推送状态（Python service.py:520 _finish）
 func (s *DiagnosisService) finish(sessionID string, state *runState, status DiagnosisStatus) {
 	record := state.record
+	state.recordMu.Lock()
 	for i := range record.Stages {
 		if record.Stages[i].Status == StageStatusRunning {
 			record.Stages[i].Status = StageStatusFailed
@@ -574,6 +598,7 @@ func (s *DiagnosisService) finish(sessionID string, state *runState, status Diag
 	finishedAt := UtcNowISO()
 	record.FinishedAt = &finishedAt
 	record.Seq++
+	state.recordMu.Unlock()
 	// 读者从此处开始装载落盘快照，并发的 TTSE 写不会被本次最终保存覆盖。
 	s.mu.Lock()
 	state.finishing = true
@@ -603,6 +628,9 @@ func (s *DiagnosisService) onEngineEvent(ctx context.Context, sessionID string, 
 	case EngineEventEvolutionJudge:
 		return s.onEvolutionJudge(ctx, sessionID, state, event)
 	}
+	// 阶段段事件读写 record；外部读侧（load/ListSummaries）持 RLock 对冲。
+	state.recordMu.Lock()
+	defer state.recordMu.Unlock()
 	stageIndex := -1
 	for i := range record.Stages {
 		if record.Stages[i].StageID == event.StageID {
@@ -684,6 +712,8 @@ func (s *DiagnosisService) onReward(ctx context.Context, sessionID string, state
 		return nil
 	}
 	record := state.record
+	state.recordMu.Lock()
+	defer state.recordMu.Unlock()
 	record.Reward = event.Reward
 	record.Seq++
 	progress := DiagnosisProgressEvent{
@@ -709,6 +739,8 @@ func (s *DiagnosisService) onReward(ctx context.Context, sessionID string, state
 // onRewardFailureCauses 用引擎刚报告的表替换失败原因表（Python service.py:621 _on_reward_failure_causes）
 func (s *DiagnosisService) onRewardFailureCauses(ctx context.Context, sessionID string, state *runState, event EngineEvent) error {
 	record := state.record
+	state.recordMu.Lock()
+	defer state.recordMu.Unlock()
 	admitted := FilterRewardFailureCauses(event.RewardFailureCauses, state.index, record.Reward)
 	record.RewardFailureCauses = admitted
 	record.Seq++
@@ -726,6 +758,8 @@ func (s *DiagnosisService) onRewardFailureCauses(ctx context.Context, sessionID 
 // onEvolutionJudge 用引擎刚报告的表替换演化项表（Python service.py:643 _on_evolution_judge）
 func (s *DiagnosisService) onEvolutionJudge(ctx context.Context, sessionID string, state *runState, event EngineEvent) error {
 	record := state.record
+	state.recordMu.Lock()
+	defer state.recordMu.Unlock()
 	admitted := FilterEvolutionJudge(event.EvolutionJudge, state.index, state.context.ModeProfile)
 	record.EvolutionJudge = admitted
 	record.Seq++
