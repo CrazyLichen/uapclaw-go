@@ -28,3 +28,19 @@ describe('MarkdownRenderer kbimg:// 占位', () => {
     expect(link.getAttribute('href')).toBe('kbimg://doc1/images/a.png');
   });
 });
+
+describe('MarkdownRenderer 单换行（remark-breaks）', () => {
+  it('段内单 \n 渲染为 <br> 而非折叠进同一段（检索测试答案模型单换行分段回归）', () => {
+    const { container } = render(<MarkdownRenderer content={'结论\n当前检索到的资料中没有具体指标'} />);
+    const paragraphs = container.querySelectorAll('p');
+    expect(paragraphs.length).toBe(1);
+    expect(paragraphs[0].querySelector('br')).not.toBeNull();
+    expect(paragraphs[0].textContent).toContain('结论');
+    expect(paragraphs[0].textContent).toContain('当前检索到的资料');
+  });
+
+  it('空行仍是段落分隔（双 \n\n 不受 remark-breaks 影响）', () => {
+    const { container } = render(<MarkdownRenderer content={'第一段\n\n第二段'} />);
+    expect(container.querySelectorAll('p').length).toBe(2);
+  });
+});
