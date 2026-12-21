@@ -874,17 +874,34 @@ func (am *AbilityManager) railedExecuteSingleToolCall(
 	var result agentschema.ExecuteResult
 
 	railErr := rail.ToolCallRail.Execute(ctx, toolCtx, func() error {
-		// _skip_tool 门控：before hook 可通过设置 extra["_skip_tool"] = true 来跳过工具执行
-		// Python: L664-667: skip_result = ctx.extra.pop("_skip_tool", None)
-		// before hook 在设置 _skip_tool 的同时，会在 inputs 中预设 tool_result 和 tool_msg
-		// 注意：_skip_tool 判断必须在 toolName/toolArgs 回写之前，skip 时不需要回写
-		if skipVal, exists := toolCtx.DeleteExtra("_skip_tool"); exists {
-			if skipBool, ok := skipVal.(bool); ok && skipBool {
-				if inputs, ok := toolCtx.Inputs().(*interfaces.ToolCallInputs); ok {
-					result = agentschema.ExecuteResult{Result: inputs.ToolResult, ToolMsg: inputs.ToolMsg}
+		// _skip_tool 门控：before hook 可跳过工具执行。
+		// Python: ability_manager.py:1358-1366——主分支先按 tool_call_id 从
+		// _skip_tool_calls per-ID map pop（并行调用共享 extra 时的安全形态），
+		// pop 空后整键清除；再回落 _skip_tool 标量（旧 rail 兼容分支）。
+		// before hook 在写跳过标记的同时，会在 inputs 中预设 tool_result 和 tool_msg。
+		// 注意：skip 判断必须在 toolName/toolArgs 回写之前，skip 时不需要回写。
+		skipRequested := false
+		if skipRequestsRaw, exists := toolCtx.GetExtra("_skip_tool_calls"); exists {
+			if skipRequests, isMap := skipRequestsRaw.(map[string]bool); isMap && toolCall != nil && toolCall.ID != "" {
+				skipRequested = skipRequests[toolCall.ID]
+				delete(skipRequests, toolCall.ID)
+				if len(skipRequests) == 0 {
+					toolCtx.DeleteExtra("_skip_tool_calls")
 				}
-				return nil // before hook 正常返回 → 走正常路径 → after 触发
 			}
+		}
+		if !skipRequested {
+			if skipVal, exists := toolCtx.DeleteExtra("_skip_tool"); exists {
+				if skipBool, ok := skipVal.(bool); ok && skipBool {
+					skipRequested = true
+				}
+			}
+		}
+		if skipRequested {
+			if inputs, ok := toolCtx.Inputs().(*interfaces.ToolCallInputs); ok {
+				result = agentschema.ExecuteResult{Result: inputs.ToolResult, ToolMsg: inputs.ToolMsg}
+			}
+			return nil // before hook 正常返回 → 走正常路径 → after 触发
 		}
 
 		// before 钩子已执行完毕，将 inputs 中被 before 钩子改写的 ToolName/ToolArgs 写回 toolCall
