@@ -510,7 +510,7 @@ func TestSpansFromRecord_分类与抽取(t *testing.T) {
 	inferenceSpan["status"] = map[string]any{"code": int64(2), "message": "boom"}
 	inferenceSpan["attributes"] = []any{
 		map[string]any{"key": "gen_ai.operation.name", "value": map[string]any{"stringValue": "chat"}},
-		map[string]any{"key": "openjiuwen.turn.number", "value": map[string]any{"intValue": "3"}},
+		map[string]any{"key": "uapclaw.turn.number", "value": map[string]any{"intValue": "3"}},
 		map[string]any{"key": "gen_ai.output.messages", "value": map[string]any{"stringValue": `[{"role":"assistant","parts":[{"type":"text","content":"回复"},{"type":"tool_call","id":"c1","name":"t","arguments":"{}"}]}]`}},
 	}
 	envelope := map[string]any{"trace_id": mkTrace, "span_id": mkSpan, "lifecycle": "committed"}

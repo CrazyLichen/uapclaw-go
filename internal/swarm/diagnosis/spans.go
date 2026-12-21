@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	obs "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/observability"
 )
 
 // 摘要与分类常量（Python spans.py:22-24）
@@ -279,7 +281,7 @@ func classify(span map[string]any, attributes map[string]any) string {
 	if _, ok := attributes["gen_ai.tool.name"]; ok {
 		return "tool"
 	}
-	if kind, ok := attributes["openjiuwen.trajectory.record.kind"].(string); ok && kind == "inference" {
+	if kind, ok := attributes[obs.UCTrajectoryRecordKind].(string); ok && kind == "inference" {
 		return "inference"
 	}
 	name := stringOr(span["name"], "")
@@ -413,7 +415,7 @@ func spanFact(span map[string]any, record map[string]any, lifecycle string, subj
 		hasError = true
 	}
 	var turnNumber *int64
-	if turnValue, ok := attributes["openjiuwen.turn.number"]; ok && turnValue != nil {
+	if turnValue, ok := attributes[obs.UCTurnNumber]; ok && turnValue != nil {
 		n := toInt(turnValue)
 		turnNumber = &n
 	}

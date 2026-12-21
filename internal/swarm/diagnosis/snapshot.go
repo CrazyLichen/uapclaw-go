@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"sort"
 	"time"
+
+	"github.com/uapclaw/uapclaw-go/internal/common/config"
 )
 
 // 分页与链解析常量（Python snapshot.py:27-29）
@@ -384,20 +386,19 @@ func LoadTrajectorySnapshot(ctx context.Context, reader SubjectReader, sessionID
 		latest := map[string]latestEntry{}
 		cursor := int64(0)
 		for pageRound := 0; pageRound < maxRecordPagesPerSubject; pageRound++ {
-			page, err := reader.GetSubjectRecords(sessionID, subjectID, cursor, recordPageSize, 0)
+			// Python: reader.get_subject_records(limit=_RECORD_PAGE_SIZE)——max_bytes
+			// 走 reader 默认 DEFAULT_DETAIL_MAX_BYTES（config.py:45）。Go 无默认参数，
+			// 显式传同值；22.9 真链实证：传 0 → 预算 1 字节 → 记录全 omitted →
+			// snapshot 恒空 → EMPTY_SCOPE（D-22.9-9 一并登记）。
+			page, err := reader.GetSubjectRecords(sessionID, subjectID, cursor, recordPageSize,
+				config.DefaultTrajectoryDetailMaxBytes)
 			if err != nil {
 				return nil, nil, err
 			}
 			if page == nil {
 				break
 			}
-			rawRecords, _ := page["records"].([]any)
-			records := make([]map[string]any, 0, len(rawRecords))
-			for _, rowAny := range rawRecords {
-				if row, ok := rowAny.(map[string]any); ok {
-					records = append(records, row)
-				}
-			}
+			records := recordsListOf(page["records"])
 			heads := sequenceHeads(records)
 			missing := []string{}
 			for _, head := range heads {
@@ -411,18 +412,15 @@ func LoadTrajectorySnapshot(ctx context.Context, reader SubjectReader, sessionID
 					return nil, nil, err
 				}
 				if resolved != nil {
-					sequences, _ := resolved["sequences"].(map[string]any)
-					for key, valueAny := range sequences {
-						elements, _ := valueAny.([]any)
-						list := make([]string, 0, len(elements))
-						for _, element := range elements {
-							list = append(list, fmt.Sprintf("%v", element))
-						}
+					// ⚠️ 22.9 真链实证修复：reader 进程内直调返回具体形态
+					// （map[string][]string / map[string]string），JSON 往返
+					// （wire）才是 map[string]any/[]any——双形态都要接住
+					//（D-22.9-9 同族：进程内/线型摩擦）。
+					for key, list := range sequenceChainsOf(resolved["sequences"]) {
 						chains[key] = list
 					}
-					blobsMap, _ := resolved["blobs"].(map[string]any)
-					for key, value := range blobsMap {
-						blobs[key] = fmt.Sprintf("%v", value)
+					for key, value := range blobTextsOf(resolved["blobs"]) {
+						blobs[key] = value
 					}
 				}
 			}
@@ -657,4 +655,64 @@ func nanoToI64(value string) int64 {
 		return 0
 	}
 	return n
+}
+
+// recordsListOf 兼容 reader 进程内（[]map[string]any）与 JSON 往返（[]any）
+// 两种 records 形态（D-22.9-9 同族）。
+func recordsListOf(value any) []map[string]any {
+	switch v := value.(type) {
+	case []map[string]any:
+		return v
+	case []any:
+		out := make([]map[string]any, 0, len(v))
+		for _, item := range v {
+			if row, ok := item.(map[string]any); ok {
+				out = append(out, row)
+			}
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+// sequenceChainsOf 兼容 map[string]any（wire）与 map[string][]string（进程内）。
+func sequenceChainsOf(value any) map[string][]string {
+	out := map[string][]string{}
+	switch v := value.(type) {
+	case map[string]any:
+		for key, elementsAny := range v {
+			list := []string{}
+			switch elements := elementsAny.(type) {
+			case []any:
+				for _, element := range elements {
+					list = append(list, fmt.Sprintf("%v", element))
+				}
+			case []string:
+				list = append(list, elements...)
+			}
+			out[key] = list
+		}
+	case map[string][]string:
+		for key, elements := range v {
+			out[key] = elements
+		}
+	}
+	return out
+}
+
+// blobTextsOf 兼容 map[string]any（wire）与 map[string]string（进程内）。
+func blobTextsOf(value any) map[string]string {
+	out := map[string]string{}
+	switch v := value.(type) {
+	case map[string]any:
+		for key, val := range v {
+			out[key] = fmt.Sprintf("%v", val)
+		}
+	case map[string]string:
+		for key, val := range v {
+			out[key] = val
+		}
+	}
+	return out
 }
