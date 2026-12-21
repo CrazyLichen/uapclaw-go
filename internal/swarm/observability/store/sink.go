@@ -149,7 +149,9 @@ func (f finalTrajectoryRecord) OwnerSessions() (string, string) {
 }
 
 // snapshotTrajectoryRecord 存活快照适配器。
-type snapshotTrajectoryRecord struct{ record agentteamsobs.OtlpSpanSnapshotRecord }
+type snapshotTrajectoryRecord struct {
+	record agentteamsobs.OtlpSpanSnapshotRecord
+}
 
 // RecordKind 类别常量。
 func (s snapshotTrajectoryRecord) RecordKind() string { return recordKindSnapshot }
@@ -165,7 +167,9 @@ func (s snapshotTrajectoryRecord) OwnerSessions() (string, string) {
 }
 
 // frameTrajectoryRecord 模型流帧适配器。
-type frameTrajectoryRecord struct{ record agentteamsobs.StreamFrameRecord }
+type frameTrajectoryRecord struct {
+	record agentteamsobs.StreamFrameRecord
+}
 
 // RecordKind 类别常量。
 func (f frameTrajectoryRecord) RecordKind() string { return recordKindFrame }

@@ -10,8 +10,8 @@ import (
 func publishPlanFixture(t *testing.T, root string) {
 	t.Helper()
 	payload := map[string]any{
-		"schema_version": "1.0",
-		"generated_at":   "2026-12-19T00:00:00Z",
+		"schema_version":  "1.0",
+		"generated_at":    "2026-12-19T00:00:00Z",
 		"source_snapshot": map[string]any{"sha256": "x"},
 		"capabilities": []any{
 			map[string]any{"id": "a", "name": "A", "type": "skill", "inputs": []any{}, "outputs": []any{map[string]any{"name": "report", "type": "text"}}},

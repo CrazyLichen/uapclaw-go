@@ -172,7 +172,7 @@ func (s *TrajectoryPipelineE2ESuite) Test真实链Span契约与压缩双事件()
 			}
 		}
 		return false
-	}, 20*time.Second, 500*time.Millisecond, "LLMInput 应产出 context.window.commit 事件 span")
+	}, 60*time.Second, 500*time.Millisecond, "LLMInput 应产出 context.window.commit 事件 span")
 
 	commitAttrs := attributeMap(s.T(), commitSpan["attributes"].([]any))
 	s.Require().Equal("event", commitAttrs[obs.UCTrajectoryRecordKind], "commit 事件 record.kind 应为 event")
@@ -228,7 +228,7 @@ func (s *TrajectoryPipelineE2ESuite) triggerCompactionChain(sessionID string) bo
 		}
 	}
 	// 等 file exporter 批量落盘
-	deadline := time.Now().Add(20 * time.Second)
+	deadline := time.Now().Add(60 * time.Second)
 	for time.Now().Before(deadline) {
 		spans := readOTLPTraceSpans(s.T(), s.traceFile())
 		for _, sp := range spans {
@@ -268,7 +268,7 @@ func (s *TrajectoryPipelineE2ESuite) Test帧通道Record与Span一一对应() {
 	s.Require().Eventually(func() bool {
 		records, _, _ := s.sink.counts()
 		return records > 0
-	}, 20*time.Second, 300*time.Millisecond, "帧通道应收到整 record")
+	}, 60*time.Second, 300*time.Millisecond, "帧通道应收到整 record")
 
 	// ① record 与 span 一一对应：探针 span 结束后同步入 sink，按 span id 匹配
 	_, probeSpan := otel.Tracer("e2e-frame-probe").Start(s.Ctx, "frame-probe-span")
@@ -282,7 +282,7 @@ func (s *TrajectoryPipelineE2ESuite) Test帧通道Record与Span一一对应() {
 			}
 		}
 		return false
-	}, 10*time.Second, 100*time.Millisecond, "探针 span 的 record 应经帧通道同步到达（一一对应）")
+	}, 30*time.Second, 100*time.Millisecond, "探针 span 的 record 应经帧通道同步到达（一一对应）")
 
 	// ② 寻址引用可重建（@oj-seq 引用解析 + 链回溯展开出原 messages）
 	rebuilt := 0

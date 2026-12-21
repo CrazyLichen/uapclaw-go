@@ -395,7 +395,7 @@ func trajectoryValidateAccess(req *http.Request, wc *WebChannel, sessionID strin
 		return trajectoryErrorResponse("session not found", "NOT_FOUND", 404)
 	}
 	data, _ := metadataResult.body["data"].(map[string]any)
-	if data == nil || len(data) == 0 {
+	if len(data) == 0 {
 		return trajectoryErrorResponse("session not found", "NOT_FOUND", 404)
 	}
 	rawMode, _ := data["mode"].(string)

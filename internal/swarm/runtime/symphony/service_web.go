@@ -250,9 +250,9 @@ func BuildRunsDigest(graphDir string) string {
 		runDir := filepath.Join(runsRoot, name)
 		digest.Write([]byte(name))
 		digest.Write([]byte{0})
-		digest.Write([]byte(fmt.Sprintf("%v", PathStamp(runDir))))
+		fmt.Fprintf(digest, "%v", PathStamp(runDir))
 		digest.Write([]byte{0})
-		digest.Write([]byte(fmt.Sprintf("%v", PathStamp(filepath.Join(runDir, "checkpoint.json")))))
+		fmt.Fprintf(digest, "%v", PathStamp(filepath.Join(runDir, "checkpoint.json")))
 		digest.Write([]byte{0})
 	}
 	return hex.EncodeToString(digest.Sum(nil))
@@ -1141,10 +1141,10 @@ func cacheRelativePath(path, root string) string {
 
 // writeStampFields stamp 字段写哈希（digest 辅助）。
 func writeStampFields(digest interface{ Write([]byte) (int, error) }, info os.FileInfo) {
-	digest.Write([]byte(fmt.Sprintf("%v", info.ModTime().UnixNano())))
-	digest.Write([]byte{0})
-	digest.Write([]byte(fmt.Sprintf("%v", info.Size())))
-	digest.Write([]byte{0})
+	fmt.Fprintf(digest, "%v", info.ModTime().UnixNano())
+	fmt.Fprintf(digest, "\x00")
+	fmt.Fprintf(digest, "%v", info.Size())
+	fmt.Fprintf(digest, "\x00")
 }
 
 // stampsEqual 单 stamp 等价。

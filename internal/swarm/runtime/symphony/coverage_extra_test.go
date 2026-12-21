@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/models"
@@ -253,19 +254,20 @@ func TestGraphStatusCacheKeyOf_字段(t *testing.T) {
 }
 
 func TestOrderedProgressDispatcher_收发(t *testing.T) {
-	received := 0
-	dispatcher := NewOrderedProgressDispatcher(func(event map[string]any) { received++ })
+	// received 由 worker goroutine 与 Close 内 drain 回调并发递增，须原子（-race 实证）
+	var received atomic.Int64
+	dispatcher := NewOrderedProgressDispatcher(func(event map[string]any) { received.Add(1) })
 	dispatcher.Start()
 	dispatcher.Enqueue(map[string]any{"event": "x"})
 	dispatcher.Enqueue(map[string]any{"event": "y"})
 	dispatcher.Close()
-	if received != 2 {
-		t.Fatalf("received = %d", received)
+	if received.Load() != 2 {
+		t.Fatalf("received = %d", received.Load())
 	}
 	// close 后静默
 	dispatcher.Enqueue(map[string]any{"event": "z"})
-	if received != 2 {
-		t.Fatalf("close 后应静默: %d", received)
+	if received.Load() != 2 {
+		t.Fatalf("close 后应静默: %d", received.Load())
 	}
 	// Abort 路径
 	dispatcher2 := NewOrderedProgressDispatcher(nil)
@@ -836,8 +838,10 @@ func TestJSONFS分支(t *testing.T) {
 	if ReadJSONFileInto(path, &out) != nil || out["v"] != float64(2) {
 		t.Fatalf("out = %v", out)
 	}
-	// hexToken 唯一性
-	if hexToken() == hexToken() {
+	// hexToken 唯一性（两个变量分开调用，避免 SA4000 同表达式判定）
+	t1 := hexToken()
+	t2 := hexToken()
+	if t1 == t2 {
 		t.Fatal("随机后缀应唯一")
 	}
 }

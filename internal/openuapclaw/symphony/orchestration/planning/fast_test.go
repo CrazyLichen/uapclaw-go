@@ -61,7 +61,7 @@ func fakeModel(t *testing.T, server *closeableServer) *corellm.Model {
 
 // fastArtifacts 三技能链 a→b→c（b/c 依赖上游产出）。
 func fastArtifacts() *Artifacts {
-	return &Artifacts{		GraphDirStr: "/tmp/fake-graph",
+	return &Artifacts{GraphDirStr: "/tmp/fake-graph",
 		Skills: []map[string]any{
 			{"id": "a", "name": "A", "inputs": []any{}, "outputs": []any{map[string]any{"name": "report", "type": "text"}}},
 			{"id": "b", "name": "B", "inputs": []any{map[string]any{"name": "report", "type": "text", "required": true}}, "outputs": []any{}},

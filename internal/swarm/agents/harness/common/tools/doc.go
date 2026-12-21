@@ -42,7 +42,9 @@
 //	├── todo_compat.go            # compatibleUpdateTodos + NewCompatibleTodoModifyTool
 //	├── tool_discovery_catalog.go # 内置工具双语检索投影表（9.11b；tool_discovery_catalog.py）
 //	├── tool_retrieval_toolkits.go# ToolRetrievalToolkit 静态分类表 + tool_search（9.11b）
-//	└── skill_retrieval_toolkits.go# SkillRetrievalToolkit 会话技能检索装配（16.4b；skill_retrieval_toolkits.py）
+//	├── skill_retrieval_toolkits.go# SkillRetrievalToolkit 会话技能检索装配（16.4b；skill_retrieval_toolkits.py）
+//	├── tool_progress_context.go # 工具进度回调 context 承载（16.6b；tool_progress_context.py）
+//	└── symphony_toolkits.go     # SymphonyToolkit 三编排工具+compact 投影（16.6b；symphony_toolkits.py）
 //
 // 对应 Python 代码：jiuwenswarm/agents/harness/common/tools/
 package tools

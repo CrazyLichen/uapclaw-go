@@ -92,14 +92,14 @@ func StateToPlan(
 	}
 
 	return &OrchestrationPlan{
-		Steps:            steps,
+		Steps:             steps,
 		ProducedArtifacts: artifacts,
-		MissingInputs:    allMissing,
-		CanFeedEdges:     edgePlanItems(edges),
-		GoalScore:        goalScore,
-		EdgeConfidence:   edgeConfidence,
-		Status:           status,
-		Reasons:          reasons,
+		MissingInputs:     allMissing,
+		CanFeedEdges:      edgePlanItems(edges),
+		GoalScore:         goalScore,
+		EdgeConfidence:    edgeConfidence,
+		Status:            status,
+		Reasons:           reasons,
 	}
 }
 
@@ -193,14 +193,14 @@ func EdgePlanItem(edge map[string]any) map[string]any {
 	targetInputs := truncateAny(supporting["target_inputs"], 3)
 	reasons := truncateAny(evidence["reasons"], 3)
 	item := map[string]any{
-		"source_id":       SkillID(edge["source"]),
-		"target_id":       SkillID(edge["target"]),
-		"confidence":      edge["confidence"],
-		"method":          edge["method"],
-		"port_mappings":   portMappings,
-		"source_outputs":  sourceOutputs,
-		"target_inputs":   targetInputs,
-		"reasons":         reasons,
+		"source_id":      SkillID(edge["source"]),
+		"target_id":      SkillID(edge["target"]),
+		"confidence":     edge["confidence"],
+		"method":         edge["method"],
+		"port_mappings":  portMappings,
+		"source_outputs": sourceOutputs,
+		"target_inputs":  targetInputs,
+		"reasons":        reasons,
 	}
 	runtimeEvidence, ok := edge["runtime_evidence"].(map[string]any)
 	if ok {

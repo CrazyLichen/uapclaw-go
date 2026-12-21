@@ -59,6 +59,10 @@ var (
 // requestLLMConfigRefKeyType context 键类型。
 type requestLLMConfigRefKeyType struct{}
 
+// SYMPHONYLLMConfigRefKey run_context.extra 里的请求级配置引用键
+// （Python SYMPHONY_LLM_CONFIG_REF_KEY = "_symphony_llm_config_ref"，llm.py）。
+const SYMPHONYLLMConfigRefKey = "_symphony_llm_config_ref"
+
 // ──────────────────────────── 导出函数 ────────────────────────────
 
 // LLMConfigFromModelEntry 由单条解析出的 Jiuwen 模型条目构造（对齐 llm.py:82
@@ -272,9 +276,9 @@ func requiresAPIKey(clientConfig map[string]any) bool {
 	authMode := enumValue(clientConfig["auth_mode"])
 	apiMode := enumValue(clientConfig["api_mode"])
 	provider := strings.ReplaceAll(enumValue(clientConfig["client_provider"]), "-", "_")
-	return !(authMode == "none" || authMode == "custom_headers" || authMode == "openai_account_oauth" ||
-		apiMode == "responses" ||
-		provider == "openaiaccount" || provider == "openai_account")
+	return authMode != "none" && authMode != "custom_headers" && authMode != "openai_account_oauth" &&
+		apiMode != "responses" &&
+		provider != "openaiaccount" && provider != "openai_account"
 }
 
 // enumValue 等价 _enum_value：value 属性回落 + trim + lower。

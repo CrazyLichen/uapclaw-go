@@ -11,6 +11,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails"
 	hschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/schema"
 	swarmrails "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/rails"
+	railsymphony "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/rails/symphony"
 	sessionmtools "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/tools"
 	teamrails "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/team/rails"
 	buildctx "github.com/uapclaw/uapclaw-go/internal/swarm/agents/swarm/buildctx"
@@ -273,14 +274,14 @@ func resolveSkillRetrievalPromptInput(_ map[string]any, _ *buildctx.SwarmBuildCo
 
 // buildSymphonyOrchestrationRail leader-only Symphony 编排提示 rail。
 // 基座 SymphonyOrchestrationRail（symphony/orchestration_rail.py 1149 行）
-// 归领域十六 ⤴️领域十六。
+// 已随 16.6b 落地。
 // Python: _build_symphony_orchestration_rail (member_rails.py:277-284)
 func buildSymphonyOrchestrationRail(params map[string]any, view *buildctx.SwarmBuildContext) (any, error) {
 	_ = params
 	if view.Role != "leader" {
 		return nil, nil
 	}
-	return nil, nil
+	return railsymphony.NewSymphonyOrchestrationRail(nil, nil), nil
 }
 
 // buildRuntimePromptRail 成员运行时提示 rail（绑定成员语言与渠道）。

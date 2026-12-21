@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
-
 )
 
 // parseJudgeAndRespond 解析 judge 载荷中的 candidates 并按给定分数回应。
@@ -27,7 +27,7 @@ func parseJudgeAndRespond(user string, score float64) string {
 
 // beamArtifacts 链式图：a→b→c（b 依赖 a 的 report）。
 func beamArtifacts() *Artifacts {
-	return &Artifacts{		GraphDirStr: "/tmp/fake-graph",
+	return &Artifacts{GraphDirStr: "/tmp/fake-graph",
 		Skills: []map[string]any{
 			{"id": "a", "name": "A", "type": "skill", "inputs": []any{}, "outputs": []any{map[string]any{"name": "report", "type": "text"}}},
 			{"id": "b", "name": "B", "type": "skill", "inputs": []any{map[string]any{"name": "report", "type": "text", "required": true}}, "outputs": []any{}},
@@ -89,10 +89,11 @@ func TestBeamPlan_两轮扩展收敛Ready(t *testing.T) {
 }
 
 func TestBeamPlan_判断缓存命中(t *testing.T) {
-	judgeCalls := 0
+	// judge 请求经 HTTP handler goroutine 处理，计数须原子（-race 实证）。
+	var judgeCalls atomic.Int64
 	server := fakeLLMServerFor(func(user string) string {
 		if strings.Contains(user, `"direction"`) {
-			judgeCalls++
+			judgeCalls.Add(1)
 			return parseJudgeAndRespond(user, 0.9)
 		}
 		return beamRerankJSON(1, []string{"a", "b"})
@@ -102,15 +103,15 @@ func TestBeamPlan_判断缓存命中(t *testing.T) {
 	if _, err := p.Plan(context.Background(), "same query"); err != nil {
 		t.Fatal(err)
 	}
-	secondJudgeCalls := judgeCalls
+	secondJudgeCalls := judgeCalls.Load()
 	// 同 planner 二次 Plan：缓存命中，判断调用不再增加
 	if _, err := p.Plan(context.Background(), "same query"); err != nil {
 		t.Fatal(err)
 	}
-	if judgeCalls != secondJudgeCalls {
-		t.Fatalf("缓存应命中: first=%d second=%d", secondJudgeCalls, judgeCalls)
+	if judgeCalls.Load() != secondJudgeCalls {
+		t.Fatalf("缓存应命中: first=%d second=%d", secondJudgeCalls, judgeCalls.Load())
 	}
-	if p.cacheHits == 0 {
+	if p.cacheHits.Load() == 0 {
 		t.Fatal("cacheHits 应大于 0")
 	}
 }

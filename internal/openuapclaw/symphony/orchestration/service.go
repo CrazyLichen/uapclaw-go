@@ -198,6 +198,18 @@ func (s *OrchestrationService) Status(expectedSnapshot map[string]any, building 
 			return nil, err
 		}
 		expectedSnapshot = snapshot
+	} else {
+		// 对齐 service.py:119-120 else 分支：expected 与当前 matcher 身份合并
+		// 后再判定（构建产物 source_snapshot 恒含 symphony_graph_build 身份键）。
+		identity, err := s.matcherIdentity()
+		if err != nil {
+			return nil, err
+		}
+		merged, err := s.mergeBuildIdentity(expectedSnapshot, identity)
+		if err != nil {
+			return nil, err
+		}
+		expectedSnapshot = merged
 	}
 	return s.store.Status(expectedSnapshot, building)
 }
