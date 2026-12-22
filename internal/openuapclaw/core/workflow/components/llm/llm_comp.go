@@ -1164,7 +1164,7 @@ func (e *LLMExecutable) streamEntry(ctx context.Context, inputs map[string]any, 
 	// 产出经 channel；入口错误走第二返回值（流式签名 A'，8.2 spec）
 	e.setSession(sess)
 	e.setContext(modelContext) // Python :576 _set_context
-	// Reset state for new stream（:577-579）
+	// 为新一轮流式重置状态（:577-579）
 	if e.cfg.CacheStream {
 		e.state.Clear()
 	}

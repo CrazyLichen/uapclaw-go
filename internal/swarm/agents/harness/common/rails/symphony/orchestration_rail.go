@@ -1,8 +1,3 @@
-// Package symphony —— Symphony 编排会话外壳 rail 三件（16.6b）。
-// 一比一对齐 jiuwenswarm/agents/harness/common/rails/symphony/ 包：
-// orchestration_rail.py（1149 行）/ tool_stream_events.py（124 行）/
-// retrieval_context_processor.py（240 行）。
-// 对应 Python 代码：jiuwenswarm/agents/harness/common/rails/symphony/
 package symphony
 
 import (
