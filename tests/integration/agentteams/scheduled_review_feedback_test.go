@@ -77,6 +77,15 @@ func (s *ReviewFeedbackChainSuite) newChainRail(model *llm.Model) *evolution.Tea
 	cbc := &agentinterfaces.AgentCallbackContext{}
 	cbc.SetInputs(&agentinterfaces.InvokeInputs{ConversationID: "sess-chain"})
 	s.Require().NoError(rail.BeforeInvoke(context.Background(), cbc))
+	// 读取证据工具 span 经 processor 订阅进入窗口（22.8 采集面回收；
+	// PushSpanForTest 为跨包注入面）。arguments 携带 SKILL.md 路径——
+	// skill_issue 归因的读取证明依赖 tool span args（review_feedback.go
+	// toolCallProvesSkillRead）。
+	rail.PushSpanForTest("execute_tool read_file", map[string]string{
+		"gen_ai.operation.name":      "execute_tool",
+		"gen_ai.tool.name":           "read_file",
+		"gen_ai.tool.call.arguments": fmt.Sprintf(`{"path": %q}`, filepath.Join(skillDir, "SKILL.md")),
+	})
 	tcbc := &agentinterfaces.AgentCallbackContext{}
 	tcbc.SetInputs(&agentinterfaces.ToolCallInputs{
 		ToolName: "read_file",

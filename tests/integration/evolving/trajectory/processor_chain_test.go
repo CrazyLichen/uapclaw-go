@@ -224,9 +224,15 @@ func (s *ProcessorChainSuite) TestRailScopeChain_演进rail窗口链() {
 	cbc := &agentinterfaces.AgentCallbackContext{}
 	cbc.SetInputs(&agentinterfaces.InvokeInputs{ConversationID: "sess-chain-rail"})
 	s.Require().NoError(rail.BeforeInvoke(context.Background(), cbc))
-	s.Require().NotNil(rail.Builder())
+	s.Require().NotEmpty(rail.CurrentCaptureSessionID())
 
 	for _, toolName := range []string{"write_file", "read_file"} {
+		// 工具 span 经 processor 订阅进入增量（22.8 采集面回收；PushSpanForTest
+		// 为跨包测试注入面），AfterToolCall drain 合并进窗口
+		rail.PushSpanForTest("execute_tool "+toolName, map[string]string{
+			"gen_ai.operation.name": "execute_tool",
+			"gen_ai.tool.name":      toolName,
+		})
 		tcbc := &agentinterfaces.AgentCallbackContext{}
 		tcbc.SetInputs(&agentinterfaces.ToolCallInputs{ToolName: toolName})
 		s.Require().NoError(rail.AfterToolCall(context.Background(), tcbc))
@@ -245,6 +251,10 @@ func (s *ProcessorChainSuite) TestRailScopeChain_收口保留窗口() {
 	cbc := &agentinterfaces.AgentCallbackContext{}
 	cbc.SetInputs(&agentinterfaces.InvokeInputs{ConversationID: "sess-chain-final"})
 	s.Require().NoError(rail.BeforeInvoke(context.Background(), cbc))
+	rail.PushSpanForTest("execute_tool list_dir", map[string]string{
+		"gen_ai.operation.name": "execute_tool",
+		"gen_ai.tool.name":      "list_dir",
+	})
 	tcbc := &agentinterfaces.AgentCallbackContext{}
 	tcbc.SetInputs(&agentinterfaces.ToolCallInputs{ToolName: "list_dir"})
 	s.Require().NoError(rail.AfterToolCall(context.Background(), tcbc))

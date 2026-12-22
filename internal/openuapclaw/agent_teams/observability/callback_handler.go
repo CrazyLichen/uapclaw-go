@@ -1726,8 +1726,19 @@ func (h *OtelCallbackHandler) structuredMessage(message map[string]any, isOutput
 	}
 
 	// 工具调用（OpenAI 形状把 name/arguments 嵌在 function 下；原生的直接携带）
+	// tool_calls 可能是 []any（JSON 反序列化）或 []map[string]any
+	// （BaseMessageToMap 手动构造，message.go:349）——只认 []any 会静默丢
+	// assistant 消息的 tool_calls（轨迹投影 parts=null → 演化信号无法归属技能）。
 	if rawCalls := messageFieldOf(message, "tool_calls"); rawCalls != nil {
-		calls, _ := rawCalls.([]any)
+		var calls []any
+		if typed, ok := rawCalls.([]map[string]any); ok {
+			calls = make([]any, 0, len(typed))
+			for _, call := range typed {
+				calls = append(calls, call)
+			}
+		} else {
+			calls, _ = rawCalls.([]any)
+		}
 		for _, rawCall := range calls {
 			call, ok := rawCall.(map[string]any)
 			if !ok {

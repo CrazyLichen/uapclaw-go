@@ -96,11 +96,12 @@ func (s *EvolutionRailSuite) TestTrajectoryRail_生命周期归档至多一次()
 		evolution.WithEvolutionTrigger(evolution.TriggerNone),
 	)
 
-	// 1. BeforeInvoke — 创建 builder 与采集登记
+	// 1. BeforeInvoke — 创建采集订阅（22.8 后 builder 面删除，CurrentCaptureSessionID
+	// 非空即等价断言采集已创建；对齐 internal 侧 TestBeforeInvoke_创建采集订阅）
 	cbc := newCBC(nil, &agentinterfaces.InvokeInputs{ConversationID: "conv_123"}, nil)
 	err := rail.BeforeInvoke(s.Ctx, cbc)
 	s.Require().NoError(err)
-	s.NotNil(rail.Builder())
+	s.NotEmpty(rail.CurrentCaptureSessionID())
 
 	// 2. AfterModelCall — 记录 LLM 步骤
 	modelInputs := &agentinterfaces.ModelCallInputs{
@@ -111,11 +112,18 @@ func (s *EvolutionRailSuite) TestTrajectoryRail_生命周期归档至多一次()
 			DefaultMessage: *llmschema.NewDefaultMessage(llmschema.RoleTypeAssistant, "hi there"),
 		},
 	}
+	// 2. AfterModelCall — 记录 LLM 步骤（22.8 后 span 经 processor 订阅进入
+	// 增量，推送 + drain 合并；PushSpanForTest 为跨包测试注入面）
+	rail.PushSpanForTest("chat llm", map[string]string{"gen_ai.operation.name": "chat"})
 	cbc = newCBC(nil, modelInputs, nil)
 	err = rail.AfterModelCall(s.Ctx, cbc)
 	s.Require().NoError(err)
 
 	// 3. AfterToolCall — 记录 Tool 步骤
+	rail.PushSpanForTest("execute_tool read_file", map[string]string{
+		"gen_ai.operation.name": "execute_tool",
+		"gen_ai.tool.name":      "read_file",
+	})
 	toolInputs := &agentinterfaces.ToolCallInputs{
 		ToolName:   "read_file",
 		ToolArgs:   map[string]any{"file_path": "/tmp/test.txt"},
@@ -143,10 +151,10 @@ func (s *EvolutionRailSuite) TestTrajectoryRail_生命周期归档至多一次()
 	s.Contains(categories, "tool")
 }
 
-// TestEvolutionRail_无Builder时AfterModelCall空操作 测试未初始化 builder 时不崩溃。
+// TestEvolutionRail_无采集时AfterModelCall空操作 测试未初始化采集时不崩溃。
 //
 // 对齐 Python: TestEvolutionRail.test_no_op_without_builder
-func (s *EvolutionRailSuite) TestEvolutionRail_无Builder时AfterModelCall空操作() {
+func (s *EvolutionRailSuite) TestEvolutionRail_无采集时AfterModelCall空操作() {
 	store := trajectory.NewInMemoryTrajectoryStore()
 	rail := evolution.NewEvolutionRail(testExtension{},
 		evolution.WithTrajectoryStore(store),
@@ -167,13 +175,13 @@ func (s *EvolutionRailSuite) TestEvolutionRail_无Builder时AfterModelCall空操
 	s.Len(trajs, 0)
 }
 
-// TestEvolutionRail_同Session复用Builder 测试同 session 的 builder 复用。
+// TestEvolutionRail_同Session复用采集 测试同 session 的采集复用。
 // 基类 after_invoke 不落 store（归档属 TrajectoryRail 覆写，Python 同语义），
 // 断言归档 store 为空。
 //
 // 对齐 Python: evolution_rail.py after_invoke（不落 store）+
 // test_evolution_rail.py v2 契约（基类无归档路径）。
-func (s *EvolutionRailSuite) TestEvolutionRail_同Session复用Builder() {
+func (s *EvolutionRailSuite) TestEvolutionRail_同Session复用采集() {
 	store := trajectory.NewInMemoryTrajectoryStore()
 	rail := evolution.NewEvolutionRail(testExtension{},
 		evolution.WithTrajectoryStore(store),
@@ -192,20 +200,22 @@ func (s *EvolutionRailSuite) TestEvolutionRail_同Session复用Builder() {
 	}, nil)
 	s.Require().NoError(rail.AfterModelCall(s.Ctx, cbc))
 
+	// 采集应非空（同 session 复用语义；22.8 后 AfterInvoke 收口释放订阅）
+	s.NotEmpty(rail.CurrentCaptureSessionID())
+
 	cbc = newCBC(nil, &agentinterfaces.InvokeInputs{ConversationID: "conv_multi"}, nil)
 	s.Require().NoError(rail.AfterInvoke(s.Ctx, cbc))
 
-	// builder 不应为 nil（同 session 复用）；基类不落归档 store
-	s.NotNil(rail.Builder())
+	// 基类不落归档 store
 	trajsMulti, qErr := store.Query("", "conv_multi", "", "", "", "")
 	s.Require().NoError(qErr)
 	s.Len(trajsMulti, 0)
 }
 
-// TestEvolutionRail_新Session替换Builder 测试不同 session 创建新 builder。
+// TestEvolutionRail_新Session替换采集 测试不同 session 创建新采集。
 //
 // 对齐 Python: TestEvolutionRailAccumulation.test_new_session_replaces_builder
-func (s *EvolutionRailSuite) TestEvolutionRail_新Session替换Builder() {
+func (s *EvolutionRailSuite) TestEvolutionRail_新Session替换采集() {
 	store := trajectory.NewInMemoryTrajectoryStore()
 	rail := evolution.NewEvolutionRail(testExtension{},
 		evolution.WithTrajectoryStore(store),
@@ -213,13 +223,13 @@ func (s *EvolutionRailSuite) TestEvolutionRail_新Session替换Builder() {
 
 	cbc := newCBC(nil, &agentinterfaces.InvokeInputs{ConversationID: "conv_a"}, nil)
 	s.Require().NoError(rail.BeforeInvoke(s.Ctx, cbc))
-	firstBuilder := rail.Builder()
+	firstSession := rail.CurrentCaptureSessionID()
 
 	cbc = newCBC(nil, &agentinterfaces.InvokeInputs{ConversationID: "conv_b"}, nil)
 	s.Require().NoError(rail.BeforeInvoke(s.Ctx, cbc))
 
-	s.NotEqual(firstBuilder, rail.Builder())
-	s.Equal("conv_b", rail.Builder().SessionID())
+	s.NotEqual(firstSession, rail.CurrentCaptureSessionID())
+	s.Equal("conv_b", rail.CurrentCaptureSessionID())
 }
 
 // TestEvolutionRail_GetCallbacks注册5个事件 测试 GetCallbacks 返回 5 个回调事件。
@@ -291,7 +301,7 @@ func (s *EvolutionRailSuite) TestEvolutionRail_WithMaxTrajectorySteps() {
 	)
 	cbc := newCBC(nil, &agentinterfaces.InvokeInputs{ConversationID: "conv_max"}, nil)
 	s.Require().NoError(rail.BeforeInvoke(s.Ctx, cbc))
-	s.NotNil(rail.Builder())
+	s.NotEmpty(rail.CurrentCaptureSessionID())
 }
 
 // TestEvolutionRail_WithDefaultMemberRole 测试默认成员角色配置。
@@ -337,6 +347,8 @@ func (s *EvolutionRailSuite) TestTrajectoryRail_只收集不演化() {
 	cbc := newCBC(nil, &agentinterfaces.InvokeInputs{ConversationID: "conv_789"}, nil)
 	s.Require().NoError(rail.BeforeInvoke(s.Ctx, cbc))
 
+	// llm span 经订阅进入窗口（22.8 采集面回收；无 span 时窗口空不归档）
+	rail.PushSpanForTest("chat llm", map[string]string{"gen_ai.operation.name": "chat"})
 	cbc = newCBC(nil, &agentinterfaces.ModelCallInputs{
 		Messages: []llmschema.BaseMessage{llmschema.NewUserMessage("test")},
 		Response: &llmschema.AssistantMessage{

@@ -87,8 +87,13 @@ func (s *TeamSkillRailsSystemSuite) TestTeamSkillCreateRail_达阈值入队follo
 		&agentinterfaces.InvokeInputs{ConversationID: "team-create"}, nil)
 	s.Require().NoError(rail.BeforeInvoke(ctx, invokeCbc))
 
-	// 2. 两次 spawn_member 工具调用
+	// 2. 两次 spawn_member 工具调用（工具 span 经订阅进入窗口，22.8 后
+	// 计数权威源为 processor 订阅；PushSpanForTest 为跨包注入面）
 	for i := 0; i < 2; i++ {
+		rail.PushSpanForTest("execute_tool spawn_member", map[string]string{
+			"gen_ai.operation.name": "execute_tool",
+			"gen_ai.tool.name":      "spawn_member",
+		})
 		toolCbc := agentinterfaces.NewAgentCallbackContext(agent,
 			&agentinterfaces.ToolCallInputs{
 				ToolName:   "spawn_member",

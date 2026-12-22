@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/suite"
 
+	obs "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/observability"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
@@ -20,6 +21,7 @@ import (
 	_ "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/sys_operation/local"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness"
 	hconfig "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/harness_config"
+	harnessobs "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/observability"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/evolution"
 	skilluse "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/skills"
 	"github.com/uapclaw/uapclaw-go/tests/integration/mockllm"
@@ -134,8 +136,20 @@ func (s *SkillEvolutionTriggerSuite) TestAutoScan关闭不触发演化() {
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
-// SetupTest 每个用例准备独立技能目录。
+// SetupTest 每个用例准备独立技能目录，并按宿主语义 acquire 观测
+// （22.8 采集面回收后演化触发链依赖全局 otel span 流入 rail 订阅；
+// 无宿主 SyncAgentObservability 的裸 DeepAgent 测试须自建 provider）。
 func (s *SkillEvolutionTriggerSuite) SetupTest() {
+	_, err := harnessobs.AcquireObservability(&obs.ObservabilityConfig{
+		Enabled:       true,
+		ServiceName:   "skill-evolution-trigger-itest",
+		Exporter:      "file",
+		TracesDir:     s.T().TempDir(),
+		SampleRate:    1,
+		MaxAttributes: 200,
+	})
+	s.Require().NoError(err, "acquire observability 失败")
+
 	s.skillsDir = s.T().TempDir()
 	s.skillName = "data-processor"
 	skillDir := filepath.Join(s.skillsDir, s.skillName)
@@ -143,6 +157,11 @@ func (s *SkillEvolutionTriggerSuite) SetupTest() {
 	skillMD := "---\nname: data-processor\ndescription: 处理 CSV 与 JSON 数据文件\n---\n" +
 		"# Data Processor Skill\n\n读取并处理数据文件。\n"
 	s.Require().NoError(os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte(skillMD), 0o600))
+}
+
+// TearDownTest 释放观测 demand（最后一个 demand 释放时关闭 provider）。
+func (s *SkillEvolutionTriggerSuite) TearDownTest() {
+	harnessobs.ReleaseObservability()
 }
 
 // newEvolutionRail 构造演化 rail（独立 mock LLM，与 Agent 的 MockLLM 分离）。
