@@ -307,30 +307,30 @@ func (g *BeamSearchGraph) isSeed(currentSkillID string) bool {
 
 // BidirectionalBeamPlanner 语义双向束搜索规划器（对齐 beam.py:317）。
 type BidirectionalBeamPlanner struct {
-	artifacts               *Artifacts
-	model                   *corellm.Model
-	modelResponseObserver   interfaces.ModelResponseObserver
-	minEdgeConfidence       float64
-	topK                    int
-	maxDepth                int
-	maxConcurrentJudges     int
-	skillByID               map[string]map[string]any
-	candidateSkillIDs       []string
-	progressCallback        BeamProgressCallback
-	language                string
-	dynamicOverlay          map[string]any
-	taskClusterID           string
-	eligibleEdges           []map[string]any
-	beamGraph               *BeamSearchGraph
-	outgoingEdges           map[string][]int
-	incomingEdges           map[string][]int
-	judgementCache          map[[4]string]*SemanticJudgement
-	cacheHits               int
-	cacheMisses             int
-	judgeSemaphore          chan struct{}
+	artifacts             *Artifacts
+	model                 *corellm.Model
+	modelResponseObserver interfaces.ModelResponseObserver
+	minEdgeConfidence     float64
+	topK                  int
+	maxDepth              int
+	maxConcurrentJudges   int
+	skillByID             map[string]map[string]any
+	candidateSkillIDs     []string
+	progressCallback      BeamProgressCallback
+	language              string
+	dynamicOverlay        map[string]any
+	taskClusterID         string
+	eligibleEdges         []map[string]any
+	beamGraph             *BeamSearchGraph
+	outgoingEdges         map[string][]int
+	incomingEdges         map[string][]int
+	judgementCache        map[[4]string]*SemanticJudgement
+	cacheHits             int
+	cacheMisses           int
+	judgeSemaphore        chan struct{}
 	// llmCallCount 判断调用计数：judgeGroups 并发执行（D-16.6a-1），必须 atomic
-	llmCallCount         atomic.Int64
-	finalRerankCallCount int
+	llmCallCount            atomic.Int64
+	finalRerankCallCount    int
 	judgeFailures           []string
 	requiredOutputTypes     map[string]bool
 	currentExpansions       map[string]*NeighborExpansion
