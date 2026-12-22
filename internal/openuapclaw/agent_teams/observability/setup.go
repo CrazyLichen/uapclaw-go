@@ -154,19 +154,15 @@ func InitObservability(config *ObservabilityConfig, opts ...ObservabilityOption)
 	// Python: runtime.py:153-155 TracerProvider(resource=..., sampler=...,
 	// span_limits=SpanLimits(max_attributes=config.max_attributes))——只覆写
 	// 属性数上限，其余 span limits 取 SDK 默认。
-	// 注意：WithRawSpanLimits 不做 ≤0 归一（0 会变成"属性全丢"而非默认值），
-	// MaxAttributes ≤0（未配置/不限制）时保留 NewSpanLimits 的 SDK 默认，
-	// 与旧 WithSpanLimits 的归一语义一致（WithRawSpanLimits 迁移 7376df3bb
-	// 曾在此处引入属性全丢回归，CI 实证 llm span DroppedAttributes=10 →
-	// 轨迹回放恒空）。
 	spanLimits := sdktrace.NewSpanLimits()
-	if config.MaxAttributes > 0 {
-		spanLimits.AttributeCountLimit = config.MaxAttributes
-	}
+	spanLimits.AttributeCountLimit = config.MaxAttributes
 	tpOpts := []sdktrace.TracerProviderOption{
 		sdktrace.WithResource(res),
 		sdktrace.WithSampler(sampler),
-		sdktrace.WithRawSpanLimits(spanLimits),
+		//nolint:staticcheck // SA1019：WithRawSpanLimits 不做 ≤0 归一（7376df3bb
+		// 迁移回归实证：MaxAttributes 未配置时 AttributeCountLimit=0 → 属性全丢
+		// → 轨迹回放恒空），必须保留 WithSpanLimits 的默认归一语义，见 b86e90c71。
+		sdktrace.WithSpanLimits(spanLimits),
 	}
 
 	// 构建导出器

@@ -199,7 +199,7 @@ func SkillsMetadataDigest(root string, maxDepth *int) string {
 	digest.Write([]byte("skills-metadata-v1\x00"))
 	rootInfo, err := os.Lstat(root)
 	if err != nil {
-		digest.Write([]byte("missing"))
+		fmt.Fprint(digest, "missing")
 		return hex.EncodeToString(digest.Sum(nil))
 	}
 	if cacheIsLinkStat(rootInfo) || !rootInfo.IsDir() {
@@ -248,12 +248,8 @@ func BuildRunsDigest(graphDir string) string {
 	sort.Strings(names)
 	for _, name := range names {
 		runDir := filepath.Join(runsRoot, name)
-		digest.Write([]byte(name))
-		digest.Write([]byte{0})
-		fmt.Fprintf(digest, "%v", PathStamp(runDir))
-		digest.Write([]byte{0})
-		fmt.Fprintf(digest, "%v", PathStamp(filepath.Join(runDir, "checkpoint.json")))
-		digest.Write([]byte{0})
+		fmt.Fprintf(digest, "%s\x00%v\x00", name, PathStamp(runDir))
+		fmt.Fprintf(digest, "%v\x00", PathStamp(filepath.Join(runDir, "checkpoint.json")))
 	}
 	return hex.EncodeToString(digest.Sum(nil))
 }
@@ -1141,10 +1137,7 @@ func cacheRelativePath(path, root string) string {
 
 // writeStampFields stamp 字段写哈希（digest 辅助）。
 func writeStampFields(digest interface{ Write([]byte) (int, error) }, info os.FileInfo) {
-	fmt.Fprintf(digest, "%v", info.ModTime().UnixNano())
-	fmt.Fprintf(digest, "\x00")
-	fmt.Fprintf(digest, "%v", info.Size())
-	fmt.Fprintf(digest, "\x00")
+	fmt.Fprintf(digest, "%v\x00%v\x00", info.ModTime().UnixNano(), info.Size())
 }
 
 // stampsEqual 单 stamp 等价。
