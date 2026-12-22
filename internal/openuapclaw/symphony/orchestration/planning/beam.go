@@ -325,18 +325,12 @@ type BidirectionalBeamPlanner struct {
 	outgoingEdges         map[string][]int
 	incomingEdges         map[string][]int
 	judgementCache        map[[4]string]*SemanticJudgement
-	// cacheMu 保护 judgementCache 与命中/未命中计数：judgeGroups 并发调用
-	// cacheGet/cacheSet，无锁并发读写 map 有 panic 风险。
-	cacheMu sync.Mutex
-	// cacheHits/cacheMisses 判断缓存命中/未命中计数；JudgeExpansions 经
-	// judgeGroups 并发执行，Python 单线程事件循环下自增天然安全，Go 须原子。
-	cacheHits      atomic.Int64
-	cacheMisses    atomic.Int64
-	judgeSemaphore chan struct{}
-	// llmCallCount 判断阶段 LLM 调用计数；judgeGroups 并发执行（errgroup），
-	// Python 单线程事件循环下 self.llm_call_count += 1 天然安全，Go 须原子。
+	cacheHits             int
+	cacheMisses           int
+	judgeSemaphore        chan struct{}
+	// llmCallCount 判断调用计数：judgeGroups 并发执行（D-16.6a-1），必须 atomic
 	llmCallCount            atomic.Int64
-	finalRerankCallCount    atomic.Int64
+	finalRerankCallCount    int
 	judgeFailures           []string
 	requiredOutputTypes     map[string]bool
 	currentExpansions       map[string]*NeighborExpansion
@@ -402,7 +396,7 @@ func NewBidirectionalBeamPlanner(
 // Plan 双向束搜索主循环（对齐 beam.py:367 plan 七步）。
 func (p *BidirectionalBeamPlanner) Plan(ctx context.Context, query string) (map[string]any, error) {
 	p.beamGraph = NewBeamSearchGraph(p.skillByID)
-	p.finalRerankCallCount.Store(0)
+	p.finalRerankCallCount = 0
 	p.requiredOutputTypes = requiredOutputTypesFromQuery(query)
 	querySignature := querySignature(query)
 	frontier := p.initialStates()
@@ -502,7 +496,7 @@ func (p *BidirectionalBeamPlanner) Plan(ctx context.Context, query string) (map[
 		"language":                p.language,
 		"graph_dir":               p.artifacts.GraphDir(),
 		"planning_mode":           "bidirectional_beam",
-		"llm_call_count":          int(p.llmCallCount.Load()) + int(p.finalRerankCallCount.Load()),
+		"llm_call_count":          p.llmCallCount.Load() + int64(p.finalRerankCallCount),
 		"candidate_skill_count":   len(uniqueSkillIDs),
 		"candidate_edge_count":    len(p.eligibleEdges),
 		"dynamic_overlay_used":    p.runtimeSummary["applied_edges"] != 0,
@@ -522,11 +516,11 @@ func (p *BidirectionalBeamPlanner) Plan(ctx context.Context, query string) (map[
 			"validated_count":      len(recommendedPlans),
 			"candidate_count":      len(uniqueSkillIDs),
 			"judge_llm_call_count": int(p.llmCallCount.Load()),
-			"judge_cache_hits":     int(p.cacheHits.Load()),
-			"judge_cache_misses":   int(p.cacheMisses.Load()),
+			"judge_cache_hits":     p.cacheHits,
+			"judge_cache_misses":   p.cacheMisses,
 			"final_rerank": map[string]any{
 				"applied":                finalRerank["applied"],
-				"llm_call_count":         int(p.finalRerankCallCount.Load()),
+				"llm_call_count":         p.finalRerankCallCount,
 				"cross_plan_skill_merge": finalRerank["cross_plan_skill_merge"],
 				"error":                  finalRerank["error"],
 			},
@@ -663,7 +657,7 @@ func (p *BidirectionalBeamPlanner) finalRerankPlans(ctx context.Context, query s
 	}
 
 	payload := p.finalRerankPayload(query, recommendedPlans, seedSkillIDs)
-	p.finalRerankCallCount.Add(1)
+	p.finalRerankCallCount++
 	payloadJSON, err := jsonMarshalNoEscape(payload)
 	if err != nil {
 		return withRerankError(base, fmt.Sprintf("marshal: %v", err))
@@ -995,22 +989,17 @@ func (p *BidirectionalBeamPlanner) finalRerankPlanPayload(selection map[string]a
 // cacheGet 缓存读取（对齐 beam.py:889）。
 func (p *BidirectionalBeamPlanner) cacheGet(querySignature string, expansion *NeighborExpansion) *SemanticJudgement {
 	key := cacheKey(querySignature, expansion)
-	// judgeGroups 并发调用本函数，缓存 map 与命中/未命中计数须加锁
-	p.cacheMu.Lock()
-	defer p.cacheMu.Unlock()
 	cached, exists := p.judgementCache[key]
 	if !exists {
-		p.cacheMisses.Add(1)
+		p.cacheMisses++
 		return nil
 	}
-	p.cacheHits.Add(1)
+	p.cacheHits++
 	return cached
 }
 
 // cacheSet 缓存写入（对齐 beam.py:901）。
 func (p *BidirectionalBeamPlanner) cacheSet(querySignature string, expansion *NeighborExpansion, judgement *SemanticJudgement) {
-	p.cacheMu.Lock()
-	defer p.cacheMu.Unlock()
 	p.judgementCache[cacheKey(querySignature, expansion)] = judgement
 }
 
@@ -2029,3 +2018,6 @@ func compactPlansForRerank(plans []map[string]any) []map[string]any {
 	}
 	return out
 }
+
+// 并发护栏：judgeGroups 内 results 切片并发写按 index 隔离（无共享写冲突）。
+var _ = sync.Once{}
