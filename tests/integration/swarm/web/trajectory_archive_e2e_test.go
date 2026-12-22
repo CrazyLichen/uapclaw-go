@@ -19,7 +19,6 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/suite"
 
-	"github.com/uapclaw/uapclaw-go/internal/common/config"
 	obs "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/observability"
 	harnessobs "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/observability"
 	gatewayweb "github.com/uapclaw/uapclaw-go/internal/swarm/gateway/channel_manager/web"
@@ -85,8 +84,11 @@ func (s *TrajectoryArchiveE2ESuite) SetupSuite() {
 
 // TearDownSuite 关停轨迹 runtime 并释放装配。
 func (s *TrajectoryArchiveE2ESuite) TearDownSuite() {
-	off := config.LoadTrajectoryStoreSettings(nil)
-	harnessobs.SyncTrajectoryRuntime(&off, nil, "agent")
+	// 本套件 chat 链经 SyncAgentObservability（trajectory_ui enabled）置位了
+	// syncActive——收口必须走 sync 层关停（Python shutdown_agent_observability）
+	// 复位标志，仅 ReleaseObservability 会残留 stale syncActive，误关下一套件
+	// 持有的 provider（TrajectoryPipeline e2e 实证）。
+	harnessobs.ShutdownAgentObservability()
 	harnessobs.ReleaseObservability()
 	s.HTTPDispatchE2ESuite.TearDownSuite()
 }
