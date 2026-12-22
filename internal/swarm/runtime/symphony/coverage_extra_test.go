@@ -837,7 +837,8 @@ func TestJSONFS分支(t *testing.T) {
 		t.Fatalf("out = %v", out)
 	}
 	// hexToken 唯一性
-	if hexToken() == hexToken() {
+	first, second := hexToken(), hexToken()
+	if first == second {
 		t.Fatal("随机后缀应唯一")
 	}
 }

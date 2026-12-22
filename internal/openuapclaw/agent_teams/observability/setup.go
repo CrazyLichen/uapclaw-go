@@ -159,6 +159,9 @@ func InitObservability(config *ObservabilityConfig, opts ...ObservabilityOption)
 	tpOpts := []sdktrace.TracerProviderOption{
 		sdktrace.WithResource(res),
 		sdktrace.WithSampler(sampler),
+		//nolint:staticcheck // SA1019：WithRawSpanLimits 不做 ≤0 归一（7376df3bb
+		// 迁移回归实证：MaxAttributes 未配置时 AttributeCountLimit=0 → 属性全丢
+		// → 轨迹回放恒空），必须保留 WithSpanLimits 的默认归一语义，见 b86e90c71。
 		sdktrace.WithSpanLimits(spanLimits),
 	}
 

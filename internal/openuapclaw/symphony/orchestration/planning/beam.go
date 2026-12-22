@@ -485,7 +485,7 @@ func (p *BidirectionalBeamPlanner) Plan(ctx context.Context, query string) (map[
 			uniqueSkillIDs[id] = true
 		}
 	}
-	validationDetails := make([]string, 0, len(p.judgeFailures))
+	var validationDetails []string
 	if len(p.judgeFailures) > 10 {
 		validationDetails = p.judgeFailures[:10]
 	} else {
@@ -1317,9 +1317,10 @@ func (p *BidirectionalBeamPlanner) mergeConvergedStates(states []*BeamState) []*
 	merged := append([]*BeamState{}, deduped...)
 	var forward, backward []*BeamState
 	for _, state := range deduped {
-		if state.LastDirection == "forward" {
+		switch state.LastDirection {
+		case "forward":
 			forward = append(forward, state)
-		} else if state.LastDirection == "backward" {
+		case "backward":
 			backward = append(backward, state)
 		}
 	}

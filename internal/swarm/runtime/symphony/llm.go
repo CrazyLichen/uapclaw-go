@@ -276,9 +276,9 @@ func requiresAPIKey(clientConfig map[string]any) bool {
 	authMode := enumValue(clientConfig["auth_mode"])
 	apiMode := enumValue(clientConfig["api_mode"])
 	provider := strings.ReplaceAll(enumValue(clientConfig["client_provider"]), "-", "_")
-	return !(authMode == "none" || authMode == "custom_headers" || authMode == "openai_account_oauth" ||
-		apiMode == "responses" ||
-		provider == "openaiaccount" || provider == "openai_account")
+	return authMode != "none" && authMode != "custom_headers" && authMode != "openai_account_oauth" &&
+		apiMode != "responses" &&
+		provider != "openaiaccount" && provider != "openai_account"
 }
 
 // enumValue 等价 _enum_value：value 属性回落 + trim + lower。
