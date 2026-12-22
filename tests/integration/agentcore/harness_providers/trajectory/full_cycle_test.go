@@ -13,7 +13,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/observability"
-	execsubject "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/execution_subject"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness"
 	harnessprotocol "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness_protocol"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness_providers"
 )
@@ -41,7 +41,7 @@ func (s *FullCycleSuite) newFakeProviderHarness() *harnessFor {
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exp))
 	s.T().Cleanup(func() { _ = tp.Shutdown(context.Background()) })
 	tracer := tp.Tracer(harness_providers.TracerName)
-	subject := &execsubject.ExecutionSubject{
+	subject := &harness.ExecutionSubject{
 		SubjectID: "member-1", DisplayName: "外部成员", Kind: "member",
 		SessionID: "itest-session", ParentSubjectID: "team-root",
 	}
@@ -207,8 +207,8 @@ func (s *FullCycleSuite) TestRecorderClose与Restart恢复() {
 		}
 	}
 	s.Require().NotEmpty(commitPayload, "重启后的观测请求应推进窗口链")
-	s.Require().Contains(commitPayload, `"delta":[]`,
-		"恢复的记忆应使 um-1 重放无变更（未被重述为 harness 自有；Python delta 恒 list，无变更即空数组）: %s", commitPayload)
+	s.Require().Contains(commitPayload, `"delta":null`,
+		"恢复的记忆应使 um-1 重放无变更（未被重述为 harness 自有）: %s", commitPayload)
 	// 已提交窗口确实携带这条消息与 origin
 	window := observability.CurrentContextWindowMessages("itest-session", "member-1")
 	s.Require().NotEmpty(window)

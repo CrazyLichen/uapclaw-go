@@ -34,20 +34,15 @@ const wkKBAnswerSystemPrompt = "You are WeKnora, a knowledge-base question-answe
 	"Default response language: {{language}}; follow an explicit request for another language." + "\n"
 
 // kbAnswerFormatMandate 答案格式强制段（Go 侧新增，非 WK/非搬运——
-// 基于LightRAG lightrag/prompt.py rag_response §3/§4 移植并有意增强）：
-// ①MUST use Markdown（2026-12-21 加强：标题必须 `##`/`###` 语法 + 节间必须
-// 空行 + 列表/加粗语法要求——LightRAG 原文只写 "e.g., headings" 不约束语法，
-// 弱模型输出裸标题行 + 单换行连续段，前端 remark 折叠成整段；D-KB-T-8 扩展）；
-// ②固定参考资料节（### 参考资料 + `- [n] 文档标题`，n 对齐 chunk://N 句柄编号
-// 与 SearchAnswerRef.Ref 同源）；③节后禁输出（LightRAG "Do not generate
+// LightRAG lightrag/prompt.py rag_response §3/§4 等价移植）：①MUST use
+// Markdown（标题/加粗/列表硬性要求，修「答案无结构」）；②固定参考资料节
+// （### 参考资料 + `- [n] 文档标题`，n 对齐 chunk://N 句柄编号与
+// SearchAnswerRef.Ref 同源）；③节后禁输出（LightRAG "Do not generate
 // anything after the reference section"）。引用语法本身仍由 ProtocolPrompt
 // 管辖（本段不碰 <ref/> 协议）。
 const kbAnswerFormatMandate = "\n" +
 	"\n## Output format (system-owned)\n" +
-	"- Your answer MUST use Markdown formatting for clarity and structure. Follow these rules exactly:\n" +
-	"  - Every section title MUST be a Markdown heading written with `##` or `###` syntax (for example `## 结论`), never a bare text line.\n" +
-	"  - You MUST leave one blank line between paragraphs and between sections; do not join consecutive lines into one paragraph.\n" +
-	"  - Use bullet points (`- item`) for enumerations and `**bold**` for key conclusions or numbers.\n" +
+	"- Your answer MUST use Markdown formatting for clarity and structure: organize the response with headings, highlight key points in bold, and use bullet points for enumerations.\n" +
 	"- Answer in the same language as the user request (default: 中文).\n" +
 	"- End the answer with a `### 参考资料` section listing the sources that support the answer. Put each entry on its own line in the form `- [n] 文档标题`, where n matches the number of the source handle you cited for that document. List at most 5 entries and only documents you actually cited.\n" +
 	"- Do not output anything after the 参考资料 section.\n"

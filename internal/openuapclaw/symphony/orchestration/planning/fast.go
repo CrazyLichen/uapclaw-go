@@ -12,8 +12,8 @@ import (
 
 	corellm "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/interfaces"
-	orchestrationlanguage "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration/language"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration/model"
+	orchestrationlanguage "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration/language"
 )
 
 // ──────────────────────────── 常量 ────────────────────────────
@@ -132,8 +132,8 @@ func NewFastOneShotPlanner(
 func (p *FastOneShotPlanner) Plan(ctx context.Context, query string) (map[string]any, error) {
 	subgraph := p.candidateSubgraph(query)
 	promptPayload := map[string]any{
-		"query":          query,
-		"skills":         subgraph["skills"],
+		"query":         query,
+		"skills":        subgraph["skills"],
 		"can_feed_edges": subgraph["edges"],
 	}
 	payloadJSON, err := jsonMarshalNoEscape(promptPayload)
@@ -154,14 +154,14 @@ func (p *FastOneShotPlanner) Plan(ctx context.Context, query string) (map[string
 	}
 
 	base := map[string]any{
-		"query":                   query,
-		"language":                p.language,
-		"graph_dir":               p.artifacts.GraphDir(),
-		"planning_mode":           "one_shot_fast",
-		"llm_call_count":          1,
-		"candidate_skill_count":   len(subgraph["skills"].([]map[string]any)),
-		"candidate_edge_count":    len(subgraph["edges"].([]map[string]any)),
-		"dynamic_overlay_used":    subgraph["runtime_summary"].(map[string]any)["applied_edges"] != 0,
+		"query":                  query,
+		"language":               p.language,
+		"graph_dir":              p.artifacts.GraphDir(),
+		"planning_mode":          "one_shot_fast",
+		"llm_call_count":         1,
+		"candidate_skill_count":  len(subgraph["skills"].([]map[string]any)),
+		"candidate_edge_count":   len(subgraph["edges"].([]map[string]any)),
+		"dynamic_overlay_used":   subgraph["runtime_summary"].(map[string]any)["applied_edges"] != 0,
 		"runtime_scoring_summary": subgraph["runtime_summary"],
 	}
 
@@ -713,7 +713,7 @@ func (p *FastOneShotPlanner) materializeSelection(
 	stepIDs := normalizeStepIDs(selection["steps"])
 	if status == "no_plan" || len(stepIDs) == 0 {
 		return map[string]any{
-			"valid":  true,
+			"valid": true,
 			"detail": "",
 			"plan": map[string]any{
 				"title":               strings.TrimSpace(pyString(orDefault(selection["title"], orchestrationlanguage.DefaultFastNoPlanTitle(p.language)))),
@@ -738,14 +738,14 @@ func (p *FastOneShotPlanner) materializeSelection(
 	}
 	if len(unknownIDs) > 0 {
 		return map[string]any{
-			"valid":  false,
+			"valid": false,
 			"detail": fmt.Sprintf("Fast planner selected unknown skill IDs: %s", pyListRepr(unknownIDs)),
 		}
 	}
 	skillByID := p.artifacts.SkillByID()
 
 	// 对齐 fast.py:489：selection.get("can_feed_edges") or [] —— nil 回空列表
-	var rawEdges = selection["can_feed_edges"]
+	var rawEdges any = selection["can_feed_edges"]
 	if rawEdges == nil {
 		rawEdges = []any{}
 	}

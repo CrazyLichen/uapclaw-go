@@ -292,11 +292,11 @@ func combineStats(values []map[string]any) map[string]any {
 	}
 	runtimeWeight = weightedSum / float64(weightedAttempts)
 	return map[string]any{
-		"success_count":             successCount,
-		"failure_count":             failureCount,
-		"attempt_count":             attemptCount,
+		"success_count":           successCount,
+		"failure_count":           failureCount,
+		"attempt_count":           attemptCount,
 		"distinct_success_sessions": len(sessions),
-		"runtime_weight":            runtimeWeight,
+		"runtime_weight":          runtimeWeight,
 	}
 }
 

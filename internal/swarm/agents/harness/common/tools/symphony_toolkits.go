@@ -102,7 +102,7 @@ func (t *SymphonyToolkit) GraphStatus(ctx context.Context) map[string]any {
 	if !t.IsEnabled(nil) {
 		return symphonyDisabledPayload("symphony_read_graph")
 	}
-	return t.callService(ctx, "graph_status")
+	return t.callService(ctx, "graph_status", symphonyServiceCall{})
 }
 
 // RefreshGraph 抽取已装 Skill 特征并刷新图谱（Python refresh_graph :164-175）。
@@ -110,14 +110,12 @@ func (t *SymphonyToolkit) RefreshGraph(ctx context.Context) map[string]any {
 	if !t.IsEnabled(nil) {
 		return symphonyDisabledPayload("symphony_refresh_graph")
 	}
-	kwargs := map[string]any{"progress": CurrentToolProgress(ctx)}
+	kwargs := symphonyServiceCall{progress: CurrentToolProgress(ctx)}
 	llmConfig, errPayload := t.llmConfigKwargs(ctx, "refresh_graph")
 	if errPayload != nil {
 		return errPayload
 	}
-	if llmConfig != nil {
-		kwargs["llm_config"] = llmConfig
-	}
+	kwargs.llmConfig = llmConfig
 	return t.callService(ctx, "refresh_graph", kwargs)
 }
 
@@ -129,19 +127,17 @@ func (t *SymphonyToolkit) Plan(ctx context.Context, query string, mode string, c
 	queryText := strings.TrimSpace(query)
 	modeText := strings.TrimSpace(mode)
 	normalizedCandidateSkillIDs := normalizeCandidateSkillIDs(candidateSkillIDs)
-	kwargs := map[string]any{
-		"mode":                modeText,
-		"candidate_skill_ids": normalizedCandidateSkillIDs,
-		"progress":            CurrentToolProgress(ctx),
+	call := symphonyServiceCall{
+		mode:              modeText,
+		candidateSkillIDs: normalizedCandidateSkillIDs,
+		progress:          CurrentToolProgress(ctx),
 	}
 	llmConfig, errPayload := t.llmConfigKwargs(ctx, "plan")
 	if errPayload != nil {
 		return compactPlanPayload(errPayload)
 	}
-	if llmConfig != nil {
-		kwargs["llm_config"] = llmConfig
-	}
-	return compactPlanPayload(t.callService(ctx, "plan", kwargs, queryText))
+	call.llmConfig = llmConfig
+	return compactPlanPayload(t.callService(ctx, "plan", call.withQuery(queryText)))
 }
 
 // IsEnabled Symphony 配置开关（Python is_enabled :320-328）。
@@ -263,7 +259,7 @@ func (t *SymphonyToolkit) resolveTimeoutS(defaultS float64) float64 { return def
 
 // callService 服务调用与超时包裹（Python _call_service :70-125）。
 // Python asyncio.timeout → Go context.WithTimeout（偏差 D-16.6b-2）。
-func (t *SymphonyToolkit) callService(ctx context.Context, operation string, kwargs ...any) map[string]any {
+func (t *SymphonyToolkit) callService(ctx context.Context, operation string, call symphonyServiceCall) map[string]any {
 	logger.Info(logComponent).Str("operation", operation).Msg("[SymphonyToolkit] calling service")
 	defaultTimeoutS := defaultServiceTimeoutS
 	if operation == "plan" {
@@ -297,7 +293,7 @@ func (t *SymphonyToolkit) callService(ctx context.Context, operation string, kwa
 	callCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutS*float64(time.Second)))
 	defer cancel()
 
-	payload, callErr := invokeSymphonyOperation(callCtx, service, operation, kwargs)
+	payload, callErr := invokeSymphonyOperation(callCtx, service, operation, call)
 	if callErr != nil {
 		if errors.Is(callErr, context.DeadlineExceeded) || callCtx.Err() == context.DeadlineExceeded {
 			return timeoutPayload()
@@ -332,40 +328,43 @@ func (t *SymphonyToolkit) llmConfigKwargs(ctx context.Context, operation string)
 	return llmConfig, nil
 }
 
+// symphonyServiceCall 服务调用实参的具形参承载。
+// Python: *args（query 位置实参）/**kwargs（mode/candidate_skill_ids/progress/
+// llm_config 关键字实参）→ Go 具体字段直排。
+// 偏差 D-16.6b-9：Python 动态 *args/**kwargs 在 Go 无对应物，经用户 2026-12-21
+// 拍板以具体形参结构承载，不再用 map[string]any 仿真；回收条件：上游变更
+// 服务方法签名时同步调整本结构字段。
+type symphonyServiceCall struct {
+	// query Python plan 的位置实参 *args[0]（用户原始任务）。
+	query string
+	// mode 规划模式（fast/beam，空则由服务侧取默认）。
+	mode string
+	// candidateSkillIDs 已入围的精确技能 ID。
+	candidateSkillIDs []string
+	// progress 构建进度回调（tool_progress_context 当前绑定）。
+	progress func(map[string]any)
+	// llmConfig 请求级模型配置（nil 表示走服务侧默认解析）。
+	llmConfig *swarmsymphony.LLMConfig
+}
+
+// withQuery 返回携带位置实参 query 的副本（Python plan 调用点 args 展开形态）。
+func (c symphonyServiceCall) withQuery(query string) symphonyServiceCall {
+	c.query = query
+	return c
+}
+
 // invokeSymphonyOperation 按操作名分派服务方法（Python getattr(service, operation)）。
-func invokeSymphonyOperation(ctx context.Context, service *swarmsymphony.SwarmSymphonyService, operation string, kwargs []any) (any, error) {
+func invokeSymphonyOperation(ctx context.Context, service *swarmsymphony.SwarmSymphonyService, operation string, call symphonyServiceCall) (any, error) {
 	switch operation {
 	case "graph_status":
 		return service.GraphStatus(ctx)
 	case "refresh_graph":
-		opts := symphonyKwargs(kwargs)
-		progress, _ := opts["progress"].(func(map[string]any))
-		llmConfig, _ := opts["llm_config"].(*swarmsymphony.LLMConfig)
-		return service.RefreshGraph(ctx, false, progress, llmConfig), nil
+		return service.RefreshGraph(ctx, false, call.progress, call.llmConfig), nil
 	case "plan":
-		var query string
-		if len(kwargs) > 0 {
-			query, _ = kwargs[0].(string)
-		}
-		opts := symphonyKwargs(kwargs[1:])
-		progress, _ := opts["progress"].(func(map[string]any))
-		llmConfig, _ := opts["llm_config"].(*swarmsymphony.LLMConfig)
-		mode, _ := opts["mode"].(string)
-		candidateIDs, _ := opts["candidate_skill_ids"].([]string)
-		return service.Plan(ctx, query, mode, candidateIDs, progress, llmConfig), nil
+		return service.Plan(ctx, call.query, call.mode, call.candidateSkillIDs, call.progress, call.llmConfig), nil
 	default:
 		return nil, fmt.Errorf("symphony.%s: unknown operation", operation)
 	}
-}
-
-// symphonyKwargs kwargs 变参 → dict（位置参数后置承载）。
-func symphonyKwargs(items []any) map[string]any {
-	if len(items) == 1 {
-		if m, ok := items[0].(map[string]any); ok {
-			return m
-		}
-	}
-	return map[string]any{}
 }
 
 // makeTool 工具卡装配（Python make_tool :334-355；resilience timeout_s=None

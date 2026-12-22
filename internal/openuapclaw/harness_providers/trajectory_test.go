@@ -11,7 +11,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/observability"
-	execsubject "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/execution_subject"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness_protocol"
 )
 
@@ -32,7 +32,7 @@ func newRecorderFixture(t *testing.T) *recorderFixture {
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exp))
 	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
 	tracer := tp.Tracer(TracerName)
-	subject := &execsubject.ExecutionSubject{
+	subject := &harness.ExecutionSubject{
 		SubjectID: "m1", DisplayName: "成员一", Kind: "member", SessionID: "session-s1",
 	}
 	rec, err := NewHarnessTrajectoryRecorder(subject, "test-agent", "agent",
@@ -392,7 +392,7 @@ func TestObserve_脱敏与SchemaVersion(t *testing.T) {
 	cfg := DefaultTrajectoryTestConfig()
 	cfg.RedactPrompts = true
 	cfg.RedactCompletions = true
-	subject := &execsubject.ExecutionSubject{SubjectID: "m1", DisplayName: "成员一", Kind: "member", SessionID: "s"}
+	subject := &harness.ExecutionSubject{SubjectID: "m1", DisplayName: "成员一", Kind: "member", SessionID: "s"}
 	rec, err := NewHarnessTrajectoryRecorder(subject, "test-agent", "agent", tp.Tracer(TracerName), cfg, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -420,7 +420,7 @@ func TestCreate_未初始化返回nil(t *testing.T) {
 	if observability.IsObservabilityInitialized() {
 		t.Skip("可观测性已初始化，跳过未初始化分支")
 	}
-	subject := &execsubject.ExecutionSubject{SubjectID: "m1", DisplayName: "成员一", Kind: "member", SessionID: "s"}
+	subject := &harness.ExecutionSubject{SubjectID: "m1", DisplayName: "成员一", Kind: "member", SessionID: "s"}
 	rec, err := CreateHarnessTrajectoryRecorder(subject, "test-agent", "agent", nil)
 	if rec != nil || err != nil {
 		t.Fatalf("未初始化应返回 (nil, nil)，实际 (%v, %v)", rec, err)
@@ -432,10 +432,10 @@ func TestCreate_未初始化返回nil(t *testing.T) {
 func TestNewHarnessTrajectoryRecorder_必填校验(t *testing.T) {
 	cfg := DefaultTrajectoryTestConfig()
 	tracer := newTestTracerOnly2(t)
-	if _, err := NewHarnessTrajectoryRecorder(&execsubject.ExecutionSubject{SubjectID: "m", DisplayName: "d"}, "a", "agent", tracer, cfg, nil); err == nil {
+	if _, err := NewHarnessTrajectoryRecorder(&harness.ExecutionSubject{SubjectID: "m", DisplayName: "d"}, "a", "agent", tracer, cfg, nil); err == nil {
 		t.Fatal("缺 session_id 应报错")
 	}
-	if _, err := NewHarnessTrajectoryRecorder(&execsubject.ExecutionSubject{SubjectID: "m", SessionID: "s"}, "a", "agent", tracer, cfg, nil); err == nil {
+	if _, err := NewHarnessTrajectoryRecorder(&harness.ExecutionSubject{SubjectID: "m", SessionID: "s"}, "a", "agent", tracer, cfg, nil); err == nil {
 		t.Fatal("缺 display_name 应报错")
 	}
 }

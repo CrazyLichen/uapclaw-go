@@ -1,5 +1,5 @@
 import { createContext, useContext, useMemo, type AnchorHTMLAttributes, type HTMLAttributes, type ImgHTMLAttributes } from 'react';
-import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
+import ReactMarkdown from 'react-markdown';
 import { preprocessKbCitationTags, stripIncompleteCitationTag } from '../../utils/citationMarkdown';
 import type { Element as HastElement } from 'hast';
 import { unescapeLiteralNewlines } from '../../utils/finalContent';
@@ -101,15 +101,6 @@ function MarkdownImg({ src, alt, ...props }: ImgHTMLAttributes<HTMLImageElement>
   return <img src={kbimgImgSrc(src)} alt={alt} loading="lazy" {...props} />;
 }
 
-// kbimgUrlTransform react-markdown 10 的 defaultUrlTransform 会把非安全协议
-// （kbimg:// 不在白名单）清空为空串，导致 MarkdownImg 拿不到占位、kbimg://
-// 改写永远不执行（裂图且无网络请求）。这里放行 kbimg:// 自定义 scheme，
-// 其余 URL 仍交默认消毒。
-function kbimgUrlTransform(url: string): string {
-  if (url.startsWith('kbimg://')) return url;
-  return defaultUrlTransform(url);
-}
-
 const MARKDOWN_COMPONENTS = {
   a: MarkdownLink,
   img: MarkdownImg,
@@ -138,7 +129,6 @@ export function MarkdownRenderer({ content, className, testId, isStreaming = fal
                 remarkPlugins={MARKDOWN_REMARK_PLUGINS}
                 rehypePlugins={includeMathML ? MARKDOWN_REHYPE_PLUGINS : MARKDOWN_REHYPE_HTML_ONLY_PLUGINS}
                 components={MARKDOWN_COMPONENTS}
-                urlTransform={kbimgUrlTransform}
               >
                 {markdown}
               </ReactMarkdown>

@@ -30,10 +30,10 @@ func TestSymphonyConfigFromDict_默认(t *testing.T) {
 
 func TestSymphonyConfigFromDict_覆盖与钳制(t *testing.T) {
 	config := SymphonyConfigFromDict(map[string]any{
-		"enabled":       true,
-		"paths":         map[string]any{"skills_root": "/tmp/skills"},
-		"build":         map[string]any{"workers": 0, "batch_size": 24, "min_edge_confidence": 1.7, "require_consensus": "yes"},
-		"evolution":     map[string]any{"flow": map[string]any{"enabled": true, "min_successes": 2, "min_pack_success_rate": -0.5}},
+		"enabled": true,
+		"paths":   map[string]any{"skills_root": "/tmp/skills"},
+		"build":   map[string]any{"workers": 0, "batch_size": 24, "min_edge_confidence": 1.7, "require_consensus": "yes"},
+		"evolution": map[string]any{"flow": map[string]any{"enabled": true, "min_successes": 2, "min_pack_success_rate": -0.5}},
 		"orchestration": map[string]any{"mode": "beam", "top_k": 7, "max_depth": 2, "min_edge_confidence": "0.9"},
 	})
 	if !config.Enabled || !config.Build.RequireConsensus {

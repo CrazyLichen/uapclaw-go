@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	cecontext "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/context"
 	ceinterface "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/interface"
+	ceschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/schema"
 	usage_snapshot "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/usage"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
@@ -120,8 +122,6 @@ func (d *DeepAdapter) CompressContext(ctx context.Context, sessionID string, ses
 			}
 			// 压缩后用量快照（post_compact）：前端据此刷新用量指示器，
 			// 否则手动 compact 后指示器仍停在压缩前的数字（B-10）。
-			// D-8 回收（25.1e spec）：快照由 agent 侧构造（Python
-			// build_context_usage_snapshot :1619），归属与 post_call 形态一致。
 			d.emitPostCompactUsage(ctx, session, sessionID, reactAgent, newModelCtx)
 		}
 	}
@@ -135,11 +135,8 @@ func (d *DeepAdapter) CompressContext(ctx context.Context, sessionID string, ses
 }
 
 // emitPostCompactUsage 手动压缩成功后推送 post_compact 用量快照。
-// 只在压缩真的发生（result=compressed）时调用。
-// D-8 回收（25.1e spec）：快照由 react_agent 侧构造——Python
-// build_context_usage_snapshot (react_agent.py:1619) 由 agent 内部合成 ctx
-// 构造、归属齐套（member_name/agent_path/team_id 等）；adapter 无归属解析入口，
-// 走窄接口能力探测（同 ContextCompressor 先例，规则 10.2 不进 DeepAgentInterface）。
+// 只在压缩真的发生（result=compressed）时调用；窗口来源与 rail 侧一致：
+// 全局 context_window_tokens 优先，其次模型条目 override，再按模型名解析。
 func (d *DeepAdapter) emitPostCompactUsage(
 	ctx context.Context,
 	session sessioninterfaces.SessionFacade,
@@ -147,28 +144,41 @@ func (d *DeepAdapter) emitPostCompactUsage(
 	reactAgent sainterfaces.BaseAgent,
 	modelCtx ceinterface.ModelContext,
 ) {
-	snapshotter, ok := reactAgent.(PostCompactUsageSnapshotter)
-	if !ok {
-		// Python 无降级分支（compact 必经 agent）；非 ReActAgent 实现按无快照跳过。
-		logger.Debug(logComponent).
-			Str("session_id", sessionID).
-			Msg("post_compact usage snapshot skipped: agent lacks BuildPostCompactUsageSnapshot")
+	if session == nil || modelCtx == nil || reactAgent == nil {
 		return
 	}
-	requestID := sessionID + "-compact-" + strconv.FormatInt(time.Now().UnixNano(), 10)
-	payload, err := snapshotter.BuildPostCompactUsageSnapshot(ctx, session, modelCtx, requestID, nil)
-	if err != nil {
-		logger.Debug(logComponent).Err(err).Str("session_id", sessionID).
-			Msg("post_compact context usage snapshot build failed")
-		return
+	var modelName string
+	var ceConfig ceschema.ContextEngineConfig
+	if cfg := reactAgent.Config(); cfg != nil {
+		modelName = cfg.ModelName()
+		ceConfig = cfg.GetContextEngineConfig()
 	}
-	if payload == nil {
-		return
+	fallbackWindow := ceConfig.ContextWindowTokens
+	if fallbackWindow == 0 {
+		fallbackWindow = ceConfig.ModelContextWindowTokensOverride
 	}
+	limitTokens := cecontext.ResolveContextMax(modelName, fallbackWindow, ceConfig.ModelContextWindowTokens)
+
+	// 压缩路径拿不到本轮工具清单（工具定义不含在消息里），工具类别按空清单计量
+	messages, _ := modelCtx.GetMessages(0, true)
+
+	var limitPtr *int
+	if limitTokens > 0 {
+		limit := limitTokens
+		limitPtr = &limit
+	}
+	analyzer := usage_snapshot.NewContextUsageAnalyzer(modelCtx.TokenCounter(), modelName, limitPtr)
+	snapshot := analyzer.Analyze(&ceinterface.ContextWindow{
+		ContextMessages: messages,
+	}, usage_snapshot.AnalyzeParams{
+		Phase:     usage_snapshot.PhasePostCompact,
+		RequestID: sessionID + "-compact-" + strconv.FormatInt(time.Now().UnixNano(), 10),
+		SessionID: sessionID,
+	})
 	if err := session.WriteStream(ctx, &stream.OutputSchema{
 		Type:    usage_snapshot.EventTypeContextUsage,
 		Index:   0,
-		Payload: payload,
+		Payload: snapshot,
 	}); err != nil {
 		logger.Debug(logComponent).Err(err).Str("session_id", sessionID).
 			Msg("post_compact context usage emit failed")

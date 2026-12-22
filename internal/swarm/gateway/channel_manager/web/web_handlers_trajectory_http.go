@@ -18,7 +18,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	commonpkg "github.com/uapclaw/uapclaw-go/internal/common"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
-	"github.com/uapclaw/uapclaw-go/internal/common/wsorigin"
+		"github.com/uapclaw/uapclaw-go/internal/common/wsorigin"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 )
 
@@ -153,9 +153,9 @@ func RegisterTrajectoryHTTPRoutes(r chi.Router, wc *WebChannel) {
 				return
 			}
 			trajectoryJSONQuery(w, req, wc, "trajectory.sequences.get", map[string]any{
-				"session_id":     sid,
-				"hashes":         hashes,
-				"since_revision": since,
+				"session_id":      sid,
+				"hashes":          hashes,
+				"since_revision":  since,
 			})
 		})
 
@@ -224,10 +224,10 @@ func RegisterTrajectoryHTTPRoutes(r chi.Router, wc *WebChannel) {
 				return
 			}
 			trajectoryJSONQuery(w, req, wc, "trajectory.subject.get", map[string]any{
-				"session_id":     sid,
-				"subject_id":     chi.URLParam(req, "subject_id"),
-				"since_revision": since,
-				"limit":          limit,
+				"session_id":      sid,
+				"subject_id":      chi.URLParam(req, "subject_id"),
+				"since_revision":  since,
+				"limit":           limit,
 			})
 		})
 
@@ -244,9 +244,6 @@ func RegisterTrajectoryHTTPRoutes(r chi.Router, wc *WebChannel) {
 			trajectoryGetRawRecord(w, req, wc, sid,
 				chi.URLParam(req, "trace_id"), chi.URLParam(req, "span_id"))
 		})
-
-		// ─── 诊断 HTTP 代理面（22.9，diagnosis_http.py 同位挂载；同 boundary 同 origin 门）───
-		RegisterDiagnosisHTTPRoutes(rt, wc)
 	})
 }
 
@@ -395,7 +392,7 @@ func trajectoryValidateAccess(req *http.Request, wc *WebChannel, sessionID strin
 		return trajectoryErrorResponse("session not found", "NOT_FOUND", 404)
 	}
 	data, _ := metadataResult.body["data"].(map[string]any)
-	if len(data) == 0 {
+	if data == nil || len(data) == 0 {
 		return trajectoryErrorResponse("session not found", "NOT_FOUND", 404)
 	}
 	rawMode, _ := data["mode"].(string)

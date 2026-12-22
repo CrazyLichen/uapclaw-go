@@ -183,12 +183,6 @@ func (w *ParseWorker) runOne(taskID string) {
 	}
 	job := &ParseJob{TaskID: task.ID, DocID: doc.ID, KBID: task.KBID, KBType: kb.Type,
 		Config: ParseKBConfig(kb.ConfigJSON)}
-	// docName/docTitle 必须在 runPipeline 之前装配：embedStep 的
-	// embedIndexText 标题前缀增强消费 job.docTitle/job.docName——
-	// 曾误放在 runPipeline 之后（只为 enhance 阶段服务），导致上传/重解析
-	// 全部路径标题恒空串、标题从未进索引文本（2026-12-21 实测修复）
-	job.docName = doc.FileName
-	job.docTitle = doc.Title
 	var meta struct {
 		FinalPath    string                   `json:"final_path"`
 		Chunker      *ChunkerConfig           `json:"chunker,omitempty"`       // 文档级切分器覆盖（31.5b 反馈②）
@@ -281,6 +275,8 @@ func (w *ParseWorker) runOne(taskID string) {
 	// 30.4 enhance 后处理（spec §3）：主链成功 → enhance 子阶段（任务仍
 	// processing）→ 三子项收尾后 completed；enhance 不返回 error（子项
 	// 失败已降级落库），任务终态恒 completed
+	job.docName = doc.FileName
+	job.docTitle = doc.Title
 	w.runEnhanceStage(task, job, env, ctx)
 	w.finishTask(task, "completed", "")
 	w.syncDocStatus(doc.ID, "completed", "")

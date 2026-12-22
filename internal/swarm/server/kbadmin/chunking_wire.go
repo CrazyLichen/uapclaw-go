@@ -181,11 +181,6 @@ func SplitDocParentChild(docs []reranker.Document, cfg ChunkerConfig) ([]common.
 	parents := make([]common.TextChunk, 0)
 	children := make([]common.TextChunk, 0)
 	for _, doc := range docs {
-		// 2026-12-21 修复：_parent_index 语义 = 全局父块数组下标（chunkStep
-		// 用跨文档 parents 装配 ParentChunkID），本文档父块从 len(parents) 起——
-		// 多 sheet xlsx 每 sheet 一个 Document，此前各文档子块都从 0 起算，
-		// 全部错挂到首文档父块（真机 VS-ESA9100 七 sheet 388 子块 202 错挂实证）
-		base := len(parents)
 		// Excel 行/列单块保护（对齐 WeKnora noSplitWhen 默认谓词——结构化
 		// 表格行不拆散）：一父一子，定位 = 全文区间求交 + sheet 锚
 		if st, _ := doc.Metadata["source_type"].(string); st == "row" || st == "column" {
@@ -205,7 +200,7 @@ func SplitDocParentChild(docs []reranker.Document, cfg ChunkerConfig) ([]common.
 			p := newWeknoraChunk(doc.Text, doc, 0, 1)
 			p.Metadata["chunk_type"] = "parent_text"
 			c := newWeknoraChunk(doc.Text, doc, 0, 1, locs...)
-			c.Metadata["_parent_index"] = base
+			c.Metadata["_parent_index"] = 0
 			parents = append(parents, p)
 			children = append(children, c)
 			continue
@@ -237,15 +232,8 @@ func SplitDocParentChild(docs []reranker.Document, cfg ChunkerConfig) ([]common.
 			if cc.ContextHeader != "" {
 				c.Metadata["context_header"] = cc.ContextHeader
 			}
-			// ParentChunkID 经 metadata 暂存索引（chunkStep 用全局 parents 下标装配
-			// ——本文档父块起始偏移 base，2026-12-21 多 sheet 串位修复）；
-			// cc.ParentIndex=-1 语义 = 单子块即父（不建父块，chunkStep idx>=0 跳过），
-			// 加 base 会指到前一个文档的父块，原值保留
-			pi := cc.ParentIndex
-			if pi >= 0 {
-				pi += base
-			}
-			c.Metadata["_parent_index"] = pi
+			// ParentChunkID 经 metadata 暂存索引（chunkStep 用 docParents 下标装配）
+			c.Metadata["_parent_index"] = cc.ParentIndex
 			// 子块定位：父块区间内二次定位 → 全文区间求交（区间缺失回落
 			// 全文游标定位——preprocessor 改写文本的防御路径）
 			var locs []sourceloc.SourceLocator

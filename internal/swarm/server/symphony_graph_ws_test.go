@@ -4,9 +4,9 @@ import (
 	"context"
 	"testing"
 
+	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 	swarmcommon "github.com/uapclaw/uapclaw-go/internal/swarm/common"
 	swruntimesymphony "github.com/uapclaw/uapclaw-go/internal/swarm/runtime/symphony"
-	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 )
 
 func TestSymphonyGraphHandlers_未装配报错(t *testing.T) {

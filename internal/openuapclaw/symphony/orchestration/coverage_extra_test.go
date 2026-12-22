@@ -11,7 +11,6 @@ import (
 	"errors"
 	"os"
 	"strings"
-	"sync/atomic"
 	"testing"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/exception"
@@ -22,10 +21,9 @@ import (
 )
 
 func TestBuildProgressDispatcher_生命周期(t *testing.T) {
-	// 回调经 dispatcher worker goroutine 执行，计数须原子（-race 实证）。
-	var delivered atomic.Int32
+	delivered := 0
 	d := newBuildProgressDispatcher(func(item OrchestrationProgress) any {
-		delivered.Add(1)
+		delivered++
 		return nil
 	})
 	d.start()
@@ -34,8 +32,8 @@ func TestBuildProgressDispatcher_生命周期(t *testing.T) {
 	if err := d.drain(context.Background()); err != nil {
 		t.Fatalf("drain: %v", err)
 	}
-	if got := delivered.Load(); got != 1 {
-		t.Fatalf("delivered = %d", got)
+	if delivered != 1 {
+		t.Fatalf("delivered = %d", delivered)
 	}
 	// emit 同步路径（无 worker 时）
 	d2 := newBuildProgressDispatcher(nil)

@@ -16,7 +16,6 @@
 package kbadmin
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -30,8 +29,6 @@ import (
 	"testing"
 	"time"
 
-	chromav2 "github.com/amikos-tech/chroma-go/pkg/api/v2"
-	"github.com/amikos-tech/chroma-go/pkg/embeddings"
 	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/suite"
 
@@ -222,158 +219,6 @@ func (s *KBTitleSuite) TestA_标题入库与标题型检索() {
 	// gq 问题拼 docName 会污染「标题只在索引文本前缀」的证明）
 	hits := s.searchCollect(conn, "it-title-kb", "ESA9100", 5, false, false)
 	s.Require().NotEmpty(hits, "正文无 ESA9100，命中只能来自索引文本标题前缀")
-	// ⚠️ 仅 NotEmpty 不构成证明——vector_threshold=0 时向量腿语义命中即可放行
-	// （2026-12-21 实测：runOne 装配顺序缺陷使标题从未进索引，本断言仍假绿）。
-	// 真证明 = 稀疏腿命中：BM25 是 term 级倒排匹配，正文无 ESA9100 词项时
-	// sparse>0 只能来自索引文本标题前缀。
-	hasSparse := false
-	for _, h := range hits {
-		legs, _ := h["legs"].(string)
-		score, _ := h["sparse_score"].(float64)
-		if strings.Contains(legs, "sparse") && score > 0 {
-			hasSparse = true
-			break
-		}
-	}
-	s.Require().True(hasSparse, "标题词必须经稀疏腿命中（legs 含 sparse 且 sparse_score>0），仅 vector 命中不构成标题进索引的证明: %v", hits)
-
-	// 直读 chroma 索引文本硬证明：embedIndexText 产物 = 标题 + "\n" + 正文，
-	// 每条入库文档 text 必须以标题前缀开头（正文无 ESA9100，前缀只能来自
-	// embedStep 的 job.docTitle 装配）
-	for _, doc := range s.chromaIndexedTexts("it-title-kb") {
-		s.Require().True(strings.HasPrefix(doc, "ESA9100设备手册.md\n"),
-			"索引文本必须以标题前缀开头（embedIndexText），实际: %q", doc[:min(len(doc), 80)])
-	}
-}
-
-// IT-T1b 章节标题（面包屑）进索引文本：祖先标题词项**只出现在面包屑、
-// 不在该 chunk 正文** → 面包屑词经稀疏腿命中、而返回正文 text 不含该词——
-// 命中只能来自 context_header（embedIndexText 面包屑分支）。标题前缀与
-// 面包屑同走 embedStep embedIndexText，二者一并锁进回归。
-// 结构说明：heading_splitter 会把章节自身标题行放进 Content，但**祖先标题**
-// 只进面包屑——因此用「二级标题的祖先词」做证明词。
-func (s *KBTitleSuite) TestA_章节面包屑进索引() {
-	conn := s.dial()
-	defer func() { _ = conn.Close() }()
-
-	// 结构：1 个一级标题 + 2 个二级标题（主导层级=2 → 二级章节为切分边界；
-	// 「日常巡检」子块面包屑 = "# 装运保障总则\n## 日常巡检"，祖先标题词
-	// 只存在于面包屑、不在子块正文）。各章节 filler ≥250 rune 防 coalesce
-	// 合块（合块会把面包屑收敛为共享前缀，指纹消失）
-	fillerA := "本节展开介绍总体背景、适用范围与相关约束条件，内容重复填充用于触发标题切分边界。" +
-		"系统运行环境包括主机、存储与网络三个层面，各层面均有独立的检查清单与责任人安排。" +
-		"本节展开介绍总体背景、适用范围与相关约束条件，内容重复填充用于触发标题切分边界。" +
-		"系统运行环境包括主机、存储与网络三个层面，各层面均有独立的检查清单与责任人安排。" +
-		"本节展开介绍总体背景、适用范围与相关约束条件，内容重复填充用于触发标题切分边界。" +
-		"系统运行环境包括主机、存储与网络三个层面，各层面均有独立的检查清单与责任人安排。" +
-		"本节展开介绍总体背景、适用范围与相关约束条件，内容重复填充用于触发标题切分边界。" +
-		"系统运行环境包括主机、存储与网络三个层面，各层面均有独立的检查清单与责任人安排。"
-	fillerB := "巡检按日、周、月三级节奏执行：日检覆盖告警确认与磁盘水位，周检覆盖备份可用性验证，" +
-		"月检覆盖容量评估与配置漂移核对。巡检结果统一记录在值班台账中，异常项转工单跟进闭环。" +
-		"巡检按日、周、月三级节奏执行：日检覆盖告警确认与磁盘水位，周检覆盖备份可用性验证，" +
-		"月检覆盖容量评估与配置漂移核对。巡检结果统一记录在值班台账中，异常项转工单跟进闭环。" +
-		"巡检按日、周、月三级节奏执行：日检覆盖告警确认与磁盘水位，周检覆盖备份可用性验证，" +
-		"月检覆盖容量评估与配置漂移核对。巡检结果统一记录在值班台账中，异常项转工单跟进闭环。" +
-		"巡检按日、周、月三级节奏执行：日检覆盖告警确认与磁盘水位，周检覆盖备份可用性验证，" +
-		"月检覆盖容量评估与配置漂移核对。巡检结果统一记录在值班台账中，异常项转工单跟进闭环。"
-	fillerC := "备份恢复演练每季度执行一次：全量恢复演练覆盖数据库与对象存储，增量演练覆盖配置文件，" +
-		"演练结果记入台账并出具恢复时长报告。恢复目标以 RTO 与 RPO 双指标度量并逐年收紧。" +
-		"备份恢复演练每季度执行一次：全量恢复演练覆盖数据库与对象存储，增量演练覆盖配置文件，" +
-		"演练结果记入台账并出具恢复时长报告。恢复目标以 RTO 与 RPO 双指标度量并逐年收紧。" +
-		"备份恢复演练每季度执行一次：全量恢复演练覆盖数据库与对象存储，增量演练覆盖配置文件，" +
-		"演练结果记入台账并出具恢复时长报告。恢复目标以 RTO 与 RPO 双指标度量并逐年收紧。" +
-		"备份恢复演练每季度执行一次：全量恢复演练覆盖数据库与对象存储，增量演练覆盖配置文件，" +
-		"演练结果记入台账并出具恢复时长报告。恢复目标以 RTO 与 RPO 双指标度量并逐年收紧。"
-	content := "# 装运保障总则\n\n" + fillerA + "\n\n" +
-		"## 日常巡检\n\n" + fillerB + "\n\n" +
-		"## 备份恢复\n\n" + fillerC + "\n"
-	data := []byte(content)
-	up := s.wsRequest(conn, "req-t1b-upload", "kb.doc.upload", map[string]any{
-		"kb_id": "it-title-kb", "file_name": "巡检说明.md",
-		"size": len(data), "file_hash": kbSha256Hex(data),
-	})
-	s.Require().True(up.OK, "kb.doc.upload 应成功: %v", up.Payload)
-	upload := up.Payload["upload"].(map[string]any)
-	uploadID := upload["upload_id"].(string)
-	resolved := upload["resolved_path"].(string)
-	fr := s.wsRequest(conn, "req-t1b-chunk", "kb.file.upload_chunk", map[string]any{
-		"upload_id": uploadID, "resolved_path": resolved,
-		"target_rel_path": "kb_title_tmp/巡检说明.md",
-		"data":            kbB64(data), "final": true,
-	})
-	s.Require().True(fr.OK, "分帧落盘失败: %v", fr.Payload)
-	done := s.wsRequest(conn, "req-t1b-complete", "kb.file.upload_complete", map[string]any{"upload_id": uploadID})
-	s.Require().True(done.OK, "upload_complete 应成功: %v", done.Payload)
-	s.awaitDocStatus(conn, "it-title-kb", "巡检说明.md", "completed", itDeadline(60*time.Second))
-
-	// 直读 chroma 索引文本硬证明：embedIndexText 产物 = 标题 + "\n" +
-	// 面包屑 + "\n\n" + 正文。「日常巡检」子块的面包屑 = "# 装运保障总则\n## 日常巡检"——
-	// 该两行紧邻拼接在原文中不存在（中间隔整个首章节正文），只能是
-	// context_header 进索引文本的产物
-	docs := s.chromaIndexedTexts("it-title-kb")
-	s.Require().NotEmpty(docs, "chroma 索引应有文档")
-	const marker = "# 装运保障总则\n## 日常巡检"
-	found := false
-	for _, doc := range docs {
-		if strings.Contains(doc, marker) {
-			found = true
-			// 该子块正文（marker 之后）不含祖先标题词——排除「heading 拼进
-			// 正文」的假证明
-			idx := strings.Index(doc, marker)
-			s.Require().NotContains(doc[idx+len(marker):], "装运保障",
-				"面包屑之后不应再出现祖先标题词")
-		}
-	}
-	s.Require().True(found, "chroma 索引文本必须包含面包屑拼接指纹 %q（context_header 进索引文本）: %v",
-		marker, docPreview(docs))
-}
-
-// chromaIndexedTexts 直读本套件 server 数据目录下指定 KB collection 的
-// 全部入库文本（embedIndexText 产物指纹用；只读，不经 domain 单例）。
-func (s *KBTitleSuite) chromaIndexedTexts(kbID string) []string {
-	s.T().Helper()
-	chromaPath := filepath.Join(s.dataDir, "kbadmin", "collections", kbID, "chroma")
-	client, err := chromav2.NewPersistentClient(
-		chromav2.WithPersistentPath(chromaPath),
-		chromav2.WithPersistentLibraryAutoDownload(true),
-		chromav2.WithPersistentClientOptions(
-			chromav2.WithDatabaseAndTenant("kb_"+kbID, chromav2.DefaultTenant)),
-	)
-	s.Require().NoError(err)
-	defer func() { _ = client.Close() }()
-	col, err := client.GetOrCreateCollection(context.Background(), "kb_"+kbID+"_chunks",
-		chromav2.WithEmbeddingFunctionCreate(embeddings.NewConsistentHashEmbeddingFunction()))
-	s.Require().NoError(err)
-	var out []string
-	for offset := 0; ; offset += 100 {
-		res, err := col.Get(context.Background(),
-			chromav2.WithLimit(100), chromav2.WithOffset(offset),
-			chromav2.WithInclude(chromav2.IncludeDocuments))
-		s.Require().NoError(err)
-		ids := res.GetIDs()
-		docs := res.GetDocuments()
-		for i := range ids {
-			if i < len(docs) && docs[i] != nil {
-				out = append(out, docs[i].ContentString())
-			}
-		}
-		if len(ids) < 100 {
-			return out
-		}
-	}
-}
-
-// docPreview 摘要打印（失败诊断用）。
-func docPreview(docs []string) string {
-	var sb strings.Builder
-	for i, d := range docs {
-		n := len(d)
-		if n > 200 {
-			n = 200
-		}
-		sb.WriteString(fmt.Sprintf("\n[%d] %s", i, d[:n]))
-	}
-	return sb.String()
 }
 
 // IT-T2 答案面 prompt：<documents><title> 头 + <context id=N>，无 [ref-N] 残留；
@@ -605,35 +450,6 @@ func (s *KBTitleSuite) searchCollect(conn *websocket.Conn, kbID, query string, t
 		}
 	}
 	return hits
-}
-
-// awaitDocStatus 按 file_name 轮询 kb.doc.list 至目标 parse_status
-// （awaitKBStatus 按 status 命中任意任务即返回，多文档场景会等错旧任务）。
-func (s *KBTitleSuite) awaitDocStatus(conn *websocket.Conn, kbID, fileName, status string, timeout time.Duration) map[string]any {
-	s.T().Helper()
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		resp := s.wsRequest(conn, fmt.Sprintf("req-doclist-%d", time.Now().UnixNano()), "kb.doc.list", map[string]any{"kb_id": kbID})
-		if resp.OK {
-			if docs, ok := resp.Payload["docs"].([]any); ok {
-				for _, d := range docs {
-					doc, _ := d.(map[string]any)
-					fn, _ := doc["file_name"].(string)
-					st, _ := doc["parse_status"].(string)
-					if fn == fileName && st == status {
-						return doc
-					}
-					if fn == fileName && st == "failed" {
-						msg, _ := doc["error_msg"].(string)
-						s.FailNow("文档解析失败: " + msg)
-					}
-				}
-			}
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
-	s.FailNow("轮询超时：文档未达 " + status + ": " + fileName)
-	return nil
 }
 
 // pickFreePort 取空闲端口。

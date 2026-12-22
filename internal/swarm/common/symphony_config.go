@@ -10,29 +10,28 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 )
 
 // ──────────────────────────── 常量 ────────────────────────────
 
 // 默认值族（对齐 symphony_config.py:12-31 逐条）。
 const (
-	DefaultFingerprintExtractionWorkers   = 1
-	DefaultFingerprintExtractionBatchSize = 1
-	DefaultFingerprintScanMaxDepthIsSet   = false // DEFAULT_FINGERPRINT_SCAN_MAX_DEPTH = None
-	DefaultBuildWorkers                   = 1
-	DefaultBuildMatcherBatchSize          = 12
-	DefaultBuildMaxCandidatesPerSkillRel  = 32
-	DefaultBuildRequireConsensus          = false
-	DefaultBuildMinEdgeConfidence         = 0.5
-	DefaultSymphonyEnabled                = false
-	DefaultEvolutionEnabled               = false
-	DefaultFlowMinSuccesses               = 3
-	DefaultFlowMinPackSuccessRate         = 0.8
-	DefaultOrchestrationMode              = "fast"
-	DefaultOrchestrationTopK              = 3
-	DefaultOrchestrationMaxDepth          = 4
-	DefaultOrchestrationMinEdgeConfidence = 0.5
+	DefaultFingerprintExtractionWorkers    = 1
+	DefaultFingerprintExtractionBatchSize  = 1
+	DefaultFingerprintScanMaxDepthIsSet    = false // DEFAULT_FINGERPRINT_SCAN_MAX_DEPTH = None
+	DefaultBuildWorkers                    = 1
+	DefaultBuildMatcherBatchSize           = 12
+	DefaultBuildMaxCandidatesPerSkillRel   = 32
+	DefaultBuildRequireConsensus           = false
+	DefaultBuildMinEdgeConfidence          = 0.5
+	DefaultSymphonyEnabled                 = false
+	DefaultEvolutionEnabled                = false
+	DefaultFlowMinSuccesses                = 3
+	DefaultFlowMinPackSuccessRate          = 0.8
+	DefaultOrchestrationMode               = "fast"
+	DefaultOrchestrationTopK               = 3
+	DefaultOrchestrationMaxDepth           = 4
+	DefaultOrchestrationMinEdgeConfidence  = 0.5
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -152,13 +151,10 @@ func EvolutionFlowEnabled(config any) bool {
 // config nil 时 Go 侧经 ConfigProvider 注入——语言层承载见 configProvider）。
 func LoadSymphonyConfig(config map[string]any) (*SymphonyConfig, error) {
 	if config == nil {
-		configProviderMu.Lock()
 		if configProvider == nil {
 			configProvider = defaultConfigProvider
 		}
-		loader := configProvider
-		configProviderMu.Unlock()
-		loaded, err := loader()
+		loaded, err := configProvider()
 		if err != nil {
 			return nil, err
 		}
@@ -245,12 +241,7 @@ func ResolveSymphonyEvolutionEnabledFlag(value any) bool {
 
 // configProvider get_config 注入缝（Python from jiuwenswarm.common.config import get_config
 // 的语言层承载；server 侧装配时注入真身）。
-// configProviderMu 保护注入缝的读写：后台构建 goroutine 与热重载/测试装配
-// 可能并发访问该全局（数据竞态防线）。
-var (
-	configProvider   func() (map[string]any, error)
-	configProviderMu sync.Mutex
-)
+var configProvider func() (map[string]any, error)
 
 // defaultConfigProvider 默认读取缝（无 config 包依赖时回空配置——
 // Python get_config() or {} 等价）。
@@ -467,20 +458,15 @@ func expandUser(p string) string {
 
 // ConfigProvider 读取当前配置读取缝（测试/装配面取值用）。
 func ConfigProvider() (map[string]any, error) {
-	configProviderMu.Lock()
-	loader := configProvider
-	configProviderMu.Unlock()
-	if loader == nil {
+	if configProvider == nil {
 		return nil, nil
 	}
-	return loader()
+	return configProvider()
 }
 
 // SetSymphonyConfigLoader 注入 config.yaml 读取缝（对齐 load_symphony_config
 // 内部 from jiuwenswarm.common.config import get_config 的语言层承载——
 // server 侧装配时注入真身，未注入时回空配置）。
 func SetSymphonyConfigLoader(loader func() (map[string]any, error)) {
-	configProviderMu.Lock()
-	defer configProviderMu.Unlock()
 	configProvider = loader
 }

@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"sync"
 	"sync/atomic"
 
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/shared"
@@ -281,16 +280,9 @@ func (b *TreeBuilder) buildTree(skills []map[string]any, verbose bool) *TreeNode
 	root.Description = "Skill capability tree root"
 	b.state.LeafSkills = 0
 	jobs := make(chan *buildJob, 1024)
-	// enqueued 在制作业数（已 spawn 未投递）；原子计数替代 Python
-	// pending/active 双集合，消除 close 与子作业提交的竞态。
-	// 递减挪入 harvestMu 保护的投递段内：保证「计数>0 ⇒ 必有未收割投递」，
-	// 否则主循环可能带着过期计数阻塞在 jobs 接收上（worker 已递减归零退出，
-	// 无人再投递 → 600s 挂死，CI 实证 TestBuildTreeViaBuilder /
-	// TestBuilderNewAndBuild 各一次）
+	// enqueued 在制作业数（已提交未收割）；原子计数替代 Python
+	// pending/active 双集合，消除 close 与子作业提交的竞态
 	var enqueued atomic.Int64
-	// harvestMu 使 worker 侧「递减+投递」与收割侧「缓冲空+计数归零」的联合
-	// 判定互斥，关闭两侧检查窗口交错导致的挂死与漏收
-	var harvestMu sync.Mutex
 	sem := make(chan struct{}, b.maxWorkers)
 
 	submit := func(job QueuedNode) {
@@ -310,36 +302,30 @@ func (b *TreeBuilder) buildTree(skills []map[string]any, verbose bool) *TreeNode
 				}()
 				return b.processNode(job.Node, job.Skills, job.Depth, job.ParentContext, verbose), nil
 			}()
-			harvestMu.Lock()
-			enqueued.Add(-1)
 			jobs <- &buildJob{node: job.Node, depth: job.Depth, groups: groups, err: err}
-			harvestMu.Unlock()
+			enqueued.Add(-1)
 		}(job)
 	}
 
 	submit(QueuedNode{Node: root, Skills: skills, Depth: 0, ParentContext: nil})
 
-	// 收割循环（对齐 wait FIRST_COMPLETED 语义：完成即收割、子组按序入队）。
-	// 退出条件 = 投递缓冲已空且在制归零，二者在锁内联合判定：worker 的
-	// 「递减+投递」整段持锁，杜绝「缓冲已空但投递尚未落袋」的漏收窗口。
-	for {
-		// 先把缓冲收割到空（不持锁；worker 持锁投递只写不读，不互斥）
-		select {
-		case job := <-jobs:
-			b.harvestBuildJob(job, submit)
-			continue
-		default:
+	// 收割循环（对齐 wait FIRST_COMPLETED 语义：完成即收割、子组按序入队；
+	// 在制清零后收割缓冲残余再退出）
+	drain := func() {
+		for {
+			select {
+			case job := <-jobs:
+				b.harvestBuildJob(job, submit)
+			default:
+				return
+			}
 		}
-		harvestMu.Lock()
-		if len(jobs) == 0 && enqueued.Load() == 0 {
-			harvestMu.Unlock()
-			break
-		}
-		harvestMu.Unlock()
-		// 计数>0 ⇒ 必有在制 goroutine 待投递，阻塞收割安全
+	}
+	for enqueued.Load() > 0 {
 		job := <-jobs
 		b.harvestBuildJob(job, submit)
 	}
+	drain()
 
 	b.repairTree(root, skills, verbose)
 	return root

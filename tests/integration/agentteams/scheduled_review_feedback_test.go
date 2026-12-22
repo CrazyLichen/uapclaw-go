@@ -74,23 +74,13 @@ func (s *ReviewFeedbackChainSuite) newChainRail(model *llm.Model) *evolution.Tea
 	rail := evolution.NewTeamSkillEvolutionRail([]string{s.skillsDir}, model, "test-model", "cn",
 		evolution.WithTeamSkillTeamID("alpha"))
 	// 捕获一次读取 SKILL.md 的工具 span（轨迹读取证据）。
-	// 22.8 采集面回收：工具 span 须经订阅进入窗口（手动组装面删除），
-	// 先推送真实 canonical span 再走 hook drain。
 	cbc := &agentinterfaces.AgentCallbackContext{}
 	cbc.SetInputs(&agentinterfaces.InvokeInputs{ConversationID: "sess-chain"})
 	s.Require().NoError(rail.BeforeInvoke(context.Background(), cbc))
-	skillMDPath := filepath.Join(skillDir, "SKILL.md")
-	rail.PushSpanForTest("execute_tool read_file", map[string]string{
-		"gen_ai.operation.name":      "execute_tool",
-		"gen_ai.tool.name":           "read_file",
-		"gen_ai.tool.call.id":        "",
-		"gen_ai.tool.call.arguments": fmt.Sprintf(`{"path": %q}`, skillMDPath),
-		"gen_ai.tool.call.result":    "# data-processor\n\n数据处理技能。",
-	})
 	tcbc := &agentinterfaces.AgentCallbackContext{}
 	tcbc.SetInputs(&agentinterfaces.ToolCallInputs{
 		ToolName: "read_file",
-		ToolArgs: map[string]any{"path": skillMDPath},
+		ToolArgs: map[string]any{"path": filepath.Join(skillDir, "SKILL.md")},
 	})
 	s.Require().NoError(rail.AfterToolCall(context.Background(), tcbc))
 	return rail

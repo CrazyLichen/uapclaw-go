@@ -244,31 +244,17 @@ func (s *TeamDialogSuite) TestTeamContinuousDialog() {
 	var connErr error
 	idle := 0
 	for time.Now().Before(deadline) {
-		// 30s 一段的读窗：CI 慢环境（coverage+冷启动）下 leader 首轮 LLM 前的
-		// 静默可能超过 5s；段内任一帧到达即继续，整段静默才计一次 idle。
-		_ = conn.SetReadDeadline(time.Now().Add(30 * time.Second))
+		_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 		_, raw, err := conn.ReadMessage()
 		if err != nil {
 			// 只有读超时才算"空闲"：团队流事件之间有静默期
 			// （对齐 Python _recv_messages 的 except TimeoutError: continue）。
-			// 注意：gorilla/websocket 读超时后连接读状态损坏，继续在同一连接
-			// 上 ReadMessage 会立即再次返回 timeout 类错误——idle 会在毫秒级
-			// 涨满上限使循环提前退出（CI 50676607410 实证：首帧后静默即假退出，
-			// 观测全 false）。所以超时后必须重连再继续收，才能真正承载
-			// Python 的 continue-on-timeout 语义。
+			// 连接被断等其他错误必须立即记录并退出，否则会被 12 次空读
+			// 掩盖成一堆 "Should be true"，看不出真实原因（CI 42135386234 实证）。
 			var netErr net.Error
 			if errors.As(err, &netErr) && netErr.Timeout() {
 				idle++
-				if idle >= 4 {
-					break
-				}
-				_ = conn.Close()
-				var dialErr error
-				conn, _, dialErr = websocket.DefaultDialer.Dial(
-					fmt.Sprintf("ws://127.0.0.1:%d/ws", s.wsPort), nil)
-				if dialErr != nil {
-					connErr = dialErr
-					s.T().Logf("超时重连失败: %v", dialErr)
+				if idle >= 12 {
 					break
 				}
 				continue

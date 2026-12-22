@@ -140,6 +140,7 @@ func pyAnyListRepr(items []any) string {
 	return "[" + strings.Join(parts, ", ") + "]"
 }
 
+
 // mapSliceOfAny 计划字段的 map 列表双形态提取（[]any 或 []map[string]any——
 // fast 计划内存态为 []map[string]any，rerank/图投影消费需兼容两形态）。
 func mapSliceOfAny(raw any) []map[string]any {

@@ -13,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 
-	agentteamsobs "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/observability"
 	swarmSchema "github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 )
 
@@ -28,22 +27,20 @@ const MainSubjectID = "main"
 // UnassignedSubjectID 无法归属记录的 subject id。Python: UNASSIGNED_SUBJECT_ID :83
 const UnassignedSubjectID = "__unassigned__"
 
-// 轨迹属性键（Python: :85-112）。⚠️ 22.9 真链实证修复：键值必须引用发射面
-// semconv 常量（uapclaw.*）——22.3 品牌改名只改了发射面，本块字面量残留
-// openjiuwen.* 旧键，导致 usage 恒空/记录类别分类失败/EMPTY_SCOPE（D-22.9-9）。
+// 轨迹属性键（Python: :85-112）。
 const (
-	turnIDKey           = agentteamsobs.UCTurnID
-	turnNumberKey       = agentteamsobs.UCTurnNumber
-	inferenceIDKey      = agentteamsobs.UCInferenceID
-	recordKindKey       = agentteamsobs.UCTrajectoryRecordKind
-	eventIDKey          = agentteamsobs.UCTrajectoryEventID
-	eventKindKey        = agentteamsobs.UCTrajectoryEventKind
-	trajectorySubjectID = agentteamsobs.UCTrajectorySubjectID
-	subjectIDKey        = agentteamsobs.UCExecutionSubjectID
-	subjectDisplayName  = agentteamsobs.UCExecutionSubjectDisplayName
-	subjectKindKey      = agentteamsobs.UCExecutionSubjectKind
-	subjectParentID     = agentteamsobs.UCExecutionSubjectParentID
-	subjectSessionID    = agentteamsobs.UCExecutionSubjectSessionID
+	turnIDKey           = "openjiuwen.turn.id"
+	turnNumberKey       = "openjiuwen.turn.number"
+	inferenceIDKey      = "openjiuwen.inference.id"
+	recordKindKey       = "openjiuwen.trajectory.record.kind"
+	eventIDKey          = "openjiuwen.trajectory.event_id"
+	eventKindKey        = "openjiuwen.trajectory.event_kind"
+	trajectorySubjectID = "openjiuwen.trajectory.subject_id"
+	subjectIDKey        = "openjiuwen.execution.subject.id"
+	subjectDisplayName  = "openjiuwen.execution.subject.display_name"
+	subjectKindKey      = "openjiuwen.execution.subject.kind"
+	subjectParentID     = "openjiuwen.execution.subject.parent_id"
+	subjectSessionID    = "openjiuwen.execution.subject.session_id"
 )
 
 // teamSubjectKinds 团队主体种类闭集。Python: _TEAM_SUBJECT_KINDS :136
@@ -1617,10 +1614,10 @@ var conversationKeys = []string{"gen_ai.conversation.id", "session.id", "openjiu
 // langfuseObservationTypeKey / inputMessagesKey / outputMessagesKey / systemInstructionsKey /
 // toolDefinitionsKey / inferenceIDKey —— 轨迹属性键（Python: :89-111）。
 const (
-	subjectSequenceKey         = agentteamsobs.UCTrajectorySubjectSequence
-	sequenceEpochKey           = agentteamsobs.UCTrajectorySequenceEpoch
-	recordedAtKey              = agentteamsobs.UCTrajectoryRecordedAtUnixNano
-	eventPayloadKey            = agentteamsobs.UCTrajectoryPayload
+	subjectSequenceKey         = "openjiuwen.trajectory.subject_sequence"
+	sequenceEpochKey           = "openjiuwen.trajectory.sequence_epoch"
+	recordedAtKey              = "openjiuwen.trajectory.recorded_at_unix_nano"
+	eventPayloadKey            = "openjiuwen.trajectory.payload"
 	operationNameKey           = "gen_ai.operation.name"
 	langfuseObservationTypeKey = "langfuse.observation.type"
 	inputMessagesKey           = "gen_ai.input.messages"

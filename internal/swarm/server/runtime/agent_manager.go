@@ -1206,30 +1206,3 @@ func (am *AgentManager) RootAdapterSnapshot() adapter.AgentAdapter {
 	}
 	return nil
 }
-
-// IsSessionBusy 判断任一缓存 agent 是否正为该会话执行工作。
-// Python: server/diagnosis/host.py is_session_busy（22.9 装配缝；鸭子类型逐 agent
-// 检查在 Go 需类型化访问私有缓存，落位 Manager 方法等价 D-22.9-7）。
-// 检查面：HasSessionRuntime（队列/任务状态）+ sessionManager.GetCurrentTask；
-// adapter 侧 is_session_active 面当前不存在，等价 Python 检查器缺省 None 跳过分支。
-func (am *AgentManager) IsSessionBusy(sessionID string) bool {
-	am.mu.RLock()
-	snapshot := make([]*UapClawSwarm, 0, 8)
-	for _, cached := range am.agents {
-		for _, entry := range cached {
-			if entry != nil && entry.agent != nil {
-				snapshot = append(snapshot, entry.agent)
-			}
-		}
-	}
-	am.mu.RUnlock()
-	for _, agent := range snapshot {
-		if !agent.HasSessionRuntime(sessionID) {
-			continue
-		}
-		if agent.sessionManager != nil && agent.sessionManager.GetCurrentTask(sessionID) {
-			return true
-		}
-	}
-	return false
-}

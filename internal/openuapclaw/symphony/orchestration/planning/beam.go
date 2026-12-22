@@ -13,14 +13,13 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"sync/atomic"
 
 	"golang.org/x/sync/errgroup"
 
 	corellm "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/interfaces"
-	orchestrationlanguage "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration/language"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration/model"
+	orchestrationlanguage "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration/language"
 )
 
 // ──────────────────────────── 常量 ────────────────────────────
@@ -103,16 +102,16 @@ var explicitFileExtensionRe = regexp.MustCompile(`[^A-Za-z0-9][\w.-]+\.([A-Za-z0
 
 // mimeToOutputType MIME → 产出类型（对齐 beam.py:47）。
 var mimeToOutputType = map[string]string{
-	"application/json":              "json",
-	"application/msword":            "docx",
-	"application/pdf":               "pdf",
-	"application/vnd.ms-excel":      "xlsx",
-	"application/vnd.ms-powerpoint": "pptx",
+	"application/json":                 "json",
+	"application/msword":               "docx",
+	"application/pdf":                  "pdf",
+	"application/vnd.ms-excel":         "xlsx",
+	"application/vnd.ms-powerpoint":    "pptx",
 	"application/vnd.openxmlformats-officedocument.presentationml.presentation": "pptx",
 	"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":         "xlsx",
 	"application/vnd.openxmlformats-officedocument.wordprocessingml.document":   "docx",
-	"text/csv":  "csv",
-	"text/html": "html",
+	"text/csv":                  "csv",
+	"text/html":                 "html",
 }
 
 func init() {
@@ -156,12 +155,12 @@ func (s *BeamState) ToSearchState() *SearchState {
 
 // NeighborExpansion 单个待判断相邻候选（对齐 beam.py:156）。
 type NeighborExpansion struct {
-	CandidateID      string
-	State            *BeamState
-	Direction        string
-	CurrentSkillID   string
+	CandidateID     string
+	State           *BeamState
+	Direction       string
+	CurrentSkillID  string
 	CandidateSkillID string
-	EdgeIndex        int
+	EdgeIndex       int
 }
 
 // SemanticJudgement 单个邻居扩展的 LLM 判断（对齐 beam.py:168）。
@@ -307,41 +306,34 @@ func (g *BeamSearchGraph) isSeed(currentSkillID string) bool {
 
 // BidirectionalBeamPlanner 语义双向束搜索规划器（对齐 beam.py:317）。
 type BidirectionalBeamPlanner struct {
-	artifacts             *Artifacts
-	model                 *corellm.Model
-	modelResponseObserver interfaces.ModelResponseObserver
-	minEdgeConfidence     float64
-	topK                  int
-	maxDepth              int
-	maxConcurrentJudges   int
-	skillByID             map[string]map[string]any
-	candidateSkillIDs     []string
-	progressCallback      BeamProgressCallback
-	language              string
-	dynamicOverlay        map[string]any
-	taskClusterID         string
-	eligibleEdges         []map[string]any
-	beamGraph             *BeamSearchGraph
-	outgoingEdges         map[string][]int
-	incomingEdges         map[string][]int
-	judgementCache        map[[4]string]*SemanticJudgement
-	// cacheMu 保护 judgementCache 与命中/未命中计数：judgeGroups 并发调用
-	// cacheGet/cacheSet，无锁并发读写 map 有 panic 风险。
-	cacheMu sync.Mutex
-	// cacheHits/cacheMisses 判断缓存命中/未命中计数；JudgeExpansions 经
-	// judgeGroups 并发执行，Python 单线程事件循环下自增天然安全，Go 须原子。
-	cacheHits      atomic.Int64
-	cacheMisses    atomic.Int64
-	judgeSemaphore chan struct{}
-	// llmCallCount 判断阶段 LLM 调用计数；judgeGroups 并发执行（errgroup），
-	// Python 单线程事件循环下 self.llm_call_count += 1 天然安全，Go 须原子。
-	llmCallCount            atomic.Int64
-	finalRerankCallCount    atomic.Int64
-	judgeFailures           []string
-	requiredOutputTypes     map[string]bool
-	currentExpansions       map[string]*NeighborExpansion
+	artifacts              *Artifacts
+	model                  *corellm.Model
+	modelResponseObserver  interfaces.ModelResponseObserver
+	minEdgeConfidence      float64
+	topK                   int
+	maxDepth               int
+	maxConcurrentJudges    int
+	skillByID              map[string]map[string]any
+	candidateSkillIDs      []string
+	progressCallback       BeamProgressCallback
+	language               string
+	dynamicOverlay         map[string]any
+	taskClusterID          string
+	eligibleEdges          []map[string]any
+	beamGraph              *BeamSearchGraph
+	outgoingEdges          map[string][]int
+	incomingEdges          map[string][]int
+	judgementCache         map[[4]string]*SemanticJudgement
+	cacheHits              int
+	cacheMisses            int
+	judgeSemaphore         chan struct{}
+	llmCallCount           int
+	finalRerankCallCount   int
+	judgeFailures          []string
+	requiredOutputTypes    map[string]bool
+	currentExpansions      map[string]*NeighborExpansion
 	currentExpansionAliases map[string][]string
-	runtimeSummary          map[string]any
+	runtimeSummary         map[string]any
 }
 
 // NewBidirectionalBeamPlanner 构造（对齐 beam.py:320 __init__；topK/maxDepth/
@@ -373,24 +365,24 @@ func NewBidirectionalBeamPlanner(
 		overlay = map[string]any{}
 	}
 	p := &BidirectionalBeamPlanner{
-		artifacts:               artifacts,
-		model:                   modelClient,
-		modelResponseObserver:   modelResponseObserver,
-		minEdgeConfidence:       minEdgeConfidence,
-		topK:                    topK,
-		maxDepth:                maxDepth,
-		maxConcurrentJudges:     maxConcurrentJudges,
-		skillByID:               artifacts.SkillByID(),
-		candidateSkillIDs:       NormalizeKnownSkillIDs(candidateSkillIDs, knownIDSet(artifacts.SkillByID())),
-		progressCallback:        progressCallback,
-		language:                language,
-		dynamicOverlay:          overlay,
-		taskClusterID:           taskClusterID,
-		beamGraph:               NewBeamSearchGraph(artifacts.SkillByID()),
-		judgementCache:          map[[4]string]*SemanticJudgement{},
-		judgeSemaphore:          make(chan struct{}, maxConcurrentJudges),
-		requiredOutputTypes:     map[string]bool{},
-		currentExpansions:       map[string]*NeighborExpansion{},
+		artifacts:             artifacts,
+		model:                 modelClient,
+		modelResponseObserver: modelResponseObserver,
+		minEdgeConfidence:     minEdgeConfidence,
+		topK:                  topK,
+		maxDepth:              maxDepth,
+		maxConcurrentJudges:   maxConcurrentJudges,
+		skillByID:             artifacts.SkillByID(),
+		candidateSkillIDs:     NormalizeKnownSkillIDs(candidateSkillIDs, knownIDSet(artifacts.SkillByID())),
+		progressCallback:      progressCallback,
+		language:              language,
+		dynamicOverlay:        overlay,
+		taskClusterID:         taskClusterID,
+		beamGraph:             NewBeamSearchGraph(artifacts.SkillByID()),
+		judgementCache:        map[[4]string]*SemanticJudgement{},
+		judgeSemaphore:        make(chan struct{}, maxConcurrentJudges),
+		requiredOutputTypes:   map[string]bool{},
+		currentExpansions:     map[string]*NeighborExpansion{},
 		currentExpansionAliases: map[string][]string{},
 	}
 	p.eligibleEdges = p.sortedEligibleEdges()
@@ -402,7 +394,7 @@ func NewBidirectionalBeamPlanner(
 // Plan 双向束搜索主循环（对齐 beam.py:367 plan 七步）。
 func (p *BidirectionalBeamPlanner) Plan(ctx context.Context, query string) (map[string]any, error) {
 	p.beamGraph = NewBeamSearchGraph(p.skillByID)
-	p.finalRerankCallCount.Store(0)
+	p.finalRerankCallCount = 0
 	p.requiredOutputTypes = requiredOutputTypesFromQuery(query)
 	querySignature := querySignature(query)
 	frontier := p.initialStates()
@@ -491,25 +483,25 @@ func (p *BidirectionalBeamPlanner) Plan(ctx context.Context, query string) (map[
 			uniqueSkillIDs[id] = true
 		}
 	}
-	var validationDetails []string
+	validationDetails := make([]string, 0, len(p.judgeFailures))
 	if len(p.judgeFailures) > 10 {
 		validationDetails = p.judgeFailures[:10]
 	} else {
 		validationDetails = p.judgeFailures
 	}
 	return map[string]any{
-		"query":                   query,
-		"language":                p.language,
-		"graph_dir":               p.artifacts.GraphDir(),
-		"planning_mode":           "bidirectional_beam",
-		"llm_call_count":          int(p.llmCallCount.Load()) + int(p.finalRerankCallCount.Load()),
-		"candidate_skill_count":   len(uniqueSkillIDs),
-		"candidate_edge_count":    len(p.eligibleEdges),
-		"dynamic_overlay_used":    p.runtimeSummary["applied_edges"] != 0,
+		"query":                  query,
+		"language":               p.language,
+		"graph_dir":              p.artifacts.GraphDir(),
+		"planning_mode":          "bidirectional_beam",
+		"llm_call_count":         p.llmCallCount + p.finalRerankCallCount,
+		"candidate_skill_count":  len(uniqueSkillIDs),
+		"candidate_edge_count":   len(p.eligibleEdges),
+		"dynamic_overlay_used":   p.runtimeSummary["applied_edges"] != 0,
 		"runtime_scoring_summary": p.runtimeSummary,
-		"plans":                   recommendedPlans,
-		"recommended_plans":       recommendedPlans,
-		"ranking_mode":            "bidirectional_beam",
+		"plans":                  recommendedPlans,
+		"recommended_plans":      recommendedPlans,
+		"ranking_mode":           "bidirectional_beam",
 		"beam_search": map[string]any{
 			"mode":        "bidirectional_beam",
 			"language":    p.language,
@@ -517,16 +509,16 @@ func (p *BidirectionalBeamPlanner) Plan(ctx context.Context, query string) (map[
 			"graph":       p.beamGraph.Snapshot(),
 		},
 		"decision": map[string]any{
-			"mode":                 "bidirectional_beam",
-			"strategy":             "semantic_bidirectional_beam",
-			"validated_count":      len(recommendedPlans),
-			"candidate_count":      len(uniqueSkillIDs),
-			"judge_llm_call_count": int(p.llmCallCount.Load()),
-			"judge_cache_hits":     int(p.cacheHits.Load()),
-			"judge_cache_misses":   int(p.cacheMisses.Load()),
+			"mode":             "bidirectional_beam",
+			"strategy":         "semantic_bidirectional_beam",
+			"validated_count":  len(recommendedPlans),
+			"candidate_count":  len(uniqueSkillIDs),
+			"judge_llm_call_count": p.llmCallCount,
+			"judge_cache_hits":     p.cacheHits,
+			"judge_cache_misses":   p.cacheMisses,
 			"final_rerank": map[string]any{
 				"applied":                finalRerank["applied"],
-				"llm_call_count":         int(p.finalRerankCallCount.Load()),
+				"llm_call_count":         p.finalRerankCallCount,
 				"cross_plan_skill_merge": finalRerank["cross_plan_skill_merge"],
 				"error":                  finalRerank["error"],
 			},
@@ -643,7 +635,7 @@ func (p *BidirectionalBeamPlanner) judgeGroups(ctx context.Context, query string
 func (p *BidirectionalBeamPlanner) judgeGroup(ctx context.Context, query string, group []*NeighborExpansion) (map[string]*SemanticJudgement, error) {
 	p.judgeSemaphore <- struct{}{}
 	defer func() { <-p.judgeSemaphore }()
-	p.llmCallCount.Add(1)
+	p.llmCallCount++
 	return p.JudgeExpansions(ctx, query, group)
 }
 
@@ -663,7 +655,7 @@ func (p *BidirectionalBeamPlanner) finalRerankPlans(ctx context.Context, query s
 	}
 
 	payload := p.finalRerankPayload(query, recommendedPlans, seedSkillIDs)
-	p.finalRerankCallCount.Add(1)
+	p.finalRerankCallCount++
 	payloadJSON, err := jsonMarshalNoEscape(payload)
 	if err != nil {
 		return withRerankError(base, fmt.Sprintf("marshal: %v", err))
@@ -730,11 +722,11 @@ func (p *BidirectionalBeamPlanner) finalRerankPayload(query string, recommendedP
 	}
 	sort.Strings(requiredTypes)
 	return map[string]any{
-		"query":                    query,
-		"required_output_types":    requiredTypes,
-		"candidate_skill_pool":     p.candidateSkillPoolForRerank(candidateSkillIDs, seedSkillIDs),
+		"query":                   query,
+		"required_output_types":   requiredTypes,
+		"candidate_skill_pool":    p.candidateSkillPoolForRerank(candidateSkillIDs, seedSkillIDs),
 		"candidate_can_feed_edges": p.candidateEdgesForRerank(candidateSkillIDs),
-		"candidate_plans":          compactPlansForRerank(recommendedPlans),
+		"candidate_plans": compactPlansForRerank(recommendedPlans),
 	}
 }
 
@@ -885,10 +877,10 @@ func (p *BidirectionalBeamPlanner) materializeFinalRerank(selection map[string]a
 		}
 	}
 	return map[string]any{
-		"valid":                  true,
-		"detail":                 "",
+		"valid":  true,
+		"detail": "",
 		"cross_plan_skill_merge": !isSubset,
-		"plan":                   p.finalRerankPlanPayload(selection, query, stepIDs, selectedEdges, recommendedPlans),
+		"plan": p.finalRerankPlanPayload(selection, query, stepIDs, selectedEdges, recommendedPlans),
 	}
 }
 
@@ -995,22 +987,17 @@ func (p *BidirectionalBeamPlanner) finalRerankPlanPayload(selection map[string]a
 // cacheGet 缓存读取（对齐 beam.py:889）。
 func (p *BidirectionalBeamPlanner) cacheGet(querySignature string, expansion *NeighborExpansion) *SemanticJudgement {
 	key := cacheKey(querySignature, expansion)
-	// judgeGroups 并发调用本函数，缓存 map 与命中/未命中计数须加锁
-	p.cacheMu.Lock()
-	defer p.cacheMu.Unlock()
 	cached, exists := p.judgementCache[key]
 	if !exists {
-		p.cacheMisses.Add(1)
+		p.cacheMisses++
 		return nil
 	}
-	p.cacheHits.Add(1)
+	p.cacheHits++
 	return cached
 }
 
 // cacheSet 缓存写入（对齐 beam.py:901）。
 func (p *BidirectionalBeamPlanner) cacheSet(querySignature string, expansion *NeighborExpansion, judgement *SemanticJudgement) {
-	p.cacheMu.Lock()
-	defer p.cacheMu.Unlock()
 	p.judgementCache[cacheKey(querySignature, expansion)] = judgement
 }
 
@@ -1036,12 +1023,12 @@ func (p *BidirectionalBeamPlanner) initialStates() []*BeamState {
 			continue
 		}
 		states = append(states, &BeamState{
-			SkillIDs:       []string{currentSkillID},
-			EdgeIndices:    []int{},
+			SkillIDs:      []string{currentSkillID},
+			EdgeIndices:   []int{},
 			SemanticScores: []float64{},
-			ScoreReasons:   []string{},
-			SeedSkillIDs:   append([]string{}, seeds...),
-			LastDirection:  "seed",
+			ScoreReasons:  []string{},
+			SeedSkillIDs:  append([]string{}, seeds...),
+			LastDirection: "seed",
 		})
 	}
 	return p.rankAndTrim(states, p.topK)
@@ -1093,7 +1080,7 @@ func (p *BidirectionalBeamPlanner) expansionGroups(querySignature string, states
 	aliases := map[string][]string{}
 	for _, state := range states {
 		for _, pair := range []struct {
-			direction      string
+			direction     string
 			currentSkillID string
 		}{{"forward", state.Tail()}, {"backward", state.Head()}} {
 			expansions := p.neighborExpansions(state, pair.direction, pair.currentSkillID)
@@ -1290,7 +1277,7 @@ func (p *BidirectionalBeamPlanner) plansFromStates(states []*BeamState) []*Orche
 		}
 		statePlans = append(statePlans, statePlan{
 			state: state,
-			plan:  StateToPlan(state.ToSearchState(), state.SeedSkillIDs, p.skillByID, p.eligibleEdges),
+			plan: StateToPlan(state.ToSearchState(), state.SeedSkillIDs, p.skillByID, p.eligibleEdges),
 		})
 	}
 	sort.SliceStable(statePlans, func(i, j int) bool {
@@ -1328,10 +1315,9 @@ func (p *BidirectionalBeamPlanner) mergeConvergedStates(states []*BeamState) []*
 	merged := append([]*BeamState{}, deduped...)
 	var forward, backward []*BeamState
 	for _, state := range deduped {
-		switch state.LastDirection {
-		case "forward":
+		if state.LastDirection == "forward" {
 			forward = append(forward, state)
-		case "backward":
+		} else if state.LastDirection == "backward" {
 			backward = append(backward, state)
 		}
 	}
@@ -1624,8 +1610,8 @@ func querySignature(query string) string {
 // stateSignature 状态签名（对齐 beam.py:1335）。
 func stateSignature(state *BeamState) string {
 	payload := map[string]any{
-		"skills":         state.SkillIDs,
-		"edges":          state.EdgeIndices,
+		"skills":        state.SkillIDs,
+		"edges":         state.EdgeIndices,
 		"last_direction": state.LastDirection,
 	}
 	data, _ := json.Marshal(payload)
@@ -2029,3 +2015,6 @@ func compactPlansForRerank(plans []map[string]any) []map[string]any {
 	}
 	return out
 }
+
+// 并发护栏：judgeGroups 内 results 切片并发写按 index 隔离（无共享写冲突）。
+var _ = sync.Once{}

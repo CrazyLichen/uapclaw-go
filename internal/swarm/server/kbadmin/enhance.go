@@ -374,16 +374,9 @@ func buildQuestionIndex(ctx context.Context, env *pipelineEnv, job *ParseJob,
 // SourceID=chunkID-gqID、ChunkID 指原文——spec §6-4；纯函数便于元数据断言）
 func questionEntry(job *ParseJob, chunkID, question string, seq int) common.TextChunk {
 	// 31.5o：行文本拼文档标题前缀（WeKnora buildKnowledgeIndexContent 对齐
-	// ——title+"\n"+content；问题不带主题上下文时标题保证可召回）。
-	// 标题源对齐 WK KnowledgeTitle→KnowledgeFilename 回退序：docTitle（doc.Title）
-	// 优先，空回退 docName——此前只用 docName 且 runOne 装配顺序缺陷期恒空
-	//（2026-12-21 缺口补齐）
-	prefix := job.docTitle
-	if prefix == "" {
-		prefix = job.docName
-	}
-	if prefix != "" {
-		question = prefix + "\n" + question
+	// ——title+"\n"+content；问题不带主题上下文时标题保证可召回）
+	if job.docName != "" {
+		question = job.docName + "\n" + question
 	}
 	return common.TextChunk{
 		ID:    fmt.Sprintf("%s-gq%d", chunkID, seq),
@@ -467,6 +460,7 @@ func createSummaryChunk(ctx context.Context, env *pipelineEnv, job *ParseJob, su
 		IndexType: "vector", UseCaptionForImages: false}
 	chunk := common.TextChunk{
 		ID:    id,
+		Text:  content,
 		DocID: job.DocID,
 		Metadata: NormalizeVectorMetadata(map[string]any{
 			"chunk_id":    id,
@@ -475,10 +469,6 @@ func createSummaryChunk(ctx context.Context, env *pipelineEnv, job *ParseJob, su
 			"source_type": "summary",
 		}),
 	}
-	// 摘要块索引文本同拼文档标题（对齐 WK knowledge_process.go:3656——summary
-	// 索引 Content=buildKnowledgeIndexContent(knowledge, chunk.EmbeddingContent())；
-	// 与 embedStep embedIndexText 同源，2026-12-21 缺口补齐）
-	chunk.Text = embedIndexText(job.docTitle, common.TextChunk{Text: content, Metadata: chunk.Metadata})
 	success, err := idx.BuildIndex(ctx, []common.TextChunk{chunk}, cfg, env.embedModel,
 		indexer.WithIndexExtra("database_name", "kb_"+job.KBID))
 	if err != nil {

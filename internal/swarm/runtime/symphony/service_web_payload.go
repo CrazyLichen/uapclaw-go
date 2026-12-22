@@ -113,7 +113,9 @@ func WebGraphPayload(
 	resultGraph["pack_edges"] = packEdges
 
 	diagnostics := []map[string]any{}
-	diagnostics = append(diagnostics, mapSliceAny(artifact["diagnostics"])...)
+	for _, item := range mapSliceAny(artifact["diagnostics"]) {
+		diagnostics = append(diagnostics, item)
+	}
 	manifest := map[string]any{}
 	if m, isMap := artifact["config"].(map[string]any); isMap {
 		manifest = m

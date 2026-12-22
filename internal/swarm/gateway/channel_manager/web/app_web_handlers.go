@@ -609,16 +609,6 @@ func RegisterWebHandlers(bind *WebHandlersBindParams) *WebChannel {
 		wc.registerMethod(ms, configForwardToAgent(wc, agentClient, ms), false)
 	}
 
-	// ─── 诊断 diagnosis.* 方法族（22.9，gateway 薄转发 E2A，业务在
-	// AgentServer handleDiagnosisRequest；对齐 trajectory.* 转发模式）───
-	for _, m := range schema.AllReqMethods() {
-		ms := string(m)
-		if !strings.HasPrefix(ms, "diagnosis.") {
-			continue
-		}
-		wc.registerMethod(ms, configForwardToAgent(wc, agentClient, ms), false)
-	}
-
 	// ─── session 薄代理（B1b-7） ───
 	// Python: app_web_handlers.py:5692-5693（两个都是 proxy_unary_request 薄代理）
 	wc.registerMethod("session.rename", sessionProxyForward(wc, agentClient, "session.rename"), false)

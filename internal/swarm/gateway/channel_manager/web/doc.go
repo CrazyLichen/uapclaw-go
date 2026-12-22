@@ -19,7 +19,6 @@
 //	├── web_lifecycle_handlers.go # lifecycle WS 注册面（6 方法转发 + 事件派生 + watch 补投递）
 //	├── web_http_routes.go      # 27-A B2：/api/v1 CORE 路由 + envelope + 三分发通道（unary/stream/history）
 //	├── web_handlers_trajectory_http.go # 22.7：/api/trajectory 八条 GET 读路由 + origin 门 + blob 重组 + zip 导出
-//	├── web_handlers_diagnosis_http.go  # 22.9：diagnosis.* 六条代理路由（origin 门 + body 绑定 + 错误状态映射）
 //	├── http_routes_mapped.go   # 27-A B2：mapped 路由表全量（130 行）+ catalog + 校验
 //	├── web_http_dispatch.go    # 27-A B2：HTTP 分发面（回环信任边界 + Message 构造）
 //	├── web_http_timeouts.go    # 27-A B2：五档超时 env 函数

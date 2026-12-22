@@ -88,14 +88,7 @@ func (s *TeamSkillRailsSystemSuite) TestTeamSkillCreateRail_达阈值入队follo
 	s.Require().NoError(rail.BeforeInvoke(ctx, invokeCbc))
 
 	// 2. 两次 spawn_member 工具调用
-	// 22.8 采集面回收：spawn 计数读窗口轨迹投影——工具 span 须经订阅进入
-	// 窗口（手动组装面已删除），先推送真实 canonical span 再走 hook drain。
 	for i := 0; i < 2; i++ {
-		rail.PushSpanForTest("execute_tool spawn_member", map[string]string{
-			"gen_ai.operation.name": "execute_tool",
-			"gen_ai.tool.name":      "spawn_member",
-			"gen_ai.tool.call.id":   "",
-		})
 		toolCbc := agentinterfaces.NewAgentCallbackContext(agent,
 			&agentinterfaces.ToolCallInputs{
 				ToolName:   "spawn_member",

@@ -43,14 +43,14 @@ func TestPlanStep_ToDict(t *testing.T) {
 
 func TestOrchestrationPlan_ToDict_结构与round(t *testing.T) {
 	p := &OrchestrationPlan{
-		Steps:             []*PlanStep{{SkillID: "a", Name: "A"}},
+		Steps:          []*PlanStep{{SkillID: "a", Name: "A"}},
 		ProducedArtifacts: []*ArtifactRef{{Name: "y", Type: "text", Source: "skill_output"}},
-		MissingInputs:     []map[string]any{},
-		CanFeedEdges:      []map[string]any{},
-		GoalScore:         10.0 / 3,
-		EdgeConfidence:    0.9123456,
-		Status:            "ready",
-		Reasons:           []string{"r1"},
+		MissingInputs:  []map[string]any{},
+		CanFeedEdges:   []map[string]any{},
+		GoalScore:      10.0 / 3,
+		EdgeConfidence: 0.9123456,
+		Status:         "ready",
+		Reasons:        []string{"r1"},
 	}
 	d := p.ToDict()
 	if got := d["goal_score"].(float64); got < 3.3329 || got > 3.3331 {

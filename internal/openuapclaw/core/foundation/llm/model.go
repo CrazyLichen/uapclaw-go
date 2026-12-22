@@ -328,10 +328,6 @@ func (m *Model) Stream(
 		tokenChunkCount := 0
 		waitedSinceProgress := 0.0
 		startedAt := time.Now()
-		// 累计分片（Python: accumulated_chunk = accumulated_chunk + chunk，
-		// model.py:345-349）——自然耗尽后合成 completed_message 供
-		// LLM_STREAM_COMPLETED 携带。
-		var accumulatedChunk *llmschema.AssistantMessageChunk
 
 		for {
 			budget := idleBudget
@@ -418,15 +414,6 @@ func (m *Model) Stream(
 				break
 			}
 
-			// 累计分片（Python: model.py:345-349——AssistantMessageChunk 相加）。
-			if chunk != nil {
-				if accumulatedChunk == nil {
-					accumulatedChunk = chunk
-				} else {
-					accumulatedChunk = accumulatedChunk.Merge(chunk)
-				}
-			}
-
 			chunkCount++
 			waitedSinceProgress += time.Since(waitStartedAt).Seconds()
 			if chunk == nil || chunk.CarriesOutputToken() {
@@ -480,32 +467,6 @@ func (m *Model) Stream(
 				return
 			}
 		}
-
-		// 自然耗尽收尾（Python: model.py:352-361——流正常结束后触发
-		// LLM_STREAM_COMPLETED，携带累计合成的 completed_message；异常路径
-		// 与消费方放弃不触发）。该事件是流式 llm span 的统一收尾信号
-		//（call_scope.go：经 Model 路由的调用以 LLM_STREAM_COMPLETED 终止），
-		// 缺失会导致观测 handler 的 finalize 永不执行——22.9 真链实证：
-		// llm span 被强制收口、gen_ai.usage.* 全丢、成本时间线 token 恒空。
-		completedMessage := &llmschema.AssistantMessage{}
-		if accumulatedChunk != nil {
-			completedMessage = accumulatedChunk.ToAssistantMessage()
-		}
-		completedData := &callback.LLMCallEventData{
-			Event:         callback.LLMStreamCompleted,
-			ModelName:     modelName,
-			ModelProvider: m.ClientConfig.ClientProvider,
-			IsStream:      true,
-			Response:      completedMessage,
-			Extra: map[string]any{
-				"model_config":        m.ModelConfig,
-				"model_client_config": m.ClientConfig,
-			},
-		}
-		if completedMessage.UsageMetadata != nil {
-			completedData.Usage = completedMessage.UsageMetadata
-		}
-		_ = fw.TriggerLLM(ctx, completedData)
 	}()
 
 	return out, nil
