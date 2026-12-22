@@ -236,7 +236,7 @@ func (w *BaseWorkflow) AddConditionalConnection(srcCompID any, router any) error
 			return err
 		}
 		w.graph.AddConditionalEdges(src, r)
-		// Register branch target mapping for CNF barrier resolution at compile time
+		// 编译期登记分支目标映射，供 CNF barrier 求解使用
 		//（_workflow.py:284-285 逐字复刻：len>1 才登记）
 		allTargets := r.AllTargets()
 		if len(allTargets) > 1 {

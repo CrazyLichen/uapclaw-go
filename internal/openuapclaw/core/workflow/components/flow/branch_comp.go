@@ -68,7 +68,7 @@ func (c *BranchComponent) AddComponent(g *graph.PregelGraph, nodeID string, wait
 	}
 	g.AddNode(nodeID, c.ToExecutable(), opts...)
 	g.AddConditionalEdges(nodeID, c.router)
-	// Register branch targets for CNF barrier resolution at compile time
+	// 编译期登记分支目标，供 CNF barrier 求解使用
 	//（branch_comp.py:45-49 逐字复刻：len>1 才登记）
 	allTargets := c.router.AllTargets()
 	if len(allTargets) > 1 {

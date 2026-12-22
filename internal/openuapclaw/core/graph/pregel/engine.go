@@ -116,18 +116,18 @@ func (l *PregelLoop) Init(ctx context.Context) error {
 	}
 	// engine.py:45-58
 	if isResume(state) {
-		// Restore barrier channel
+		// 恢复 barrier 通道
 		l.Manager.Restore(state.ChannelValues)
-		// restore loop node version
+		// 恢复循环节点版本
 		l.NodeVersion = state.NodeVersion
-		// Restore step
+		// 恢复步数
 		l.Step = state.Step
 		l.MaxStep = state.Step + l.Config.RecursionLimit
-		// Restore task result message
+		// 恢复任务结果消息
 		for _, msg := range state.PendingBuffer {
 			l.Manager.BufferMessage(msg)
 		}
-		// Pending node
+		// 待调度节点
 		if state.PendingNode != nil {
 			l.retryPendingNodes = state.PendingNode
 		}
@@ -311,8 +311,8 @@ func (l *PregelLoop) runStep(ctx context.Context) error {
 		Int("step", l.Step).
 		Str("active_nodes", strings.Join(l.ActiveNodes, ",")).
 		Msg("Start to run graph super-step")
-	// engine.py:111-127 Determine tasks for this round
-	// Retry tasks from graph state
+	// engine.py:111-127 确定本轮任务
+	// 从图状态恢复重试任务
 	if len(l.retryPendingNodes) > 0 {
 		names := make([]string, 0, len(l.retryPendingNodes))
 		for name := range l.retryPendingNodes {
@@ -320,12 +320,12 @@ func (l *PregelLoop) runStep(ctx context.Context) error {
 		}
 		sort.Strings(names) // Python dict.keys() 序无契约；对齐 GetReadyNodes D-4 稳定序
 		l.ActiveNodes = names
-		// Clear retry queue (scheduled this round)
+		// 清空本轮已排程的重试队列
 		l.retryPendingNodes = nil
 	} else {
-		// First in
+		// 首轮就绪
 		readyNodes := l.Manager.GetReadyNodes()
-		// Active nodes
+		// 激活节点
 		l.ActiveNodes = nil
 		for _, n := range readyNodes {
 			if _, ok := l.Graph.Nodes[n]; ok && n != End {
@@ -339,7 +339,7 @@ func (l *PregelLoop) runStep(ctx context.Context) error {
 		if l.Manager.IsEmpty() {
 			return errGraphEnd // End
 		}
-		// Only flush buffer
+		// 仅冲刷缓冲区
 		if err := l.Manager.Flush(); err != nil {
 			return err
 		}

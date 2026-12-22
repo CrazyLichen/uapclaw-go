@@ -456,7 +456,7 @@ func chatIdentityError(method string, headers http.Header, params map[string]any
 		if v, ok := params[field]; ok && v != nil {
 			bodyValue = strings.TrimSpace(toStr(v))
 		}
-		// Match routing normalization: missing/null/blank identity is unset.
+		// 与路由归一化口径一致：缺失/null/空白身份视为未设置。
 		if headerValue != "" && bodyValue != "" && bodyValue != headerValue {
 			body := map[string]any{
 				"request_id": requestID,

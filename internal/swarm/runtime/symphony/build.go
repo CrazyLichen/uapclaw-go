@@ -358,7 +358,7 @@ func (b *SymphonyGraphBuilder) Build(
 	var graphResolutionMu sync.Mutex
 
 	prepareArtifact := func(versionDir string) error {
-		// Complete the version before agent-core switches current.json（注释原文）
+		// 在 agent-core 切换 current.json 之前把版本补齐（对齐 Python 原注释语义）
 		graphPayload, err := ReadJSONFile(filepath.Join(versionDir, "graph.json"))
 		if err != nil {
 			return err

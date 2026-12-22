@@ -95,9 +95,8 @@ func (s *SwarmSymphonyService) cachedGraphStatus(
 		return cached
 	}
 	buildStatus := func() map[string]any {
-		// Freshness follows the model identity captured by the published graph.
-		// The current default model is an online planning concern and must not
-		// make that graph stale merely because it changed.（注释原文）
+		// 新鲜度跟随发布图谱捕获的模型身份：当前默认模型是在线规划关注点，
+		// 仅因默认模型变更不应让该图谱失效。（对齐 Python 原注释语义）
 		result, err := GraphStatus(skillsRoot, graphDir, nil, config, nil)
 		if err != nil {
 			return map[string]any{"success": false, "detail": fmt.Sprintf("%v", err)}

@@ -34,7 +34,7 @@ type contentBlock struct {
 type assistantMessage struct {
 	// ID 消息 id
 	ID string `json:"id,omitempty"`
-	// Content content blocks
+	// Content 内容块列表
 	Content []contentBlock `json:"content"`
 }
 
