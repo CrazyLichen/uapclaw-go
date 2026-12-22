@@ -78,6 +78,27 @@ func ReleaseObservability() {
 	extdemand.ReleaseObservabilityDemand(runtimeKey)
 }
 
+// ShutdownAgentObservability 关停单 agent 观测（Python
+// shutdown_agent_observability，agent_observability.py:227-245）：
+// 轨迹 runtime 反向生命周期 + 本同步持有 demand 时释放并复位 syncActive。
+// 与 SyncAgentObservability 的 disable 分支同语义；宿主/测试以
+// sync 路径（SyncAgentObservability）启用过观测后，收口必须走本函数
+// 而非 ReleaseObservability——后者不复位 syncActive，残留标志会让下一次
+// disable 分支误关他人持有的 provider（TrajectoryPipeline e2e 实证）。
+func ShutdownAgentObservability() {
+	lifecycleLock.Lock()
+	defer lifecycleLock.Unlock()
+	SyncTrajectoryRuntime(&config.TrajectoryStoreSettings{}, nil, "agent")
+	if !syncActive {
+		return
+	}
+	tracingEnabled = false
+	ResetRunRootSpans()
+	extdemand.ReleaseObservabilityDemand(runtimeKey)
+	syncActive = false
+	logger.Info(logComponent).Msg("[AgentObservability] disabled")
+}
+
 // IsTracingEnabled 单 agent 运行是否应开根 span。
 // Python: is_tracing_enabled（setup.py:116-119）。
 func IsTracingEnabled() bool {
