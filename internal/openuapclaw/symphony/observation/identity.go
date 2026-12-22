@@ -17,10 +17,10 @@
 package observation
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"bytes"
 	"fmt"
 	"sort"
 	"strings"
@@ -194,12 +194,12 @@ func (e *EdgeIdentity) IdentityHash() string {
 // ToDict 投影为字典（对齐 identity.py:68 to_dict）。
 func (e *EdgeIdentity) ToDict() map[string]any {
 	return map[string]any{
-		"identity_schema":      PointEdgeIdentitySchema,
-		"source_id":            e.SourceID,
-		"target_id":            e.TargetID,
-		"relation_type":        e.RelationType,
-		"source_content_hash":  e.SourceContentHash,
-		"target_content_hash":  e.TargetContentHash,
+		"identity_schema":     PointEdgeIdentitySchema,
+		"source_id":           e.SourceID,
+		"target_id":           e.TargetID,
+		"relation_type":       e.RelationType,
+		"source_content_hash": e.SourceContentHash,
+		"target_content_hash": e.TargetContentHash,
 	}
 }
 

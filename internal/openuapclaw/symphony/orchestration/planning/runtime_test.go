@@ -9,11 +9,11 @@ import (
 
 // runtimeArtifacts 两技能 a→b can_feed 0.9 的最小工件（另含孤立技能 c 供 runtime-only 边端点）。
 func runtimeArtifacts() *Artifacts {
-	return &Artifacts{		Skills: []map[string]any{
-			{"id": "a", "name": "A"},
-			{"id": "b", "name": "B"},
-			{"id": "c", "name": "C"},
-		},
+	return &Artifacts{Skills: []map[string]any{
+		{"id": "a", "name": "A"},
+		{"id": "b", "name": "B"},
+		{"id": "c", "name": "C"},
+	},
 		Graph: map[string]any{"edges": []any{
 			map[string]any{"type": "can_feed", "source": "skill:a", "target": "skill:b", "confidence": 0.9},
 		}},

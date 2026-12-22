@@ -161,4 +161,3 @@ func plannerProgressCallback(callback ProgressCallback) planning.BeamProgressCal
 		emitPlanEvent(callback, event, details)
 	}
 }
-
