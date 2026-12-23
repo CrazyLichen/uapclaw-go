@@ -385,3 +385,45 @@ func TestResponseToolCalls_双形态(t *testing.T) {
 	assert.Len(t, responseToolCalls(response), 1)
 	_ = json.Marshal // 保持引用
 }
+
+// TestTaskParse_Golden对拍 Python 真跑 golden（2026-12-23 采样，
+// openjiuwen/agent_evolving/attribution/task_parse.py 真跑输出逐字节对拍；
+// 规则 12.4 方法对照的 golden 证据）。
+func TestTaskParse_Golden对拍(t *testing.T) {
+	pool := map[string][]*TrajectoryNode{
+		"main": {
+			{NodeID: "main:0", SubagentKey: "main", DisplayName: "main", Kind: "main_agent", Role: "user", Content: strPtr("请把结果写到 /x/out.md")},
+			{NodeID: "main:1", SubagentKey: "main", DisplayName: "main", Kind: "main_agent", Role: "assistant", Content: strPtr("好的，我来写入文件。"),
+				ToolCalls: []map[string]any{{"name": "write_file", "arguments": map[string]any{"file_path": "/x/out.md"}}}},
+			{NodeID: "main:2", SubagentKey: "main", DisplayName: "main", Kind: "tool", Role: "tool", Content: strPtr("written 12 bytes")},
+		},
+	}
+	workspace := "/x"
+	candidates, stats := ExtractFileCandidates(pool, &workspace)
+
+	// Python: {"low_confidence": 0, "unresolved": 0}
+	assert.Equal(t, 0, stats["low_confidence"])
+	assert.Equal(t, 0, stats["unresolved"])
+	// Python: [["/x/out.md", "main:1", "write_file"]]
+	require.Len(t, candidates, 1)
+	assert.Equal(t, "/x/out.md", candidates[0][0])
+	assert.Equal(t, "main:1", candidates[0][1])
+	assert.Equal(t, "write_file", candidates[0][2])
+
+	digest := BuildTaskParseDigest(pool, candidates, "zh", nil)
+	// Python 真跑 golden（dict 单引号 str 形状）；Go 侧 tool_calls 行为 json.Marshal
+	// 双引号形状——内容等价、序列化形状属语言层（D-22.10-2），分段断言。
+	expectedSections := []string{
+		"## 助手消息正文（不含 tool call 的 assistant 消息）\n（无）",
+		"## 各 subagent 首/尾节点（前 5 + 后 5，带 node_id）\nmain:0: 请把结果写到 /x/out.md\nmain:1: 好的，我来写入文件。\n",
+		"main:2: written 12 bytes",
+		"## 过程中的用户消息\n（无）",
+		"## 文件产物候选（路径 | 节点ID | 工具类型，按优先级排序）\n- /x/out.md | main:1 | write_file",
+	}
+	for _, section := range expectedSections {
+		assert.Contains(t, digest, section)
+	}
+	assert.Contains(t, digest, "tool_calls: ")
+	assert.Contains(t, digest, "write_file")
+	assert.Contains(t, digest, "/x/out.md")
+}

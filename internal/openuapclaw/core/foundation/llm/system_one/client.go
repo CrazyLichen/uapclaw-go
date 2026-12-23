@@ -96,12 +96,18 @@ func NewJevSystemOneClient(config JevSystemOneClientConfig) (*JevSystemOneClient
 	if backoff == 0 && config.RetryBackoff == 0 {
 		backoff = 0.5
 	}
+	// max_retries 默认 2（client.py:93）；显式传 0 也按默认（与 backoff 同口径，
+	// Python max_retries 负数报错、0 走默认分支）。
+	maxRetries := config.MaxRetries
+	if maxRetries == 0 {
+		maxRetries = 2
+	}
 	return &JevSystemOneClient{
 		apiKey:        config.APIKey,
 		apiBase:       trimSuffix(config.APIBase, "/"),
 		modelName:     config.ModelName,
 		timeout:       timeout,
-		maxRetries:    config.MaxRetries,
+		maxRetries:    maxRetries,
 		retryBackoff:  backoff,
 		endpointPath:  endpointPath,
 		customHeaders: config.CustomHeaders,

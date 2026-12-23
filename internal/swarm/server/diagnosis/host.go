@@ -203,7 +203,9 @@ func (h *DiagnosisHost) dispatch(ctx context.Context, method schema.ReqMethod, s
 		if err != nil {
 			return nil, err
 		}
-		record, err := service.Start(ctx, sessionID, *runRequest)
+		// run 为后台任务（Python asyncio.create_task 语义）：与请求生命周期解耦，
+		// 请求应答（202）返回后任务继续跑；取消走 state.cancel（cancel RPC/shutdown）。
+		record, err := service.Start(context.Background(), sessionID, *runRequest)
 		if err != nil {
 			return nil, err
 		}

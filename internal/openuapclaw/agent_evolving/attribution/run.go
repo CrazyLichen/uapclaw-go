@@ -531,7 +531,8 @@ func RuleJevResult(signals []*DiagnosticSignal, runMeta map[string]any, userAttr
 // KeepUserFeedback 剔除任务解析判非反馈的用户消息（run.py:432）。
 // 返回保留信号与剔除数。
 func KeepUserFeedback(signals []*DiagnosticSignal, feedback []string) ([]*DiagnosticSignal, int) {
-	texts := map[string]bool{}
+	// 反馈文本按信号截断口径归一后建集合（run.py:432-440）。
+	texts := make(map[string]bool, len(feedback))
 	for _, text := range feedback {
 		texts[truncate(text, signalTextLimit)] = true
 	}

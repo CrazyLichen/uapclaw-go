@@ -91,7 +91,8 @@ func (s *TrajectoryTeamViewRealE2ESuite) SetupSuite() {
   path: %s
 models:
   defaults:
-    - model_client_config:
+    - model_id: real_e2e_model
+      model_client_config:
         model_name: %s
         client_provider: OpenAI
         api_key: %s
@@ -167,7 +168,7 @@ func (s *TrajectoryTeamViewRealE2ESuite) TearDownSuite() {
 	s.BaseIntegrationSuite.TearDownSuite()
 }
 
-// TestA诊断生命周期真链 真链完结步 → run 202 → 终态 ENGINE_UNAVAILABLE →
+// TestA诊断生命周期真链 真链完结步 → run 202 → 终态（22.10 正式引擎）→
 // list → delete 204（HTTP 代理面全走，22.9 修复后的解包语义）。
 func (s *TrajectoryTeamViewRealE2ESuite) TestA诊断生命周期真链() {
 	base := s.baseURL()
@@ -225,15 +226,28 @@ func (s *TrajectoryTeamViewRealE2ESuite) TestA诊断生命周期真链() {
 			}
 		}
 		return status == "failed" || status == "completed"
-	}, 30*time.Second, 1*time.Second, "诊断记录应达终态（桩引擎 failed）")
+	}, 180*time.Second, 2*time.Second, "诊断记录应达终态（22.10 正式引擎：rule 模式完结或引擎错误闭集失败）")
 
-	// 终态错误体：ENGINE_UNAVAILABLE（桩契约，22.10 换引擎后消失）。
+	// 终态错误闭集：22.10 正式引擎后桩码消失；failed 时错误码须在闭集内
+	// （EMPTY_SCOPE=span 未收敛瞬态 / MODEL_*=模型侧 / TASK_INCOMPLETE 等）。
 	resp, err := http.Get(base + "/api/trajectory/sessions/" + sid + "/diagnoses/" + recordID)
 	s.Require().NoError(err)
 	raw, _ := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
 	s.Require().Equal(200, resp.StatusCode)
-	s.Require().Contains(string(raw), "ENGINE_UNAVAILABLE", "终态记录应含桩错误码")
+	var finalPayload map[string]any
+	s.Require().NoError(json.Unmarshal(raw, &finalPayload))
+	finalStatus, _ := finalPayload["status"].(string)
+	if finalStatus == "failed" {
+		errObj, _ := finalPayload["error"].(map[string]any)
+		s.Require().NotNil(errObj, "failed 记录应带 error: %s", string(raw))
+		code, _ := errObj["code"].(string)
+		allowed := map[string]bool{
+			"EMPTY_SCOPE": true, "MODEL_UNAVAILABLE": true, "MODEL_OUTPUT_INVALID": true,
+			"MODEL_CALL_FAILED": true, "TASK_INCOMPLETE": true, "MULTIPLE_UNRELATED_TASKS": true,
+		}
+		s.Require().True(allowed[code], "failed 错误码应属闭集，实际=%s 原始=%s", code, string(raw))
+	}
 
 	// list：恰一条（新→旧）。
 	listResp, listErr := http.Get(base + "/api/trajectory/sessions/" + sid + "/diagnoses")
@@ -483,4 +497,119 @@ func (s *TrajectoryTeamViewRealE2ESuite) callTrajectory(method string, params ma
 		_ = json.Unmarshal(raw, frame)
 		return frame
 	}
+}
+
+// ──────────────────────────── 22.10 真链引擎套件（T17） ────────────────────────────
+
+// DiagnosisAttributionRealE2ESuite 22.10 真链 e2e（T17，用户裁决）：真实拉起
+// uapclaw 整进程（真实网关+AgentServer+ark 真模型），诊断 run 以 rule 降级
+// 模式跑完整三阶段——task_parse 真解析、keyword rule 信号、attribution agent
+// 真调字段窗口工具并提交摘要。JEV 真链依赖本地 kev 部署（D-22.10-3），
+// 未部署时本套件即 rule 模式主路径；Reward 引擎桩失败走降级（D-22.10-10）。
+type DiagnosisAttributionRealE2ESuite struct {
+	TrajectoryTeamViewRealE2ESuite
+}
+
+// TestDiagnosisAttributionRealE2ESuite 套件入口。
+func TestDiagnosisAttributionRealE2ESuite(t *testing.T) {
+	suite.Run(t, new(DiagnosisAttributionRealE2ESuite))
+}
+
+// TestA真链引擎全链_rule模式 真模型聊天 → subjects 收敛（含 llm span 落链，
+// 22.9 真链已实证）→ diagnosis run → 记录 completed + 摘要非占位 +
+// run_meta.keyword.mode=rule。
+func (s *DiagnosisAttributionRealE2ESuite) TestA真链引擎全链_rule模式() {
+	if os.Getenv("LLM_API_KEY") == "" {
+		s.T().Skip("需要 LLM_API_KEY 环境变量，跳过 22.10 真链套件")
+	}
+	base := s.baseURL()
+	sid := s.realChatSession("用一句话介绍一下你自己，不要调用任何工具。")
+
+	// subjects 收敛（真链 llm/tool span 落链批窗口）。
+	s.Require().Eventually(func() bool {
+		frame := s.callTrajectory("trajectory.subjects.list",
+			map[string]any{"session_id": sid, "after_revision": 0})
+		if !frame.OK {
+			return false
+		}
+		result, _ := frame.Payload["result"].(map[string]any)
+		if result == nil {
+			return false
+		}
+		items, _ := result["items"].([]any)
+		return len(items) > 0
+	}, 60*time.Second, 1*time.Second, "subjects.list 应收敛非空")
+
+	// run：full scope 启动；202 但 excluded_running 非空时等 span 收敛重试。
+	var diagnosisID string
+	for attempt := 0; attempt < 30 && diagnosisID == ""; attempt++ {
+		runResp, err := http.Post(base+"/api/trajectory/sessions/"+sid+"/diagnoses",
+			"application/json", strings.NewReader(`{"scope":{"kind":"full"},"locale":"zh"}`))
+		s.Require().NoError(err)
+		raw, _ := io.ReadAll(runResp.Body)
+		_ = runResp.Body.Close()
+		var payload map[string]any
+		s.Require().NoError(json.Unmarshal(raw, &payload))
+		if runResp.StatusCode == 202 {
+			if input, _ := payload["input"].(map[string]any); input != nil {
+				if excluded, _ := input["excluded_running"].([]any); len(excluded) > 0 {
+					cancelResp, cancelErr := http.Post(
+						base+"/api/trajectory/sessions/"+sid+"/diagnoses/"+payload["diagnosis_id"].(string)+"/cancel",
+						"application/json", nil)
+					s.Require().NoError(cancelErr)
+					_ = cancelResp.Body.Close()
+					time.Sleep(2 * time.Second)
+					continue
+				}
+			}
+			diagnosisID, _ = payload["diagnosis_id"].(string)
+			break
+		}
+		code, _ := payload["code"].(string)
+		s.Require().True(code == "EMPTY_SCOPE" || code == "DIAGNOSIS_ALREADY_RUNNING",
+			"run 非预期失败（attempt %d）", attempt)
+		time.Sleep(2 * time.Second)
+	}
+	s.Require().NotEmpty(diagnosisID, "run 应最终 202 启动")
+
+	// 终态收敛（真模型 task_parse+attribution 可达分钟级）。
+	var record map[string]any
+	for attempt := 0; attempt < 150; attempt++ {
+		frame := s.callTrajectory("diagnosis.get", map[string]any{
+			"session_id": sid, "diagnosis_id": diagnosisID})
+		if frame.OK {
+			result, _ := frame.Payload["result"].(map[string]any)
+			if result == nil {
+				result = frame.Payload
+			}
+			state, _ := result["status"].(string)
+			if state == "completed" || state == "failed" {
+				record = result
+				break
+			}
+			if attempt%15 == 0 {
+				s.T().Logf("诊断运行中（attempt %d）status=%s", attempt, state)
+			}
+		}
+		time.Sleep(2 * time.Second)
+	}
+	s.Require().NotNil(record, "诊断记录应到终态")
+	s.Require().Equal("completed", record["status"], "真链 rule 模式应正常完结，记录=%v", record)
+
+	// 摘要：attribution/摘要 agent 真实产出（非占位兜底文案）。
+	summary, _ := record["trajectory_summary"].(string)
+	s.Require().NotEmpty(summary, "轨迹摘要应非空")
+	s.Require().NotContains(summary, "未能生成轨迹摘要", "摘要应为引擎产出而非兜底")
+
+	// run_meta：keyword 腿 rule 模式（无 JEV）。
+	if runMeta, ok := record["run_meta"].(map[string]any); ok {
+		if keyword, ok := runMeta["keyword"].(map[string]any); ok {
+			mode, _ := keyword["mode"].(string)
+			s.Require().Equal("rule", mode, "无 JEV 时 keyword 腿应为 rule 模式")
+		}
+	}
+
+	// list 可见。
+	list := s.callTrajectory("diagnosis.list", map[string]any{"session_id": sid})
+	s.Require().True(list.OK, "diagnosis.list 应成功")
 }

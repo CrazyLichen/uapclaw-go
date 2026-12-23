@@ -406,8 +406,11 @@ func (e *AttributionCoreEngine) runStages(ctx context.Context, inputs *EngineInp
 	// 阶段一
 	parsed, taskErr := e.stageTaskParse(ctx, inputs, text, queue, sink, modelName, sliced, workspace, taskParseLLM)
 	if taskErr != nil {
-		if parseErr, ok := taskErr.(*attribution.TaskParseError); ok && summaryOnlyParseCodes[normalizeParseCode(parseErr.ErrorType)] {
-			queue.push(&EngineEvent{StageID: "task_parse", Kind: EngineEventStageFinished, Status: strPtrEngine("completed"), Summary: strPtrEngine(parseErr.Message)})
+		// 摘要兜底（attribution_engine.py:833）：stage 已把 TaskParseError 转
+		// EngineError，此处按引擎码判定（TASK_INCOMPLETE/MULTIPLE_UNRELATED_TASKS
+		// → 摘要专用运行，TASK_INCOMPLETE 记为引擎错误上抛）。
+		if engineErr, ok := taskErr.(*EngineError); ok && summaryOnlyParseCodes[engineErr.Code] {
+			queue.push(&EngineEvent{StageID: "task_parse", Kind: EngineEventStageFinished, Status: strPtrEngine("completed"), Summary: strPtrEngine(engineErr.Message)})
 			sink.redirectStage("attribution", "task_parse")
 			summary := e.summaryOnly(ctx, inputs, text, queue, modelName, sliced, taskHintFromRequests(sliced))
 			sink.clearStageRedirect("attribution")
@@ -1066,7 +1069,21 @@ func anyNonPerfect(signals []*attribution.DiagnosticSignal) bool {
 }
 
 // normalizeParseCode 解析错误码归一（error_type 与 EngineError 码同名闭集）。
-func normalizeParseCode(code string) string { return code }
+// normalizeParseCode 把 TaskParseError.ErrorType（python 错误名）归一为引擎码：
+// incomplete_task→TASK_INCOMPLETE / multiple_unrelated_tasks→MULTIPLE_UNRELATED_TASKS
+// / invalid_response→MODEL_OUTPUT_INVALID（与 stageTaskParse 的 switch 映射一致）。
+func normalizeParseCode(code string) string {
+	switch code {
+	case "incomplete_task":
+		return "TASK_INCOMPLETE"
+	case "multiple_unrelated_tasks":
+		return "MULTIPLE_UNRELATED_TASKS"
+	case "invalid_response":
+		return "MODEL_OUTPUT_INVALID"
+	default:
+		return code
+	}
+}
 
 // timeNowUnixNano 当前纳秒。
 func timeNowUnixNano() int64 { return timeNowNanos() }

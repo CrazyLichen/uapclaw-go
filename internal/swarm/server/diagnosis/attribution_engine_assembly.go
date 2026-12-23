@@ -3,6 +3,8 @@ package diagnosis
 import (
 	"context"
 
+	commonschema "github.com/uapclaw/uapclaw-go/internal/common/schema"
+
 	modelclients "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
 	hconfig "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/harness_config"
 
@@ -77,10 +79,30 @@ type taskParseLLMAdapter struct {
 	model *llm.Model
 }
 
-// Invoke 一次调用并归一响应（tool_calls 取 AssistantMessage.ToolCalls）。
+// Invoke 一次调用并归一响应（tool_calls 取 AssistantMessage.ToolCalls）；
+// tools 以 WithTools 选项下发（Python completion(tools=...) 等价）。
 func (a *taskParseLLMAdapter) Invoke(messages []map[string]any, tools []map[string]any) (attribution.TaskParseResponse, error) {
 	params := messagesToParam(messages)
-	response, err := a.model.Invoke(context.Background(), params)
+	var options []modelclients.InvokeOption
+	for _, toolMap := range tools {
+		// 归一两种形状：{"type":"function","function":{name,description,parameters}}
+		// 与扁平 {name,description,parameters}（OpenAI wire 形态与 Python dict 形态）。
+		function, _ := toolMap["function"].(map[string]any)
+		if function == nil {
+			function = toolMap
+		}
+		name, _ := function["name"].(string)
+		if name == "" {
+			name, _ = toolMap["name"].(string)
+		}
+		description, _ := function["description"].(string)
+		parameters, _ := function["parameters"].(map[string]any)
+		if name == "" {
+			continue
+		}
+		options = append(options, modelclients.WithTools(commonschema.NewToolInfo(name, description, parameters)))
+	}
+	response, err := a.model.Invoke(context.Background(), params, options...)
 	if err != nil {
 		return attribution.TaskParseResponse{}, err
 	}
