@@ -3,8 +3,7 @@ package providers
 import (
 	"context"
 	"fmt"
-	"os"
-
+	"github.com/google/uuid"
 	config "github.com/uapclaw/uapclaw-go/internal/common/config"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/agent/coordination/scheduling"
@@ -23,6 +22,7 @@ import (
 	swarmcommon "github.com/uapclaw/uapclaw-go/internal/swarm/common"
 	swarmsymphony "github.com/uapclaw/uapclaw-go/internal/swarm/runtime/symphony"
 	skillruntime "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/skill"
+	"os"
 )
 
 // evolution_rails.go —— swarm 装配的技能演进 rail provider（leader/teammate 分派）。
@@ -206,9 +206,14 @@ func buildEvolutionLLMFrom(modelConfig map[string]any) (*llm.Model, string, erro
 	if provider == "" {
 		return nil, modelName, fmt.Errorf("evolution LLM 构建失败（config 无有效模型）")
 	}
+	clientID := mapStrField(mcc, "client_id")
+	if clientID == "" {
+		// 对齐 schema 默认（:565 option 构造自动生成 UUID）；struct 直构不触发该默认
+		clientID = uuid.NewString()
+	}
 	clientConfig := &llmschema.ModelClientConfig{
 		ClientProvider: provider,
-		ClientID:       mapStrField(mcc, "client_id"),
+		ClientID:       clientID,
 		APIKey:         mapStrField(mcc, "api_key"),
 		APIBase:        mapStrField(mcc, "api_base"),
 	}
@@ -406,6 +411,10 @@ func buildSymphonyGraphEvolutionRail(params map[string]any, view *buildctx.Swarm
 		logger.Warn(logComponent).Err(railErr).Msg("[swarm.symphony_graph_evolution] build failed")
 		return nil, nil
 	}
+	logger.Info(logComponent).
+		Str("graph_dir", graphDir).
+		Bool("evaluator_llm", evaluatorLLM != nil).
+		Msg("[swarm.symphony_graph_evolution] assembled")
 	return rail, nil
 }
 

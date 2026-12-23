@@ -17,11 +17,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"regexp"
-	"sort"
-	"strings"
-	"sync"
-
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/trajectory"
 	obs "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/observability"
@@ -32,6 +27,11 @@ import (
 	sym "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/interfaces"
 	symorch "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration"
+	"reflect"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -440,14 +440,14 @@ func (r *SymphonyGraphEvolutionRail) UpdateEdgeEvaluatorLLM(llm interfaces.Symph
 }
 
 // Uninit 清理（Python uninit）。
-func (r *SymphonyGraphEvolutionRail) Uninit(agent agentinterfaces.BaseAgent) {
+func (r *SymphonyGraphEvolutionRail) Uninit(agent agentinterfaces.BaseAgent) error {
 	defer func() {
 		r.symphonyStatesLock.Lock()
 		defer r.symphonyStatesLock.Unlock()
 		r.symphonyStates = map[*trajectory.SubscriptionHandle]*symphonyInvokeState{}
 		r.pausedSymphonyStates = map[pausedInvokeKey]*symphonyInvokeState{}
 	}()
-	r.EvolutionRail.Uninit(agent)
+	return r.EvolutionRail.Uninit(agent)
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
@@ -1438,20 +1438,61 @@ func readyPlannedGraph(toolResult any) (map[string]any, error) {
 	if metadata == nil || stringText(pyOrEmpty(metadata["status"])) != "ready" {
 		return nil, nil
 	}
-	if _, nodesOK := graph["nodes"].(map[string]any); !nodesOK {
+	if !isMappingValue(graph["nodes"]) {
 		return nil, nil
 	}
-	if _, edgesOK := graph["edges"].([]any); !edgesOK {
+	if !isListValue(graph["edges"]) {
+		return nil, nil
+	}
+	// detached = deepcopy(planned_graph)（Python 同名语义）：Go 服务侧构造的
+	// 计划图节点/边可能是 map[string]map[string]any 等强类型形态，JSON 往转
+	// 深拷贝顺带归一为 map[string]any/[]any（D-16.7-6）。
+	detached := jsonDeepCopy(plannedGraph)
+	detachedMap, ok := detached.(map[string]any)
+	if !ok {
 		return nil, nil
 	}
 	// 校验对：计划图必须能通过 canonical 对校验（deepcopy 后验证）
 	validationExecution := BuildSymphonyExecutionGraph(ExecutionGraphParams{
 		TraceID: "planned-graph-capture-validation", Query: "", Outcome: "success",
 	})
-	if _, err := CanonicalGraphPair(plannedGraph, validationExecution); err != nil {
+	if _, err := CanonicalGraphPair(detachedMap, validationExecution); err != nil {
 		return nil, err
 	}
-	return plannedGraph, nil
+	return detachedMap, nil
+}
+
+// jsonDeepCopy JSON 往转深拷贝（等价 Python deepcopy 的 JSON 值语义）。
+func jsonDeepCopy(value any) any {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return value
+	}
+	var decoded any
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		return value
+	}
+	return decoded
+}
+
+// isMappingValue 字符串键映射判定（Python isinstance(Mapping)——服务侧构造
+// 的节点表可能是 map[string]map[string]any 等强类型形态，D-16.7-6 实证修复）。
+func isMappingValue(value any) bool {
+	if _, ok := value.(map[string]any); ok {
+		return true
+	}
+	mappingType := reflect.TypeOf(value)
+	return mappingType != nil && mappingType.Kind() == reflect.Map &&
+		mappingType.Key().Kind() == reflect.String
+}
+
+// isListValue 列表判定（Python isinstance(list)——同上接受强类型切片）。
+func isListValue(value any) bool {
+	if _, ok := value.([]any); ok {
+		return true
+	}
+	listType := reflect.TypeOf(value)
+	return listType != nil && listType.Kind() == reflect.Slice
 }
 
 // isValidNonreadyPlannedGraph 非 ready 计划图形状校验（Python _is_valid_nonready_planned_graph）。
@@ -1966,4 +2007,28 @@ func (r *SymphonyGraphEvolutionRail) OnAfterEvolutionTriggered(
 	ctx context.Context, traj *trajectory.Trajectory, cbc *agentinterfaces.AgentCallbackContext,
 ) error {
 	return nil
+}
+
+// ──────────────────────────── 导出函数（集成/装配访问面） ────────────────────────────
+
+// CurrentCaptureSubscription 当前采集订阅句柄（集成装配只读面）。
+func (r *SymphonyGraphEvolutionRail) CurrentCaptureSubscription() *trajectory.SubscriptionHandle {
+	return r.currentCapture.subscription
+}
+
+// CurrentSymphonyState 当前采集 Symphony 状态（集成装配只读面）。
+func (r *SymphonyGraphEvolutionRail) CurrentSymphonyState() *symphonyInvokeState {
+	return r.symphonyState(r.currentCapture)
+}
+
+// SetMemberIDForTest 成员身份设置（测试/装配诊断用）。
+func (s *symphonyInvokeState) SetMemberIDForTest(memberID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.memberID = memberID
+}
+
+// EvidenceRefForTest 证据引用构造（集成断言用）。
+func EvidenceRefForTest(traceID, spanID string) string {
+	return evidenceRef(traceID, spanID)
 }

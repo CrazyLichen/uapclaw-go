@@ -462,7 +462,14 @@ func (c *AgentConfigurator) SetupAgent(spec atschema.TeamAgentSpec, ctx atschema
 	// 而 spec.Rails 里的声明会走"未知 type"分支被静默跳过。
 	rails.EnsureHarnessElementsRegistered()
 
-	memberBuildCtx := deriveMemberBuildContext(nil, ctx, resolvedLanguage, cardIDOf(c.card))
+	// D-16.7-5 修复（2026-12-26 e2e 实证）：此前恒传 nil platformCtx——
+	// 平台侧 SwarmBuildContext（assembly 步骤 12 挂到 spec.BuildContext）被
+	// 丢弃，所有依赖 SwarmContextOf 的 swarm rail provider（symphony 图演进/
+	// member·team skill evolution 等）在派生上下文里静默返回 nil。
+	// Python: member_build_context = build_context.derive(...)（:835-852）
+	// ——从 spec.build_context 派生，非凭空构造。spec.BuildContext 未挂时
+	// 保持旧行为（nil → 纯 BuildContext）。
+	memberBuildCtx := deriveMemberBuildContext(spec.BuildContext, ctx, resolvedLanguage, cardIDOf(c.card))
 
 	// 25.1g: 可靠性组件构建一次并注入 extras（agent_configurator.py:790-806）
 	reliabilityComps, reliabilityIsLeader := buildReliability(spec, ctx, c)

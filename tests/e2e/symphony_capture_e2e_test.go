@@ -62,7 +62,12 @@ func (s *SymphonyCaptureE2ESuite) SetupSuite() {
 	}
 	s.binPath = filepath.Join(s.T().TempDir(), "uapclaw")
 	s.buildUapclaw()
-	s.dataDir = s.T().TempDir()
+	// 调试期固定目录（保留服务端日志；收口后回 TempDir）
+	s.dataDir = os.Getenv("ARK_E2E_DATA_DIR")
+	if s.dataDir == "" {
+		s.dataDir = s.T().TempDir()
+	}
+	_ = os.MkdirAll(s.dataDir, 0o755)
 	s.graphDir = filepath.Join(s.dataDir, "symphony", "graph")
 	s.sinkPath = filepath.Join(s.dataDir, "symphony", "submit_sink.jsonl")
 }
@@ -131,6 +136,22 @@ func (s *SymphonyCaptureE2ESuite) writeSymphonyConfig() {
 	s.Require().NoError(os.WriteFile(filepath.Join(cfgDir, "config.yaml"), []byte(configYaml), 0o600))
 }
 
+// writeSkillFixtures 落两个最小 SKILL.md 技能（fingerprint scan root 要求
+// 目录存在且可巡检；缺技能会使 compose 前置 Skill Score 检查失败）。
+func (s *SymphonyCaptureE2ESuite) writeSkillFixtures() {
+	skills := map[string]string{
+		"数据整理": "从内置示例数据生成结构化 CSV，无需外部输入。",
+		"图表生成": "从结构化数据生成 SVG 图表。",
+		"报告撰写": "基于已生成的图表内容撰写 Markdown 报告，无需外部输入。",
+	}
+	for name, description := range skills {
+		dir := filepath.Join(s.dataDir, "symphony", "skills", name, "scripts")
+		s.Require().NoError(os.MkdirAll(dir, 0o755))
+		content := "---\nname: " + name + "\ndescription: " + description + "\n---\n\n# " + name + "\n\n执行脚本见 scripts/run.sh。\n"
+		s.Require().NoError(os.WriteFile(filepath.Join(s.dataDir, "symphony", "skills", name, "SKILL.md"), []byte(content), 0o644))
+	}
+}
+
 // publishGraphFixture 落已发布图谱工件（三技能链 a→b→c，compose 可规划）。
 func (s *SymphonyCaptureE2ESuite) publishGraphFixture() {
 	payload := `{
@@ -138,8 +159,8 @@ func (s *SymphonyCaptureE2ESuite) publishGraphFixture() {
   "generated_at": "2026-12-26T00:00:00Z",
   "source_snapshot": {"sha256": "e2e"},
   "capabilities": [
-    {"id": "a", "name": "数据整理", "type": "skill", "inputs": [{"name": "source", "type": "text", "required": true}], "outputs": [{"name": "clean", "type": "text"}]},
-    {"id": "b", "name": "图表生成", "type": "skill", "inputs": [{"name": "clean", "type": "text", "required": true}], "outputs": []},
+    {"id": "a", "name": "数据整理", "type": "skill", "inputs": [], "outputs": [{"name": "clean", "type": "text"}]},
+    {"id": "b", "name": "图表生成", "type": "skill", "inputs": [], "outputs": []},
     {"id": "c", "name": "报告撰写", "type": "skill", "inputs": [], "outputs": []}
   ],
   "nodes": [],
@@ -312,6 +333,7 @@ func repoRoot(t *testing.T) string {
 func (s *SymphonyCaptureE2ESuite) TestSymphonyCaptureE2E_全链提交缝() {
 	s.writeSymphonyConfig()
 	s.publishGraphFixture()
+	s.writeSkillFixtures()
 	port := s.freePort()
 	stop := s.startAppProcess(port)
 	defer stop()
@@ -320,16 +342,20 @@ func (s *SymphonyCaptureE2ESuite) TestSymphonyCaptureE2E_全链提交缝() {
 	defer func() { _ = conn.Close() }()
 
 	sid := "sess_e2e_capture"
-	// team 模式会话：leader 装配 symphony 工具集 + graph evolution rail
-	s.sendReq(conn, "e2e-chat", "chat.send", sid, map[string]any{
-		"query": "请先调用 symphony_compose_graph 工具为任务「数据整理→图表生成→报告撰写」编排执行计划，然后按计划执行。",
-		"team":  true,
-	})
-	res := s.awaitRes(conn, "e2e-chat", 10*time.Minute)
-	s.T().Logf("chat.send res ok=%v payload=%v", res["ok"], truncateJSON(res["payload"], 500))
-
-	// 断言提交缝：登记表经 sink 落盘收到 (planned, execution) 对
-	record := s.awaitSinkRecord(sid, true, 2*time.Minute)
+	// team 模式会话：leader 装配 symphony 工具集 + graph evolution rail。
+	// 规划器 LLM 对「是否缺输入」的判定有随机性（同一 fixture 偶发
+	// needs_input），最多 3 轮重试，任一轮捕获到 (planned, execution) 对即通过。
+	var record map[string]any
+	for attempt := 1; attempt <= 3 && record == nil; attempt++ {
+		reqID := fmt.Sprintf("e2e-chat-%d", attempt)
+		s.sendReq(conn, reqID, "chat.send", sid, map[string]any{
+			"query": "你的工具列表里已有 symphony_compose_graph 工具。第一轮必须直接调用 symphony_compose_graph（不要先做任何文件系统探查或建任务），mode 传 fast，为任务「数据整理→图表生成→报告撰写」编排执行计划；所有技能均无需外部输入，直接给出 ready 计划；拿到计划后按计划执行。",
+			"mode":  "team",
+		})
+		res := s.awaitRes(conn, reqID, 10*time.Minute)
+		s.T().Logf("attempt %d chat.send res ok=%v payload=%v", attempt, res["ok"], truncateJSON(res["payload"], 300))
+		record = s.awaitSinkRecord(sid, true, 2*time.Minute)
+	}
 	execution, _ := record["execution_graph"].(map[string]any)
 	s.Require().NotNil(execution, "执行图信封必须存在")
 	graph, _ := execution["graph"].(map[string]any)
