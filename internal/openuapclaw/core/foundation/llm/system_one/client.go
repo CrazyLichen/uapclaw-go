@@ -169,7 +169,7 @@ func (c *JevSystemOneClient) SystemOne(state any, questions map[string]any, requ
 			Str("model_provider", "jev").
 			Int("status_code", statusCode).
 			Msg("Jev System One response validation failed.")
-		return nil, fmt.Errorf("Jev System One request failed: %w", err)
+		return nil, &InvalidResponseError{cause: err}
 	}
 	logger.Info(logComponent).
 		Str("event_type", "llm.call.end").
@@ -236,7 +236,7 @@ func (c *JevSystemOneClient) postWithRetry(url string, body []byte, headers map[
 		return nil, fmt.Errorf("System One retry loop returned no response.")
 	}
 	if lastResponse.statusCode < 200 || lastResponse.statusCode >= 300 {
-		return nil, fmt.Errorf("HTTP %d: %s", lastResponse.statusCode, loggableBodyOfBody(lastResponse.body))
+		return nil, &HTTPStatusError{StatusCode: lastResponse.statusCode, body: loggableBodyOfBody(lastResponse.body)}
 	}
 	return lastResponse, nil
 }
@@ -379,3 +379,27 @@ func trimSuffix(s, suffix string) string {
 	}
 	return s
 }
+
+// ──────────────────────────── 错误类型 ────────────────────────────
+
+// HTTPStatusError 非 éxito 状态码响应错误（供调用方按失败种类分类）。
+type HTTPStatusError struct {
+	// StatusCode HTTP 状态码
+	StatusCode int
+	// body 响应体文本
+	body string
+}
+
+// Error 实现 error 接口。
+func (e *HTTPStatusError) Error() string { return fmt.Sprintf("HTTP %d: %s", e.StatusCode, e.body) }
+
+// InvalidResponseError 响应校验失败错误。
+type InvalidResponseError struct {
+	cause error
+}
+
+// Error 实现 error 接口。
+func (e *InvalidResponseError) Error() string { return fmt.Sprintf("invalid response: %v", e.cause) }
+
+// Unwrap 暴露底层错误。
+func (e *InvalidResponseError) Unwrap() error { return e.cause }
