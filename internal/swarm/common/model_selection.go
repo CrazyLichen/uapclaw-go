@@ -47,6 +47,9 @@ type ResolvedModel struct {
 	RequestDefaults map[string]any `json:"request_defaults"`
 }
 
+// isResolvedSelection marker 实现。
+func (ResolvedModel) isResolvedSelection() {}
+
 // ResolvedRoute 解析后的单条路由（Python: model_selection.py:56 ResolvedRoute）。
 type ResolvedRoute struct {
 	// RouteID 路由标识
@@ -77,10 +80,17 @@ type ResolvedModelGroup struct {
 	Routing map[string]any `json:"routing"`
 }
 
-// ResolvedSelection 联合产物：单模型或模型组。
+// isResolvedSelection marker 实现。
+func (ResolvedModelGroup) isResolvedSelection() {}
+
+// ResolvedSelection 联合产物：单模型或模型组（sealed interface）。
 // Python: model_selection.py:75 ResolvedSelection = Union[ResolvedModel, ResolvedModelGroup]。
-// Go 无联合类型，调用方用类型断言区分（spec §3.1）。
-type ResolvedSelection any
+// Go 无联合类型，以 marker 方法封闭实现集：type switch 漏 case 可被 review 发现；
+// 新增成员必须实现 marker（2026-12-23 用户裁决升级，替换 23.4d 的宽接口形态）。
+type ResolvedSelection interface {
+	// isResolvedSelection marker：封闭联合实现集（ResolvedModel/ResolvedModelGroup）。
+	isResolvedSelection()
+}
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 
