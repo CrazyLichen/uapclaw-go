@@ -42,8 +42,8 @@ func (a *modelSymphonyLLM) Invoke(ctx context.Context, messages symllm.SymphonyM
 	content := message.Content.Text()
 	if content == "" {
 		for _, part := range message.Content.Parts() {
-			if partText, isString := part.(string); isString {
-				content += partText
+			if part.Type == "text" {
+				content += part.Text
 			}
 		}
 	}
