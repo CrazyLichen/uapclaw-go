@@ -204,6 +204,24 @@ func TestForwardNoLocalHandlerMethods_chat方法不在集合中(t *testing.T) {
 	}
 }
 
+// TestForwardMethods_mcp连接器全族 测试 8 个 mcp.* 方法同入两个转发集合
+// （Python _FORWARD_REQ_METHODS/_FORWARD_NO_LOCAL_HANDLER_METHODS 均登记；
+// 漏登记会导致 web WS 分发 unknown method——2026-12 连接器面板实锤后补）。
+func TestForwardMethods_mcp连接器全族(t *testing.T) {
+	mcpMethods := []string{
+		"mcp.list", "mcp.show", "mcp.connect", "mcp.cancel_connect",
+		"mcp.disconnect", "mcp.register_custom", "mcp.delete_custom", "mcp.save_credentials",
+	}
+	for _, method := range mcpMethods {
+		assert.True(t, ForwardReqMethods[method], "方法 %q 应在 ForwardReqMethods 中", method)
+		assert.True(t, ForwardNoLocalHandlerMethods[method], "方法 %q 应在 ForwardNoLocalHandlerMethods 中（网关无本地 handler 纯转发）", method)
+	}
+	// b-skip-1：install/uninstall/wait_auth/oauth.start 未移植，不登记
+	for _, method := range []string{"mcp.install", "mcp.uninstall", "mcp.wait_auth", "mcp.oauth.start"} {
+		assert.False(t, ForwardReqMethods[method], "方法 %q 未移植，不应登记（b-skip-1）", method)
+	}
+}
+
 // TestMakeNormAndForward_转发方法NoLocalHandler 测试 initialize 在 noLocalHandlerMethods 中
 
 func TestMakeNormAndForward_转发方法NoLocalHandler(t *testing.T) {
