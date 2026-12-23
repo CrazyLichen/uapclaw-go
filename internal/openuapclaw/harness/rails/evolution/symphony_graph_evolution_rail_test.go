@@ -155,7 +155,7 @@ func TestSymphonyRail_端到端提交缝(t *testing.T) {
 
 	require.Len(t, submitter.execution, 1, "提交缝应收到一次提交")
 	execution := submitter.execution[0]
-	if execution == nil || len(execution) == 0 {
+	if len(execution) == 0 {
 		t.Fatalf("执行图不应为空: %v", execution)
 	}
 	assert.Equal(t, "sess-sym", submitter.sessionID)

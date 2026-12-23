@@ -1007,7 +1007,7 @@ func effectiveSkillName(span trajectory.Span) *string {
 		skillName = strings.TrimSpace(stringText(pyOrEmpty(inputs["skill_name"])))
 	}
 	output := toolCall["output"]
-	if skillName == "" || !(explicitSuccess(output) || authoritativeTruncatedSuccess(span, output)) {
+	if skillName == "" || (!explicitSuccess(output) && !authoritativeTruncatedSuccess(span, output)) {
 		return nil
 	}
 	return &skillName

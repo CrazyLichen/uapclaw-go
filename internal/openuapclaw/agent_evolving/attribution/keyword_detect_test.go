@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -13,13 +14,17 @@ import (
 )
 
 // jevAnswerHandler 构造按内容返回固定 noul 的假决策服务。
+// record 由 HTTP 服务 goroutine 并发追加，须持锁（-race 实证）。
 func jevAnswerHandler(probability float64, record *[]string) http.HandlerFunc {
+	var mu sync.Mutex
 	return func(w http.ResponseWriter, r *http.Request) {
 		var request map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&request)
 		if record != nil {
 			if state, ok := request["state"].(map[string]any); ok {
+				mu.Lock()
 				*record = append(*record, fmt.Sprint(state["category"], ":", state["content"]))
+				mu.Unlock()
 			}
 		}
 		w.Header().Set("Content-Type", "application/json")

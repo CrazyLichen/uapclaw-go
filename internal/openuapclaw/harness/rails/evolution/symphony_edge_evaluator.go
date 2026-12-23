@@ -164,7 +164,7 @@ func EvaluateSymphonyEdgeCandidates(
 		orderedCandidates = append(orderedCandidates, candidateByID[decision.CandidateID])
 	}
 	requests := buildCandidateRequests(query, orderedCandidates, summaries)
-	if requests == nil || len(requests) == 0 {
+	if len(requests) == 0 {
 		return failClosed
 	}
 	updates := evaluateRequests(ctx, llm, requests)

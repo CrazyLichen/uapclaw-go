@@ -197,11 +197,11 @@ func TestJoinContentParts_片段形态(t *testing.T) {
 	if err != nil || joined != `{"a":1}` {
 		t.Fatalf("字符串拼接: %v %v", joined, err)
 	}
-	joined, err = joinContentParts([]any{map[string]any{"text": `{"a":1}`}})
+	_, err = joinContentParts([]any{map[string]any{"text": `{"a":1}`}})
 	if err != nil {
 		t.Fatalf("text 形态: %v", err)
 	}
-	joined, err = joinContentParts([]any{map[string]any{"type": "text", "text": `x`}})
+	_, err = joinContentParts([]any{map[string]any{"type": "text", "text": `x`}})
 	if err != nil {
 		t.Fatalf("type/text 形态: %v", err)
 	}

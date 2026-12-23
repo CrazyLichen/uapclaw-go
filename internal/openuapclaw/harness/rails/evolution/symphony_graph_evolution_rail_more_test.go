@@ -388,7 +388,6 @@ func TestSymphonyRail_记录增量与裁剪(t *testing.T) {
 	state.mu.Lock()
 	spanCount := state.spanCount
 	continuities := len(state.incrementContinuities)
-	quality := append([]string{}, state.qualityCodes...)
 	state.mu.Unlock()
 	assert.Equal(t, 2, spanCount)
 	assert.Equal(t, 1, continuities)
@@ -396,7 +395,7 @@ func TestSymphonyRail_记录增量与裁剪(t *testing.T) {
 	// 再增量触发裁剪
 	rail.recordStateIncrement(rail.currentCapture, state, increment)
 	state.mu.Lock()
-	quality = append([]string{}, state.qualityCodes...)
+	quality := append([]string{}, state.qualityCodes...)
 	truncated := containsString(quality, "truncated_trace")
 	state.mu.Unlock()
 	assert.True(t, truncated, "超限应登记 truncated_trace")

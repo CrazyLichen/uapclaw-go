@@ -960,9 +960,7 @@ func translateEvolutionJudge(runtime *attribution.NodeBackedRuntime, signals []*
 			}
 			var suggestions []string
 			if list, ok := runtime.ExperienceEvolution()["suggestions"].([]string); ok {
-				for _, item := range list {
-					suggestions = append(suggestions, item)
-				}
+				suggestions = append(suggestions, list...)
 			}
 			judges = append(judges, EvolutionJudge{
 				ID: fmt.Sprintf("evo-%d", len(judges)+1), Category: "experience",

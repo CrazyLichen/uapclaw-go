@@ -440,4 +440,40 @@ func (s *DuplexTaskSuite) TestConversationAppendRealHistory() {
 	s.Require().Equal("video-duplex-ev-1:user", records[0]["id"])
 	s.Require().Equal("video_duplex", records[0]["channel_id"])
 	s.Require().Equal("帮我看看这帧画面", records[0]["content"])
+	// 历史落盘是异步 debounce 写：断言通过不代表写入协程已收口，
+	// TempDir 清理撞上残余写入会报 unlinkat directory not empty
+	// （CI 实证）——等目录树静默后再交还临时目录。
+	if !waitDirQuiesce(tmpDir, 500*time.Millisecond, 5*time.Second) {
+		s.T().Logf("停机后 %s 仍在变化：历史写入协程未及时退出", tmpDir)
+	}
+}
+
+// waitDirQuiesce 等待目录树停止变化：连续 quiet 时长无变化即视为静默，
+// 超 max 返回 false（对齐 gateway 包 team_continuous_dialog 同名助手）。
+func waitDirQuiesce(root string, quiet, max time.Duration) bool {
+	var lastSize int64
+	check := func() int64 {
+		var total int64
+		_ = filepath.WalkDir(root, func(_ string, d os.DirEntry, err error) error {
+			if err != nil {
+				return nil
+			}
+			if info, infoErr := d.Info(); infoErr == nil {
+				total += info.Size() + info.ModTime().UnixNano()%1000
+			}
+			return nil
+		})
+		return total
+	}
+	deadline := time.Now().Add(max)
+	last := check()
+	for time.Now().Before(deadline) {
+		time.Sleep(quiet)
+		lastSize = check()
+		if lastSize == last {
+			return true
+		}
+		last = lastSize
+	}
+	return false
 }

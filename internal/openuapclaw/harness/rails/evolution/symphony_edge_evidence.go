@@ -307,8 +307,8 @@ func finalizeCandidates(parts map[[2]string]*candidateParts, index *spanIndex) [
 		})
 	}
 	sort.SliceStable(candidates, func(i, j int) bool {
-		leftOrder, _ := reasonOrder[candidates[i].CandidateReasons[0]]
-		rightOrder, _ := reasonOrder[candidates[j].CandidateReasons[0]]
+		leftOrder := reasonOrder[candidates[i].CandidateReasons[0]]
+		rightOrder := reasonOrder[candidates[j].CandidateReasons[0]]
 		if leftOrder != rightOrder {
 			return leftOrder < rightOrder
 		}
@@ -557,10 +557,10 @@ func nodeKey(nodes map[string]any, nodeID any) (string, bool) {
 	if nodeID == nil {
 		return "", false
 	}
-	switch nodeID.(type) {
+	switch v := nodeID.(type) {
 	case string:
-		if _, ok := nodes[nodeID.(string)]; ok {
-			return nodeID.(string), true
+		if _, ok := nodes[v]; ok {
+			return v, true
 		}
 		return "", false
 	default:

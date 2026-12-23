@@ -96,7 +96,7 @@ func NewSubmitRewardTool(sink RewardSink, gate *SubmitGate) *SubmitRewardTool {
 // Invoke 校验载荷并记录（reward_agent.py:131 invoke）。
 // 校验失败返回错误原因；成功记录后标记门并返回 recorded/updated。
 func (t *SubmitRewardTool) Invoke(inputs map[string]any) map[string]any {
-	payload, _ := inputs["payload"]
+	payload := inputs["payload"]
 	if errors := ValidateRewardPayload(payload); len(errors) > 0 {
 		return map[string]any{"status": "error", "error": (&RewardSchemaError{Errors: errors}).Error()}
 	}

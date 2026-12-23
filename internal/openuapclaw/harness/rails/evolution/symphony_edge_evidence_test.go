@@ -160,9 +160,6 @@ func TestBuildSymphonyEdgeCandidates_中断续跑优先(t *testing.T) {
 
 // TestBuildSymphonyEdgeCandidates_候选上限64 超限截断。
 func TestBuildSymphonyEdgeCandidates_候选上限64(t *testing.T) {
-	continuity := makeContinuity(t, 0, "trace-cap", []spanSpec{
-		{name: "agent.root", spanID: "root", startTime: 0, endTime: 40000},
-	})
 	spans := []spanSpec{{name: "agent.root", spanID: "root", startTime: 0, endTime: 40000}}
 	for i := 0; i < 70; i++ {
 		start := int64(100 + i*100)
@@ -177,7 +174,7 @@ func TestBuildSymphonyEdgeCandidates_候选上限64(t *testing.T) {
 			},
 		})
 	}
-	continuity = makeContinuity(t, 0, "trace-cap", spans)
+	continuity := makeContinuity(t, 0, "trace-cap", spans)
 	fragments := ProjectSymphonyExecutionFragments([]SymphonyContinuity{continuity}, false)
 	candidates := BuildSymphonyEdgeCandidates(fragments, []SymphonyContinuity{continuity}, nil, 3, 64, nil)
 	if len(candidates) != 64 {
@@ -243,7 +240,9 @@ func TestBuildSymphonyEdgeCandidates_计划边多次实例化(t *testing.T) {
 func TestCandidateID_确定性(t *testing.T) {
 	a := skillFragment("t", "a", "甲")
 	b := skillFragment("t", "b", "乙")
-	if candidateIDOf(a, b) != candidateIDOf(a, b) {
+	first := candidateIDOf(a, b)
+	second := candidateIDOf(a, b)
+	if first != second {
 		t.Fatalf("应确定")
 	}
 	if candidateIDOf(a, b) == candidateIDOf(b, a) {

@@ -3,8 +3,6 @@ package diagnosis
 import (
 	"context"
 
-	commonschema "github.com/uapclaw/uapclaw-go/internal/common/schema"
-
 	modelclients "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
 	hconfig "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/harness_config"
 
@@ -100,7 +98,7 @@ func (a *taskParseLLMAdapter) Invoke(messages []map[string]any, tools []map[stri
 		if name == "" {
 			continue
 		}
-		options = append(options, modelclients.WithTools(commonschema.NewToolInfo(name, description, parameters)))
+		options = append(options, modelclients.WithTools(schema.NewToolInfo(name, description, parameters)))
 	}
 	response, err := a.model.Invoke(context.Background(), params, options...)
 	if err != nil {
