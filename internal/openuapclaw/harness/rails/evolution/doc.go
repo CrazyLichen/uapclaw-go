@@ -35,6 +35,13 @@
 //	├── member_skill_evolution_rail.go  # MemberSkillEvolutionRail 成员域演进 rail（member_skill_evolution_rail.py 1:1，组合转发偏差 D-15.24c-2）
 //	├── review/                      # 审查子包：runtime（scope 生命周期）+ result_schema + subagent_prompt（审查子 agent 常量段）
 //	├── reviewsubagent/              # 审查子 agent 装配半区（subagent.py 1:1；D-15.24c-1 下沉叶包消环）
+//	├── symphony_execution_fragments.go  # 16.7 执行片段投影（symphony_execution_fragments.py 1:1）
+//	├── symphony_edge_evidence.go         # 16.7 边候选构建（symphony_edge_evidence.py 1:1：计划边 exclusive prior/观测顺序/中断续跑）
+//	├── symphony_execution_graph.go       # 16.7 JGF 执行图组装 + fail-closed 信封校验（symphony_execution_graph.py 1:1）
+//	├── symphony_edge_evaluator.go        # 16.7 LLM 边判决（symphony_edge_evaluator.py 1:1：有界请求/严格解析/fail-closed）
+//	├── symphony_graph_evolution_rail.go  # 16.7 执行图捕获 rail 主体（symphony_graph_evolution_rail.py 1:1；D-16.7-2 承载形态）
+//	├── symphony_edge_summaries.go        # 16.7 端点摘要/脱敏/部分 JSON 恢复（rail.py 1461-2221 段）
+//	├── symphony_rail_context.go          # 16.7 回调上下文访问器（D-16.7-2 适配层）
 //	└── helpers.go                      # 辅助函数：splitResponseTokenFields / normalizeSkillNames / normalizeMemberRole 等
 //
 // 对应 Python 代码：openjiuwen/harness/rails/evolution/
