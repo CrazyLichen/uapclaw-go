@@ -27,7 +27,6 @@ import (
 	sym "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/interfaces"
 	symorch "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration"
-	"reflect"
 	"regexp"
 	"sort"
 	"strings"
@@ -1438,10 +1437,10 @@ func readyPlannedGraph(toolResult any) (map[string]any, error) {
 	if metadata == nil || stringText(pyOrEmpty(metadata["status"])) != "ready" {
 		return nil, nil
 	}
-	if !isMappingValue(graph["nodes"]) {
+	if _, nodesOK := graph["nodes"].(map[string]any); !nodesOK {
 		return nil, nil
 	}
-	if !isListValue(graph["edges"]) {
+	if _, edgesOK := graph["edges"].([]any); !edgesOK {
 		return nil, nil
 	}
 	// 校验对：计划图必须能通过 canonical 对校验（deepcopy 后验证）。
@@ -1455,26 +1454,6 @@ func readyPlannedGraph(toolResult any) (map[string]any, error) {
 		return nil, err
 	}
 	return plannedGraph, nil
-}
-
-// isMappingValue 字符串键映射判定（Python isinstance(Mapping)——服务侧构造
-// 的节点表可能是 map[string]map[string]any 等强类型形态，D-16.7-6 实证修复）。
-func isMappingValue(value any) bool {
-	if _, ok := value.(map[string]any); ok {
-		return true
-	}
-	mappingType := reflect.TypeOf(value)
-	return mappingType != nil && mappingType.Kind() == reflect.Map &&
-		mappingType.Key().Kind() == reflect.String
-}
-
-// isListValue 列表判定（Python isinstance(list)——同上接受强类型切片）。
-func isListValue(value any) bool {
-	if _, ok := value.([]any); ok {
-		return true
-	}
-	listType := reflect.TypeOf(value)
-	return listType != nil && listType.Kind() == reflect.Slice
 }
 
 // isValidNonreadyPlannedGraph 非 ready 计划图形状校验（Python _is_valid_nonready_planned_graph）。
