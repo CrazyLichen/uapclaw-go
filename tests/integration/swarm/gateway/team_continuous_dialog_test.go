@@ -240,13 +240,17 @@ func (s *TeamDialogSuite) TestTeamContinuousDialog() {
 		sawMemberToLeader bool
 	)
 
-	deadline := time.Now().Add(120 * time.Second)
+	// 300s 总窗（CI run 51436780264 实证：多包 coverage 负载下 spawn 健康检查
+	// （HealthCheckTimeout 30s）等环节会把事件间隔拉到 30s 以上，120s 总窗 +
+	// idle>=4 会把仍在推进的链误判为挂死提前退出——观测 llmCalls=4（剧本
+	// 已消费）但全 false。读窗 60s + 总窗 300s 容纳这种慢推进。
+	deadline := time.Now().Add(300 * time.Second)
 	var connErr error
 	idle := 0
 	for time.Now().Before(deadline) {
-		// 30s 一段的读窗：CI 慢环境（coverage+冷启动）下 leader 首轮 LLM 前的
-		// 静默可能超过 5s；段内任一帧到达即继续，整段静默才计一次 idle。
-		_ = conn.SetReadDeadline(time.Now().Add(30 * time.Second))
+		// 60s 一段的读窗：CI 慢环境（coverage+冷启动+多包并行）下事件间隔
+		// 可能超过 30s；段内任一帧到达即继续，整段静默才计一次 idle。
+		_ = conn.SetReadDeadline(time.Now().Add(60 * time.Second))
 		_, raw, err := conn.ReadMessage()
 		if err != nil {
 			// 只有读超时才算"空闲"：团队流事件之间有静默期

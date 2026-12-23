@@ -151,12 +151,14 @@ func (s *HistoryRoundtripSuite) SetupSuite() {
 	s.agentServer = server.NewAgentServer(cfg, s.tr)
 	s.Require().NoError(s.agentServer.Start(s.Ctx))
 
-	// 等待 connection.ack，确保消费循环就绪
+	// 等待 connection.ack，确保消费循环就绪。
+	// 30s：CI 多包并行 coverage 负载下 server 消费循环就绪可超过 5s
+	// （1 核同核多包压测复现 5s 超时）。
 	recvCh, recvErr := s.tr.Recv()
 	s.Require().NoError(recvErr)
 	select {
 	case <-recvCh:
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		s.FailNow("超时：未收到 connection.ack")
 	}
 }
