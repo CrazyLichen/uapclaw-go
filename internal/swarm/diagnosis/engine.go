@@ -25,8 +25,6 @@ const (
 
 // 引擎命名错误码（Python raise 处字面量）
 const (
-	// EngineCodeUnavailable 引擎不可用（本批桩终态；正式引擎 22.10 落位）
-	EngineCodeUnavailable = "ENGINE_UNAVAILABLE"
 	// EngineCodeEmptyScope 节点池为空（snapshot.py EMPTY_SCOPE 中转）
 	EngineCodeEmptyScope = "EMPTY_SCOPE"
 )
@@ -87,9 +85,9 @@ type EngineInputs struct {
 	Snapshot *TrajectorySnapshot
 	// Ranges 每个被诊断主体至多一个闭时间区间
 	Ranges []SubjectRange
-	// Model 引擎应调用的已解析模型（D-22.9-3：model_resolver 不移植，
-	// 本批为 ModelInfo 轻量载体；22.10 接入 ResolvedDiagnosisModel 编译面时替换）
-	Model ModelInfo
+	// Model 引擎应调用的已解析模型（D-22.9-3 销账：22.10 接入
+	// ResolvedDiagnosisModel 编译面）
+	Model *ResolvedDiagnosisModel
 	// SkillEvolution host 开关：本地技能演化与整合是否开启
 	SkillEvolution bool
 	// TtseAdvice host 开关：本地经验（TTSE）演化是否开启
@@ -123,16 +121,16 @@ type DiagnosisEngine interface {
 	Run(ctx context.Context, inputs EngineInputs, emit EmitFn) (EngineResult, error)
 }
 
-// unavailableEngine 本批引擎桩：任何运行都以 ENGINE_UNAVAILABLE 命名终态（D-22.9-1）。
-// 22.10 由 server/diagnosis 的 build_diagnosis_engine 选型点替换为正式引擎。
-type unavailableEngine struct{}
+// UnavailableEngine 引擎不可用占位：任何运行都以 ENGINE_UNAVAILABLE 命名终态。
+// 仅供宿主在引擎工厂缺位时兜底（正式引擎为 AttributionCoreEngine）。
+type UnavailableEngine struct{}
 
-// NewUnavailableEngine 构造引擎桩
+// NewUnavailableEngine 构造引擎不可用占位。
 func NewUnavailableEngine() DiagnosisEngine {
-	return &unavailableEngine{}
+	return &UnavailableEngine{}
 }
 
-// Run 桩实现：不产生事件，直接返回命名终态
-func (e *unavailableEngine) Run(ctx context.Context, inputs EngineInputs, emit EmitFn) (EngineResult, error) {
-	return EngineResult{}, &EngineError{Code: EngineCodeUnavailable, Message: "diagnosis engine lands in 22.10"}
+// Run 不产生事件，直接返回命名终态。
+func (e *UnavailableEngine) Run(ctx context.Context, inputs EngineInputs, emit EmitFn) (EngineResult, error) {
+	return EngineResult{}, &EngineError{Code: "ENGINE_UNAVAILABLE", Message: "diagnosis engine unavailable"}
 }

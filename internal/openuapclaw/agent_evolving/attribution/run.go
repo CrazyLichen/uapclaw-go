@@ -307,6 +307,9 @@ func (r *NodeBackedRuntime) SkillKeys() map[string]bool {
 // SkillUsages 技能使用清单读面。
 func (r *NodeBackedRuntime) SkillUsages() []*SkillUsage { return r.skillInventory }
 
+// ArtifactImprovement 产物建议读面（nil：未记录）。
+func (r *NodeBackedRuntime) ArtifactImprovement() *string { return r.artifactImprovement }
+
 // OnProgressNoop 空进度回调占位（保持 sort 引用）。
 var _ = sort.Strings
 

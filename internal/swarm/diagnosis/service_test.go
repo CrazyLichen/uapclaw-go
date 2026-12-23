@@ -72,8 +72,8 @@ func newTestService(t *testing.T, engine DiagnosisEngine, subjects []map[string]
 			"sess-bad":  {"mode": "workflow"},
 		}).MetadataLoader,
 		engine,
-		func(ctx context.Context, sessionID string, teamName string) (ModelInfo, error) {
-			return ModelInfo{Type: "stub", ID: "m1"}, nil
+		func(ctx context.Context, sessionID string, teamName string) (*ResolvedDiagnosisModel, error) {
+			return &ResolvedDiagnosisModel{Info: ModelInfo{Type: "stub", ID: "m1"}}, nil
 		},
 		nil,
 		func() bool { return true },
@@ -325,7 +325,7 @@ func TestService_Start_桩引擎终态(t *testing.T) {
 	if got.Status != DiagnosisStatusFailed {
 		t.Errorf("终态 = %q, want failed", got.Status)
 	}
-	if got.Error == nil || got.Error.Code != EngineCodeUnavailable {
+	if got.Error == nil || got.Error.Code != "ENGINE_UNAVAILABLE" {
 		t.Errorf("错误体漂移: %+v", got.Error)
 	}
 	// running 阶段收尾转 failed
@@ -442,7 +442,9 @@ func TestService_Prepare_快照读失败上抛(t *testing.T) {
 		func(string) bool { return false },
 		newFakeMetaLoader(map[string]map[string]any{"sess-team": {"mode": "team", "team_name": "d"}}).MetadataLoader,
 		NewUnavailableEngine(),
-		func(ctx context.Context, sessionID, teamName string) (ModelInfo, error) { return ModelInfo{}, nil },
+		func(ctx context.Context, sessionID, teamName string) (*ResolvedDiagnosisModel, error) {
+			return &ResolvedDiagnosisModel{Info: ModelInfo{}}, nil
+		},
 		nil, func() bool { return true },
 	)
 	_, err := service.Start(context.Background(), "sess-team", fullRequest())
@@ -506,7 +508,9 @@ func TestService_Start_FullScopeBusy(t *testing.T) {
 		func(string) bool { return true },
 		newFakeMetaLoader(map[string]map[string]any{"sess-team": {"mode": "team", "team_name": "d"}}).MetadataLoader,
 		NewUnavailableEngine(),
-		func(ctx context.Context, sessionID, teamName string) (ModelInfo, error) { return ModelInfo{}, nil },
+		func(ctx context.Context, sessionID, teamName string) (*ResolvedDiagnosisModel, error) {
+			return &ResolvedDiagnosisModel{Info: ModelInfo{}}, nil
+		},
 		nil, func() bool { return true },
 	)
 	_, err := service.Start(context.Background(), "sess-team", fullRequest())
@@ -528,7 +532,9 @@ func TestService_构造清扫Interrupted(t *testing.T) {
 		func(string) bool { return false },
 		newFakeMetaLoader(nil).MetadataLoader,
 		NewUnavailableEngine(),
-		func(ctx context.Context, sessionID, teamName string) (ModelInfo, error) { return ModelInfo{}, nil },
+		func(ctx context.Context, sessionID, teamName string) (*ResolvedDiagnosisModel, error) {
+			return &ResolvedDiagnosisModel{Info: ModelInfo{}}, nil
+		},
 		nil, nil)
 	got, _ := store.Load("sess-ok-1", "dg_0000000000000001")
 	if got == nil || got.Status != DiagnosisStatusInterrupted {

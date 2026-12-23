@@ -4,7 +4,7 @@
 // 用户在轨迹视图上选窗（subject + 时间区间），由 host 校验 scope 并调度
 // DiagnosisEngine 对选中轨迹做归因分析，产出 findings/reward 并持久化为
 // per-session JSON 记录；正式引擎（attribution 三阶段管线）归 22.10，本批
-// 以 unavailableEngine 桩占位（ENGINE_UNAVAILABLE 终态）。
+// 正式引擎为 attribution 三阶段管线（attribution_engine.go）；UnavailableEngine 为宿主工厂缺位兜底。
 //
 // 文件目录：
 //

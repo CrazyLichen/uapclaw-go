@@ -225,8 +225,8 @@ func hostTestService(t *testing.T) *corediag.DiagnosisService {
 			"sess-work": {"mode": "agent.work.normal"},
 		}),
 		corediag.NewUnavailableEngine(),
-		func(ctx context.Context, sessionID, teamName string) (corediag.ModelInfo, error) {
-			return corediag.ModelInfo{Type: "stub"}, nil
+		func(ctx context.Context, sessionID, teamName string) (*corediag.ResolvedDiagnosisModel, error) {
+			return &corediag.ResolvedDiagnosisModel{Info: corediag.ModelInfo{Type: "stub"}}, nil
 		},
 		nil,
 		func() bool { return true },

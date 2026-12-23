@@ -104,8 +104,8 @@ func (h *DiagnosisHost) buildService() *diag.DiagnosisService {
 			return h.getAgentManager().IsSessionBusy(sessionID)
 		},
 		loadSessionMetadata,
-		diag.NewUnavailableEngine(),
-		resolveDiagnosisModelStub,
+		diag.NewAttributionCoreEngine(buildTaskParseModel, defaultWorkspaceResolver, buildRunnerFactory()),
+		resolveDiagnosisModel,
 		nil,
 		nil,
 	)
@@ -113,8 +113,11 @@ func (h *DiagnosisHost) buildService() *diag.DiagnosisService {
 
 // resolveDiagnosisModelStub 模型选型桩（Python host.py:36 build_diagnosis_engine +
 // model_resolver.resolve_diagnosis_model；D-22.9-3：正式选型与引擎 22.10 落位）。
-func resolveDiagnosisModelStub(ctx context.Context, sessionID string, teamName string) (diag.ModelInfo, error) {
-	return diag.ModelInfo{Type: "unavailable", ID: "", DisplayName: nil}, nil
+// resolveDiagnosisModel 正式选型（model_resolver.resolve_diagnosis_model；
+// D-22.9-3 销账）。
+func resolveDiagnosisModel(ctx context.Context, sessionID string, teamName string) (*diag.ResolvedDiagnosisModel, error) {
+	_ = teamName // 团队绑定 store 未移植（D-22.10-13）：回落会话选择
+	return diag.ResolveDiagnosisModel(sessionID, nil)
 }
 
 // Handle 应答一条 diagnosis.* 请求（Python host.py:185 handle）。

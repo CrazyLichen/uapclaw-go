@@ -19,7 +19,7 @@ func TestEngineStub_Run返回Unavailable(t *testing.T) {
 	if !ok {
 		t.Fatalf("错误类型 = %T", err)
 	}
-	if engineErr.Code != EngineCodeUnavailable {
+	if engineErr.Code != "ENGINE_UNAVAILABLE" {
 		t.Errorf("code = %q, want ENGINE_UNAVAILABLE", engineErr.Code)
 	}
 }

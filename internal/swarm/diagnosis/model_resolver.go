@@ -4,7 +4,9 @@ import (
 	"fmt"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/common"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/server/adapter"
 )
 
 // logComponentResolver 模型选型日志组件常量。
@@ -20,7 +22,7 @@ type ResolvedDiagnosisModel struct {
 
 // Build 把选择编译为模型客户端对象（model_resolver.py:65 build）；
 // 调用方持有其生命周期。
-func (r *ResolvedDiagnosisModel) Build() (*llmModel, error) {
+func (r *ResolvedDiagnosisModel) Build() (*llm.Model, error) {
 	return buildModelFromSelection(r.resolved)
 }
 
@@ -70,13 +72,46 @@ func ResolveDiagnosisModel(sessionID string, teamName *string) (*ResolvedDiagnos
 	return &ResolvedDiagnosisModel{Info: modelInfoOf(resolved), resolved: resolved}, nil
 }
 
-// llmModel 模型客户端载体别名（编译面占位，22.10a 引擎批接线）。
-type llmModel = struct{}
-
-// buildModelFromSelection 编译占位（D-22.10-13：模型编译随引擎批接线）。
-func buildModelFromSelection(resolved common.ResolvedSelection) (*llmModel, error) {
-	if resolved == nil {
+// buildModelFromSelection 把已解析选择编译为 *llm.Model（model_resolver.py:65
+// build；ResolvedModel/ResolvedModelGroup → BuildModelFromEntry 条目形态；
+// 组选择取首路由——偏差 D-22.10-16：组级路由编译随 22.10a）。
+func buildModelFromSelection(resolved common.ResolvedSelection) (*llm.Model, error) {
+	switch typed := resolved.(type) {
+	case *common.ResolvedModel:
+		return adapter.BuildModelFromEntry(modelClientConfigOf(typed), typed.RequestDefaults)
+	case *common.ResolvedModelGroup:
+		for index := range typed.Routes {
+			route := &typed.Routes[index]
+			if !route.Enabled {
+				continue
+			}
+			return adapter.BuildModelFromEntry(modelClientConfigOf(&route.Model), mergeMaps(typed.RequestConfig, route.RequestOverrides))
+		}
+		return nil, fmt.Errorf("no enabled route in model group")
+	default:
 		return nil, fmt.Errorf("no resolved model")
 	}
-	return &llmModel{}, nil
+}
+
+// modelClientConfigOf ResolvedModel → model_client_config 条目映射。
+func modelClientConfigOf(model *common.ResolvedModel) map[string]any {
+	return map[string]any{
+		"model_name":      model.ModelName,
+		"client_provider": model.Provider,
+		"api_base":        model.APIBase,
+		"api_key":         model.APIKey,
+		"client_options":  model.ClientOptions,
+	}
+}
+
+// mergeMaps 合并组级配置与路由覆盖（覆盖优先）。
+func mergeMaps(base, overrides map[string]any) map[string]any {
+	merged := map[string]any{}
+	for key, value := range base {
+		merged[key] = value
+	}
+	for key, value := range overrides {
+		merged[key] = value
+	}
+	return merged
 }

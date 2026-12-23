@@ -50,7 +50,7 @@ type ReaderProvider func() SubjectReader
 
 // ModelResolver 模型选型解析器（Python service.py ModelResolver；
 // D-22.9-3：本批由 host 注入桩，22.10 接 resolve_diagnosis_model）
-type ModelResolver func(ctx context.Context, sessionID string, teamName string) (ModelInfo, error)
+type ModelResolver func(ctx context.Context, sessionID string, teamName string) (*ResolvedDiagnosisModel, error)
 
 // TtseTriggerFn TTSE 触发器：把经验根因交给 TTSE 管线（Python service.py TtseTriggerFn）。
 // 每个 payload 带 id/outcome/score/task_query/messages；应答为
@@ -81,7 +81,7 @@ type runState struct {
 	snapshot     *TrajectorySnapshot
 	ranges       []SubjectRange
 	index        *ScopeIndex
-	model        ModelInfo
+	model        *ResolvedDiagnosisModel
 	context      SessionContext
 	cancel       context.CancelFunc
 	done         chan struct{}
@@ -499,7 +499,7 @@ func (s *DiagnosisService) prepare(ctx context.Context, sessionID string, reques
 		SessionID: sessionID,
 		Input: DiagnosisInput{
 			ModeProfile:       sessionContext.ModeProfile,
-			Model:             model,
+			Model:             model.Info,
 			Scope:             request.Scope,
 			UserNote:          userNote,
 			EvaluateArtifact:  true,
