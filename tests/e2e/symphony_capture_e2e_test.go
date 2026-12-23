@@ -1,0 +1,354 @@
+// 16.7 执行图捕获全链真实服务 e2e（方案 A，用户拍板 2026-12-26）。
+//
+// 全链：真实 uapclaw 进程（app 模式）→ 真实会话（team 模式 leader）
+// → 真实 LLM（火山方舟 Coding Plan，env 注入不落盘）驱动 compose 编排
+// → 技能执行 → after_invoke 执行图捕获 rail
+// → 提交缝登记表 + JSONL 落盘诊断缝（D-16.7-5）
+// → 断言 sink 文件收到 (planned, execution) 对。
+//
+// 运行方式（需真实 Key，不入库）：
+//
+//	ARK_E2E_API_KEY=... ARK_E2E_MODEL=deepseek-v4.1-flash //	  CGO_ENABLED=1 go test -tags "sqlite_fts5 test e2e" ./tests/e2e/...
+//
+//go:build e2e
+
+package e2e
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
+	"github.com/stretchr/testify/suite"
+)
+
+// ──────────────────────────── 结构体 ────────────────────────────
+
+// SymphonyCaptureE2ESuite 16.7 全链真实服务 e2e。
+type SymphonyCaptureE2ESuite struct {
+	suite.Suite
+	// binPath 构建好的 uapclaw 二进制
+	binPath string
+	// dataDir 本套件专用数据目录
+	dataDir string
+	// graphDir 图谱工件目录（config 显式指定）
+	graphDir string
+	// sinkPath 提交缝落盘诊断文件（D-16.7-5）
+	sinkPath string
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+
+// TestSymphonyCaptureE2ESuite 运行本套件。
+func TestSymphonyCaptureE2ESuite(t *testing.T) {
+	suite.Run(t, new(SymphonyCaptureE2ESuite))
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+
+// SetupSuite 构建真实二进制 + 隔离数据目录。
+func (s *SymphonyCaptureE2ESuite) SetupSuite() {
+	if os.Getenv("ARK_E2E_API_KEY") == "" {
+		s.T().Skip("需要 ARK_E2E_API_KEY（真实 LLM 全链）")
+	}
+	s.binPath = filepath.Join(s.T().TempDir(), "uapclaw")
+	s.buildUapclaw()
+	s.dataDir = s.T().TempDir()
+	s.graphDir = filepath.Join(s.dataDir, "symphony", "graph")
+	s.sinkPath = filepath.Join(s.dataDir, "symphony", "submit_sink.jsonl")
+}
+
+// buildUapclaw 构建 uapclaw 二进制（裸构建失败时补 mupdf 伴生库重试，
+// 对齐 webprocesse2e 先例）。
+func (s *SymphonyCaptureE2ESuite) buildUapclaw() {
+	build := func(ldflags string) error {
+		cmd := exec.Command("go", "build", "-o", s.binPath, "./cmd/uapclaw/")
+		cmd.Dir = repoRoot(s.T())
+		if ldflags != "" {
+			cmd.Env = append(os.Environ(),
+				"CGO_ENABLED=1",
+				"CGO_LDFLAGS_ALLOW=.*",
+				"CGO_LDFLAGS="+ldflags,
+			)
+		}
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			s.T().Logf("go build 失败（ldflags=%q）: %v\n%s", ldflags, err, out)
+		}
+		return err
+	}
+	if err := build(""); err != nil {
+		s.Require().NoError(build("-lfreetype -lz -ljbig2dec -lopenjp2 -lgumbo -ljpeg -lharfbuzz -lmujs -lm"),
+			"构建 uapclaw 失败（裸构建与补库重试均失败）")
+	}
+}
+
+// writeSymphonyConfig 落隔离 config.yaml：方舟 Coding Plan 真模型（env 注入）
+// + symphony 编排/演化开启 + 图谱目录显式指向隔离目录。
+func (s *SymphonyCaptureE2ESuite) writeSymphonyConfig() {
+	apiKey := os.Getenv("ARK_E2E_API_KEY")
+	apiBase := os.Getenv("ARK_E2E_BASE")
+	if apiBase == "" {
+		apiBase = "https://ark.cn-beijing.volces.com/api/coding/v3"
+	}
+	modelName := os.Getenv("ARK_E2E_MODEL")
+	if modelName == "" {
+		modelName = "deepseek-v4.1-flash"
+	}
+	configYaml := "models:\n" +
+		"  defaults:\n" +
+		"    - model_id: \"mdl_ark\"\n" +
+		"      name: \"ark\"\n" +
+		"      model_client_config:\n" +
+		"        client_provider: \"OpenAI\"\n" +
+		"        api_base: \"" + apiBase + "\"\n" +
+		"        api_key: \"" + apiKey + "\"\n" +
+		"        model_name: \"" + modelName + "\"\n" +
+		"        verify_ssl: false\n" +
+		"      is_default: true\n" +
+		"symphony:\n" +
+		"  enabled: true\n" +
+		"  paths:\n" +
+		"    skills_root: \"" + filepath.Join(s.dataDir, "symphony", "skills") + "\"\n" +
+		"    graph_dir: \"" + s.graphDir + "\"\n" +
+		"  evolution:\n" +
+		"    flow:\n" +
+		"      enabled: true\n" +
+		"agent_observability:\n" +
+		"  enabled: true\n" +
+		"  exporter: file\n"
+	cfgDir := filepath.Join(s.dataDir, "config")
+	s.Require().NoError(os.MkdirAll(cfgDir, 0o755))
+	s.Require().NoError(os.WriteFile(filepath.Join(cfgDir, "config.yaml"), []byte(configYaml), 0o600))
+}
+
+// publishGraphFixture 落已发布图谱工件（三技能链 a→b→c，compose 可规划）。
+func (s *SymphonyCaptureE2ESuite) publishGraphFixture() {
+	payload := `{
+  "schema_version": "1.0",
+  "generated_at": "2026-12-26T00:00:00Z",
+  "source_snapshot": {"sha256": "e2e"},
+  "capabilities": [
+    {"id": "a", "name": "数据整理", "type": "skill", "inputs": [{"name": "source", "type": "text", "required": true}], "outputs": [{"name": "clean", "type": "text"}]},
+    {"id": "b", "name": "图表生成", "type": "skill", "inputs": [{"name": "clean", "type": "text", "required": true}], "outputs": []},
+    {"id": "c", "name": "报告撰写", "type": "skill", "inputs": [], "outputs": []}
+  ],
+  "nodes": [],
+  "edges": [
+    {"type": "can_feed", "source": "skill:a", "target": "skill:b", "confidence": 0.9},
+    {"type": "can_feed", "source": "skill:b", "target": "skill:c", "confidence": 0.8}
+  ],
+  "lookup": {}
+}`
+	storeDir := filepath.Join(s.graphDir, "versions", "v1")
+	s.Require().NoError(os.MkdirAll(storeDir, 0o755))
+	s.Require().NoError(os.WriteFile(filepath.Join(storeDir, "graph.json"), []byte(payload), 0o644))
+	current := `{"version": "v1", "schema_version": "1.0"}`
+	s.Require().NoError(os.WriteFile(filepath.Join(s.graphDir, "current.json"), []byte(current), 0o644))
+}
+
+// startAppProcess 以 app 模式拉起真实进程（对齐 webprocesse2e）。
+func (s *SymphonyCaptureE2ESuite) startAppProcess(port int) (stop func()) {
+	cmd := exec.Command(s.binPath, "app",
+		"--host", "127.0.0.1",
+		"--port", fmt.Sprintf("%d", port),
+		"--no-browser")
+	cmd.Dir = repoRoot(s.T())
+	cmd.Env = append(os.Environ(),
+		"UAPCLAW_DATA_DIR="+s.dataDir,
+		"UAPCLAW_CONFIG_YAML="+filepath.Join(s.dataDir, "config", "config.yaml"),
+		"UAPCLAW_NO_BROWSER=1",
+		// D-16.7-5：提交缝落盘诊断缝（跨进程断言面）
+		"SYMPHONY_EVOLUTION_SUBMIT_SINK="+s.sinkPath,
+	)
+	stderr, _ := cmd.StderrPipe()
+	s.Require().NoError(cmd.Start(), "拉起 uapclaw app 失败")
+	logFile, ferr := os.Create(filepath.Join(s.dataDir, "app_stderr.log"))
+	if ferr == nil {
+		go func() { _, _ = io.Copy(logFile, stderr); _ = logFile.Close() }()
+	}
+	stop = func() {
+		_ = cmd.Process.Kill()
+		_, _ = cmd.Process.Wait()
+	}
+	deadline := time.Now().Add(60 * time.Second)
+	for time.Now().Before(deadline) {
+		conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), time.Second)
+		if err == nil {
+			_ = conn.Close()
+			return stop
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	stop()
+	s.T().Fatalf("uapclaw app 60s 内未监听端口 %d", port)
+	return stop
+}
+
+// dialWS 连接 /ws 并等待 connection.ack。
+func (s *SymphonyCaptureE2ESuite) dialWS(port int) *websocket.Conn {
+	conn, _, err := websocket.DefaultDialer.Dial(fmt.Sprintf("ws://127.0.0.1:%d/ws", port), nil)
+	s.Require().NoError(err, "WS 连接失败")
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+		_, data, err := conn.ReadMessage()
+		if err != nil {
+			break
+		}
+		if strings.Contains(string(data), "connection.ack") {
+			return conn
+		}
+	}
+	s.T().Fatal("15s 内未收到 connection.ack")
+	return nil
+}
+
+// sendReq 发一帧 req（session_id 必须进 params）。
+func (s *SymphonyCaptureE2ESuite) sendReq(conn *websocket.Conn, reqID, method, sessionID string, params map[string]any) {
+	if params == nil {
+		params = map[string]any{}
+	}
+	params["session_id"] = sessionID
+	frame := map[string]any{"type": "req", "id": reqID, "method": method, "params": params}
+	data, err := json.Marshal(frame)
+	s.Require().NoError(err)
+	s.Require().NoError(conn.WriteMessage(websocket.TextMessage, data))
+}
+
+// awaitRes 等指定 reqID 的 res 帧（途中 event 帧丢弃）。
+func (s *SymphonyCaptureE2ESuite) awaitRes(conn *websocket.Conn, reqID string, wait time.Duration) map[string]any {
+	deadline := time.Now().Add(wait)
+	for time.Now().Before(deadline) {
+		_ = conn.SetReadDeadline(time.Now().Add(wait))
+		_, data, err := conn.ReadMessage()
+		if err != nil {
+			s.T().Fatalf("读 WS 帧失败: %v", err)
+		}
+		var frame map[string]any
+		s.Require().NoError(json.Unmarshal(data, &frame))
+		if frame["type"] == "res" && frame["id"] == reqID {
+			return frame
+		}
+	}
+	s.T().Fatalf("%v 内未收到 req %s 的 res 帧", wait, reqID)
+	return nil
+}
+
+// sinkRecords 读 sink JSONL 全部记录。
+func (s *SymphonyCaptureE2ESuite) sinkRecords() []map[string]any {
+	file, err := os.Open(s.sinkPath)
+	if err != nil {
+		return nil
+	}
+	defer file.Close()
+	records := []map[string]any{}
+	scanner := bufio.NewScanner(file)
+	scanner.Buffer(make([]byte, 1024*1024), 16*1024*1024)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		var record map[string]any
+		if err := json.Unmarshal([]byte(line), &record); err == nil {
+			records = append(records, record)
+		}
+	}
+	return records
+}
+
+// awaitSinkRecord 轮询 sink 直到出现符合条件的记录。
+func (s *SymphonyCaptureE2ESuite) awaitSinkRecord(sessionID string, wantPlanned bool, timeout time.Duration) map[string]any {
+	deadline := time.Now().Add(timeout)
+	var last []map[string]any
+	for time.Now().Before(deadline) {
+		for _, record := range s.sinkRecords() {
+			if record["session_id"] == sessionID {
+				if !wantPlanned || record["planned_graph"] != nil {
+					return record
+				}
+			}
+		}
+		last = s.sinkRecords()
+		time.Sleep(500 * time.Millisecond)
+	}
+	s.T().Fatalf("%v 内提交缝未收到符合条件记录（session=%s wantPlanned=%v）；实际 %d 条", timeout, sessionID, wantPlanned, len(last))
+	return nil
+}
+
+// freePort 取可用端口。
+func (s *SymphonyCaptureE2ESuite) freePort() int {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	s.Require().NoError(err)
+	port := l.Addr().(*net.TCPAddr).Port
+	s.Require().NoError(l.Close())
+	return port
+}
+
+// repoRoot 仓库根。
+func repoRoot(t *testing.T) string {
+	t.Helper()
+	out, err := exec.Command("go", "env", "GOMOD").Output()
+	if err != nil {
+		t.Fatalf("定位仓库根失败: %v", err)
+	}
+	return filepath.Dir(strings.TrimSpace(string(out)))
+}
+
+// ──────────────────────────── 用例 ────────────────────────────
+
+// TestSymphonyCaptureE2E_全链提交缝 真实服务全链：
+// 配置→进程→WS→team 会话→真实 LLM 编排执行→捕获→提交缝落盘→断言对。
+func (s *SymphonyCaptureE2ESuite) TestSymphonyCaptureE2E_全链提交缝() {
+	s.writeSymphonyConfig()
+	s.publishGraphFixture()
+	port := s.freePort()
+	stop := s.startAppProcess(port)
+	defer stop()
+
+	conn := s.dialWS(port)
+	defer func() { _ = conn.Close() }()
+
+	sid := "sess_e2e_capture"
+	// team 模式会话：leader 装配 symphony 工具集 + graph evolution rail
+	s.sendReq(conn, "e2e-chat", "chat.send", sid, map[string]any{
+		"query": "请先调用 symphony_compose_graph 工具为任务「数据整理→图表生成→报告撰写」编排执行计划，然后按计划执行。",
+		"team":  true,
+	})
+	res := s.awaitRes(conn, "e2e-chat", 10*time.Minute)
+	s.T().Logf("chat.send res ok=%v payload=%v", res["ok"], truncateJSON(res["payload"], 500))
+
+	// 断言提交缝：登记表经 sink 落盘收到 (planned, execution) 对
+	record := s.awaitSinkRecord(sid, true, 2*time.Minute)
+	execution, _ := record["execution_graph"].(map[string]any)
+	s.Require().NotNil(execution, "执行图信封必须存在")
+	graph, _ := execution["graph"].(map[string]any)
+	s.Require().NotNil(graph, "执行图必须含 graph 壳")
+	s.Require().NotNil(graph["id"], "graph.id 必须存在（canonical 锚）")
+	s.Equal("agent", record["capture_mode"])
+	s.T().Logf("提交缝收到：session=%s outcome=%v graph_id=%v",
+		record["session_id"], execution["outcome"], graph["id"])
+}
+
+// truncateJSON JSON 值截断（日志用）。
+func truncateJSON(value any, limit int) string {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return "<marshal error>"
+	}
+	text := string(encoded)
+	if len(text) <= limit {
+		return text
+	}
+	return text[:limit] + "...<truncated>"
+}
