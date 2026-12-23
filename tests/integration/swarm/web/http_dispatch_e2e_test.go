@@ -76,7 +76,8 @@ func (s *HTTPDispatchE2ESuite) SetupSuite() {
   path: %s
 models:
   defaults:
-    - model_client_config:
+    - model_id: mock_default_model
+      model_client_config:
         model_name: mock-model
         client_provider: %s
         api_key: mock-api-key

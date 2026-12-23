@@ -401,7 +401,7 @@ func (e *AttributionCoreEngine) runStages(ctx context.Context, inputs *EngineInp
 	}
 	taskParseLLM, err := e.TaskParseModel(inputs.Model)
 	if err != nil {
-		return EngineResult{}, &EngineError{Code: "MODEL_UNAVAILABLE", Message: text["model_failed"]}
+		return EngineResult{}, &EngineError{Code: "MODEL_UNAVAILABLE", Message: engineTextFormat(text["model_failed"], err.Error())}
 	}
 	// 阶段一
 	parsed, taskErr := e.stageTaskParse(ctx, inputs, text, queue, sink, modelName, sliced, workspace, taskParseLLM)
@@ -428,7 +428,9 @@ func (e *AttributionCoreEngine) runStages(ctx context.Context, inputs *EngineInp
 func (e *AttributionCoreEngine) stageTaskParse(ctx context.Context, inputs *EngineInputs, text map[string]string, queue *engineQueue, sink *queueStatusSink, modelName string, sliced map[string][]*attribution.TrajectoryNode, workspace string, taskParseLLM attribution.TaskParseLLM) (*attribution.TaskParseResult, error) {
 	queue.push(&EngineEvent{StageID: "task_parse", Kind: EngineEventStageStarted, Title: strPtrEngine(text["stage_task_parse"])})
 	parsed, err := attribution.RunTaskParse(
-		sliced, nil, nil, inputs.Locale, taskParseLLM, strPtrOrNil(workspace), nil,
+		sliced, nil, nil, inputs.Locale, taskParseLLM, strPtrOrNil(workspace), func(language string) (string, error) {
+			return attribution.LoadTaskParsePrompt(language, attribution.LoadPromptFile)
+		},
 		nil, 2, sink, modelName, nil,
 	)
 	if err != nil {
@@ -437,12 +439,12 @@ func (e *AttributionCoreEngine) stageTaskParse(ctx context.Context, inputs *Engi
 			case "multiple_unrelated_tasks":
 				return nil, &EngineError{Code: "MULTIPLE_UNRELATED_TASKS", Message: text["parse_unrelated"]}
 			case "invalid_response":
-				return nil, &EngineError{Code: "MODEL_OUTPUT_INVALID", Message: fmt.Sprintf(text["parse_invalid"], parseErr.Message)}
+				return nil, &EngineError{Code: "MODEL_OUTPUT_INVALID", Message: engineTextFormat(text["parse_invalid"], parseErr.Message)}
 			default:
 				return nil, &EngineError{Code: "TASK_INCOMPLETE", Message: text["parse_incomplete"]}
 			}
 		}
-		return nil, &EngineError{Code: "MODEL_CALL_FAILED", Message: fmt.Sprintf(text["model_failed"], truncateRun(err.Error(), 200))}
+		return nil, &EngineError{Code: "MODEL_CALL_FAILED", Message: engineTextFormat(text["model_failed"], truncateRun(err.Error(), 200))}
 	}
 	queue.push(&EngineEvent{StageID: "task_parse", Kind: EngineEventOutputDelta, TextDelta: strPtrEngine(fmt.Sprintf(text["task_description"], parsed.TaskDescription))})
 	candidates := map[string][2]string{}
@@ -604,9 +606,17 @@ func (e *AttributionCoreEngine) stageAttribute(ctx context.Context, inputs *Engi
 
 // summaryOnly 正常归因无法运行时的叙事摘要（attribution_engine.py:879）。
 func (e *AttributionCoreEngine) summaryOnly(ctx context.Context, inputs *EngineInputs, text map[string]string, queue *engineQueue, modelName string, sliced map[string][]*attribution.TrajectoryNode, taskHint string) string {
-	outcome := attribution.RunTrajectorySummary(ctx, sliced, inputs.Locale, nil, modelName, taskHint,
+	// 摘要 agent 只带 submit_trajectory_summary（run.py:803-830 摘要专用运行）。
+	summaryRuntime := attribution.NewNodeBackedRuntime(sliced, inputs.Locale)
+	var summaryTools []*attribution.AttributionTool
+	for _, attributionTool := range attribution.BuildAttributionTools(summaryRuntime, nil) {
+		if attributionTool.ToolName == "submit_trajectory_summary" {
+			summaryTools = append(summaryTools, attributionTool)
+		}
+	}
+	outcome := attribution.RunTrajectorySummary(ctx, sliced, inputs.Locale, summaryRuntime, modelName, taskHint,
 		func(prompt string) (attribution.AttributionAgentRunner, error) {
-			return e.RunnerFactory(inputs, prompt, nil, true)
+			return e.RunnerFactory(inputs, prompt, summaryTools, true)
 		})
 	summary := ""
 	if outcome.TrajectorySummary != nil {
@@ -1090,6 +1100,11 @@ func attributionRecordBucket(bucket map[string][]map[string]any, signalID string
 }
 
 // ──────────────────────────── 局部助手 ────────────────────────────
+
+// engineTextFormat 模板 {key} 占位填充（Python str.format 等价；本批仅 reason）。
+func engineTextFormat(template, reason string) string {
+	return strings.ReplaceAll(template, "{reason}", reason)
+}
 
 // strPtrEngine 字符串指针（引擎局部）。
 func strPtrEngine(text string) *string { return &text }

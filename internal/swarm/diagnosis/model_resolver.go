@@ -3,6 +3,7 @@ package diagnosis
 import (
 	"fmt"
 
+	pathconfig "github.com/uapclaw/uapclaw-go/internal/common/config"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/common"
@@ -29,6 +30,16 @@ func (r *ResolvedDiagnosisModel) Build() (*llm.Model, error) {
 // modelInfoOf 从已解析选择提取凭据无关描述（model_resolver.py:96）。
 func modelInfoOf(resolved common.ResolvedSelection) ModelInfo {
 	switch typed := resolved.(type) {
+	case common.ResolvedModelGroup:
+		firstName := ""
+		if len(typed.Routes) > 0 && typed.Routes[0].Model.ModelName != "" {
+			firstName = typed.Routes[0].Model.ModelName
+		}
+		display := firstName
+		if display == "" {
+			display = typed.ModelGroupID
+		}
+		return ModelInfo{Type: "model_group", ID: typed.ModelGroupID, DisplayName: &display}
 	case *common.ResolvedModelGroup:
 		firstName := ""
 		if len(typed.Routes) > 0 && typed.Routes[0].Model.ModelName != "" {
@@ -39,15 +50,22 @@ func modelInfoOf(resolved common.ResolvedSelection) ModelInfo {
 			display = typed.ModelGroupID
 		}
 		return ModelInfo{Type: "model_group", ID: typed.ModelGroupID, DisplayName: &display}
+	case common.ResolvedModel:
+		return modelInfoOfModel(typed)
 	case *common.ResolvedModel:
-		var display *string
-		if typed.ModelName != "" {
-			display = &typed.ModelName
-		}
-		return ModelInfo{Type: "model", ID: typed.ModelID, DisplayName: display}
+		return modelInfoOfModel(*typed)
 	default:
 		return ModelInfo{Type: "model", ID: ""}
 	}
+}
+
+// modelInfoOfModel 单模型描述投影。
+func modelInfoOfModel(model common.ResolvedModel) ModelInfo {
+	var display *string
+	if model.ModelName != "" {
+		display = &model.ModelName
+	}
+	return ModelInfo{Type: "model", ID: model.ModelID, DisplayName: display}
 }
 
 // ResolveDiagnosisModel 解析 session_id 诊断复用的模型选择
@@ -56,52 +74,78 @@ func modelInfoOf(resolved common.ResolvedSelection) ModelInfo {
 // 无法解析时抛 DiagnosisHostError MODEL_UNAVAILABLE。
 func ResolveDiagnosisModel(sessionID string, teamName *string) (*ResolvedDiagnosisModel, error) {
 	selection, err := common.GetSessionModelSelection(sessionID)
-	if err != nil || selection == nil {
-		logger.Warn(logComponentResolver).
-			Str("session_id", sessionID).
-			Msg("model resolution failed")
-		return nil, &DiagnosisHostError{Code: "MODEL_UNAVAILABLE", Message: "no model is available for this session", Status: 503}
-	}
-	resolved, err := (&common.ModelSelectionResolver{}).Resolve(selection, nil)
 	if err != nil {
 		logger.Warn(logComponentResolver).
 			Str("session_id", sessionID).
 			Msg("model resolution failed")
-		return nil, &DiagnosisHostError{Code: "MODEL_UNAVAILABLE", Message: "no model is available for this session", Status: 503}
+		return nil, &DiagnosisHostError{Code: "MODEL_UNAVAILABLE", Message: fmt.Sprintf("no model is available for this session: %v", err), Status: 503}
+	}
+	// selection 可为 nil（会话未自选模型）：ModelSelectionResolver 回落
+	// 模型目录首个 enabled 且 is_default 的组（Python resolve(None) 同语义）。
+	// 目录取数对齐 Python get_config() 全局：hookscfg 全局实例优先，
+	// 未注册（早期路径/单测）时回落 path 配置加载。
+	cfgData := globalConfigData()
+	if len(cfgData) == 0 {
+		if cfg, cfgErr := pathconfig.New(""); cfgErr == nil {
+			if data, loadErr := cfg.Load(); loadErr == nil {
+				cfgData = data
+			}
+		}
+	}
+	catalog := common.NewModelCatalog(cfgData)
+	resolved, err := common.NewModelSelectionResolver(catalog).Resolve(selection, nil)
+	if err != nil {
+		logger.Warn(logComponentResolver).
+			Str("session_id", sessionID).
+			Msg("model resolution failed")
+		return nil, &DiagnosisHostError{Code: "MODEL_UNAVAILABLE", Message: fmt.Sprintf("no model is available for this session: %v", err), Status: 503}
 	}
 	return &ResolvedDiagnosisModel{Info: modelInfoOf(resolved), resolved: resolved}, nil
 }
 
 // buildModelFromSelection 把已解析选择编译为 *llm.Model（model_resolver.py:65
 // build；ResolvedModel/ResolvedModelGroup → BuildModelFromEntry 条目形态；
-// 组选择取首路由——偏差 D-22.10-16：组级路由编译随 22.10a）。
+// 组选择取首启用路由——偏差 D-22.10-16：组级路由编译随 22.10a）。
 func buildModelFromSelection(resolved common.ResolvedSelection) (*llm.Model, error) {
 	switch typed := resolved.(type) {
-	case *common.ResolvedModel:
+	case common.ResolvedModel:
 		return adapter.BuildModelFromEntry(modelClientConfigOf(typed), typed.RequestDefaults)
+	case *common.ResolvedModel:
+		return adapter.BuildModelFromEntry(modelClientConfigOf(*typed), typed.RequestDefaults)
+	case common.ResolvedModelGroup:
+		return buildModelFromGroup(typed)
 	case *common.ResolvedModelGroup:
-		for index := range typed.Routes {
-			route := &typed.Routes[index]
-			if !route.Enabled {
-				continue
-			}
-			return adapter.BuildModelFromEntry(modelClientConfigOf(&route.Model), mergeMaps(typed.RequestConfig, route.RequestOverrides))
-		}
-		return nil, fmt.Errorf("no enabled route in model group")
+		return buildModelFromGroup(*typed)
 	default:
 		return nil, fmt.Errorf("no resolved model")
 	}
 }
 
-// modelClientConfigOf ResolvedModel → model_client_config 条目映射。
-func modelClientConfigOf(model *common.ResolvedModel) map[string]any {
-	return map[string]any{
+// buildModelFromGroup 组选择取首启用路由。
+func buildModelFromGroup(group common.ResolvedModelGroup) (*llm.Model, error) {
+	for index := range group.Routes {
+		route := &group.Routes[index]
+		if !route.Enabled {
+			continue
+		}
+		return adapter.BuildModelFromEntry(modelClientConfigOf(route.Model), mergeMaps(group.RequestConfig, route.RequestOverrides))
+	}
+	return nil, fmt.Errorf("no enabled route in model group")
+}
+
+// modelClientConfigOf ResolvedModel → model_client_config 条目映射
+// （ClientOptions 展开顶层——resolveModel 剔除的保留键之外的字段原样还原）。
+func modelClientConfigOf(model common.ResolvedModel) map[string]any {
+	entry := map[string]any{
 		"model_name":      model.ModelName,
 		"client_provider": model.Provider,
 		"api_base":        model.APIBase,
 		"api_key":         model.APIKey,
-		"client_options":  model.ClientOptions,
 	}
+	for key, value := range model.ClientOptions {
+		entry[key] = value
+	}
+	return entry
 }
 
 // mergeMaps 合并组级配置与路由覆盖（覆盖优先）。
