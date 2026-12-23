@@ -89,7 +89,7 @@ func TestBeamPlan_两轮扩展收敛Ready(t *testing.T) {
 }
 
 func TestBeamPlan_判断缓存命中(t *testing.T) {
-	// judge 请求经 HTTP handler goroutine 处理，计数须原子（-race 实证）。
+	// judgeGroups 并发执行，handler goroutine 递增必须 atomic（主 goroutine 读）
 	var judgeCalls atomic.Int64
 	server := fakeLLMServerFor(func(user string) string {
 		if strings.Contains(user, `"direction"`) {
@@ -111,7 +111,7 @@ func TestBeamPlan_判断缓存命中(t *testing.T) {
 	if judgeCalls.Load() != secondJudgeCalls {
 		t.Fatalf("缓存应命中: first=%d second=%d", secondJudgeCalls, judgeCalls.Load())
 	}
-	if p.cacheHits.Load() == 0 {
+	if p.cacheHits == 0 {
 		t.Fatal("cacheHits 应大于 0")
 	}
 }
