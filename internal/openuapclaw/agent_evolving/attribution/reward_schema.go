@@ -1,11 +1,9 @@
-package rewardstage
+package attribution
 
 import (
 	"fmt"
 	"sort"
 	"strings"
-
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/attribution"
 )
 
 // SchemaVersion Reward 提交的线协议版本（reward_schema.py:20）。
@@ -25,9 +23,9 @@ func (e *RewardSchemaError) Error() string { return strings.Join(e.Errors, "; ")
 // RewardResult 一次校验通过的 Reward 提交（reward_schema.py:135）。
 type RewardResult struct {
 	// Overall 总分与评语
-	Overall *attribution.RewardOverall
+	Overall *RewardOverall
 	// Dimensions 维度列表
-	Dimensions []*attribution.RewardDimension
+	Dimensions []*RewardDimension
 	// Categories 类别列表（展示用）
 	Categories []map[string]any
 }
@@ -107,7 +105,7 @@ func ValidateRewardPayload(payload any) []string {
 
 // ParseRewardPayload 解析并校验提交载荷，失败抛 RewardSchemaError
 // （reward_schema.py:79）。
-func ParseRewardPayload(payload any) (*attribution.RewardOverall, []*attribution.RewardDimension, error) {
+func ParseRewardPayload(payload any) (*RewardOverall, []*RewardDimension, error) {
 	errors := ValidateRewardPayload(payload)
 	if len(errors) > 0 {
 		return nil, nil, &RewardSchemaError{Errors: errors}
@@ -115,11 +113,11 @@ func ParseRewardPayload(payload any) (*attribution.RewardOverall, []*attribution
 	obj := payload.(map[string]any)
 	overall := obj["overall"].(map[string]any)
 	totalScore := int(anyToFloat(overall["total_score"]))
-	resultOverall := &attribution.RewardOverall{
+	resultOverall := &RewardOverall{
 		Comment:    stringOfAny(overall["comment"]),
 		TotalScore: totalScore,
 	}
-	dimensions := make([]*attribution.RewardDimension, 0, len(obj["dimensions"].([]any)))
+	dimensions := make([]*RewardDimension, 0, len(obj["dimensions"].([]any)))
 	for _, item := range obj["dimensions"].([]any) {
 		dimension := item.(map[string]any)
 		var related []string
@@ -128,7 +126,7 @@ func ParseRewardPayload(payload any) (*attribution.RewardOverall, []*attribution
 				related = append(related, stringOfAny(entry))
 			}
 		}
-		dimensions = append(dimensions, &attribution.RewardDimension{
+		dimensions = append(dimensions, &RewardDimension{
 			Category:         stringOfAny(dimension["category"]),
 			Requirement:      stringOfAny(dimension["requirement"]),
 			Comment:          stringOfAny(dimension["comment"]),
@@ -184,12 +182,12 @@ func (r *RewardResult) ToPayload() map[string]any {
 
 // RewardToSignals 把 Reward 维度转换为归因信号（reward_schema.py:189）。
 // node_ids 从各维度引用的过程信号收集（锚点，非成因定位）。
-func RewardToSignals(reward *RewardResult, relatedSignals []*attribution.DiagnosticSignal) []*attribution.DiagnosticSignal {
-	byID := map[string]*attribution.DiagnosticSignal{}
+func RewardToSignals(reward *RewardResult, relatedSignals []*DiagnosticSignal) []*DiagnosticSignal {
+	byID := map[string]*DiagnosticSignal{}
 	for _, signal := range relatedSignals {
 		byID[signal.SignalID] = signal
 	}
-	signals := make([]*attribution.DiagnosticSignal, 0, len(reward.Dimensions))
+	signals := make([]*DiagnosticSignal, 0, len(reward.Dimensions))
 	for _, dimension := range reward.Dimensions {
 		var nodeIDs []string
 		var tsNs *int64
@@ -211,13 +209,13 @@ func RewardToSignals(reward *RewardResult, relatedSignals []*attribution.Diagnos
 				messageID = signal.MessageID
 			}
 		}
-		tier := attribution.RewardTier(dimension.Score)
+		tier := RewardTier(dimension.Score)
 		score := dimension.Score
 		metadata := map[string]any{"category": dimension.Category, "related_signal_ids": append([]string(nil), dimension.RelatedSignalIDs...)}
-		signals = append(signals, attribution.DiagnosticSignalCreate(
+		signals = append(signals, DiagnosticSignalCreate(
 			dimension.Requirement+"\n"+dimension.Comment,
-			attribution.SignalSourceReward,
-			strPtr(tier),
+			SignalSourceReward,
+			strPtrOrNil(tier),
 			nodeIDs,
 			&score, tsNs, messageID, nil, metadata, nil,
 		))
@@ -262,11 +260,5 @@ func containsStr(list []string, target string) bool {
 	return false
 }
 
-// strPtr 字符串指针。
-func strPtr(text string) *string { return &text }
-
 // sortStrings 排序助手（保持 sort 引用）。
 var _ = sort.Strings
-
-// int64Ptr 取值指针（测试与转换共用）。
-func int64Ptr(v int64) *int64 { return &v }

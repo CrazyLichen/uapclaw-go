@@ -1,12 +1,10 @@
-package rewardstage
+package attribution
 
 import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/attribution"
 )
 
 // validPayload 合法载荷样例。
@@ -64,20 +62,20 @@ func TestParseRewardPayload_往返(t *testing.T) {
 
 // TestRewardToSignals_锚点收集 测试维度→信号转换（reward_schema.py:189）。
 func TestRewardToSignals_锚点收集(t *testing.T) {
-	related := []*attribution.DiagnosticSignal{
-		attribution.DiagnosticSignalCreate("错误", attribution.SignalSourceKeywordTool, nil, []string{"s:1", "s:2"}, nil, int64Ptr(5), strPtr("m1"), nil, nil, nil),
+	related := []*DiagnosticSignal{
+		DiagnosticSignalCreate("错误", SignalSourceKeywordTool, nil, []string{"s:1", "s:2"}, nil, int64Ptr(5), strPtr("m1"), nil, nil, nil),
 	}
 	result := &RewardResult{
-		Overall: &attribution.RewardOverall{Comment: "c", TotalScore: 60},
-		Dimensions: []*attribution.RewardDimension{{
+		Overall: &RewardOverall{Comment: "c", TotalScore: 60},
+		Dimensions: []*RewardDimension{{
 			Category: "内容", Requirement: "有图表", Comment: "缺", Score: 50,
 			RelatedSignalIDs: []string{related[0].SignalID, "缺失信号"},
 		}},
 	}
 	signals := RewardToSignals(result, related)
 	require.Len(t, signals, 1)
-	assert.Equal(t, attribution.SignalSourceReward, signals[0].Source)
-	assert.Equal(t, attribution.TierWeak, signals[0].Tier)
+	assert.Equal(t, SignalSourceReward, signals[0].Source)
+	assert.Equal(t, TierWeak, signals[0].Tier)
 	assert.Equal(t, []string{"s:1", "s:2"}, signals[0].NodeIDs)
 	require.NotNil(t, signals[0].TsNs)
 	assert.Equal(t, int64(5), *signals[0].TsNs)
@@ -87,26 +85,26 @@ func TestRewardToSignals_锚点收集(t *testing.T) {
 
 // TestFinalReply_回退链 测试交付物→最后答复→团队消息跳过（reward_adapter.py:162）。
 func TestFinalReply_回退链(t *testing.T) {
-	pool := map[string][]*attribution.TrajectoryNode{
+	pool := map[string][]*TrajectoryNode{
 		"s": {
 			{NodeID: "member:0", Role: "assistant", Kind: "team_member", Content: strPtr("内部消息"), StartTsNs: 5},
 			{NodeID: "m:1", Role: "assistant", Kind: "main_agent", Content: strPtr("给用户的最终答复"), StartTsNs: 10},
 		},
 	}
 	// 有消息交付物
-	taskParse := &attribution.TaskParseResult{MessageArtifacts: [][2]string{{"x:0", "交付文本"}}}
+	taskParse := &TaskParseResult{MessageArtifacts: [][2]string{{"x:0", "交付文本"}}}
 	assert.Equal(t, "交付文本", FinalReply(taskParse, pool))
 	// 无交付物 → 主 agent 最后答复
-	taskParse = &attribution.TaskParseResult{}
+	taskParse = &TaskParseResult{}
 	assert.Equal(t, "给用户的最终答复", FinalReply(taskParse, pool))
 	// 交付轮已判定且无交付物 → 空
-	taskParse = &attribution.TaskParseResult{DeliveryRound: strPtr("r1")}
+	taskParse = &TaskParseResult{DeliveryRound: strPtr("r1")}
 	assert.Empty(t, FinalReply(taskParse, pool))
 }
 
 // TestWithSentFiles_附件注记 测试发送文件注记（reward_adapter.py:187）。
 func TestWithSentFiles_附件注记(t *testing.T) {
-	taskParse := &attribution.TaskParseResult{FileCandidates: [][3]string{
+	taskParse := &TaskParseResult{FileCandidates: [][3]string{
 		{"/tmp/报告.md", "n1", "send_file_to_user"},
 		{"/tmp/图.png", "n2", "send_file_to_user"},
 		{"/tmp/其他.md", "n3", "write_file:create"},
@@ -120,7 +118,7 @@ func TestWithSentFiles_附件注记(t *testing.T) {
 
 // TestReviewTask_分节与排序 测试备注/清单/原话分节与纠正优先（reward_adapter.py:203）。
 func TestReviewTask_分节与排序(t *testing.T) {
-	taskParse := &attribution.TaskParseResult{
+	taskParse := &TaskParseResult{
 		UserRequest:     "整理数据",
 		TaskDescription: "描述",
 		Requirements:    []map[string]any{{"text": "要图表", "corrected": true}, {"text": "周五前"}},
@@ -131,7 +129,7 @@ func TestReviewTask_分节与排序(t *testing.T) {
 	assert.Contains(t, review, "（用户纠正过）")
 	assert.Contains(t, review, "## 用户原话")
 	// 无备注无清单 → 仅原话
-	plain := ReviewTask(&attribution.TaskParseResult{UserRequest: "任务"}, "", "zh")
+	plain := ReviewTask(&TaskParseResult{UserRequest: "任务"}, "", "zh")
 	assert.Equal(t, "任务", plain)
 }
 
@@ -178,7 +176,7 @@ func TestToRewardPayload_维度与计数(t *testing.T) {
 
 // TestRunReward_桩失败降级 测试引擎桩恒失败（D-22.10-10）。
 func TestRunReward_桩失败降级(t *testing.T) {
-	taskParse := &attribution.TaskParseResult{TaskDescription: "T"}
+	taskParse := &TaskParseResult{TaskDescription: "T"}
 	_, _, err := RunReward(taskParse, nil, "备注", StubRewardEngine{}, "zh")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "reward engine not yet ported")

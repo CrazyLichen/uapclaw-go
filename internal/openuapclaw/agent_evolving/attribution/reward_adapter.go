@@ -1,4 +1,4 @@
-package rewardstage
+package attribution
 
 import (
 	"fmt"
@@ -6,8 +6,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/attribution"
 )
 
 // ──────────────────────────── 常量 ────────────────────────────
@@ -17,9 +15,9 @@ import (
 const RewardEngineEnv = "ATTRIBUTION_REWARD"
 
 // requirementTier/challengeTier 判定状态 → 档位映射（reward_adapter.py:29-30）。
-var requirementTier = map[string]string{"met": attribution.TierPerfect, "partial": attribution.TierFair, "unmet": attribution.TierWeak}
+var requirementTier = map[string]string{"met": TierPerfect, "partial": TierFair, "unmet": TierWeak}
 
-var challengeTier = map[string]string{"met": attribution.TierPerfect, "partial": attribution.TierFair, "unmet": attribution.TierFair}
+var challengeTier = map[string]string{"met": TierPerfect, "partial": TierFair, "unmet": TierFair}
 
 // requirementScore/challengeScore 判定状态 → 展示分（reward_adapter.py:34-35）。
 var requirementScore = map[string]float64{"met": 100, "partial": 75, "unmet": 0}
@@ -27,7 +25,7 @@ var requirementScore = map[string]float64{"met": 100, "partial": 75, "unmet": 0}
 var challengeScore = map[string]float64{"met": 100, "partial": 80, "unmet": 75}
 
 // tierOrder 档位排序键（reward_adapter.py:37）。
-var tierOrder = map[string]int{attribution.TierWeak: 0, attribution.TierFair: 1, attribution.TierPerfect: 2}
+var tierOrder = map[string]int{TierWeak: 0, TierFair: 1, TierPerfect: 2}
 
 // labels 双语文案（reward_adapter.py:39-100，仅本批消费的键）。
 var labels = map[string]map[string]string{
@@ -94,8 +92,8 @@ func ExistingPaths(paths []string) []string {
 // FinalReply 用户最后得到的文本（reward_adapter.py:162）：最新的消息交付物，
 // 否则轨迹中最后一条无工具调用的答复。团队内部消息在存在用户消息时跳过。
 // 交付轮已判定（delivery_round 非空）且无消息交付物时返回空串。
-func FinalReply(taskParse *attribution.TaskParseResult, nodesBySubagent map[string][]*attribution.TrajectoryNode) string {
-	nodes := map[string]*attribution.TrajectoryNode{}
+func FinalReply(taskParse *TaskParseResult, nodesBySubagent map[string][]*TrajectoryNode) string {
+	nodes := map[string]*TrajectoryNode{}
 	for _, rows := range nodesBySubagent {
 		for _, node := range rows {
 			nodes[node.NodeID] = node
@@ -142,7 +140,7 @@ func FinalReply(taskParse *attribution.TaskParseResult, nodesBySubagent map[stri
 
 // WithSentFiles 最终答复加上 send_file_to_user 发送的文件名（reward_adapter.py:187）：
 // 对话把它们显示为附件，仅回复文本不能体现。
-func WithSentFiles(reply string, taskParse *attribution.TaskParseResult, language string) string {
+func WithSentFiles(reply string, taskParse *TaskParseResult, language string) string {
 	var sent []string
 	for _, candidate := range taskParse.FileCandidates {
 		if candidate[2] == "send_file_to_user" {
@@ -168,7 +166,7 @@ func WithSentFiles(reply string, taskParse *attribution.TaskParseResult, languag
 
 // ReviewTask Reward 写判定的依据（reward_adapter.py:203）：评审备注、现行
 // 需求清单、用户原话。备注最高优先级；清单是每条下限判定必须覆盖的内容。
-func ReviewTask(taskParse *attribution.TaskParseResult, userNote, language string) string {
+func ReviewTask(taskParse *TaskParseResult, userNote, language string) string {
 	words := taskParse.UserRequest
 	if words == "" {
 		words = taskParse.TaskDescription
@@ -253,7 +251,7 @@ func ToRewardPayload(result map[string]any, language string) (map[string]any, er
 			}
 		} else {
 			counts["floor"]++
-			if tier == attribution.TierPerfect {
+			if tier == TierPerfect {
 				counts["floor_met"]++
 			}
 		}
@@ -339,67 +337,6 @@ func ToRewardPayload(result map[string]any, language string) (map[string]any, er
 		"categories":     categories,
 		"dimensions":     dimensions,
 	}, nil
-}
-
-// RewardEngine Reward 引擎窄接口（缺口挂账 22.10a）：task 为评审依据文本，
-// artifacts 为现存交付物路径，config 为 Reward 配置载荷。引擎落地后由
-// openjiuwen.agent_evolving.reward 的 Go 移植实现本接口。
-type RewardEngine interface {
-	// Run 执行一次 Reward 评分，返回引擎原生结果（ToRewardPayload 消费）。
-	Run(task string, artifacts []string, config map[string]any, options map[string]any) (map[string]any, error)
-}
-
-// StubRewardEngine 引擎桩（D-22.10-10）：恒失败，走 Reward 失败降级路径。
-type StubRewardEngine struct{}
-
-// Run 恒失败。
-func (StubRewardEngine) Run(task string, artifacts []string, config map[string]any, options map[string]any) (map[string]any, error) {
-	return nil, fmt.Errorf("reward engine not yet ported (backfill at plan 22.10a)")
-}
-
-// RunReward 用 Reward 给阶段一交付物评分（reward_adapter.py:434）。
-// 返回 (attribution.reward.v1 载荷, run_meta)；任何失败上抛，调用方按
-// Reward 失败回落。
-func RunReward(
-	taskParse *attribution.TaskParseResult,
-	nodesBySubagent map[string][]*attribution.TrajectoryNode,
-	userAttribution string,
-	engine RewardEngine,
-	language string,
-) (map[string]any, map[string]any, error) {
-	task := ReviewTask(taskParse, userAttribution, language)
-	artifacts := ExistingPaths(taskParse.FileArtifacts)
-	reply := WithSentFiles(FinalReply(taskParse, nodesBySubagent), taskParse, language)
-	// 引擎配置（REWARD_CONFIG / ~/.reward/config.json / 诊断模型路由）随
-	// 22.10a 引擎批移植；本批以空配置占位。
-	config := map[string]any{}
-	result, err := engine.Run(task, artifacts, config, map[string]any{"txt_response": reply, "user_note": userAttribution})
-	if err != nil {
-		return nil, nil, err
-	}
-	payload, err := ToRewardPayload(result, language)
-	if err != nil {
-		return nil, nil, err
-	}
-	claims := 0
-	if items, ok := result["sub_category_items"].([]any); ok {
-		claims = len(items)
-	}
-	var warnings []any
-	if meta, ok := result["meta"].(map[string]any); ok {
-		warnings, _ = meta["warnings"].([]any)
-	}
-	meta := map[string]any{
-		"engine":         "reward",
-		"artifacts":      artifacts,
-		"reply_chars":    len([]rune(reply)),
-		"task_from_user": taskParse.UserRequest != "",
-		"requirements":   len(taskParse.Requirements),
-		"delivery_round": taskParse.DeliveryRound,
-		"claims":         claims,
-		"warnings":       warnings,
-	}
-	return payload, meta, nil
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────

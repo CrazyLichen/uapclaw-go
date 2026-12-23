@@ -1,8 +1,15 @@
 package attribution
 
 import (
+	"context"
+	"fmt"
 	"sort"
 	"strings"
+	"time"
+
+	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -297,6 +304,9 @@ func (r *NodeBackedRuntime) SkillKeys() map[string]bool {
 	return result
 }
 
+// SkillUsages 技能使用清单读面。
+func (r *NodeBackedRuntime) SkillUsages() []*SkillUsage { return r.skillInventory }
+
 // OnProgressNoop 空进度回调占位（保持 sort 引用）。
 var _ = sort.Strings
 
@@ -308,3 +318,605 @@ func (r *NodeBackedRuntime) TtseAdviceEnabled() bool { return r.ttseAdvice }
 
 // ArtifactImprovementRequired 义务位读面（tools.py:644）。
 func (r *NodeBackedRuntime) ArtifactImprovementRequired() bool { return r.artifactImprovementRequired }
+
+// ──────────────────────────── 编排面（run.py:203-932） ────────────────────────────
+
+// AttributionAgentRunner 归因/摘要 agent 的运行面（run.py:932 run_agent
+// 消费的 agent.stream/invoke + rail 状态的 Go 等价窄接口；模型与 rail 的
+// harness 装配随引擎批接线，偏差 D-22.10-9）。
+type AttributionAgentRunner interface {
+	// RunRound 驱动一轮 agent 调用（run_agent 语义：流式驱动、步限到达不算失败）。
+	RunRound(ctx context.Context, prompt string) error
+	// Spent 本轮已消耗 token（rail.spent）
+	Spent() int
+	// Exceeded 预算是否超限（rail.exceeded）
+	Exceeded() bool
+}
+
+// summaryFallbacks 轨迹总结的确定性兜底文案（run.py:479）。
+var summaryFallbacks = map[string]map[string]string{
+	"zh": {
+		"perfect":    "本次轨迹所有判定维度均达标，无需失败归因。",
+		"incomplete": "归因未在预算内完成，未产出完整轨迹摘要。",
+	},
+	"en": {
+		"perfect":    "Every judged dimension of this trajectory is fine; no failure attribution is needed.",
+		"incomplete": "Attribution did not finish within budget; no complete trajectory summary was produced.",
+	},
+}
+
+// languageKey 语言键归一（run.py:490）。
+func languageKey(language string) string {
+	if strings.ToLower(strings.TrimSpace(language)) == "en" {
+		return "en"
+	}
+	return "zh"
+}
+
+// trajectorySummaryOf agent 总结或确定性兜底（run.py:494）。
+func trajectorySummaryOf(runtime AttributionAgentRuntime, language string, perfect bool) string {
+	summary := strings.TrimSpace(runtime.TrajectorySummary())
+	if summary != "" {
+		return summary
+	}
+	key := "incomplete"
+	if perfect {
+		key = "perfect"
+	}
+	return summaryFallbacks[languageKey(language)][key]
+}
+
+// countsOf 各台账写入计数（run.py:513）。
+func countsOf(runtime AttributionAgentRuntime) map[string]any {
+	reward := runtime.RewardAttributions()
+	skill := runtime.SkillAttributions()
+	experience := runtime.ExperienceAttributions()
+	artifact := 0
+	if rewardArtifactImprovement(runtime) {
+		artifact = 1
+	}
+	experienceCount := 0
+	if runtime.ExperienceEvolution() != nil {
+		experienceCount = 1
+	}
+	unique := map[string]bool{}
+	for id := range reward {
+		unique[id] = true
+	}
+	for id := range skill {
+		unique[id] = true
+	}
+	for id := range experience {
+		unique[id] = true
+	}
+	return map[string]any{
+		"attributed":       len(unique),
+		"reward":           len(reward),
+		"skill_cause":      len(skill),
+		"experience_cause": len(experience),
+		"marked":           len(runtime.Marks()),
+		"invalid":          len(runtime.InvalidSignals()),
+		"artifact":         artifact,
+		"skill_evolution":  len(runtime.SkillEvolutions()),
+		"experience":       experienceCount,
+	}
+}
+
+// rewardArtifactImprovement 产物建议是否已记录（run.py:528 getattr 等价）。
+func rewardArtifactImprovement(runtime AttributionAgentRuntime) bool {
+	return runtime.ArtifactImprovementRequired() && runtime.TrajectorySummary() != ""
+}
+
+// pendingOf 未收口信号并集（run.py:534）。
+func pendingOf(runtime AttributionAgentRuntime, signals []*DiagnosticSignal, skillEvolution, ttseAdvice bool) []string {
+	state := CompletionState(runtime, signals, skillEvolution, ttseAdvice)
+	set := map[string]bool{}
+	for _, key := range []string{"pending_reward_signal_ids", "pending_skill_cause_signal_ids", "pending_experience_cause_signal_ids"} {
+		if list, ok := state[key].([]string); ok {
+			for _, id := range list {
+				set[id] = true
+			}
+		}
+	}
+	result := make([]string, 0, len(set))
+	for id := range set {
+		result = append(result, id)
+	}
+	sort.Strings(result)
+	return result
+}
+
+// BuildRewardUserPrompt 组装 Reward 阶段用户提示（run.py:226）；
+// user_request（用户原话）领起。
+func BuildRewardUserPrompt(taskDescription string, messageArtifacts [][2]string, fileArtifacts []string, signals []*DiagnosticSignal, userAttribution, language, userRequest string) string {
+	if languageKey(language) == "en" {
+		messageBlock := "（无）"
+		if len(messageArtifacts) > 0 {
+			rows := make([]string, 0, len(messageArtifacts))
+			for _, artifact := range messageArtifacts {
+				rows = append(rows, "- "+artifact[0]+": "+artifact[1])
+			}
+			messageBlock = strings.Join(rows, "\n")
+		}
+		_ = messageBlock
+		// 英文分支（run.py:236）
+		enMessage := "(none)"
+		if len(messageArtifacts) > 0 {
+			rows := make([]string, 0, len(messageArtifacts))
+			for _, artifact := range messageArtifacts {
+				rows = append(rows, "- "+artifact[0]+": "+artifact[1])
+			}
+			enMessage = strings.Join(rows, "\n")
+		}
+		enFiles := "(none)"
+		if len(fileArtifacts) > 0 {
+			enFiles = strings.Join(prefixAll(fileArtifacts, "- "), "\n")
+		}
+		enSignals := "（无）"
+		if len(signals) > 0 {
+			rows := make([]string, 0, len(signals))
+			for _, signal := range signals {
+				rows = append(rows, sortedJSON(signal.ToDict()))
+			}
+			enSignals = strings.Join(rows, "\n")
+		}
+		requestBlock := ""
+		if userRequest != "" {
+			requestBlock = "## The User's Own Request (verbatim; the task is judged against it)\n" + userRequest + "\n\n"
+		}
+		return requestBlock + "## Task Description\n" + taskDescription + "\n\n" +
+			"## Task Message Artifacts ((node_id, text) pairs)\n" + enMessage + "\n\n" +
+			"## Task File Artifacts (absolute paths in the workspace)\n" + enFiles + "\n\n" +
+			"## Process Diagnostic Signals (one JSON per line, verbatim, not translated)\n" + enSignals + "\n\n" +
+			"## User Supplementary Notes\n" + firstNonEmpty(userAttribution, "(none)") + "\n\n" +
+			"Inspect the artifacts above and complete the evaluation, then call submit_reward to submit the result."
+	}
+	zhMessage := "（无）"
+	if len(messageArtifacts) > 0 {
+		rows := make([]string, 0, len(messageArtifacts))
+		for _, artifact := range messageArtifacts {
+			rows = append(rows, "- "+artifact[0]+": "+artifact[1])
+		}
+		zhMessage = strings.Join(rows, "\n")
+	}
+	zhFiles := "（无）"
+	if len(fileArtifacts) > 0 {
+		zhFiles = strings.Join(prefixAll(fileArtifacts, "- "), "\n")
+	}
+	zhSignals := "（无）"
+	if len(signals) > 0 {
+		rows := make([]string, 0, len(signals))
+		for _, signal := range signals {
+			rows = append(rows, sortedJSON(signal.ToDict()))
+		}
+		zhSignals = strings.Join(rows, "\n")
+	}
+	requestBlock := ""
+	if userRequest != "" {
+		requestBlock = "## 用户本人的请求（原文，按它评价）\n" + userRequest + "\n\n"
+	}
+	return requestBlock + "## 任务描述\n" + taskDescription + "\n\n" +
+		"## 任务消息产物（(node_id, 文本) 对）\n" + zhMessage + "\n\n" +
+		"## 任务文件产物（workspace 内绝对路径）\n" + zhFiles + "\n\n" +
+		"## 过程诊断信号（每行一条 JSON，原文未翻译）\n" + zhSignals + "\n\n" +
+		"## 用户补充信息\n" + firstNonEmpty(userAttribution, "（无）") + "\n\n" +
+		"请检查上述产物并完成评价，完成后调用 submit_reward 提交结果。"
+}
+
+// prefixAll 全部加前缀。
+func prefixAll(values []string, prefix string) []string {
+	result := make([]string, 0, len(values))
+	for _, value := range values {
+		result = append(result, prefix+value)
+	}
+	return result
+}
+
+// RuleJevResult 组装 Reward 跳过态（run.py:279）：用户备注未被 Reward 消费时
+// 降级为 uncertain/user 信号追加在规则/JEV 信号之后；空白备注不加。
+func RuleJevResult(signals []*DiagnosticSignal, runMeta map[string]any, userAttribution string) *DiagnosisResult {
+	note := strings.TrimSpace(userAttribution)
+	if note != "" {
+		runMeta["user_note_signal"] = true
+		signals = append(append([]*DiagnosticSignal(nil), signals...),
+			DiagnosticSignalCreate(note, SignalSourceUser, strPtrOrNil(TierUncertain), nil, nil, nil, nil, nil,
+				map[string]any{"kind": "user_note"}, nil))
+	}
+	return &DiagnosisResult{Signals: signals, SignalMode: SignalModeRuleJev, RunMeta: runMeta}
+}
+
+// KeepUserFeedback 剔除任务解析判非反馈的用户消息（run.py:432）。
+// 返回保留信号与剔除数。
+func KeepUserFeedback(signals []*DiagnosticSignal, feedback []string) ([]*DiagnosticSignal, int) {
+	texts := map[string]bool{}
+	for _, text := range feedback {
+		texts[truncate(text, signalTextLimit)] = true
+	}
+	kept := make([]*DiagnosticSignal, 0, len(signals))
+	for _, signal := range signals {
+		if signal.Source != SignalSourceKeywordUser || texts[signal.Text] {
+			kept = append(kept, signal)
+		}
+	}
+	return kept, len(signals) - len(kept)
+}
+
+// RewardDiagnosis Reward 维度信号 + 未被吸收的过程信号（run.py:442）。
+// tiers（每维度一个）在 Reward 自行判定时替换分数段档位。
+func RewardDiagnosis(reward *RewardResult, signals []*DiagnosticSignal, runMeta map[string]any, tiers []string) *DiagnosisResult {
+	rewardSignals := RewardToSignals(reward, signals)
+	if tiers != nil {
+		for index, signal := range rewardSignals {
+			if index < len(tiers) {
+				signal.Tier = tiers[index]
+			}
+		}
+	}
+	if len(rewardSignals) == 0 {
+		return &DiagnosisResult{Signals: signals, SignalMode: SignalModeRuleJev, RunMeta: runMeta}
+	}
+	taken := map[string]bool{}
+	for _, dimension := range reward.Dimensions {
+		for _, signalID := range dimension.RelatedSignalIDs {
+			taken[signalID] = true
+		}
+	}
+	kept := make([]*DiagnosticSignal, 0)
+	for _, signal := range signals {
+		if !taken[signal.SignalID] && signal.Tier != TierPerfect {
+			kept = append(kept, signal)
+		}
+	}
+	runMeta["process_signals_kept"] = len(kept)
+	return &DiagnosisResult{
+		RewardOverall: reward.Overall,
+		Signals:       append(rewardSignals, kept...),
+		SignalMode:    SignalModeReward,
+		RunMeta:       runMeta,
+		RewardPayload: reward.ToPayload(),
+	}
+}
+
+// RunDiagnosis 阶段二：关键词信号，有交付物时接 Reward（run.py:312）。
+// Reward 成功把信号切到 reward 维度；跳过/失败回落 rule/JEV（rule_jev）。
+// 每次回落时非空用户备注降级为 uncertain/user 信号。
+func RunDiagnosis(
+	runID string,
+	language string,
+	nodesBySubagent map[string][]*TrajectoryNode,
+	userRequests []*TrajectoryNode,
+	userAttribution string,
+	taskParse *TaskParseResult,
+	workspace *string,
+	keywordMode string,
+	jevClient *JevClient,
+	jevThreshold float64,
+	jevConcurrency int,
+	rewardEngine RewardEngine,
+) (*DiagnosisResult, error) {
+	keywordStarted := time.Now().UnixNano()
+	signals, keywordMeta := RunKeywordDiagnosis(nodesBySubagent, userRequests, keywordMode, jevClient, jevThreshold, jevConcurrency)
+	EmitSingleLLMEvent(nil, "keyword_diag", "", []int{0}, keywordStarted, time.Now().UnixNano(), nil, nil, nil, 0, nil)
+	runMeta := map[string]any{"keyword": keywordMeta}
+	if taskParse.UserFeedback != nil && keywordMeta["mode"] == KeywordModeRule {
+		kept, dropped := KeepUserFeedback(signals, taskParse.UserFeedback)
+		signals = kept
+		runMeta["user_messages_not_feedback"] = dropped
+	}
+	hasArtifacts := len(taskParse.MessageArtifacts) > 0 || len(taskParse.FileArtifacts) > 0
+	if !hasArtifacts {
+		runMeta["reward"] = map[string]any{"skipped": "no artifacts"}
+		return RuleJevResult(signals, runMeta, userAttribution), nil
+	}
+	if rewardEngine == nil {
+		runMeta["reward"] = map[string]any{"skipped": "no model injected"}
+		return RuleJevResult(signals, runMeta, userAttribution), nil
+	}
+	if !RewardEnabled() {
+		// ATTRIBUTION_REWARD=agent → Reward deep agent 路径随 22.10a 引擎批接线，
+		// 本批以引擎失败回落同语义。
+		runMeta["reward"] = map[string]any{"skipped": "agent engine pending 22.10a"}
+		return RuleJevResult(signals, runMeta, userAttribution), nil
+	}
+	payload, rewardMeta, err := RunReward(taskParse, nodesBySubagent, userAttribution, rewardEngine, language)
+	if err != nil {
+		runMeta["reward"] = map[string]any{"engine": "reward", "failed": "RewardError", "error": truncate(err.Error(), 200)}
+		return RuleJevResult(signals, runMeta, userAttribution), nil
+	}
+	runMeta["reward"] = rewardMeta
+	reward, err := RewardResultFromPayload(payload)
+	if err != nil {
+		runMeta["reward"] = map[string]any{"engine": "reward", "failed": "RewardSchemaError", "error": truncate(err.Error(), 200)}
+		return RuleJevResult(signals, runMeta, userAttribution), nil
+	}
+	tiers := make([]string, 0, len(payload["dimensions"].([]map[string]any)))
+	for _, dimension := range payload["dimensions"].([]map[string]any) {
+		tiers = append(tiers, stringOf(dimension["tier"]))
+	}
+	return RewardDiagnosis(reward, signals, runMeta, tiers), nil
+}
+
+// RunAttribution 阶段三：一次性 wake 归因（run.py:567）。
+// perfect 档信号不进入本阶段（skipped 上报）；runner 由宿主以 harness 装配
+// 注入（D-22.10-9）；总超时/token 预算由 runner 承载。
+func RunAttribution(
+	ctx context.Context,
+	model *llm.Model,
+	nodesBySubagent map[string][]*TrajectoryNode,
+	signals []*DiagnosticSignal,
+	taskDescription string,
+	rewardOverall *RewardOverall,
+	language string,
+	swarmMode bool,
+	skillEvolution bool,
+	ttseAdvice bool,
+	runtime AttributionAgentRuntime,
+	modelName string,
+	buildRunner func(prompt string, tools []*AttributionTool) (AttributionAgentRunner, error),
+) *AttributionRunOutcome {
+	var activeSignals []*DiagnosticSignal
+	var skippedSignalIDs []string
+	for _, signal := range signals {
+		if signal.Tier == TierPerfect {
+			skippedSignalIDs = append(skippedSignalIDs, signal.SignalID)
+		} else {
+			activeSignals = append(activeSignals, signal)
+		}
+	}
+	outcome := func(completed bool, wakeAttempted bool) *AttributionRunOutcome {
+		summary := trajectorySummaryOf(runtime, language, false)
+		if completed {
+			summary = trajectorySummaryOf(runtime, language, false)
+		}
+		return &AttributionRunOutcome{
+			Status: OutcomeSuccess, Completed: completed,
+			SkippedSignalIDs: skippedSignalIDs, WakeAttempted: wakeAttempted,
+			Counts: countsOf(runtime), TokenUsage: map[string]any{"attribution": 0},
+			TrajectorySummary: &summary,
+		}
+	}
+	if len(activeSignals) == 0 {
+		summary := trajectorySummaryOf(runtime, language, true)
+		return &AttributionRunOutcome{
+			Status: OutcomeSuccess, Completed: true, SkippedSignalIDs: skippedSignalIDs,
+			Counts: countsOf(runtime), TokenUsage: map[string]any{"attribution": 0},
+			TrajectorySummary: &summary,
+		}
+	}
+	// 有交付物被评审过才须提交产物改进
+	if runtime != nil {
+		if typed, ok := runtime.(*NodeBackedRuntime); ok {
+			reviewed := false
+			for _, signal := range activeSignals {
+				if signal.Source == SignalSourceReward {
+					reviewed = true
+					break
+				}
+			}
+			typed.SetArtifactImprovementRequired(reviewed)
+		}
+	}
+	if skillEvolution {
+		if typed, ok := runtime.(*NodeBackedRuntime); ok {
+			typed.SetSkillInventory(DetectSkillUsage(nodesBySubagent))
+		}
+	}
+	premarks := map[string][]string{}
+	if skillEvolution {
+		premarks = RulePremarks(activeSignals, nodesBySubagent)
+	}
+	initialPrompt := BuildAttributionInitialPrompt(
+		taskDescription, rewardOverall, activeSignals, runtime.Subjects(), language,
+		rewardArtifactImprovement(runtime), skillEvolution, ttseAdvice,
+		runtime.SkillUsages(), premarks,
+	)
+	runner, err := buildRunner(initialPrompt, FilterAttributionTools(BuildAttributionTools(runtime, activeSignals), skillEvolution, ttseAdvice))
+	if err != nil {
+		return attributionFailure(runtime, language, skippedSignalIDs, FailureKindError, err, false)
+	}
+	invoke := func(prompt string) error { return runner.RunRound(ctx, prompt) }
+	if err := invoke(initialPrompt); err != nil {
+		if runner.Exceeded() {
+			return attributionCompletedFailed(runtime, language, skippedSignalIDs, runner)
+		}
+		return attributionFailure(runtime, language, skippedSignalIDs, FailureKindError, err, false)
+	}
+	check := CompletionState(runtime, activeSignals, skillEvolution, ttseAdvice)
+	if check["all_done"] == true {
+		result := outcome(true, false)
+		result.TokenUsage = map[string]any{"attribution": runner.Spent()}
+		result.TrajectorySummary = strPtrOrNil(trajectorySummaryOf(runtime, language, false))
+		return result
+	}
+	wakeText := BuildWakeText(check, language)
+	if err := invoke(wakeText); err != nil {
+		if runner.Exceeded() {
+			return attributionCompletedFailed(runtime, language, skippedSignalIDs, runner)
+		}
+		return attributionFailure(runtime, language, skippedSignalIDs, FailureKindError, err, false)
+	}
+	check = CompletionState(runtime, activeSignals, skillEvolution, ttseAdvice)
+	completed := check["all_done"] == true
+	result := outcome(completed, true)
+	result.TokenUsage = map[string]any{"attribution": runner.Spent()}
+	result.TrajectorySummary = strPtrOrNil(trajectorySummaryOf(runtime, language, false))
+	if !completed {
+		result.Status = OutcomeFailed
+		result.FailureKind = strPtrOrNil(FailureKindIncomplete)
+		result.PendingSignalIDs = pendingOf(runtime, activeSignals, skillEvolution, ttseAdvice)
+	}
+	return result
+}
+
+// attributionCompletedFailed 超预算失败（保部分结果，run.py:757 分支等价）。
+func attributionCompletedFailed(runtime AttributionAgentRuntime, language string, skipped []string, runner AttributionAgentRunner) *AttributionRunOutcome {
+	summary := trajectorySummaryOf(runtime, language, false)
+	return &AttributionRunOutcome{
+		Status: OutcomeFailed, FailureKind: strPtrOrNil(FailureKindTokensExceeded),
+		Completed: false, Counts: countsOf(runtime),
+		TokenUsage:        map[string]any{"attribution": runner.Spent()},
+		TrajectorySummary: &summary,
+	}
+}
+
+// attributionFailure 错误失败（run.py:793 分支等价）。
+func attributionFailure(runtime AttributionAgentRuntime, language string, skipped []string, kind string, err error, wakeAttempted bool) *AttributionRunOutcome {
+	logger.Error(logComponent).
+		Str("model", "-").
+		Msg("attribution run failed with an exception")
+	detail := truncate(err.Error(), 300)
+	summary := trajectorySummaryOf(runtime, language, false)
+	return &AttributionRunOutcome{
+		Status: OutcomeFailed, FailureKind: strPtrOrNil(kind), ErrorDetail: &detail,
+		Completed: false, SkippedSignalIDs: skipped, WakeAttempted: wakeAttempted,
+		Counts: countsOf(runtime), TokenUsage: map[string]any{"attribution": 0},
+		TrajectorySummary: &summary,
+	}
+}
+
+// RunTrajectorySummary 摘要专用运行（run.py:803）：普通归因无法运行时
+// （任务解析失败/无信号/仅 perfect 信号）仍以读面工具产出叙事总结。
+func RunTrajectorySummary(
+	ctx context.Context,
+	nodesBySubagent map[string][]*TrajectoryNode,
+	language string,
+	runtime AttributionAgentRuntime,
+	modelName string,
+	taskHint string,
+	buildRunner func(prompt string) (AttributionAgentRunner, error),
+) *AttributionRunOutcome {
+	activeRuntime := runtime
+	if activeRuntime == nil {
+		activeRuntime = NewNodeBackedRuntime(nodesBySubagent, language)
+	}
+	if typed, ok := activeRuntime.(*NodeBackedRuntime); ok {
+		typed.skillEvolutionEnabled = false
+		typed.ttseAdvice = false
+		typed.SetArtifactImprovementRequired(false)
+	}
+	runner, err := buildRunner(BuildTrajectorySummaryInitialPrompt(taskHint, activeRuntime.Subjects(), language))
+	if err != nil {
+		return summaryFailure(activeRuntime, language, err, false)
+	}
+	wakeText := "上一轮未提交摘要。请继续阅读轨迹，并调用 submit_trajectory_summary 提交一段不超过 300 字、不包含具体节点 id 的摘要。"
+	if languageKey(language) == "en" {
+		wakeText = "The previous round did not submit a summary. Continue reading the trajectory and call submit_trajectory_summary with a paragraph of at most 300 characters and no concrete node ids."
+	}
+	summaryOf := func() *string {
+		if value := strings.TrimSpace(activeRuntime.TrajectorySummary()); value != "" {
+			return &value
+		}
+		return nil
+	}
+	outcomeOf := func(rounds int) *AttributionRunOutcome {
+		value := summaryOf()
+		status, failure, completed := OutcomeFailed, strPtrOrNil(FailureKindIncomplete), false
+		if runner.Exceeded() {
+			failure = strPtrOrNil(FailureKindTokensExceeded)
+		} else if value != nil {
+			status, failure, completed = OutcomeSuccess, nil, true
+		}
+		return &AttributionRunOutcome{
+			Status: status, FailureKind: failure, Completed: completed,
+			WakeAttempted: rounds > 1, Counts: map[string]any{},
+			TokenUsage:        map[string]any{"attribution": runner.Spent()},
+			TrajectorySummary: value,
+		}
+	}
+	rounds := 0
+	rounds++
+	if err := runner.RunRound(ctx, BuildTrajectorySummaryInitialPrompt(taskHint, activeRuntime.Subjects(), language)); err != nil {
+		return summaryFailure(activeRuntime, language, err, rounds > 1)
+	}
+	if summaryOf() == nil && !runner.Exceeded() {
+		rounds++
+		if err := runner.RunRound(ctx, wakeText); err != nil {
+			return summaryFailure(activeRuntime, language, err, rounds > 1)
+		}
+	}
+	return outcomeOf(rounds)
+}
+
+// summaryFailure 摘要失败（run.py:919 分支等价）。
+func summaryFailure(runtime AttributionAgentRuntime, language string, err error, wakeAttempted bool) *AttributionRunOutcome {
+	logger.Error(logComponent).Msg("summary run failed")
+	detail := truncate(err.Error(), 300)
+	var value *string
+	if value = summaryOrNil(runtime); value == nil {
+		value = strPtrOrNil(trajectorySummaryOf(runtime, language, false))
+	}
+	return &AttributionRunOutcome{
+		Status: OutcomeFailed, FailureKind: strPtrOrNil(FailureKindError), ErrorDetail: &detail,
+		Completed: false, WakeAttempted: wakeAttempted, Counts: map[string]any{},
+		TokenUsage: map[string]any{"attribution": 0}, TrajectorySummary: value,
+	}
+}
+
+// summaryOrNil 总结或 nil。
+func summaryOrNil(runtime AttributionAgentRuntime) *string {
+	if value := strings.TrimSpace(runtime.TrajectorySummary()); value != "" {
+		return &value
+	}
+	return nil
+}
+
+// ──────────────────────────── Reward 引擎缝（reward_adapter.py:434 RunReward；
+// Go 侧落位归属偏差 D-22.10-11：rewardstage 不 import attribution 的包环约束，
+// RunReward 编排归本包） ────────────────────────────
+
+// RewardEngine Reward 引擎窄接口（缺口挂账 22.10a）：task 为评审依据文本，
+// artifacts 为现存交付物路径，config 为 Reward 配置载荷。引擎落地后由
+// agent_evolving/reward 的 Go 移植实现本接口。
+type RewardEngine interface {
+	// Run 执行一次 Reward 评分，返回引擎原生结果（ToRewardPayload 消费）。
+	Run(task string, artifacts []string, config map[string]any, options map[string]any) (map[string]any, error)
+}
+
+// StubRewardEngine 引擎桩（D-22.10-10）：恒失败，走 Reward 失败降级路径。
+type StubRewardEngine struct{}
+
+// Run 恒失败。
+func (StubRewardEngine) Run(task string, artifacts []string, config map[string]any, options map[string]any) (map[string]any, error) {
+	return nil, fmt.Errorf("reward engine not yet ported (backfill at plan 22.10a)")
+}
+
+// RunReward 用 Reward 给阶段一交付物评分（reward_adapter.py:434）。
+func RunReward(
+	taskParse *TaskParseResult,
+	nodesBySubagent map[string][]*TrajectoryNode,
+	userAttribution string,
+	engine RewardEngine,
+	language string,
+) (map[string]any, map[string]any, error) {
+	task := ReviewTask(taskParse, userAttribution, language)
+	artifacts := ExistingPaths(taskParse.FileArtifacts)
+	reply := WithSentFiles(FinalReply(taskParse, nodesBySubagent), taskParse, language)
+	config := map[string]any{}
+	result, err := engine.Run(task, artifacts, config, map[string]any{"txt_response": reply, "user_note": userAttribution})
+	if err != nil {
+		return nil, nil, err
+	}
+	payload, err := ToRewardPayload(result, language)
+	if err != nil {
+		return nil, nil, err
+	}
+	claims := 0
+	if items, ok := result["sub_category_items"].([]any); ok {
+		claims = len(items)
+	}
+	var warnings []any
+	if meta, ok := result["meta"].(map[string]any); ok {
+		warnings, _ = meta["warnings"].([]any)
+	}
+	meta := map[string]any{
+		"engine":         "reward",
+		"artifacts":      artifacts,
+		"reply_chars":    len([]rune(reply)),
+		"task_from_user": taskParse.UserRequest != "",
+		"requirements":   len(taskParse.Requirements),
+		"delivery_round": taskParse.DeliveryRound,
+		"claims":         claims,
+		"warnings":       warnings,
+	}
+	return payload, meta, nil
+}

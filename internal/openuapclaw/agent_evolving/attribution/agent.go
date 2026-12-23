@@ -55,6 +55,8 @@ type AttributionAgentRuntime interface {
 	RecordTrajectorySummary(summary string) string
 	// SkillKeys 本次轨迹使用过的技能键集合
 	SkillKeys() map[string]bool
+	// SkillUsages 技能使用清单（初始提示的 Skill 清单段）
+	SkillUsages() []*SkillUsage
 	// OnProgress 进度回调（写入后的宿主通知点）
 	OnProgress()
 	// SkillEvolutionEnabled 技能演化开关

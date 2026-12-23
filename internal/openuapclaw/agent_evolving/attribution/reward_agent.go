@@ -1,11 +1,10 @@
-package rewardstage
+package attribution
 
 import (
 	"context"
 	"fmt"
 	"strings"
 
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/attribution"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
 )
 
@@ -21,7 +20,7 @@ func LoadRewardPrompt(language string, loadFile func(name string) (string, error
 	if err != nil {
 		return "", err
 	}
-	return text + "\n\n" + attribution.OutputLanguageDirective(lang), nil
+	return text + "\n\n" + OutputLanguageDirective(lang), nil
 }
 
 // RewardSink 宿主提供的一次校验通过提交的持久化面（reward_agent.py:47）。
