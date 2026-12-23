@@ -22,7 +22,7 @@ import (
 )
 
 func TestBuildProgressDispatcher_生命周期(t *testing.T) {
-	// delivered 由 worker goroutine 写、主 goroutine 读，必须用 atomic 避免 data race
+	// 回调经 dispatcher worker goroutine 执行，计数须原子（-race 实证）。
 	var delivered atomic.Int32
 	d := newBuildProgressDispatcher(func(item OrchestrationProgress) any {
 		delivered.Add(1)

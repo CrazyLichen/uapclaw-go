@@ -194,6 +194,22 @@ const (
 	// ReqMethodTrajectoryBlobClose 关闭导出 blob
 	ReqMethodTrajectoryBlobClose ReqMethod = "trajectory.blob.close"
 
+	// ─── 诊断（22.9；Python: openjiuwen_protocol message.py:602-607 DIAGNOSIS_*，
+	// 注册使用点 agent_ws_server.py:480-488 _DIAGNOSIS_REQ_METHODS）───
+
+	// ReqMethodDiagnosisRun 发起一次诊断
+	ReqMethodDiagnosisRun ReqMethod = "diagnosis.run"
+	// ReqMethodDiagnosisList 列诊断摘要（新→旧）
+	ReqMethodDiagnosisList ReqMethod = "diagnosis.list"
+	// ReqMethodDiagnosisGet 取一条诊断（运行中返回活体）
+	ReqMethodDiagnosisGet ReqMethod = "diagnosis.get"
+	// ReqMethodDiagnosisCancel 取消运行中的诊断
+	ReqMethodDiagnosisCancel ReqMethod = "diagnosis.cancel"
+	// ReqMethodDiagnosisDelete 删除已完结的诊断记录
+	ReqMethodDiagnosisDelete ReqMethod = "diagnosis.delete"
+	// ReqMethodDiagnosisTtseTrigger 以选中的根因触发 TTSE 经验生成
+	ReqMethodDiagnosisTtseTrigger ReqMethod = "diagnosis.ttse.trigger"
+
 	// ─── 模型目录（23.4d）───
 	// wire 名逐字对齐上游注册名（app_web_handlers.py:5629-5660 与 vendors.* :5677-5678）。
 
@@ -1092,6 +1108,13 @@ func AllReqMethods() []ReqMethod {
 		ReqMethodTrajectoryArchiveOpen,
 		ReqMethodTrajectoryBlobRead,
 		ReqMethodTrajectoryBlobClose,
+		// 诊断（22.9）
+		ReqMethodDiagnosisRun,
+		ReqMethodDiagnosisList,
+		ReqMethodDiagnosisGet,
+		ReqMethodDiagnosisCancel,
+		ReqMethodDiagnosisDelete,
+		ReqMethodDiagnosisTtseTrigger,
 		// 会话素材（session_assets.py）
 		ReqMethodSessionAssetsList,
 		ReqMethodSessionAssetsRegister,

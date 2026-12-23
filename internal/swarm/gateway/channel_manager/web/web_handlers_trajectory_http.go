@@ -244,6 +244,9 @@ func RegisterTrajectoryHTTPRoutes(r chi.Router, wc *WebChannel) {
 			trajectoryGetRawRecord(w, req, wc, sid,
 				chi.URLParam(req, "trace_id"), chi.URLParam(req, "span_id"))
 		})
+
+		// ─── 诊断 HTTP 代理面（22.9，diagnosis_http.py 同位挂载；同 boundary 同 origin 门）───
+		RegisterDiagnosisHTTPRoutes(rt, wc)
 	})
 }
 

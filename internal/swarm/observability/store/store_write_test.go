@@ -81,7 +81,7 @@ func newTestStore(t *testing.T) *TrajectoryStore {
 func TestWriteRecords_终态记录落库(t *testing.T) {
 	store := newTestStore(t)
 	record := newTestRecord(t, "trace-a", "span-a", map[string]any{
-		"openjiuwen.turn.id": map[string]any{"stringValue": "t1"},
+		"uapclaw.turn.id": map[string]any{"stringValue": "t1"},
 	}, nil)
 	record.SessionID = strPtr("sess-1")
 	result, err := store.WriteRecords([]TraceRecordData{record}, nil)
@@ -233,12 +233,12 @@ func TestWriteRecords_运行快照修订门槛(t *testing.T) {
 func TestWriteRecords_视图事实投影(t *testing.T) {
 	store := newTestStore(t)
 	attrs := map[string]any{
-		"openjiuwen.execution.subject.id":           map[string]any{"stringValue": "subagent:x"},
-		"openjiuwen.execution.subject.display_name": map[string]any{"stringValue": "助手"},
-		"openjiuwen.execution.subject.kind":         map[string]any{"stringValue": "subagent"},
-		"openjiuwen.execution.subject.parent_id":    map[string]any{"stringValue": "main"},
-		"openjiuwen.turn.id":                        map[string]any{"stringValue": "turn-9"},
-		"openjiuwen.turn.number":                    map[string]any{"intValue": "7"},
+		"uapclaw.execution.subject.id":           map[string]any{"stringValue": "subagent:x"},
+		"uapclaw.execution.subject.display_name": map[string]any{"stringValue": "助手"},
+		"uapclaw.execution.subject.kind":         map[string]any{"stringValue": "subagent"},
+		"uapclaw.execution.subject.parent_id":    map[string]any{"stringValue": "main"},
+		"uapclaw.turn.id":                        map[string]any{"stringValue": "turn-9"},
+		"uapclaw.turn.number":                    map[string]any{"intValue": "7"},
 	}
 	record := newTestRecord(t, "trace-a", "span-a", attrs, nil)
 	if _, err := store.WriteRecords([]TraceRecordData{record}, nil); err != nil {
