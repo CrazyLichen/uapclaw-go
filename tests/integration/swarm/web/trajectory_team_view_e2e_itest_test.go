@@ -231,6 +231,21 @@ func (s *TrajectoryTeamViewE2ESuite) TestA诊断生命周期_真链() {
 // build_team → spawn_teammate → send_message → 成员回话收尾）。
 func (s *TrajectoryTeamViewE2ESuite) TestD_团队泳道归属契约() {
 	base := s.baseURL()
+	// 前置静默：TestA/B/C 的后台链（诊断 worker、压缩后处理）在 CI 慢负载下
+	// 可能仍在对共享 MockLLM 发调用，把本测试剧本条目吃掉（CI 实证：
+	// mock_calls=25 / frames=10 / record_count 恒 1——剧本被掏空后 leader
+	// 首轮拿到默认文本、无工具调用，团队从未建立）。等调用计数连续
+	// 两次采样（间隔 1s）不变再装剧本。
+	stable := s.MockLLM.InvokeCallCount()
+	for i := 0; i < 30; i++ {
+		time.Sleep(time.Second)
+		if c := s.MockLLM.InvokeCallCount(); c == stable {
+			break
+		} else {
+			stable = c
+		}
+	}
+	s.T().Logf("装剧本前 mock 静默: calls=%d", stable)
 	s.MockLLM.ResetCalls()
 	s.MockLLM.SetResponses(
 		// leader 首轮：build_team 注册团队 → spawn 成员 → 指派消息 → 收尾
@@ -253,6 +268,12 @@ func (s *TrajectoryTeamViewE2ESuite) TestD_团队泳道归属契约() {
 	sseStatus, frames := s.teamPostSSE(base+"/api/v1/chat/completions", []byte(
 		fmt.Sprintf(`{"session_id":%q,"query":"组建团队并让成员汇报","mode":"team","enable_streaming":true}`, sid)))
 	s.T().Logf("团队轮 SSE: status=%d frames=%d mock_calls=%d", sseStatus, len(frames), s.MockLLM.InvokeCallCount())
+	// 失败诊断：打印事件序列摘要（成功路径不打，失败时随 t.Log 缓冲输出）。
+	for _, f := range frames {
+		if strings.HasPrefix(f, "event:") {
+			s.T().Logf("SSE 事件: %s", strings.TrimSpace(strings.TrimPrefix(f, "event:")))
+		}
+	}
 	s.Require().Equal(200, sseStatus)
 	s.Require().NotEmpty(frames)
 
