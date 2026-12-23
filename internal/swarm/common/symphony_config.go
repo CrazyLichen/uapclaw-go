@@ -7,6 +7,7 @@ package common
 
 import (
 	"fmt"
+	configutil "github.com/uapclaw/uapclaw-go/internal/common/config"
 	"os"
 	"path/filepath"
 	"strings"
@@ -239,14 +240,21 @@ func ResolveSymphonyEvolutionEnabledFlag(value any) bool {
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
-// configProvider get_config 注入缝（Python from jiuwenswarm.common.config import get_config
-// 的语言层承载；server 侧装配时注入真身）。
+// configProvider get_config 注入缝（Python from jiuwenswarm.common.config import
+// get_config 的语言层承载）。生产缺省直读 config.yaml（与 legacyConfigMap/
+// swarmLoadConfig 同款惯例）；注入缝仅测试面使用（orchestration rail coverage /
+// build chain 套件替换真身）。
 var configProvider func() (map[string]any, error)
 
-// defaultConfigProvider 默认读取缝（无 config 包依赖时回空配置——
-// Python get_config() or {} 等价）。
+// defaultConfigProvider 默认读取缝（D-16.7-5.2 勘误：原实现恒回空 map，导致
+// symphony 工具集 invoke 期 IsEnabled(nil) 恒 false——Python load_symphony_config
+// (None) 是 get_config() or {} 直读全局配置（symphony_config.py:112-118），非注入。
 func defaultConfigProvider() (map[string]any, error) {
-	return map[string]any{}, nil
+	c, err := configutil.New("", configutil.WithNormalize(configutil.NormalizeConfig))
+	if err != nil {
+		return map[string]any{}, err
+	}
+	return c.Load()
 }
 
 // AgentWorkspaceDirForSymphony 工作区目录（对齐 get_agent_workspace_dir；

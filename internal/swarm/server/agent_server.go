@@ -13,7 +13,6 @@ import (
 	swarmtools "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/tools"
 	cronbridge "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/tools/cron"
 	teamharness "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/team"
-	swarmcommon "github.com/uapclaw/uapclaw-go/internal/swarm/common"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/e2a"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/observability/turn"
 	swruntime "github.com/uapclaw/uapclaw-go/internal/swarm/runtime"
@@ -141,12 +140,6 @@ var (
 // NewAgentServer 创建 AgentServer 实例。
 // Python: AgentWebSocketServer.__init__() 风格——AgentManager 在构造时创建。
 func NewAgentServer(cfg *config.Config, transport transport.AgentTransport) *AgentServer {
-	// Symphony 配置读取缝真身注入（D-16.7-5 修复：缝声明"server 侧装配时
-	// 注入真身"但从未接线——symphony 工具集 invoke 期 IsEnabled(nil) 与
-	// LoadSymphonyConfig(nil) 恒读空配置，symphony.enabled=false）。
-	if cfg != nil {
-		swarmcommon.SetSymphonyConfigLoader(cfg.Load)
-	}
 	// Python: AgentConfigService(workspace_dir)
 	// Python 默认 Path.cwd()，Go 使用 workspace.WorkspaceDir()
 	agentConfigService := runtime.NewAgentConfigService(workspace.WorkspaceDir())
