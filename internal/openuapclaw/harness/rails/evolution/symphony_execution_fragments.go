@@ -666,7 +666,7 @@ func referencesRelativeSkillScript(value string, skillName string) bool {
 }
 
 // matchWithPrefixCheck 执行正则并对每个匹配位置做前导字符检查
-//（Python lookbehind 等价：匹配起点为串首，或前导字符不在禁止集内）。
+// （Python lookbehind 等价：匹配起点为串首，或前导字符不在禁止集内）。
 // 返回首个通过检查的匹配区间；无通过返回 nil。
 func matchWithPrefixCheck(value string, pattern *regexp.Regexp, forbidden map[byte]struct{}) []int {
 	for _, loc := range pattern.FindAllStringIndex(value, -1) {

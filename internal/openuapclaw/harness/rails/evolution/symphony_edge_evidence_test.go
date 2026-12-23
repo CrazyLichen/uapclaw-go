@@ -31,7 +31,7 @@ func makePlannedGraph(edges ...[2]string) map[string]any {
 	}
 	graphEdges := []any{}
 	for _, edge := range edges {
-		graphEdges = append(graphEdges, map[string]any{"source": edge[0], "target": edge[1]})
+		graphEdges = append(graphEdges, map[string]any{"source": edge[0], "target": edge[1], "relation": "can_feed"})
 	}
 	return map[string]any{
 		"graph": map[string]any{
@@ -194,9 +194,9 @@ func spanIDFor(index int) string {
 // TestBuildModelEdgeDecisions_FailClosed 初始决策 fail-closed。
 func TestBuildModelEdgeDecisions_FailClosed(t *testing.T) {
 	candidates := []SymphonyEdgeCandidate{{
-		CandidateID:     "edge-x",
-		SourceFragment:  skillFragment("t1", "a", "甲"),
-		TargetFragment:  skillFragment("t1", "b", "乙"),
+		CandidateID:      "edge-x",
+		SourceFragment:   skillFragment("t1", "a", "甲"),
+		TargetFragment:   skillFragment("t1", "b", "乙"),
 		CandidateReasons: []string{"planned"},
 	}}
 	decisions := BuildModelEdgeDecisions(candidates)
