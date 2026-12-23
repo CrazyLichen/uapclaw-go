@@ -92,6 +92,12 @@ type GraphBuildRuntimeFactory struct {
 // coreModelSymphonyLLM core Model → interfaces.SymphonyLLM 适配（首消费方 16.6a 批二）。
 type coreModelSymphonyLLM struct{ model *corellm.Model }
 
+// NewCoreModelSymphonyLLM 构造 core Model → SymphonyLLM 适配（16.7 装配缝
+// 消费方：symphony_graph_evolution rail 边判决 LLM；同包私有形态的导出入口）。
+func NewCoreModelSymphonyLLM(model *corellm.Model) interfaces.SymphonyLLM {
+	return &coreModelSymphonyLLM{model: model}
+}
+
 // Invoke 实现 SymphonyLLM（core Invoke 的 any 载荷承载）。
 func (a *coreModelSymphonyLLM) Invoke(ctx context.Context, messages interfaces.SymphonyMessages, options *interfaces.InvokeOptions) (any, error) {
 	invokeOpts := []model_clients.InvokeOption{}
