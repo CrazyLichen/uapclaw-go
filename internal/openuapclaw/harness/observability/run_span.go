@@ -30,7 +30,7 @@ import (
 // RunSubject 单 agent 运行执行主体的轻量投影。
 // Python: run_span.py 直接收 execution_subject 对象；Go 侧本包不得 import
 // harness 包（deep_agent→observability 反向挂载成环，偏差 spec §4），
-// 调用方由 harness.ExecutionSubject 适配。
+// 调用方由 executionsubject.ExecutionSubject 适配（叶包，D-22.9-14）。
 type RunSubject struct {
 	SubjectID       string
 	DisplayName     string

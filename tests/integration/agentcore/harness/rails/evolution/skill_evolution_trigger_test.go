@@ -21,7 +21,7 @@ import (
 	_ "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/sys_operation/local"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness"
 	hconfig "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/harness_config"
-	harnessobs "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/observability"
+	obssetup "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/observability"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/evolution"
 	skilluse "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/skills"
 	"github.com/uapclaw/uapclaw-go/tests/integration/mockllm"
@@ -86,7 +86,14 @@ func (s *SkillEvolutionTriggerSuite) TestAfterInvoke触发异步演化并落盘(
 	)
 
 	start := time.Now()
-	_, err := agent.Invoke(ctx, map[string]any{"query": "用 data-processor 处理数据"})
+	// 根 span 接线（对齐 real_llm 套件先例）：无根 span 则 OtelCallbackHandler
+	// 跳过 LLM/tool span 创建，订阅面收不到 span，演化窗口恒空、触发链断。
+	runCtx, rootSpan := obssetup.OpenAgentRunSpan(ctx, "skill-evo-trigger", "agent", "", "", "", 0, nil)
+	answer := ""
+	var runErr error
+	defer func() { obssetup.CloseAgentRunSpan(rootSpan, "skill-evo-trigger", &answer, runErr, "", "") }()
+	_, err := agent.Invoke(runCtx, map[string]any{"query": "用 data-processor 处理数据"})
+	runErr = err
 	s.Require().NoError(err, "Invoke 不应返回错误")
 
 	// 确定性屏障：等待后台演化任务结束（不使用 sleep）
@@ -136,20 +143,8 @@ func (s *SkillEvolutionTriggerSuite) TestAutoScan关闭不触发演化() {
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
-// SetupTest 每个用例准备独立技能目录，并按宿主语义 acquire 观测
-// （22.8 采集面回收后演化触发链依赖全局 otel span 流入 rail 订阅；
-// 无宿主 SyncAgentObservability 的裸 DeepAgent 测试须自建 provider）。
+// SetupTest 每个用例准备独立技能目录。
 func (s *SkillEvolutionTriggerSuite) SetupTest() {
-	_, err := harnessobs.AcquireObservability(&obs.ObservabilityConfig{
-		Enabled:       true,
-		ServiceName:   "skill-evolution-trigger-itest",
-		Exporter:      "file",
-		TracesDir:     s.T().TempDir(),
-		SampleRate:    1,
-		MaxAttributes: 200,
-	})
-	s.Require().NoError(err, "acquire observability 失败")
-
 	s.skillsDir = s.T().TempDir()
 	s.skillName = "data-processor"
 	skillDir := filepath.Join(s.skillsDir, s.skillName)
@@ -157,11 +152,19 @@ func (s *SkillEvolutionTriggerSuite) SetupTest() {
 	skillMD := "---\nname: data-processor\ndescription: 处理 CSV 与 JSON 数据文件\n---\n" +
 		"# Data Processor Skill\n\n读取并处理数据文件。\n"
 	s.Require().NoError(os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte(skillMD), 0o600))
-}
 
-// TearDownTest 释放观测 demand（最后一个 demand 释放时关闭 provider）。
-func (s *SkillEvolutionTriggerSuite) TearDownTest() {
-	harnessobs.ReleaseObservability()
+	// 观测 acquire（对齐 real_llm 套件同款）：22.8 采集面回收后工具/LLM span 经
+	// processor 订阅进入演化窗口——订阅收 span 依赖 processor 挂进全局 provider，
+	// agent 级直调不经 SyncAgentObservability，测试须显式 acquire（demand 复用
+	// 既有 provider，重复 acquire 幂等）。
+	_, err := obssetup.AcquireObservability(&obs.ObservabilityConfig{
+		Enabled:    true,
+		Exporter:   "file",
+		SampleRate: 1.0,
+		TracesDir:  filepath.Join(s.T().TempDir(), "traces"),
+	})
+	s.Require().NoError(err, "观测 acquire 失败")
+
 }
 
 // newEvolutionRail 构造演化 rail（独立 mock LLM，与 Agent 的 MockLLM 分离）。
@@ -208,9 +211,14 @@ func (s *SkillEvolutionTriggerSuite) newAgent(evoRail *evolution.SkillEvolutionR
 		[]string{s.skillsDir},
 		skilluse.WithSkillMode(skilluse.SkillModeAll),
 	)
+	// 观测 rail（对齐生产装配 manifest core.observability → MaybeAgentObservabilityRail）：
+	// 22.8 采集面回收后 llm/tool span 由观测 rail 创建、经订阅进入演化窗口；
+	// 缺它则窗口恒空、AfterInvoke 触发链断（SetupTest 已 acquire，守卫非 nil）。
+	obsRail := obssetup.MaybeAgentObservabilityRail()
+	s.Require().NotNil(obsRail, "观测 rail 应可用（SetupTest 已 acquire）")
 	restrictToWorkDir := false
 	agent, err := s.NewDeepAgentForTest(s.Ctx, hconfig.CreateDeepAgentParams{
-		Rails:             []agentinterfaces.AgentRail{skillRail, evoRail},
+		Rails:             []agentinterfaces.AgentRail{skillRail, evoRail, obsRail},
 		MaxIterations:     4,
 		RestrictToWorkDir: &restrictToWorkDir,
 	})

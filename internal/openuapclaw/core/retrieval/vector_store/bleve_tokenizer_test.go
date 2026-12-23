@@ -4,6 +4,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/blevesearch/bleve/v2/registry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -54,4 +55,27 @@ func TestGseTokenizer_偏移还原(t *testing.T) {
 	for _, tk := range ts {
 		assert.Equal(t, string(tk.Term), string(input[tk.Start:tk.End]))
 	}
+}
+
+// TestGseAnalyzer_小写归一 analyzer 管线（tokenizer + lowercase filter）对
+// 非 CJK 词做小写归一——对齐 WeKnora ES standard analyzer 行为：索引侧
+// "esa9100"（文件名小写）与查询侧 "ESA9100"（用户大写输入）必须 term 级互认
+// （2026-12-21 实测缺陷修复：原 analyzer 无 filter，大小写不一致恒 miss）。
+func TestGseAnalyzer_小写归一(t *testing.T) {
+	cache := registry.NewCache()
+	an, err := cache.AnalyzerNamed(bleveGseTokenizer)
+	require.NoError(t, err)
+	require.NotNil(t, an)
+
+	// 查询侧大写输入 → 词元应为小写
+	ts := an.Analyze([]byte("ESA9100设备手册"))
+	terms := make([]string, 0, len(ts))
+	for _, tk := range ts {
+		terms = append(terms, string(tk.Term))
+	}
+	assert.Contains(t, terms, "esa9100")
+	assert.NotContains(t, terms, "ESA9100")
+
+	// CJK 段不受影响（无大小写概念）
+	assert.Contains(t, terms, "手册")
 }

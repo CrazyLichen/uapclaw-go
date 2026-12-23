@@ -10,6 +10,7 @@ import (
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/common/workspace"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -731,11 +732,42 @@ func ReadSessionMetadataWithCache(sessionID string) map[string]any {
 	deliveryContextMu.RLock()
 	if cached, ok := deliveryContextCache[sessionID]; ok {
 		deliveryContextMu.RUnlock()
-		return DeepCopyMap(cached)
+		return lazyMigrateSessionMode(sessionID, DeepCopyMap(cached))
 	}
 	deliveryContextMu.RUnlock()
 
-	return ReadSessionMetadata(GetSessionsDir(), sessionID)
+	return lazyMigrateSessionMode(sessionID, ReadSessionMetadata(GetSessionsDir(), sessionID))
+}
+
+// lazyMigrateSessionMode 会话 mode 惰性迁移（读路径兜底）。
+// Python: session_metadata.py:380-398 —— 非 New Canonical 的 mode 静默映射到
+// 新三段 canonical（agent.work.normal 等），映射后写盘避免读路径重复迁移；
+// DEPRECATION_MAP 未命中的未识别值原样保留（Warning 防静默丢字段）。
+// Python 在三处读取入口共用的 _apply_metadata_defaults_with_inference 内执行；
+// Go 侧缓存/直读两路在此统一收口（22.9 诊断 host 读元数据时首次暴露缺口）。
+func lazyMigrateSessionMode(sessionID string, metadata map[string]any) map[string]any {
+	if metadata == nil {
+		return nil
+	}
+	existingMode, _ := metadata["mode"].(string)
+	if existingMode == "" || schema.IsNewCanonicalMode(existingMode) {
+		return metadata
+	}
+	newMode := schema.DeprecateMode(existingMode)
+	if newMode != existingMode {
+		logger.Info(logComponent).
+			Str("session_id", sessionID).
+			Str("old", existingMode).
+			Str("new", newMode).
+			Msg("session_metadata 惰性迁移: mode 迁移")
+		metadata["mode"] = newMode
+	} else {
+		logger.Warn(logComponent).
+			Str("session_id", sessionID).
+			Str("mode", existingMode).
+			Msg("session_metadata mode 迁移未命中: 非 New Canonical 且未在 DEPRECATION_MAP，原样保留")
+	}
+	return metadata
 }
 
 // IncrementSessionRoundCountWithDir 递增并持久化 session 的 round_id，返回递增后的值（指定 sessionsDir）。

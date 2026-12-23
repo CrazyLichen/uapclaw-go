@@ -67,7 +67,10 @@ func (s *SessionProvisionSuite) TestSessionProvisionCreate_全链路() {
 	// 元数据已落盘
 	meta := session.GetSessionMetadata(sessionID)
 	s.Require().NotNil(meta, "create 后应有会话元数据")
-	s.Require().Equal("agent", meta["mode"], "metadata 应记录归一化模式")
+	// 22.9 起 get_session_metadata 读路径对齐 Python session_metadata.py:380-398
+	// 的 mode 惰性迁移：legacy "agent" 静默映射并写盘为新三段 canonical
+	// agent.work.normal（DEPRECATION_MAP），断言随读语义对齐。
+	s.Require().Equal("agent.work.normal", meta["mode"], "metadata 应记录归一化模式")
 }
 
 // TestSessionDelete_创建后可删除 校验删除事务走到破坏性阶段。

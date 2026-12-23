@@ -127,14 +127,21 @@ func (s *ChunkService) Update(ctx context.Context, chunkID, newText string,
 	if meta.Revision != reqRevision {
 		return nil, fmt.Errorf("%w: latest=%d", ErrRevisionConflict, meta.Revision)
 	}
-	// ② 旧文入历史（快照从向量库回查正文）
-	old, err := editor.GetChunk(ctx, chunkIndexName(kbID), chunkID)
-	if err != nil {
-		return nil, err
+	// ② 旧文入历史（快照取台账正文真相源——标题前缀进索引文本后，向量
+	// 回查文本含 "标题\n正文" 前缀，与编辑写入的裸正文口径不一致，会把
+	// 标题带进 ledger（2026-12-21 实测 chunk_mgmt revert 回归暴露）；
+	// 台账 Content 空（存量行/中断）降级向量回查，与 chunk.list 兜底同序）
+	oldText := meta.Content
+	if oldText == "" {
+		old, gerr := editor.GetChunk(ctx, chunkIndexName(kbID), chunkID)
+		if gerr != nil {
+			return nil, gerr
+		}
+		oldText = old.Text
 	}
 	rev := &KBChunkRevision{ID: uuid.NewString(), ChunkID: chunkID,
 		Revision: meta.Revision, CreatedAt: time.Now().Unix(),
-		ContentJSON: chunkSnapshotJSON(old)}
+		ContentJSON: chunkSnapshotJSON(&common.TextChunk{ID: chunkID, Text: oldText, DocID: meta.DocID})}
 	if err := s.store.Chunk().CreateRevision(rev); err != nil {
 		return nil, err
 	}

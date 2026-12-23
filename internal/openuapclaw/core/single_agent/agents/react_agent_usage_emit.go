@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	cschema "github.com/uapclaw/uapclaw-go/internal/common/schema"
 	contextPkg "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/context"
 	ceiface "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/interface"
 	tokenpkg "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/token"
@@ -269,8 +270,17 @@ func (a *ReActAgent) emitContextUsage(ctx context.Context, cbc *interfaces.Agent
 // Python: build_context_usage_snapshot (react_agent.py:1619-1714)
 func (a *ReActAgent) buildContextUsageSnapshot(ctx context.Context, cbc *interfaces.AgentCallbackContext,
 	session sessioninterfaces.SessionFacade, window *ceiface.ContextWindow, phase string,
-	attribution map[string]any) (map[string]any, error) {
+	requestID string, attribution map[string]any) (map[string]any, error) {
 
+	// request_id 分配（Python :1672-1678）：走正常请求路径分配单调序号，
+	// 再以命令的 request id 覆盖标识。
+	a.beginContextUsageRequest(cbc)
+	if trimmed := strings.TrimSpace(requestID); trimmed != "" {
+		cbc.SetExtra(extraKeyContextUsageRequestID, trimmed)
+		if inputs, ok := cbc.Inputs().(*interfaces.ModelCallInputs); ok {
+			inputs.ContextUsageRequestID = trimmed
+		}
+	}
 	// report 三级回退后冻结（Python :1619-1714 主体与 emit 同构，emitStream=false）
 	if attribution != nil {
 		existing := a.resolveContextUsageAttribution(cbc)
@@ -281,7 +291,6 @@ func (a *ReActAgent) buildContextUsageSnapshot(ctx context.Context, cbc *interfa
 	} else {
 		attribution = a.resolveContextUsageAttribution(cbc)
 	}
-	a.beginContextUsageRequest(cbc)
 	params := EmitParams{Phase: phase, SkipStream: true, NoSessionRecord: true}
 	// 手动路径直接走 emit 的快照组装：通过闭包复用逻辑而非复制六步
 	report := a.frozenReport(cbc)
@@ -349,6 +358,50 @@ func (a *ReActAgent) buildContextUsageSnapshot(ctx context.Context, cbc *interfa
 		})
 	}
 	return snapshot.ToMap(), nil
+}
+
+// BuildPostCompactUsageSnapshot 手动压缩后的累计用量快照（带完整归属）。
+// Python: build_context_usage_snapshot (react_agent.py:1619-1714)——手动上下文
+// 操作（独立 /compact）跑在正常模型调用回调链之外，没有 provider
+// usage_metadata；返回的 post_compact 事件基于本地测量/估算，不是权威
+// provider token 数。调用方决定传输与持久化方式。
+// D-8 回收（25.1e spec）：adapter 层压缩路径改走本方法，归属与 post_call
+// 形态逐字段一致。
+func (a *ReActAgent) BuildPostCompactUsageSnapshot(ctx context.Context,
+	session sessioninterfaces.SessionFacade, modelCtx ceiface.ModelContext,
+	requestID string, attribution map[string]any) (map[string]any, error) {
+
+	if modelCtx == nil {
+		return nil, nil
+	}
+	// 工具清单（Python :1638-1648）：_last_model_tools 优先；Go 无该缓存字段，
+	// 直接走 ability_manager.list_tool_info 回退分支，失败 tools=[]。
+	var tools []cschema.ToolInfoInterface
+	if a.abilityManager != nil {
+		if listed, err := a.abilityManager.ListToolInfo(ctx, nil); err != nil {
+			logger.Debug(logComponent).Err(err).
+				Msg("Failed to collect tools for context usage snapshot")
+		} else {
+			tools = listed
+		}
+	}
+	// 合成回调上下文（Python :1650-1660）：空 messages + 工具 + 模型上下文
+	inputs := &interfaces.ModelCallInputs{
+		Messages:     nil,
+		Tools:        tools,
+		ModelContext: modelCtx,
+	}
+	cbc := interfaces.NewAgentCallbackContext(a, inputs, session)
+	cbc.SetModelContext(modelCtx)
+	// 归属注入（Python :1661-1663）
+	if len(attribution) > 0 {
+		cbc.SetContextUsageAttribution(attribution)
+	}
+	// 上下文窗口（Python :1665-1670 _build_model_context_window）：手动路径无
+	// rail 重排，直接取全量消息（压缩路径拿不到本轮工具清单，类别按空清单计量）。
+	messages, _ := modelCtx.GetMessages(0, true)
+	window := &ceiface.ContextWindow{ContextMessages: messages}
+	return a.buildContextUsageSnapshot(ctx, cbc, session, window, usage.PhasePostCompact, requestID, nil)
 }
 
 // contextUsagePromptSections 系统提示词分节（D-6 定稿形态）。

@@ -10,6 +10,7 @@
 //	├── agent_server.go        # AgentServer 结构体、生命周期、消费循环、流式任务管理
 //	├── handle_message.go      # 主分发逻辑：handleMessage + 响应/片段写出（writeResponse/writeChunk/writeErrorResponse）
 //	├── handle_trajectory.go    # 22.7：trajectory.* 读请求的 AgentServer 分发（TrajectoryHost 薄层）
+//	├── handle_diagnosis.go     # 22.9：diagnosis.* 请求的 AgentServer 分发（DiagnosisHost 薄层）
 //	├── handle_chat.go         # chat 入口：handleUnary(+Impl)/handleStream(+Impl)/handleCancel/sendRuntimeEvent
 //	├── keepalive.go           # StreamKeepalive 流式心跳（Start/NotifyActivity/SignalStop/Stop）
 //	├── handle_session_plan.go # session.plan_status 只读查询（live 优先、metadata 兜底）
