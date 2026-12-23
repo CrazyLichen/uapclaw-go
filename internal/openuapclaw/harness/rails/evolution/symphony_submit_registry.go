@@ -133,7 +133,7 @@ func appendSubmitSink(plannedGraph, executionGraph map[string]any, sessionID, ca
 	if err != nil {
 		return fmt.Errorf("open sink: %w", err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	if _, err := file.Write(append(encoded, '\n')); err != nil {
 		return fmt.Errorf("write sink: %w", err)
 	}

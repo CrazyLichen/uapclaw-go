@@ -262,7 +262,7 @@ func (c *JevSystemOneClient) doOnce(url string, body []byte, headers map[string]
 	if err != nil {
 		return nil, err
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	buffer := &bytes.Buffer{}
 	if _, err := buffer.ReadFrom(response.Body); err != nil {
 		return nil, err

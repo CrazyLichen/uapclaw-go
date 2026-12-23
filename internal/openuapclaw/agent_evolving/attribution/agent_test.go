@@ -1,6 +1,7 @@
 package attribution
 
 import (
+	"context"
 	"testing"
 
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
@@ -9,7 +10,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
 )
 
@@ -94,7 +94,7 @@ type captureRailSink struct{ events []*LlmRequestEvent }
 func (c *captureRailSink) Report(event *LlmRequestEvent) { c.events = append(c.events, event) }
 
 // newCallbackContext 构造带 ModelCallInputs 的回调上下文。
-func newCallbackContext(response *schema.AssistantMessage, iteration int) *interfaces.AgentCallbackContext {
+func newCallbackContext(response *llmschema.AssistantMessage, iteration int) *interfaces.AgentCallbackContext {
 	cbc := &interfaces.AgentCallbackContext{}
 	cbc.SetInputs(&interfaces.ModelCallInputs{Response: response, ReactIteration: iteration})
 	return cbc
@@ -105,12 +105,12 @@ func TestContextBudgetRail_计数与收口(t *testing.T) {
 	budget := 10
 	rail, err := NewContextBudgetRail(&budget, "attribution")
 	require.NoError(t, err)
-	response := &schema.AssistantMessage{UsageMetadata: &schema.UsageMetadata{InputTokens: 6, OutputTokens: 3}}
-	require.NoError(t, rail.AfterModelCall(nil, newCallbackContext(response, 1)))
+	response := &llmschema.AssistantMessage{UsageMetadata: &llmschema.UsageMetadata{InputTokens: 6, OutputTokens: 3}}
+	require.NoError(t, rail.AfterModelCall(context.TODO(), newCallbackContext(response, 1)))
 	assert.Equal(t, 9, rail.Spent)
 	assert.False(t, rail.Exceeded)
 	// 再一轮累计 12 > 10 → 超限
-	require.NoError(t, rail.AfterModelCall(nil, newCallbackContext(response, 2)))
+	require.NoError(t, rail.AfterModelCall(context.TODO(), newCallbackContext(response, 2)))
 	assert.Equal(t, 18, rail.Spent)
 	assert.True(t, rail.Exceeded)
 	// 零预算构造报错
@@ -120,7 +120,7 @@ func TestContextBudgetRail_计数与收口(t *testing.T) {
 	// nil 预算只计数
 	countOnly, err := NewContextBudgetRail(nil, "attribution")
 	require.NoError(t, err)
-	require.NoError(t, countOnly.AfterModelCall(nil, newCallbackContext(response, 1)))
+	require.NoError(t, countOnly.AfterModelCall(context.TODO(), newCallbackContext(response, 1)))
 	assert.False(t, countOnly.Exceeded)
 }
 
@@ -130,25 +130,25 @@ func TestLlmStatusRail_事件流(t *testing.T) {
 	rail := NewLlmStatusRail(sink, "attribution", "attribution-agent", "m1", []int{0})
 	cbc := &interfaces.AgentCallbackContext{}
 	cbc.SetInputs(&interfaces.ModelCallInputs{ReactIteration: 3})
-	require.NoError(t, rail.BeforeModelCall(nil, cbc))
+	require.NoError(t, rail.BeforeModelCall(context.TODO(), cbc))
 	require.Len(t, sink.events, 1)
 	assert.Equal(t, "running", sink.events[0].Status)
 	assert.Equal(t, "attribution", sink.events[0].Stage)
 	assert.Equal(t, 3, *sink.events[0].Iteration)
 	// 成功终态
-	response := &schema.AssistantMessage{UsageMetadata: &schema.UsageMetadata{InputTokens: 5, TotalTokens: 7}}
+	response := &llmschema.AssistantMessage{UsageMetadata: &llmschema.UsageMetadata{InputTokens: 5, TotalTokens: 7}}
 	cbc.SetInputs(&interfaces.ModelCallInputs{Response: response, ReactIteration: 3})
-	require.NoError(t, rail.AfterModelCall(nil, cbc))
+	require.NoError(t, rail.AfterModelCall(context.TODO(), cbc))
 	require.Len(t, sink.events, 2)
 	assert.Equal(t, "succeeded", sink.events[1].Status)
 	assert.Equal(t, 5, sink.events[1].TokenUsage["input_tokens"])
 	assert.Nil(t, sink.events[1].TokenUsage["output_tokens"])
 	// 异常终态：running + failed 共 4 事件
-	require.NoError(t, rail.BeforeModelCall(nil, cbc))
+	require.NoError(t, rail.BeforeModelCall(context.TODO(), cbc))
 	exCbc := &interfaces.AgentCallbackContext{}
 	exCbc.SetInputs(&interfaces.ModelCallInputs{})
 	exCbc.SetException(assert.AnError)
-	require.NoError(t, rail.OnModelException(nil, exCbc))
+	require.NoError(t, rail.OnModelException(context.TODO(), exCbc))
 	require.Len(t, sink.events, 4)
 	assert.Equal(t, "failed", sink.events[3].Status)
 	assert.Equal(t, "assert.AnError general error for testing", *sink.events[3].Error)
@@ -157,9 +157,9 @@ func TestLlmStatusRail_事件流(t *testing.T) {
 // TestUsageTokens_口径 测试 total 优先、input+output 回退（agent.py:57）。
 func TestUsageTokens_口径(t *testing.T) {
 	assert.Equal(t, 0, UsageTokens(nil))
-	assert.Equal(t, 0, UsageTokens(&schema.AssistantMessage{}))
-	assert.Equal(t, 7, UsageTokens(&schema.AssistantMessage{UsageMetadata: &schema.UsageMetadata{TotalTokens: 7}}))
-	assert.Equal(t, 9, UsageTokens(&schema.AssistantMessage{UsageMetadata: &schema.UsageMetadata{InputTokens: 4, OutputTokens: 5}}))
+	assert.Equal(t, 0, UsageTokens(&llmschema.AssistantMessage{}))
+	assert.Equal(t, 7, UsageTokens(&llmschema.AssistantMessage{UsageMetadata: &llmschema.UsageMetadata{TotalTokens: 7}}))
+	assert.Equal(t, 9, UsageTokens(&llmschema.AssistantMessage{UsageMetadata: &llmschema.UsageMetadata{InputTokens: 4, OutputTokens: 5}}))
 }
 
 // TestWithoutTimeLimits_配置改写 测试时限清除与副本独立性（agent.py:42）。

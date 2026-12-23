@@ -252,6 +252,7 @@ func (s *TrajectoryTeamViewE2ESuite) TestD_团队泳道归属契约() {
 	// （team_continuous_dialog 套件 deadline 120s 同源），用 180s 读取。
 	sseStatus, frames := s.teamPostSSE(base+"/api/v1/chat/completions", []byte(
 		fmt.Sprintf(`{"session_id":%q,"query":"组建团队并让成员汇报","mode":"team","enable_streaming":true}`, sid)))
+	s.T().Logf("团队轮 SSE: status=%d frames=%d mock_calls=%d", sseStatus, len(frames), s.MockLLM.InvokeCallCount())
 	s.Require().Equal(200, sseStatus)
 	s.Require().NotEmpty(frames)
 
@@ -268,6 +269,17 @@ func (s *TrajectoryTeamViewE2ESuite) TestD_团队泳道归属契约() {
 			return false
 		}
 		items, _ := result["items"].([]any)
+		maxRC := float64(0)
+		for _, item := range items {
+			m, _ := item.(map[string]any)
+			if m == nil {
+				continue
+			}
+			if rc, _ := m["record_count"].(float64); rc > maxRC {
+				maxRC = rc
+			}
+		}
+		s.T().Logf("subjects 轮询: items=%d max_record_count=%.0f", len(items), maxRC)
 		for _, item := range items {
 			m, _ := item.(map[string]any)
 			if m == nil {

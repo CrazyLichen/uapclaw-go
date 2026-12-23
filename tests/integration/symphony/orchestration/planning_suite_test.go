@@ -90,8 +90,8 @@ func (s *PlanningSuite) TestFastModeReadyPlan() {
 	graph := result["planned_graph"].(map[string]any)["graph"].(map[string]any)
 	s.Equal("planned_graph", graph["type"])
 	s.Equal(true, graph["directed"])
-	s.Len(graph["nodes"].(map[string]map[string]any), 3)
-	s.Len(graph["edges"].([]map[string]any), 2)
+	s.Len(graph["nodes"].(map[string]any), 3)
+	s.Len(graph["edges"].([]any), 2)
 	s.Equal("ready", graph["metadata"].(map[string]any)["status"])
 	s.NotEmpty(graph["id"], "plan_id 应注入")
 	s.Len(events, 2)
@@ -145,5 +145,5 @@ func (s *PlanningSuite) TestDisabledCapability过滤() {
 	result, err := service2.Plan(context.Background(), "q", nil, "cn", nil, []string{"b"}, nil, "", nil, "", "fast", nil)
 	s.Require().NoError(err)
 	graph := result["planned_graph"].(map[string]any)["graph"].(map[string]any)
-	s.Len(graph["nodes"].(map[string]map[string]any), 1)
+	s.Len(graph["nodes"].(map[string]any), 1)
 }
