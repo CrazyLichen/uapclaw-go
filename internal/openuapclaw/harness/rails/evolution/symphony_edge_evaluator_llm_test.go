@@ -10,10 +10,10 @@ import (
 	"testing"
 
 	corellm "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
-	symllm "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/interfaces"
-	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	modelclients "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
+	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/interfaces"
+	symllm "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/interfaces"
 )
 
 // modelSymphonyLLM core Model → SymphonyLLM 适配（llm 冒烟测试内联形态）。

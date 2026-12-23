@@ -382,12 +382,17 @@ func (h *NativeHarness) Stop(ctx context.Context) error {
 		rt.CancelAll()
 	}
 
-	// 步骤 1：入队停机命令（含 ack 等待；supervisor 崩溃时降级由 done 通道兜底）
+	// 步骤 1：入队停机命令（含 ack 等待；supervisor 崩溃时降级由 done 通道兜底）。
+	// supervisor 退出后入队的命令无人消费（failRemainingCommands 只 fail 退出时点
+	// 已在队列中的命令），必须同时观察 supervisorDone，否则 Stop 永久阻塞
+	// （TeamDialog/TeamView e2e 跨套件挂死实证：池中残留 runtime 的 supervisor
+	// 已随上一套件 ctx 取消退出）。
 	reply := make(chan error, 1)
 	select {
 	case h.cmd <- &cmdStop{reply: reply}:
 		select {
 		case <-reply:
+		case <-supervisor:
 		case <-ctx.Done():
 		}
 	case <-ctx.Done():
