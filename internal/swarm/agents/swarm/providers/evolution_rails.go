@@ -3,8 +3,7 @@ package providers
 import (
 	"context"
 	"fmt"
-	"os"
-
+	"github.com/google/uuid"
 	config "github.com/uapclaw/uapclaw-go/internal/common/config"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/agent/coordination/scheduling"
@@ -16,9 +15,14 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/evolution/review"
 	skillrails "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/skills"
 	hschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/schema"
+	symllm "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/interfaces"
+	coreorchestration "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/swarmsnapshot"
 	buildctx "github.com/uapclaw/uapclaw-go/internal/swarm/agents/swarm/buildctx"
+	swarmcommon "github.com/uapclaw/uapclaw-go/internal/swarm/common"
+	swarmsymphony "github.com/uapclaw/uapclaw-go/internal/swarm/runtime/symphony"
 	skillruntime "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/skill"
+	"os"
 )
 
 // evolution_rails.go —— swarm 装配的技能演进 rail provider（leader/teammate 分派）。
@@ -202,9 +206,14 @@ func buildEvolutionLLMFrom(modelConfig map[string]any) (*llm.Model, string, erro
 	if provider == "" {
 		return nil, modelName, fmt.Errorf("evolution LLM 构建失败（config 无有效模型）")
 	}
+	clientID := mapStrField(mcc, "client_id")
+	if clientID == "" {
+		// 对齐 schema 默认（:565 option 构造自动生成 UUID）；struct 直构不触发该默认
+		clientID = uuid.NewString()
+	}
 	clientConfig := &llmschema.ModelClientConfig{
 		ClientProvider: provider,
-		ClientID:       mapStrField(mcc, "client_id"),
+		ClientID:       clientID,
 		APIKey:         mapStrField(mcc, "api_key"),
 		APIBase:        mapStrField(mcc, "api_base"),
 	}
@@ -341,13 +350,72 @@ func buildMemberSkillEvolutionRail(params map[string]any, view *buildctx.SwarmBu
 }
 
 // buildSymphonyGraphEvolutionRail 构建 leader-only Symphony 执行图演进 rail。
-// Python: build_symphony_graph_evolution_rail（evolution_rails.py:63-96）。
-// 偏差 D-15.24c-4：见文件头。
+// Python: build_symphony_graph_evolution_rail（evolution_rails.py:63-96 门控语义）。
+// 偏差 D-15.24c-4 见文件头；装配缝真身随 16.7 批落（D-16.7-5）：
+//   - 能力快照提供者：已发布图谱工件（ResolveGraphArtifactDir 平铺元数据目录）
+//   - 图谱快照提供者：CurrentArtifact 版本锚定（observation_revision 由 16.10
+//     观测域接管，本批以 "0" 占位）
+//   - 边判决 LLM：evolution_model_config param（spec 构建期烘入，同 team skill
+//     evolution 形态；构建失败降级 nil → 判决 fail-closed，链路不中断）
+//   - 提交缝：进程内登记表（16.10 SymphonyRuntime 就位后替换）
 func buildSymphonyGraphEvolutionRail(params map[string]any, view *buildctx.SwarmBuildContext) (any, error) {
-	_ = params
-	_ = view
 	// Python: 非 leader / core_evolution_enabled 关闭 → None；构建失败 warning+None。
-	return nil, nil
+	if view.Role != "leader" || !config.SymphonyEvolutionEnabled(view.Config) {
+		return nil, nil
+	}
+	// 图谱目录（config.yaml symphony.paths.graph_dir，缺省 Agent 工作区）
+	symphonyConfig, configErr := swarmcommon.LoadSymphonyConfig(view.Config)
+	if configErr != nil || symphonyConfig == nil {
+		logger.Warn(logComponent).Err(configErr).Msg("[swarm.symphony_graph_evolution] load symphony config failed")
+		return nil, nil
+	}
+	graphDir := symphonyConfig.Paths.GraphDir
+	// 能力快照：已发布工件的能力别名清单（执行图节点合法取值域）
+	capabilityProvider := evolution.NewPublishedCapabilitySnapshotProvider(
+		swarmsymphony.ResolveGraphArtifactDir(graphDir))
+	// 图谱快照：当前工件版本锚定（D-16.7-5：observation/merged 由 16.10 接管）
+	graphSnapshotProvider := func() map[string]any {
+		artifact, artifactErr := coreorchestration.NewGraphArtifactStore(graphDir).CurrentArtifact()
+		if artifactErr != nil || artifact == nil {
+			logger.Warn(logComponent).Err(artifactErr).Msg("[swarm.symphony_graph_evolution] graph snapshot unavailable")
+			return nil
+		}
+		return map[string]any{
+			"static_revision":      artifact.Version,
+			"observation_revision": "0",
+		}
+	}
+	// 边判决 LLM（构建失败降级 nil → 判决 fail-closed）
+	var evaluatorLLM symllm.SymphonyLLM
+	if evolutionModelConfig := mapAnyOrEmpty(mapAny(params, "evolution_model_config")); len(evolutionModelConfig) > 0 {
+		if model, modelName, llmErr := buildEvolutionLLMFrom(evolutionModelConfig); llmErr == nil && model != nil {
+			evaluatorLLM = swarmsymphony.NewCoreModelSymphonyLLM(model)
+			logger.Info(logComponent).Str("model", modelName).Msg("[swarm.symphony_graph_evolution] built")
+		} else {
+			logger.Warn(logComponent).Err(llmErr).Msg("[swarm.symphony_graph_evolution] evaluator llm build failed; fail-closed decisions")
+		}
+	}
+	rail, railErr := evolution.NewSymphonyGraphEvolutionRail(
+		nil,
+		capabilityProvider,
+		graphSnapshotProvider,
+		evaluatorLLM,
+		evolution.NewRegistrySubmitter(),
+		nil,
+		true,
+		3,
+		200,
+	)
+	if railErr != nil {
+		// Python: 构建失败 warning + None（不阻断装配）
+		logger.Warn(logComponent).Err(railErr).Msg("[swarm.symphony_graph_evolution] build failed")
+		return nil, nil
+	}
+	logger.Info(logComponent).
+		Str("graph_dir", graphDir).
+		Bool("evaluator_llm", evaluatorLLM != nil).
+		Msg("[swarm.symphony_graph_evolution] assembled")
+	return rail, nil
 }
 
 // buildEvolutionInterruptProvider 演进审批中断 rail 的直注册 builder。

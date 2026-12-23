@@ -10,6 +10,7 @@ package symphony
 // 偏差 D-16.6a-2 同族：async aclose → Go 同步 Close。
 
 import (
+	"encoding/json"
 	"fmt"
 
 	corellm "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
@@ -197,11 +198,10 @@ func successfulExecutionGraph(value map[string]any) map[string]any {
 	if len(edges) == 0 {
 		return nil
 	}
-	// 对齐 projected = deepcopy(value)：全顶层键保留后覆写 graph
-	projected := map[string]any{}
-	for key, val := range value {
-		projected[key] = val
-	}
+	// 对齐 projected = deepcopy(value)：全结构深拷贝后覆写 graph 边/节点
+	//（复核偏差修复 D-16.7-4：原浅拷贝顶层键与 Python deepcopy 不等价——
+	// 投影图与原图共享嵌套映射，消费方变更会回写原图）
+	projected := deepCopyAny(value).(map[string]any)
 	projectedGraph := map[string]any{"edges": edges}
 	projectedNodes := map[string]any{}
 	for nodeID, node := range nodes {
@@ -210,13 +210,28 @@ func successfulExecutionGraph(value map[string]any) map[string]any {
 		}
 	}
 	projectedGraph["nodes"] = projectedNodes
-	for key, val := range graph {
-		if _, exists := projectedGraph[key]; !exists {
-			projectedGraph[key] = val
+	if graph, isMap := projected["graph"].(map[string]any); isMap {
+		for key, val := range graph {
+			if _, exists := projectedGraph[key]; !exists {
+				projectedGraph[key] = val
+			}
 		}
 	}
 	projected["graph"] = projectedGraph
 	return projected
+}
+
+// deepCopyAny JSON 往转深拷贝（等价 Python deepcopy 的 JSON 值语义）。
+func deepCopyAny(value any) any {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return value
+	}
+	var decoded any
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		return value
+	}
+	return decoded
 }
 
 // ──────────────────────────── 非导出函数（语言层助手） ────────────────────────────

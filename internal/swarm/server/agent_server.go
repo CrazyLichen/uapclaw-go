@@ -3,17 +3,13 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/recommendation"
-	"strings"
-	"sync"
-	"time"
-
 	"github.com/uapclaw/uapclaw-go/internal/common/config"
 	hookscfg "github.com/uapclaw/uapclaw-go/internal/common/hooks"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/common/workspace"
 	agentinterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/modalityprobe"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/recommendation"
 	swarmtools "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/tools"
 	cronbridge "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/tools/cron"
 	teamharness "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/team"
@@ -28,6 +24,9 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session/archive"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/transport"
 	"path/filepath"
+	"strings"
+	"sync"
+	"time"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
