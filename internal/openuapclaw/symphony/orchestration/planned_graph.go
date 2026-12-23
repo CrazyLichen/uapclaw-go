@@ -83,8 +83,11 @@ func planText(primaryPlan, planningResult map[string]any, key string) string {
 }
 
 // plannedNodes 计划节点投影（对齐 planned_graph.py:64；未知能力抛错文案逐字）。
-func plannedNodes(primaryPlan map[string]any, artifacts *GraphArtifacts) (map[string]map[string]any, error) {
-	nodes := map[string]map[string]any{}
+func plannedNodes(primaryPlan map[string]any, artifacts *GraphArtifacts) (map[string]any, error) {
+	// 通用 dict 形态构造（Python planned_graph.py 全程普通 dict——Go 侧保持
+	// map[string]any/[]any，与所有消费方（rail 形状门/canonical 校验）天然
+	// 匹配；D-16.7-6 勘误：不再依赖接收侧 JSON 归一。
+	nodes := map[string]any{}
 	skillByID := artifacts.SkillByID()
 	for _, step := range pyMapSlice(primaryPlan["steps"]) {
 		{
@@ -110,8 +113,8 @@ func plannedNodes(primaryPlan map[string]any, artifacts *GraphArtifacts) (map[st
 }
 
 // plannedEdges 计划边投影（对齐 planned_graph.py:86；端点必须在节点集，文案逐字）。
-func plannedEdges(primaryPlan map[string]any, nodes map[string]map[string]any) ([]map[string]any, error) {
-	edges := []map[string]any{}
+func plannedEdges(primaryPlan map[string]any, nodes map[string]any) ([]any, error) {
+	edges := []any{}
 	for _, edge := range pyMapSlice(primaryPlan["can_feed_edges"]) {
 		{
 			source := capabilityIDOf(firstNonNilValue(edge["source"], edge["source_id"]))

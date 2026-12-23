@@ -54,7 +54,7 @@ func TestServicePlan_Fast全链与事件(t *testing.T) {
 	if graph["type"] != "planned_graph" || graph["directed"] != true {
 		t.Fatalf("graph = %v", graph)
 	}
-	if len(graph["nodes"].(map[string]map[string]any)) != 2 {
+	if len(graph["nodes"].(map[string]any)) != 2 {
 		t.Fatalf("nodes = %v", graph["nodes"])
 	}
 	metadata := graph["metadata"].(map[string]any)

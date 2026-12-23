@@ -1444,35 +1444,17 @@ func readyPlannedGraph(toolResult any) (map[string]any, error) {
 	if !isListValue(graph["edges"]) {
 		return nil, nil
 	}
-	// detached = deepcopy(planned_graph)（Python 同名语义）：Go 服务侧构造的
-	// 计划图节点/边可能是 map[string]map[string]any 等强类型形态，JSON 往转
-	// 深拷贝顺带归一为 map[string]any/[]any（D-16.7-6）。
-	detached := jsonDeepCopy(plannedGraph)
-	detachedMap, ok := detached.(map[string]any)
-	if !ok {
-		return nil, nil
-	}
-	// 校验对：计划图必须能通过 canonical 对校验（deepcopy 后验证）
+	// 校验对：计划图必须能通过 canonical 对校验（deepcopy 后验证）。
+	// Python: detached = deepcopy(planned_graph)；Go 侧 CanonicalGraphPair 内部
+	// normalizeJSONValue 本就经 JSON 往转（等价 deepcopy），生产侧 planned_graph
+	// 已按通用 dict 形态构造（D-16.7-6 勘误：接收侧不再重复归一）。
 	validationExecution := BuildSymphonyExecutionGraph(ExecutionGraphParams{
 		TraceID: "planned-graph-capture-validation", Query: "", Outcome: "success",
 	})
-	if _, err := CanonicalGraphPair(detachedMap, validationExecution); err != nil {
+	if _, err := CanonicalGraphPair(plannedGraph, validationExecution); err != nil {
 		return nil, err
 	}
-	return detachedMap, nil
-}
-
-// jsonDeepCopy JSON 往转深拷贝（等价 Python deepcopy 的 JSON 值语义）。
-func jsonDeepCopy(value any) any {
-	encoded, err := json.Marshal(value)
-	if err != nil {
-		return value
-	}
-	var decoded any
-	if err := json.Unmarshal(encoded, &decoded); err != nil {
-		return value
-	}
-	return decoded
+	return plannedGraph, nil
 }
 
 // isMappingValue 字符串键映射判定（Python isinstance(Mapping)——服务侧构造
