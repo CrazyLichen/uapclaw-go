@@ -137,7 +137,7 @@ func TestBuildSymphonyExecutionGraph_顶层信封非法返回空(t *testing.T) {
 	// trace_ids 非法
 	if got := BuildSymphonyExecutionGraph(ExecutionGraphParams{
 		TraceID: "trace-x", Query: "q", Outcome: "success",
-		TraceIds: []string{"bad#id"},
+		TraceIds:   []string{"bad#id"},
 		Candidates: []SymphonyEdgeCandidate{candidate}, Decisions: []SymphonyEdgeDecision{decision},
 		CapabilitySnapshot: snapshot,
 	}); len(got) != 0 {
@@ -147,7 +147,7 @@ func TestBuildSymphonyExecutionGraph_顶层信封非法返回空(t *testing.T) {
 	if got := BuildSymphonyExecutionGraph(ExecutionGraphParams{
 		TraceID: "trace-x", Query: "q", Outcome: "success",
 		GraphSnapshot: map[string]any{"static_revision": ""},
-		Candidates: []SymphonyEdgeCandidate{candidate}, Decisions: []SymphonyEdgeDecision{decision},
+		Candidates:    []SymphonyEdgeCandidate{candidate}, Decisions: []SymphonyEdgeDecision{decision},
 		CapabilitySnapshot: snapshot,
 	}); len(got) != 0 {
 		t.Fatalf("graph_snapshot 非法应空")
@@ -162,8 +162,8 @@ func TestBuildSymphonyExecutionGraph_坏候选只丢依赖观测(t *testing.T) {
 	snapshot := []CapabilityIdentity{graphIdentity("cap-1", "skill", "excel分析"), graphIdentity("cap-2", "skill", "图表生成")}
 	result := BuildSymphonyExecutionGraph(ExecutionGraphParams{
 		TraceID: "trace-x", Query: "q", Outcome: "success",
-		Candidates: []SymphonyEdgeCandidate{goodCandidate},
-		Decisions:  []SymphonyEdgeDecision{goodDecision, duplicate},
+		Candidates:         []SymphonyEdgeCandidate{goodCandidate},
+		Decisions:          []SymphonyEdgeDecision{goodDecision, duplicate},
 		CapabilitySnapshot: snapshot,
 	})
 	graph := result["graph"].(map[string]any)
@@ -199,8 +199,8 @@ func TestBuildSymphonyExecutionGraph_失败边reason必填(t *testing.T) {
 	decision.Status = EdgeStatusFailure
 	result := BuildSymphonyExecutionGraph(ExecutionGraphParams{
 		TraceID: "trace-x", Query: "q", Outcome: "partial", Reason: "部分失败",
-		Candidates: []SymphonyEdgeCandidate{candidate},
-		Decisions:  []SymphonyEdgeDecision{decision},
+		Candidates:         []SymphonyEdgeCandidate{candidate},
+		Decisions:          []SymphonyEdgeDecision{decision},
 		CapabilitySnapshot: []CapabilityIdentity{graphIdentity("cap-1", "skill", "excel分析"), graphIdentity("cap-2", "skill", "图表生成")},
 	})
 	if len(result["graph"].(map[string]any)["edges"].([]map[string]any)) != 0 {
@@ -209,8 +209,8 @@ func TestBuildSymphonyExecutionGraph_失败边reason必填(t *testing.T) {
 	decision.Reason = "下游超时"
 	result = BuildSymphonyExecutionGraph(ExecutionGraphParams{
 		TraceID: "trace-x", Query: "q", Outcome: "partial", Reason: "部分失败",
-		Candidates: []SymphonyEdgeCandidate{candidate},
-		Decisions:  []SymphonyEdgeDecision{decision},
+		Candidates:         []SymphonyEdgeCandidate{candidate},
+		Decisions:          []SymphonyEdgeDecision{decision},
 		CapabilitySnapshot: []CapabilityIdentity{graphIdentity("cap-1", "skill", "excel分析"), graphIdentity("cap-2", "skill", "图表生成")},
 	})
 	graph := result["graph"].(map[string]any)
@@ -229,8 +229,8 @@ func TestBuildSymphonyExecutionGraph_方法强度白名单(t *testing.T) {
 	decision.EvidenceStrength = EvidenceStrengthStrong
 	result := BuildSymphonyExecutionGraph(ExecutionGraphParams{
 		TraceID: "trace-x", Query: "q", Outcome: "success",
-		Candidates: []SymphonyEdgeCandidate{candidate},
-		Decisions:  []SymphonyEdgeDecision{decision},
+		Candidates:         []SymphonyEdgeCandidate{candidate},
+		Decisions:          []SymphonyEdgeDecision{decision},
 		CapabilitySnapshot: []CapabilityIdentity{graphIdentity("cap-1", "skill", "excel分析"), graphIdentity("cap-2", "skill", "图表生成")},
 	})
 	if len(result["graph"].(map[string]any)["edges"].([]map[string]any)) != 0 {
@@ -243,8 +243,8 @@ func TestCanonicalGraphPair_往返(t *testing.T) {
 	candidate, decision := acceptedPair(t, "trace-x", "s1", "s2", "excel分析", "图表生成")
 	execution := BuildSymphonyExecutionGraph(ExecutionGraphParams{
 		TraceID: "trace-x", Query: "q", Outcome: "success",
-		Candidates: []SymphonyEdgeCandidate{candidate},
-		Decisions:  []SymphonyEdgeDecision{decision},
+		Candidates:         []SymphonyEdgeCandidate{candidate},
+		Decisions:          []SymphonyEdgeDecision{decision},
 		CapabilitySnapshot: []CapabilityIdentity{graphIdentity("cap-1", "skill", "excel分析"), graphIdentity("cap-2", "skill", "图表生成")},
 	})
 	planned := makePlannedGraph([2]string{"excel分析", "图表生成"})
@@ -487,10 +487,10 @@ func TestBuildSymphonyExecutionGraph_中断续跑合法边(t *testing.T) {
 		evidenceRef("trace-c2", candidate.TargetFragment.AnchorSpanID),
 	}
 	accepted := SymphonyEdgeDecision{
-		CandidateID: candidate.CandidateID,
+		CandidateID:      candidate.CandidateID,
 		SourceFragmentID: candidate.SourceFragment.FragmentID,
 		TargetFragmentID: candidate.TargetFragment.FragmentID,
-		Status: EdgeStatusSuccess, EvidenceRefs: refs,
+		Status:           EdgeStatusSuccess, EvidenceRefs: refs,
 		EvidenceMethod: EvidenceMethodModelAssisted, EvidenceStrength: EvidenceStrengthLow,
 	}
 	result := BuildSymphonyExecutionGraph(ExecutionGraphParams{

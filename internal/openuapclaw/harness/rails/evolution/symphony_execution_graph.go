@@ -947,7 +947,7 @@ func normalizedGraphSnapshot(value map[string]any) map[string]string {
 
 // normalizeJSONValue 严格 JSON 归一（Python: _normalize_json_value）。
 // Go 侧入参可能是类型化切片/映射（如 []map[string]any），先经 json 往转
-//（Marshal 天然拒绝 NaN/环/不支持类型），再对解码值做深度校验。
+// （Marshal 天然拒绝 NaN/环/不支持类型），再对解码值做深度校验。
 func normalizeJSONValue(value any) (any, error) {
 	canonical, err := canonicalJSON(value)
 	if err != nil {
