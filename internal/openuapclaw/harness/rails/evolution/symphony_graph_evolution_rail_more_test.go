@@ -12,10 +12,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/trajectory"
-	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/observability/demand"
-	agentinterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
+	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/interaction"
+	agentinterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
 )
 
 // ──────────────────────────── 部分 JSON 解析器 ────────────────────────────
@@ -100,11 +100,11 @@ func TestBuildEdgeSummaries_端点摘要(t *testing.T) {
 			name: "tool.shell", spanID: "shell-1", parent: "root",
 			startTime: 700, endTime: 800,
 			attrs: map[string]any{
-				"gen_ai.operation.name":    "execute_tool",
-				"gen_ai.tool.name":         "run_command",
-				"gen_ai.tool.call.id":      "call-shell",
-				"gen_ai.tool.call.input":   `{"command": "cat x"}`,
-				"gen_ai.tool.call.result":  `{"success": true}`,
+				"gen_ai.operation.name":   "execute_tool",
+				"gen_ai.tool.name":        "run_command",
+				"gen_ai.tool.call.id":     "call-shell",
+				"gen_ai.tool.call.input":  `{"command": "cat x"}`,
+				"gen_ai.tool.call.result": `{"success": true}`,
 			},
 		},
 	})
@@ -262,7 +262,7 @@ func writeGraphArtifact(t *testing.T, root string) {
 	t.Helper()
 	artifact := map[string]any{
 		"schema_version": "1.0",
-		"capabilities":   []any{
+		"capabilities": []any{
 			map[string]any{
 				"capability_id": "cap-1", "capability_type": "skill",
 				"name": "excel分析", "version": "1.0",
@@ -445,10 +445,10 @@ func claimedActiveComponent(state *symphonyInvokeState) string {
 // TestSymphonyRail_DetachPrepared detach 深拷贝独立视图。
 func TestSymphonyRail_DetachPrepared(t *testing.T) {
 	prepared := &SymphonyGraphEvolutionInput{
-		PlannedGraph: map[string]any{"graph": map[string]any{"id": "p1"}},
+		PlannedGraph:  map[string]any{"graph": map[string]any{"id": "p1"}},
 		GraphSnapshot: map[string]string{"static_revision": "r1"},
-		Messages:     []map[string]any{{"role": "user"}},
-		CaptureMode:  symCaptureModeAgent,
+		Messages:      []map[string]any{{"role": "user"}},
+		CaptureMode:   symCaptureModeAgent,
 	}
 	detached := detachPreparedInput(prepared)
 	require.NotNil(t, detached)
@@ -854,7 +854,7 @@ func TestSymphonyRail_ClaimPausedForTest_入口(t *testing.T) {
 	state.mu.Unlock()
 	pauseCbc := &agentinterfaces.AgentCallbackContext{}
 	pauseCbc.SetInputs(&agentinterfaces.InvokeInputs{
-		Query: agentinterfaces.InvokeQueryString("q"),
+		Query:  agentinterfaces.InvokeQueryString("q"),
 		Result: map[string]any{"result_type": "interrupt", "component_ids": []any{"c-9"}},
 	})
 	rail.pauseInterruptState(state, pauseCbc)
@@ -923,7 +923,7 @@ func TestSymphonyRail_PauseConflict_冲突压制(t *testing.T) {
 	first.mu.Unlock()
 	pauseCbc := &agentinterfaces.AgentCallbackContext{}
 	pauseCbc.SetInputs(&agentinterfaces.InvokeInputs{
-		Query: agentinterfaces.InvokeQueryString("q"),
+		Query:  agentinterfaces.InvokeQueryString("q"),
 		Result: map[string]any{"result_type": "interrupt", "component_ids": []any{"cx"}},
 	})
 	rail.pauseInterruptState(first, pauseCbc)

@@ -22,15 +22,15 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/trajectory"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/trajectory"
 	obs "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/observability"
 	corellm "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/interaction"
 	agentinterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/interfaces"
 	sym "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/interfaces"
 	symorch "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration"
 )
 
@@ -1960,7 +1960,6 @@ var (
 	_ = isSpanlessFrameworkTool
 	_ = toolCallIDOf
 )
-
 
 // OnAfterEvolutionTriggered 空操作（Python _on_after_evolution_triggered 未覆写）。
 func (r *SymphonyGraphEvolutionRail) OnAfterEvolutionTriggered(
