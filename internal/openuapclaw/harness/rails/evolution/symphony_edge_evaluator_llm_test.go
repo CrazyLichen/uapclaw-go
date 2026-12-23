@@ -42,7 +42,9 @@ func (a *modelSymphonyLLM) Invoke(ctx context.Context, messages symllm.SymphonyM
 	content := message.Content.Text()
 	if content == "" {
 		for _, part := range message.Content.Parts() {
-			content += part.Text()
+			if partText, isString := part.(string); isString {
+				content += partText
+			}
 		}
 	}
 	return map[string]any{"content": content}, nil
