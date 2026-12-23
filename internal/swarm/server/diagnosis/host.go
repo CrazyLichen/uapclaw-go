@@ -106,7 +106,19 @@ func (h *DiagnosisHost) buildService() *diag.DiagnosisService {
 		loadSessionMetadata,
 		diag.NewAttributionCoreEngine(buildTaskParseModel, defaultWorkspaceResolver, buildRunnerFactory()),
 		resolveDiagnosisModel,
-		nil,
+		func(ctx context.Context, sessionID string, payloads []map[string]any) (bool, map[string]any, error) {
+			response := TriggerTtseInduction(nil, "web", sessionID, payloads,
+				func(sessionID string) bool {
+					metadata, _ := loadSessionMetadata(sessionID)
+					mode, _ := metadata["mode"].(string)
+					teamName, _ := metadata["team_name"].(string)
+					return strings.Contains(mode, "agent.work") && teamName == ""
+				}, func(agent any, sessionID string) any {
+					return nil // TTSE rail 未挂载（D-22.10-1，24.5 回填）
+				})
+			ok, _ := response["ok"].(bool)
+			return ok, response, nil
+		},
 		nil,
 	)
 }
