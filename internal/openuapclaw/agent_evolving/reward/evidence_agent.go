@@ -741,3 +741,53 @@ func toStrSlice(value any) []string {
 	}
 	return out
 }
+
+// ──────────────────────────── 工具规格（装配层消费） ────────────────────────────
+
+// EvidenceToolSpec 取证工具的装配规格（evidence_agent.py:269-317 evidence_tools
+// 的 Go 等价：schema 保留 JSON 形态，由装配层扁平化为 Param，偏差 D-22.10-14）。
+type EvidenceToolSpec struct {
+	// Name 工具名
+	Name string
+	// Description 描述
+	Description string
+	// InputParams 入参 JSON schema
+	InputParams map[string]any
+	// Invoke 调用（args 键与 schema properties 对齐）
+	Invoke func(args map[string]any) map[string]any
+}
+
+// EvidenceToolSpecs 两个取证工具：run_checks / read_evidence（tool 参数名
+// "id" 对齐 evidence_agent.py:297-300）。
+func EvidenceToolSpecs(run *EvidenceRun) []EvidenceToolSpec {
+	return []EvidenceToolSpec{
+		{
+			Name: "run_checks",
+			Description: "Run several checks at once, in parallel. Put every check that does not depend on another one's " +
+				"result into the same call. Each check is one object as described in the instructions, with " +
+				"\"criteria\": the ids of the criteria it gives evidence for.",
+			InputParams: map[string]any{"type": "object", "properties": map[string]any{
+				"checks": map[string]any{"type": "array", "items": map[string]any{
+					"type": "object", "required": []string{"tool", "criteria"},
+					"properties": map[string]any{
+						"tool":     map[string]any{"type": "string"},
+						"criteria": map[string]any{"type": "array", "items": map[string]any{"type": "string"}}}}}},
+				"required": []string{"checks"}},
+			Invoke: func(args map[string]any) map[string]any { return run.RunChecks(args["checks"]) },
+		},
+		{
+			Name:        "read_evidence",
+			Description: "Read a saved check result in part: lines from `start`, or the lines matching `pattern`.",
+			InputParams: map[string]any{"type": "object", "properties": map[string]any{
+				"id":      map[string]any{"type": "string"},
+				"pattern": map[string]any{"type": "string"},
+				"start":   map[string]any{"type": "integer"},
+				"count":   map[string]any{"type": "integer"}},
+				"required": []string{"id"}},
+			Invoke: func(args map[string]any) map[string]any {
+				return run.ReadEvidence(stringOf(args["id"]), stringOf(args["pattern"]),
+					intOf(args["start"]), intOf(args["count"]))
+			},
+		},
+	}
+}

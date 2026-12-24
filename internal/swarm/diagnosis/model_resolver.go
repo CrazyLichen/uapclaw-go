@@ -21,6 +21,10 @@ type ResolvedDiagnosisModel struct {
 	resolved common.ResolvedSelection
 }
 
+// ResolvedSelection 已解析选择读面（attribution.RouteFromModel 消费；
+// 22.10a Reward 路由提取用）。
+func (r *ResolvedDiagnosisModel) ResolvedSelection() common.ResolvedSelection { return r.resolved }
+
 // Build 把选择编译为模型客户端对象（model_resolver.py:65 build）；
 // 调用方持有其生命周期。
 func (r *ResolvedDiagnosisModel) Build() (*llm.Model, error) {

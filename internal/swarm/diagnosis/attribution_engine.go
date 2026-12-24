@@ -11,6 +11,8 @@ import (
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/attribution"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/common"
 )
 
 // logComponentEngine 归因引擎日志组件常量。
@@ -349,8 +351,11 @@ type AttributionCoreEngine struct {
 	WorkspaceResolver func(sessionID string) string
 	// RunnerFactory 归因/摘要 agent runner 工厂（D-22.10-9 接线点）
 	RunnerFactory func(inputs *EngineInputs, prompt string, tools []*attribution.AttributionTool, summaryOnly bool) (attribution.AttributionAgentRunner, error)
-	// RewardEngine Reward 引擎（nil：Reward 跳过；D-22.10-10）
+	// RewardEngine Reward 引擎（nil：Reward 跳过；22.10a 真身接线）
 	RewardEngine attribution.RewardEngine
+	// RewardAgentFactory ATTRIBUTION_REWARD=agent 路径的 reward deep agent 装配缝
+	// （nil：记 skipped no agent runner injected）
+	RewardAgentFactory attribution.RewardAgentRunnerFactory
 }
 
 // NewAttributionCoreEngine 构造（attribution_engine.py:752）。
@@ -469,13 +474,57 @@ func (e *AttributionCoreEngine) stageTaskParse(ctx context.Context, inputs *Engi
 	return parsed, nil
 }
 
+// diagnosisModelRoute 诊断模型 → attribution.RewardModelRoute 适配
+// （reward_adapter.py:113 route_from_model 的载体；模型组取首个启用路由，
+// 偏差 D-22.10-16）。
+func diagnosisModelRoute(model *ResolvedDiagnosisModel) attribution.RewardModelRoute {
+	return &resolvedModelRoute{resolved: model.ResolvedSelection()}
+}
+
+type resolvedModelRoute struct{ resolved common.ResolvedSelection }
+
+// Build 编译为模型客户端（RewardModelBuilder 兼用面）。
+func (r *resolvedModelRoute) Build() (*llm.Model, error) {
+	return buildModelFromSelection(r.resolved)
+}
+
+// RewardRoute 提取 route 字段（reward_adapter.py:122-140）。
+func (r *resolvedModelRoute) RewardRoute() (string, string, string, string, map[string]any, *bool, error) {
+	single := func(model common.ResolvedModel) (string, string, string, string, map[string]any, *bool, error) {
+		var vision *bool
+		if declared, ok := model.ClientOptions["supports_vision"].(bool); ok {
+			vision = &declared
+		}
+		return model.ModelName, model.APIBase, model.APIKey, model.Provider, model.RequestDefaults, vision, nil
+	}
+	switch typed := r.resolved.(type) {
+	case common.ResolvedModel:
+		return single(typed)
+	case *common.ResolvedModel:
+		return single(*typed)
+	case common.ResolvedModelGroup:
+		for _, route := range typed.Routes {
+			if route.Enabled {
+				return single(route.Model)
+			}
+		}
+	case *common.ResolvedModelGroup:
+		for _, route := range typed.Routes {
+			if route.Enabled {
+				return single(route.Model)
+			}
+		}
+	}
+	return "", "", "", "", nil, nil, fmt.Errorf("the diagnosis model has no model name or endpoint; set REWARD_CONFIG to a config file")
+}
+
 // stageDiagnose 阶段二编排（attribution_engine.py:947）。
 func (e *AttributionCoreEngine) stageDiagnose(ctx context.Context, inputs *EngineInputs, text map[string]string, queue *engineQueue, modelName string, sliced map[string][]*attribution.TrajectoryNode, workspace string, sink *queueStatusSink, parsed *attribution.TaskParseResult) *attribution.DiagnosisResult {
 	queue.push(&EngineEvent{StageID: "diagnose", Kind: EngineEventStageStarted, Title: strPtrEngine(text["stage_diagnose"])})
 	diagnosis, _ := attribution.RunDiagnosis(
 		fmt.Sprintf("diag-%d", timeNowUnixNano()), inputs.Locale, sliced, nil,
 		derefString(inputs.UserNote), parsed, strPtrOrNil(workspace),
-		attribution.KeywordModeRule, nil, 0.8, 8, e.RewardEngine,
+		attribution.KeywordModeRule, nil, 0.8, 8, e.RewardEngine, diagnosisModelRoute(inputs.Model), e.RewardAgentFactory,
 	)
 	for _, signal := range diagnosis.Signals {
 		line := fmt.Sprintf(text["signal_line"], signal.SignalID, signal.Tier, string(signal.Source), clip(signal.Text, engineLogSignalLimit), firstNonEmptyEngine(strings.Join(signal.NodeIDs, ", "), "-"))
