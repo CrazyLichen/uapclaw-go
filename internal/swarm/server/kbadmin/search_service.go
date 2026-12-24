@@ -341,7 +341,10 @@ func (s *SearchService) streamAnswer(ctx context.Context, query string, hits []S
 	for i := range hits {
 		refs = append(refs, SearchAnswerRef{Ref: i + 1, ChunkID: hits[i].ChunkID, DocID: hits[i].DocID})
 	}
-	return b.String(), refs, nil
+	// 确定性归一化（2026-12-26 批）：done 事件下发前把参考资料节强制转规范
+	// markdown（格式强制段对弱模型不生效时兜底），done 的 Answer 会整体替换
+	// 前端流式累积文本
+	return NormalizeSearchAnswer(b.String()), refs, nil
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
