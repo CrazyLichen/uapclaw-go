@@ -17,8 +17,8 @@ import (
 	commonschema "github.com/uapclaw/uapclaw-go/internal/common/schema"
 	// OpenAI 客户端工厂注册（model_clients registry init 面；单测进程需显式
 	// blank import，生产经 host 装配链触发）。
-	_ "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients/openai"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
+	_ "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients/openai"
 )
 
 // TestReward_真模型五步_文本交付物（llm tag，真实 ark 端点）：绕开诊断基建，
