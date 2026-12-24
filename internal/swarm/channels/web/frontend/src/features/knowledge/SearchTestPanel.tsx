@@ -268,9 +268,12 @@ export function SearchTestPanel({ kbId }: SearchTestPanelProps) {
                 <div className="search-panel__answer mb-3 rounded border p-3 text-sm" data-testid="search-answer">
                   <div className="mb-1 text-xs font-medium text-text-secondary">{t('knowledge.searchAnswerTitle', { defaultValue: '回答' })}</div>
                   {/* 2026-12-15 批：回答走 markdown 渲染——模型回显 kbimg:// 占位时
-                      图片可经网关端点展示（对齐 WeKnora 引用源 verbatim 渲染语义） */}
+                      图片可经网关端点展示（对齐 WeKnora 引用源 verbatim 渲染语义）；
+                      2026-12-26 批：breaks 开启单换行硬换行——LLM 答案是自由文本，
+                      单 \n 若按标准软换行折叠成空格会丢失全部换行结构 */}
                   <MarkdownRenderer
                     content={result.answer}
+                    breaks
                     onLinkClick={(href) => {
                       const cite = parseKbCiteHref(href);
                       if (cite) {
