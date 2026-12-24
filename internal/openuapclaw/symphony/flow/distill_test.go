@@ -41,7 +41,7 @@ func TestNormalizeExecutionGraph(t *testing.T) {
 			"nodes": map[string]any{
 				"skill:docx": map[string]any{"label": "docx", "metadata": map[string]any{
 					"capability_type": "skill", "version": "1", "description": "文档",
-					"inputs": []any{map[string]any{"name": "text", "type": "str", "required": true}},
+					"inputs":  []any{map[string]any{"name": "text", "type": "str", "required": true}},
 					"outputs": []any{},
 				}},
 				"skill:qr": map[string]any{"label": "qr", "metadata": map[string]any{}},
@@ -264,4 +264,37 @@ func sigOf(ev *RecipeEvidence) string {
 		return sig
 	}
 	return ""
+}
+
+// TestQualifiedEdges阈值聚合 合格过滤入口（engine 未直接用但导出面需覆盖）。
+func TestQualifiedEdges阈值聚合(t *testing.T) {
+	success := NormalizeExecutionGraph(executionGraphPayload())
+	qualified, stats := QualifiedEdges([]*RecipeEvidence{success}, 1, 0.8)
+	if len(qualified) != 1 || stats[edgeKey{"docx", "qr", "can_feed"}].Support != 1 {
+		t.Fatalf("qualified=%v stats=%v", qualified, stats)
+	}
+	// 支持数不足
+	qualified2, _ := QualifiedEdges([]*RecipeEvidence{success}, 2, 0.8)
+	if len(qualified2) != 0 {
+		t.Fatalf("支持数不足应空")
+	}
+}
+
+// TestNormalizeOutcome归一别名 五类别名+缺省。
+func TestNormalizeOutcome归一别名(t *testing.T) {
+	for input, want := range map[string]string{
+		"OK": OutcomeSuccess, "done": OutcomeSuccess, "failure": OutcomeFailed,
+		"error": OutcomeFailed, "partially": OutcomePartial, "": OutcomeFailed, "???": OutcomeFailed,
+	} {
+		if got := NormalizeOutcome(input); got != want {
+			t.Fatalf("%q → %s want %s", input, got, want)
+		}
+	}
+}
+
+// TestEdgeStatsSuccessRate零支持0。
+func TestEdgeStatsSuccessRate零支持0(t *testing.T) {
+	if (&EdgeStats{}).SuccessRate() != 0.0 {
+		t.Fatalf("零支持应 0")
+	}
 }
