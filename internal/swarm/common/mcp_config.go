@@ -4,11 +4,15 @@
 // （EnrichTeamSpecForSwarmSeed）与单 agent 路径共用本文件解析 `${VAR}` 占位。
 //
 // 已登记不移植段（偏差 D-15.16-e6，Python 源行号）：运行时探测半区
-// preflight_mcp_server_reachable / fetch_mcp_tools_via_temp_connection /
-// fill_mcp_tools_fallback / probe_mcp_live_connection / prewarm_connected_mcps
-// （mcp_config.py:258-724）——消费方是 gateway mcp.show / 冷启动注册 /
-// prewarm（web/adapter 章节，未迁），且深度耦合 httpx/mcp SDK/Runner.resource_mgr；
-// 常量 _HTTP_MCP_TRANSPORTS / _PREWARM_* 仅被探测半区消费，随之不落。
+// preflight_mcp_server_reachable / probe_mcp_live_connection /
+// prewarm_connected_mcps（mcp_config.py:258-724）——消费方是 gateway mcp.show /
+// 冷启动注册 / prewarm（web/adapter 章节，未迁），且深度耦合 httpx/mcp SDK/
+// Runner.resource_mgr；常量 _HTTP_MCP_TRANSPORTS / _PREWARM_* 仅被探测半区
+// 消费，随之不落。
+//
+// 销账（2026-12-24 MCP 模型可见面批）：fetch_mcp_tools_via_temp_connection /
+// fill_mcp_tools_fallback 两符号已随批补齐（mcp.show 工具兜底），见文件尾
+// FetchMcpToolsViaTempConnection / FillMcpToolsFallback。
 //
 // get_mcp_servers 合并段（原偏差 D-15.16-e7，已随 2026-12-12 自定义 MCP
 // 连接器批补齐销账，见文件尾 GetMCPServers）：Python extract_enabled_mcp_server_entries
@@ -20,6 +24,7 @@
 package common
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -31,6 +36,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/config"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/common/workspace"
+	mcp "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/tool/mcp"
 	mcptypes "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/tool/mcp/types"
 	"gopkg.in/yaml.v3"
 )
@@ -490,4 +496,125 @@ func GetMCPServerConfig(name string) map[string]any {
 		}
 	}
 	return nil
+}
+
+// ──────────────────────────── 运行时探测半区（D-15.16-e6 部分销账） ────────────────────────────
+
+// mcpTempClientFactory 临时连接客户端工厂（测试可替换，对齐 Python
+// ToolMgr._create_client 的类级 patch 缝；先例：resources_manager.ToolMgr.SetClientFactory）。
+var mcpTempClientFactory = mcp.NewMcpClient
+
+// FetchMcpToolsViaTempConnection 用临时连接列举一个 MCP 条目的工具。
+// 由 mcp.show 消费（connected 但 ToolMgr 无工具时的兜底取数）。占位符经
+// credential_resolver 解析；临时客户端 finally 断开，不留进程。
+// 返回 [{id, name, description, parameters, server_name}]；条目非法/不可达/
+// 无工具时返回空。所有失败分支吞错记日志——取数失败不得炸 mcp.show。
+// Python: fetch_mcp_tools_via_temp_connection（mcp_config.py:430-513）。
+func FetchMcpToolsViaTempConnection(ctx context.Context, entry map[string]any) []map[string]any {
+	name := strings.TrimSpace(config.String(entry["name"]))
+	transport := strings.ToLower(strings.TrimSpace(config.String(entry["transport"])))
+	if name == "" {
+		logger.Debug(logger.ComponentCommon).Str("name", name).
+			Msg("[mcp-config] fetch skipped: empty name")
+		return []map[string]any{}
+	}
+	// Python: transport not in 白名单 → 空列表（build 白名单同集合）。
+	switch transport {
+	case mcpTransportStdio, mcpTransportSSE, mcpTransportHTTP, mcpTransportStreamableDash, mcpTransportStreamableUnder:
+	default:
+		logger.Debug(logger.ComponentCommon).Str("name", name).Str("transport", transport).
+			Msg("[mcp-config] fetch skipped: transport not supported")
+		return []map[string]any{}
+	}
+
+	cfg := BuildMCPServerConfig(entry, MCPServerConfigOptions{
+		// Python: resolve_node_launcher=True（npx/uvx 装载器解析）
+		ResolveNodeLauncher: true,
+		CredentialResolver:  BuildMcpCredentialResolver(name),
+	})
+	if cfg == nil {
+		logger.Debug(logger.ComponentCommon).Str("name", name).
+			Msg("[mcp-config] fetch skipped: invalid entry")
+		return []map[string]any{}
+	}
+	client, err := mcpTempClientFactory(cfg)
+	if err != nil {
+		logger.Debug(logger.ComponentCommon).Err(err).Str("name", name).
+			Msg("[mcp-config] temp client create failed")
+		return []map[string]any{}
+	}
+	// finally: disconnect 吞错（Python :501-512 同语义——断开失败只告警，
+	// 不替换主流程结果）。
+	defer func() {
+		if discErr := client.Disconnect(ctx); discErr != nil {
+			logger.Warn(logger.ComponentCommon).Err(discErr).Str("name", name).
+				Msg("[mcp-config] fetch disconnect failed")
+		}
+	}()
+	if err := client.Connect(ctx); err != nil {
+		logger.Debug(logger.ComponentCommon).Err(err).Str("name", name).
+			Msg("[mcp-config] temp connect failed")
+		return []map[string]any{}
+	}
+	cards, err := client.ListTools(ctx)
+	if err != nil {
+		logger.Debug(logger.ComponentCommon).Err(err).Str("name", name).
+			Msg("[mcp-config] temp list_tools failed")
+		return []map[string]any{}
+	}
+	toolsInfo := make([]map[string]any, 0, len(cards))
+	for _, card := range cards {
+		if card == nil {
+			continue
+		}
+		// Python: parameters 取 card.input_params（JSON Schema dict）——Go 对应
+		// ToolCard.ToolInfo().GetParameters()（typed Param → JSON Schema map）。
+		info := card.ToolInfo()
+		toolsInfo = append(toolsInfo, map[string]any{
+			"id":          card.ID,
+			"name":        card.Name,
+			"description": card.Description,
+			"parameters":  info.GetParameters(),
+			"server_name": name,
+		})
+	}
+	return toolsInfo
+}
+
+// FillMcpToolsFallback 在 connected MCP 经 ToolMgr 读不到工具时，用临时连接
+// 兜底回填 item["tools"]。非 connected 或已有工具时 no-op；所有失败吞错记日志。
+// Python: fill_mcp_tools_fallback（mcp_config.py:514-545）。
+func FillMcpToolsFallback(ctx context.Context, item map[string]any, name string) {
+	if item == nil {
+		return
+	}
+	if strings.TrimSpace(config.String(item["connection_state"])) != "connected" {
+		return
+	}
+	if existing, ok := item["tools"].([]map[string]any); ok && len(existing) > 0 {
+		return
+	}
+	if existing, ok := item["tools"].([]any); ok && len(existing) > 0 {
+		return
+	}
+	entry := GetMCPServerConfig(name)
+	if entry == nil {
+		return
+	}
+	if enabled, ok := entry["enabled"].(bool); ok && !enabled {
+		return
+	}
+	fetched := FetchMcpToolsViaTempConnection(ctx, entry)
+	if len(fetched) == 0 {
+		return
+	}
+	// Python fill 段只映射 {name, description} 两键。
+	tools := make([]map[string]any, 0, len(fetched))
+	for _, t := range fetched {
+		tools = append(tools, map[string]any{
+			"name":        config.String(t["name"]),
+			"description": config.String(t["description"]),
+		})
+	}
+	item["tools"] = tools
 }

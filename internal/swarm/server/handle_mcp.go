@@ -216,9 +216,9 @@ func (s *AgentServer) handleMcpList(_ context.Context, request *schema.AgentRequ
 }
 
 // handleMcpShow mcp.show：单个 MCP 详情 + 工具。
-// Python: handle_mcp_show（:60-105）；fill_mcp_tools_fallback 段随
-// mcp_config 探测链（声明未迁）保持缺省——tools 由 registry 缝返回。
-func (s *AgentServer) handleMcpShow(_ context.Context, request *schema.AgentRequest) (*schema.AgentResponse, error) {
+// Python: handle_mcp_show（:60-105）+ fill_mcp_tools_fallback（mcp_config.py:
+// 514-545）——connected 但 ToolMgr 读不到工具时临时连接兜底回填 tools。
+func (s *AgentServer) handleMcpShow(ctx context.Context, request *schema.AgentRequest) (*schema.AgentResponse, error) {
 	params := mcpParams(request.Params)
 	name := mcpParamStr(params, "id")
 	if name == "" {
@@ -235,6 +235,7 @@ func (s *AgentServer) handleMcpShow(_ context.Context, request *schema.AgentRequ
 			"type": "show_failed", "error": fmt.Sprintf("mcp '%s' not found", name), "code": mcpCodeNotFound,
 		}), nil
 	}
+	mcpconfig.FillMcpToolsFallback(ctx, item, name)
 	return mcpOk(request, map[string]any{"type": "detail", "item": item}), nil
 }
 
