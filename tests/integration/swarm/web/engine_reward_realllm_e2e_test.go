@@ -132,7 +132,7 @@ func (s *RewardEngineRealE2ESuite) startDiagnosis(sid string) string {
 // timeout——容忍并重连重试，不作失败。
 func (s *RewardEngineRealE2ESuite) waitTerminal(sid, diagnosisID string) map[string]any {
 	var record map[string]any
-	for attempt := 0; attempt < 900; attempt++ {
+	for attempt := 0; attempt < 1800; attempt++ {
 		// attempt 级兜底：gateway 转发 handler 偶发挂起（22.10a 真链留观），
 		// 超时即丢弃本次轮询重试，避免整测卡死。
 		frameCh := make(chan *wsFrame, 1)
