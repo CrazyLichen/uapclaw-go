@@ -9,8 +9,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/uapclaw/uapclaw-go/internal/common/pythonsem"
 )
 
 // ──────────────────────────── 常量 ────────────────────────────
@@ -471,11 +474,69 @@ func SHA256Short(value string, length int) string {
 	return SHA256Hex(value)[:length]
 }
 
-// CanonicalJSON 规范化 JSON（对齐 models.py:61 canonical_json）。
+// CanonicalJSON 规范化 JSON（对齐 models.py:61 canonical_json：ensure_ascii=False +
+// sort_keys=True + separators=(",", ":")；16.8a 修复：float 用 Python repr 语义
+// （1.0→"1.0"），json.Marshal 会丢 ".0" 导致哈希漂移）。
 func CanonicalJSON(value any) string {
+	var sb strings.Builder
+	pythonJSON(&sb, value)
+	return sb.String()
+}
+
+// pythonJSON Python json.dumps(sort_keys=True, separators=(",",":")) 等价序列化。
+func pythonJSON(sb *strings.Builder, value any) {
+	switch typed := value.(type) {
+	case nil:
+		sb.WriteString("null")
+	case bool:
+		if typed {
+			sb.WriteString("true")
+		} else {
+			sb.WriteString("false")
+		}
+	case string:
+		sb.WriteString(jsonString(typed))
+	case int:
+		sb.WriteString(strconv.Itoa(typed))
+	case int64:
+		sb.WriteString(strconv.FormatInt(typed, 10))
+	case float64:
+		sb.WriteString(pythonsem.PyFloatRepr(typed))
+	case []any:
+		sb.WriteString("[")
+		for i, item := range typed {
+			if i > 0 {
+				sb.WriteString(",")
+			}
+			pythonJSON(sb, item)
+		}
+		sb.WriteString("]")
+	case map[string]any:
+		keys := make([]string, 0, len(typed))
+		for key := range typed {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		sb.WriteString("{")
+		for i, key := range keys {
+			if i > 0 {
+				sb.WriteString(",")
+			}
+			sb.WriteString(jsonString(key))
+			sb.WriteString(":")
+			pythonJSON(sb, typed[key])
+		}
+		sb.WriteString("}")
+	default:
+		sb.WriteString(jsonString(fmt.Sprintf("%v", typed)))
+	}
+}
+
+// jsonString JSON 字符串字面量（ensure_ascii=False：非 ASCII 原样）。
+func jsonString(value string) string {
 	encoded, err := json.Marshal(value)
 	if err != nil {
-		return ""
+		return `""`
 	}
 	return string(encoded)
 }
