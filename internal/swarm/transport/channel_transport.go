@@ -6,6 +6,10 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"fmt"
+	"os"
+	"time"
+
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 )
 
@@ -155,6 +159,10 @@ func (t *ChannelTransport) Recv() (<-chan []byte, error) {
 // Close 关闭传输通道，释放资源。
 func (t *ChannelTransport) Close() error {
 	t.closeOnce.Do(func() {
+		if os.Getenv("UAPCLAW_REWARD_DEBUG") != "" {
+			_ = os.WriteFile("/tmp/reward_transport_close.json",
+				[]byte(fmt.Sprintf("transport closed | ts=%s", time.Now().Format("15:04:05"))), 0o644)
+		}
 		t.closed.Store(true)
 		t.sendMu.Lock()
 		close(t.sendCh)

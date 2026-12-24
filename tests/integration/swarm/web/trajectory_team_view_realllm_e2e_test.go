@@ -5,6 +5,7 @@ package web_test
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -139,6 +140,12 @@ trajectory_ui:
 		cfg, cfgErr := configLoad()
 		s.Require().NoError(cfgErr)
 		s.agentServer = server.NewAgentServer(cfg, tr)
+		// 22.10a 真链排障实证：BaseIntegrationSuite 的 s.Ctx 带 5 分钟 deadline，
+		// AgentServer 消费循环挂在它上——真链 reward/归因长跑（20-30 分钟）中途
+		// deadline 退出 → sendCh 无人消费 → gateway 转发全部阻塞 → 诊断永久
+		// running。server 生命周期对齐 Python（随 loop 存活，不绑测试 deadline）：
+		// 换无 deadline ctx，TearDownSuite 的 Stop 显式关停。
+		s.Ctx, s.Cancel = context.WithCancel(context.Background())
 		s.Require().NoError(s.agentServer.Start(s.Ctx))
 		gwServer, gwErr := gateway.NewAppGatewayServer(cfg, agentClient)
 		s.Require().NoError(gwErr)
