@@ -1388,6 +1388,26 @@ func TestScanLocalSkills_有技能(t *testing.T) {
 	}
 }
 
+// TestScanLocalSkills_已安装标志 验证本地扫描的技能带 installed=true
+// （Python: _scan_one_skill_dir 设置 meta["installed"] = True；前端专家创建
+// 技能抽屉据此区分"可勾选"与"显示安装按钮"）
+func TestScanLocalSkills_已安装标志(t *testing.T) {
+	tmpDir := t.TempDir()
+	sm := NewSkillManager(tmpDir)
+
+	skillDir := filepath.Join(sm.skillsDir, "imported-skill")
+	os.MkdirAll(skillDir, 0o755)
+	os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte("---\nname: imported-skill\ndescription: 导入技能\n---\n\n# Imported\n"), 0o644)
+
+	skills := sm.scanLocalSkills()
+	if len(skills) != 1 {
+		t.Fatalf("应扫描到 1 个技能，实际 %d", len(skills))
+	}
+	if skills[0]["installed"] != true {
+		t.Errorf("本地技能应带 installed=true，实际: %v", skills[0]["installed"])
+	}
+}
+
 // TestScanBuiltinSkills_空 验证空内置目录
 func TestScanBuiltinSkills_空(t *testing.T) {
 	tmpDir := t.TempDir()

@@ -2892,6 +2892,9 @@ func (sm *SkillManager) scanLocalSkills() []map[string]any {
 			name := toString(meta["name"])
 			if name != "" {
 				meta["source"] = sm.resolveSkillSource(name)
+				// Python: meta["installed"] = True（_scan_one_skill_dir）——本地目录扫描出的
+				// 技能视为已安装，前端据此决定卡片是"可勾选"还是"显示安装按钮"。
+				meta["installed"] = true
 				meta["enabled"] = GetSkillEnabled(sm.state, name)
 			}
 			skills = append(skills, meta)
