@@ -3,6 +3,8 @@ package symphony
 import (
 	"strings"
 	"testing"
+
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/flow"
 )
 
 func TestNewSymphonyRuntime_空ScopeID报错(t *testing.T) {
@@ -33,13 +35,81 @@ func TestNewSymphonyRuntime_构造与入口暴露(t *testing.T) {
 	}
 }
 
-func TestSubmitEvolution_未实装桩(t *testing.T) {
+func TestSubmitEvolution_坏输入三态(t *testing.T) {
 	runtime, err := NewSymphonyRuntime(t.TempDir(), nil, nil, nil, nil, nil, nil, nil, nil, "default")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := runtime.SubmitEvolution(nil, nil, "s1", "agent"); err == nil || !strings.Contains(err.Error(), "16.10") {
+	// graph 缺失
+	if _, err := runtime.SubmitEvolution(nil, nil, "s1", "agent"); err == nil || err.Error() != "execution_graph.graph must be an object" {
 		t.Fatalf("err = %v", err)
+	}
+	// graph.id 空
+	_, err = runtime.SubmitEvolution(nil, map[string]any{"graph": map[string]any{}}, "s1", "agent")
+	if err == nil || err.Error() != "execution_graph.graph.id must be non-empty" {
+		t.Fatalf("err = %v", err)
+	}
+	// snapshot 缺失
+	_, err = runtime.SubmitEvolution(nil, map[string]any{
+		"graph": map[string]any{"id": "g1"},
+	}, "s1", "agent")
+	if err == nil || err.Error() != "invoke-start graph snapshot is required" {
+		t.Fatalf("err = %v", err)
+	}
+	// capture_mode 非法
+	_, err = runtime.SubmitEvolution(nil, map[string]any{
+		"graph": map[string]any{"id": "g1"}, "graph_snapshot": map[string]any{"static_revision": "1"},
+	}, "s1", "mode")
+	if err == nil || err.Error() != "capture_mode must be agent or team" {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestSubmitEvolution_受理降级后flow投影(t *testing.T) {
+	flowEngine := flow.NewSymphonyFlowEngine(t.TempDir(), nil, nil, nil, nil, flow.NewPackageReviewGate(nil), nil)
+	runtime, err := NewSymphonyRuntime(t.TempDir(), nil, nil, nil, nil, nil, nil, nil, nil, "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime.FlowEngine = flowEngine
+	execution := map[string]any{
+		"outcome": "success",
+		"query":   "做海报",
+		"trace_id": "tr1",
+		"graph": map[string]any{
+			"id": "g1",
+			"nodes": map[string]any{
+				"a": map[string]any{"metadata": map[string]any{"skill_type": "skill"}},
+				"b": map[string]any{"metadata": map[string]any{}},
+			},
+			"edges": []any{
+				map[string]any{"source": "a", "target": "b", "metadata": map[string]any{"success": true}},
+			},
+		},
+		"graph_snapshot": map[string]any{"static_revision": "1", "observation_revision": "0"},
+		"quality_flags":  []any{"truncated_trace", "partial"},
+	}
+	result, err := runtime.SubmitEvolution(nil, execution, "s1", "team")
+	if err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	if result.GraphReceipt == nil || !result.GraphReceipt.Accepted {
+		t.Fatalf("受理降级 receipt 应 Accepted=true: %+v", result.GraphReceipt)
+	}
+	// 非 success 不投影
+	failed := deepCopyAny(execution).(map[string]any)
+	failed["outcome"] = "failed"
+	result2, err := runtime.SubmitEvolution(nil, failed, "s1", "agent")
+	if err != nil || result2.GraphReceipt == nil || len(result2.NewCandidates) != 0 {
+		t.Fatalf("失败图不投影: %+v %v", result2, err)
+	}
+	// 原图 skill_type 未被剥离（canonical 保持不动，副本剥离）
+	if _, has := execution["graph"].(map[string]any)["nodes"].(map[string]any)["a"].(map[string]any)["metadata"].(map[string]any)["skill_type"]; !has {
+		t.Fatalf("原图 skill_type 应保留（deepcopy 副本语义）")
+	}
+	// Aclose 含 flow 排空段
+	if err := runtime.Aclose(); err != nil {
+		t.Fatalf("Aclose: %v", err)
 	}
 }
 
