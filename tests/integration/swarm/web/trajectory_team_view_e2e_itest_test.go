@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/suite"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/config"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
 	obs "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/observability"
 	harnessobs "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/observability"
 	"github.com/uapclaw/uapclaw-go/tests/integration/mockllm"
@@ -278,6 +279,41 @@ func (s *TrajectoryTeamViewE2ESuite) TestD_团队泳道归属契约() {
 	for _, f := range frames {
 		if strings.HasPrefix(f, "event:") {
 			s.T().Logf("SSE 事件: %s", strings.TrimSpace(strings.TrimPrefix(f, "event:")))
+		}
+	}
+	// 失败诊断：逐条 dump mock 调用（末条消息前 100 字符），定位剧本被谁吃掉。
+	// 注意 Stream 与 Invoke 共用响应队列且都计入 InvokeCallCount，但只有
+	// Invoke 写 invokeCalls——两侧记录都要 dump。
+	dumpParam := func(tag string, i int, messages model_clients.MessagesParam) {
+		content := ""
+		switch {
+		case messages.IsText():
+			content = messages.Text()
+		case messages.IsDicts():
+			if dicts := messages.Dicts(); len(dicts) > 0 {
+				if raw, err := json.Marshal(dicts[len(dicts)-1]); err == nil {
+					content = string(raw)
+				}
+			}
+		case messages.IsMessages():
+			msgs := messages.Messages()
+			if len(msgs) > 0 {
+				content = msgs[len(msgs)-1].GetContent().String()
+			}
+		}
+		if len(content) > 100 {
+			content = content[:100]
+		}
+		s.T().Logf("mock %s[%d]: %q", tag, i+1, strings.ReplaceAll(content, "\n", " "))
+	}
+	for i := 0; i < s.MockLLM.InvokeCallCount(); i++ {
+		if rec := s.MockLLM.GetInvokeCall(i); rec != nil {
+			dumpParam("invoke", i, rec.Messages)
+		}
+	}
+	for i := 0; i < s.MockLLM.StreamCallCount(); i++ {
+		if rec := s.MockLLM.GetStreamCall(i); rec != nil {
+			dumpParam("stream", i, rec.Messages)
 		}
 	}
 	s.Require().Equal(200, sseStatus)
