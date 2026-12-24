@@ -385,7 +385,7 @@ func EnsureVisual(criteria []map[string]any, task string, chinese bool) []map[st
 		}
 		title := stringOf(c["id"]) + " " + stringOf(c["name"])
 		named := visualNameRe.MatchString(title) && !mixedVisualNameRe.MatchString(title)
-		if stringOf(c["kind"]) == "visual" && !(named || lookedAt) {
+		if stringOf(c["kind"]) == "visual" && !named && !lookedAt {
 			delete(c, "kind")
 		}
 		if stringOf(c["kind"]) == "visual" || named {
@@ -900,7 +900,7 @@ func Reward(ctx context.Context, task string, artifacts []string, config map[str
 	if err != nil {
 		return nil, err
 	}
-	defer os.RemoveAll(root)
+	defer func() { _ = os.RemoveAll(root) }()
 	return ScoreWorkspace(ctx, task, root, config, options, runner)
 }
 
@@ -910,7 +910,7 @@ func TextReward(ctx context.Context, task string, deliverable map[string]string,
 	if err != nil {
 		return nil, err
 	}
-	defer os.RemoveAll(root)
+	defer func() { _ = os.RemoveAll(root) }()
 	return ScoreWorkspace(ctx, task, root, config, options, runner)
 }
 

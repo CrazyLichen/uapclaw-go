@@ -122,7 +122,7 @@ func Build(task string, results []map[string]any, totalScore any, summary string
 func RenderMarkdown(result map[string]any, reportPath string) string {
 	meta, _ := result["meta"].(map[string]any)
 	total, _ := result["total"].(map[string]any)
-	score, _ := total["score"]
+	score := total["score"]
 	lines := []string{fmt.Sprintf("**总分 %s**", shownScore(score))}
 	if s := stringOf(total["summary"]); s != "" {
 		lines = append(lines, s)

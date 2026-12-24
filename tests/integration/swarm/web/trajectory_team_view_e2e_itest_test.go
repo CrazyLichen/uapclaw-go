@@ -235,14 +235,20 @@ func (s *TrajectoryTeamViewE2ESuite) TestD_团队泳道归属契约() {
 	// 可能仍在对共享 MockLLM 发调用，把本测试剧本条目吃掉（CI 实证：
 	// mock_calls=25 / frames=10 / record_count 恒 1——剧本被掏空后 leader
 	// 首轮拿到默认文本、无工具调用，团队从未建立）。等调用计数连续
-	// 两次采样（间隔 1s）不变再装剧本。
+	// 三次采样（间隔 1s）不变再装剧本——单次不变在慢负载下会被
+	// 后台链的调用间隙骗过（2026-12-24 CI 复发：静默后仍 mock_calls=10）。
 	stable := s.MockLLM.InvokeCallCount()
-	for i := 0; i < 30; i++ {
+	quietRounds := 0
+	for i := 0; i < 60; i++ {
 		time.Sleep(time.Second)
 		if c := s.MockLLM.InvokeCallCount(); c == stable {
-			break
+			quietRounds++
+			if quietRounds >= 3 {
+				break
+			}
 		} else {
 			stable = c
+			quietRounds = 0
 		}
 	}
 	s.T().Logf("装剧本前 mock 静默: calls=%d", stable)

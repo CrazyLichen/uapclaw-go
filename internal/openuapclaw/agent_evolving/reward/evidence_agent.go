@@ -243,7 +243,7 @@ func Gather(ctx context.Context, criteria []map[string]any, evidenceCtx map[stri
 	if err != nil {
 		return nil, err
 	}
-	defer os.RemoveAll(tmp)
+	defer func() { _ = os.RemoveAll(tmp) }()
 	folder := filepath.Join(tmp, "evidence")
 	if err := os.MkdirAll(folder, 0o755); err != nil {
 		return nil, err

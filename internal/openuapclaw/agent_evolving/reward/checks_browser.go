@@ -52,7 +52,7 @@ func CDNFile(target string) []byte {
 	if err != nil {
 		return nil // 无网络：与任何离线请求一样失败
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	body := readAllBytes(response.Body)
 	_ = os.MkdirAll(folder, 0o755)
 	_ = os.WriteFile(cached, body, 0o644)
@@ -180,7 +180,7 @@ func runExperiment(product string, experiment map[string]any, parentCtx context.
 		// HTTP 状态预检（checks.py:151-152）：页面没加载是检查失败，不是作品缺陷
 		response, err := http.Get(pageURL)
 		if err == nil {
-			response.Body.Close()
+			_ = response.Body.Close()
 			if response.StatusCode >= 400 {
 				return nil, nil, "", fmt.Errorf("the page did not load: HTTP %d for %s", response.StatusCode, pageURL)
 			}

@@ -233,9 +233,7 @@ func RunCLI(ctx context.Context, args map[string]string, write func(string), run
 		}
 	}
 	var artifacts []string
-	for _, raw := range strings.Fields(args["artifact"]) {
-		artifacts = append(artifacts, raw)
-	}
+	artifacts = append(artifacts, strings.Fields(args["artifact"])...)
 	progressCard := ForSession("general")
 	var previousResult map[string]any
 	if args["previous_result"] != "" {
@@ -406,7 +404,7 @@ func RunRewardPackCLI(ctx context.Context, args map[string]string, write func(st
 		payload, _ := json.Marshal(row)
 		f, err := os.OpenFile(resultsPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 		if err == nil {
-			defer f.Close()
+			defer func() { _ = f.Close() }()
 			_, _ = f.Write(append(payload, '\n'))
 		}
 	}

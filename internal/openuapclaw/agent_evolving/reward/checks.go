@@ -439,7 +439,7 @@ func runPythonCheck(check map[string]any, root string, number int, facts map[str
 	if err != nil {
 		return nil, nil, err
 	}
-	defer os.RemoveAll(folder)
+	defer func() { _ = os.RemoveAll(folder) }()
 	script := filepath.Join(folder, fmt.Sprintf("check_%d.py", number))
 	if err := os.WriteFile(script, []byte(stringOf(check["code"])), 0o644); err != nil {
 		return nil, nil, err
