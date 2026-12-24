@@ -21,6 +21,12 @@ type ResolvedDiagnosisModel struct {
 	resolved common.ResolvedSelection
 }
 
+// NewResolvedDiagnosisModelFromSelection 已解析选择直构（llm 标签测试面：
+// 绕过会话选型直接喂模型路由；22.10a 真链调试用）。
+func NewResolvedDiagnosisModelFromSelection(resolved common.ResolvedSelection) *ResolvedDiagnosisModel {
+	return &ResolvedDiagnosisModel{Info: modelInfoOf(resolved), resolved: resolved}
+}
+
 // ResolvedSelection 已解析选择读面（attribution.RouteFromModel 消费；
 // 22.10a Reward 路由提取用）。
 func (r *ResolvedDiagnosisModel) ResolvedSelection() common.ResolvedSelection { return r.resolved }

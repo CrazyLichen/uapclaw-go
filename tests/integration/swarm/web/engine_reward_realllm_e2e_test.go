@@ -41,7 +41,7 @@ func (s *RewardEngineRealE2ESuite) TestA_reward真链五步_文本交付物() {
 	// 场景：单轮无工具聊天，最终回复即交付物（reward 文本路径，spec §1 "答案
 	// 只在最终回复里"）；复杂工具轨迹会让真模型 task_parse 间歇判
 	// incomplete_task（已知 flake，22.10 §6.9 T17 备注）。
-	sid := s.realChatSession("不要调用任何工具。直接回复一份季度报告：含标题「季度报告」、两行结论与一句话总结。")
+	sid := s.realChatSession("直接回复一份季度报告：含标题「季度报告」、两行结论与一句话总结。")
 
 	s.Require().Eventually(func() bool {
 		frame := s.callTrajectory("trajectory.subjects.list",

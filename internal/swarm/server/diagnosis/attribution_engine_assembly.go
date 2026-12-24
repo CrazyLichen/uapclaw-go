@@ -81,16 +81,26 @@ func (r *budgetRunner) Spent() int { return r.rail.Spent }
 func (r *budgetRunner) Exceeded() bool { return r.rail.Exceeded }
 
 // taskParseLLMAdapter 任务解析伪 agent 的模型适配（attribution_engine.py:287
-// _TaskParseAdapter；temperature 0 + 180s 超时由调用面缺省承载）。
+// _TaskParseAdapter）。
 type taskParseLLMAdapter struct {
 	model *llm.Model
 }
 
 // Invoke 一次调用并归一响应（tool_calls 取 AssistantMessage.ToolCalls）；
 // tools 以 WithTools 选项下发（Python completion(tools=...) 等价）。
+// temperature=0.0 为 Python 适配器显式参数（attribution_engine.py:289）——
+// 22.10a 真链排障实证：缺省温度下 task_parse 判定高随机（系统性 incomplete/
+// multiple 误判），补齐。
 func (a *taskParseLLMAdapter) Invoke(messages []map[string]any, tools []map[string]any) (attribution.TaskParseResponse, error) {
 	params := messagesToParam(messages)
+	// WithTools 为替换语义（p.Tools = tools）：全部工具先收进一个切片，一次
+	// WithTools 下发——逐工具 append 会只剩最后一个（22.10a 真链排障实证：
+	// wire 上只剩 report_task_error，真模型恒判 incomplete_task）。
+	// Python _TaskParseAdapter.invoke 显式 temperature=0.0 + timeout=180s
+	// （attribution_engine.py:289，_TASK_PARSE_TIMEOUT_S）。
 	var options []modelclients.InvokeOption
+	options = append(options, modelclients.WithInvokeTemperature(0.0), modelclients.WithInvokeTimeout(180.0))
+	toolInfos := make([]schema.ToolInfoInterface, 0, len(tools))
 	for _, toolMap := range tools {
 		// 归一两种形状：{"type":"function","function":{name,description,parameters}}
 		// 与扁平 {name,description,parameters}（OpenAI wire 形态与 Python dict 形态）。
@@ -107,8 +117,9 @@ func (a *taskParseLLMAdapter) Invoke(messages []map[string]any, tools []map[stri
 		if name == "" {
 			continue
 		}
-		options = append(options, modelclients.WithTools(schema.NewToolInfo(name, description, parameters)))
+		toolInfos = append(toolInfos, schema.NewToolInfo(name, description, parameters))
 	}
+	options = append(options, modelclients.WithTools(toolInfos...))
 	response, err := a.model.Invoke(context.Background(), params, options...)
 	if err != nil {
 		return attribution.TaskParseResponse{}, err
