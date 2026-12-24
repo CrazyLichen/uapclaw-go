@@ -14,8 +14,8 @@ import (
 	"fmt"
 	"time"
 
-	corellm "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	corellm "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/flow"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/interfaces"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration"
@@ -81,9 +81,9 @@ func NewSymphonyRuntime(
 		return nil, fmt.Errorf("graph_scope_id must be non-empty")
 	}
 	return &SymphonyRuntime{
-		GraphEngine:  orchestration.NewSymphonyGraphEngine(orchestrationService, false),
-		FlowEngine:   nil,
-		GraphScopeID: trimmed,
+		GraphEngine:   orchestration.NewSymphonyGraphEngine(orchestrationService, false),
+		FlowEngine:    nil,
+		GraphScopeID:  trimmed,
 		orchestration: orchestrationService,
 	}, nil
 }
@@ -198,9 +198,9 @@ func (r *SymphonyRuntime) buildGraphEvolutionInput(plannedGraph, executionGraph 
 				"quality_flags": flags,
 			},
 			"task": map[string]any{
-				"query":            pyStrOf(executionGraph["query"]),
-				"task_cluster_id":  nil,
-				"outcome":          outcome,
+				"query":           pyStrOf(executionGraph["query"]),
+				"task_cluster_id": nil,
+				"outcome":         outcome,
 			},
 			"planned_graph":   plannedModel,
 			"execution_graph": executionModel,

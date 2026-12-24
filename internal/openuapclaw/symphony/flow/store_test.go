@@ -70,7 +70,7 @@ func TestFlowStore_EvidenceFingerprint(t *testing.T) {
 	store.AppendEvidence(&RecipeEvidence{TraceID: "t1", Outcome: OutcomeSuccess, Graph: map[string]any{"a": 1.0}})
 	store.AppendEvidence(&RecipeEvidence{TraceID: "t2", Outcome: OutcomeFailed})
 	fp := store.EvidenceFingerprint(nil)
-	if len(fp) != len("sha256:") + 64 {
+	if len(fp) != len("sha256:")+64 {
 		t.Fatalf("指纹长度异常 %q", fp)
 	}
 }

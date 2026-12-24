@@ -73,8 +73,8 @@ func TestSubmitEvolution_受理降级后flow投影(t *testing.T) {
 	}
 	runtime.FlowEngine = flowEngine
 	execution := map[string]any{
-		"outcome": "success",
-		"query":   "做海报",
+		"outcome":  "success",
+		"query":    "做海报",
 		"trace_id": "tr1",
 		"graph": map[string]any{
 			"id": "g1",

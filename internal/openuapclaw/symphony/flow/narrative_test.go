@@ -11,8 +11,8 @@ import (
 
 // fakeNarrativeLLM 固定响应的 SymphonyLLM 替身。
 type fakeNarrativeLLM struct {
-	// Response 返回文本
-	Response string
+	// Response 返回文本（string 或对象形态）
+	Response any
 	// Err 非 nil 时返回错误
 	Err error
 	// LastUserContent 捕获 user 消息

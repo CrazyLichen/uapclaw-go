@@ -60,7 +60,7 @@ func (p *CapabilityPackager) BuildPackage(recipe *ExperienceRecipe, targetKind s
 	packageRecipe := packageRecipeView(recipe)
 	applicability := packageRecipe["applicability"].(map[string]any)
 	materials := map[string]any{
-		"recipe":          packageRecipe,
+		"recipe": packageRecipe,
 		"swarmflow_script": GenerateSwarmflowScript(
 			packageRecipe["combination_structure"].(map[string]any),
 			recipe.RecipeID,
@@ -179,12 +179,12 @@ func packageRecipeView(recipe *ExperienceRecipe) map[string]any {
 		}
 	}
 	return map[string]any{
-		"schema_version":        recipe.SchemaVersion,
-		"recipe_id":             recipe.RecipeID,
-		"name":                  recipe.Name,
-		"version":               recipe.Version,
-		"status":                recipe.Status,
-		"grade":                 recipe.Grade,
+		"schema_version": recipe.SchemaVersion,
+		"recipe_id":      recipe.RecipeID,
+		"name":           recipe.Name,
+		"version":        recipe.Version,
+		"status":         recipe.Status,
+		"grade":          recipe.Grade,
 		"applicability": map[string]any{
 			"task_description":   SanitizeDistilledText(recipe.Applicability["task_description"], sourceQueries...),
 			"trigger_conditions": SanitizeDistilledText(recipe.Applicability["trigger_conditions"], sourceQueries...),
