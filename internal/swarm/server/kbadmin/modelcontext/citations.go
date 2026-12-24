@@ -145,7 +145,7 @@ func withJSONCitationEscaping(rewrite func(string) string) func(string) string {
 		// 该输出被回放时保持尖括号对引用扫描器可见。
 		encoder.SetEscapeHTML(false)
 		_ = encoder.Encode(rewrite(decoded))
-		return encoded.String()[1 : encoded.Len()-2] // Remove the JSON quotes and encoder newline.
+		return encoded.String()[1 : encoded.Len()-2] // 去掉 JSON 编码带来的首尾引号与编码器追加的换行符。
 	}
 }
 

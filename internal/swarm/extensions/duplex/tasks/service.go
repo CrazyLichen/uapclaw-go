@@ -580,7 +580,7 @@ func (s *TaskService) Reorder(owner, session, taskID string, revision int, befor
 					break
 				}
 			}
-			// insert task at index
+			// 插入到 beforeID 对应位置，其后元素整体后移一位
 			ordered = append(ordered, nil)
 			copy(ordered[index+1:], ordered[index:])
 			ordered[index] = task
