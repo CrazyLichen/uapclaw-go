@@ -317,6 +317,22 @@ jobs:
       # 注意「覆盖交叉验证」不属于覆盖率门禁，它是规则 7 的第二层——对静态审计标记的
       # 灰区目录（调用跨度不足）以真实覆盖行数裁决真伪集成测试，故保留。
 
+      # 22.10a Reward 引擎 browser 取证腿（chromedp）需要本机浏览器：
+      # chromium 缺失会让作品含网页的 reward 整次拒评（上游语义），browser
+      # 检查用例也就无法在 CI 验证。失败显式报错（勿静默吞错，30.3 同款）。
+      - name: 安装 Chromium（22.10a chromedp browser 腿）
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.save
+          ok=0
+          for i in 1 2 3; do
+            sudo apt-get update && sudo apt-get install -y chromium-browser ||             sudo apt-get install -y chromium && { ok=1; break; } || { echo "apt 安装失败（第 $i 次），重试..."; sleep 15; }
+          done
+          if [ "$ok" != 1 ]; then
+            echo "::error::Chromium 安装失败（22.10a browser 腿必需）"
+            exit 1
+          fi
+          which chromium chromium-browser || true
+
       - name: 运行集成测试
         env:
           CGO_ENABLED: 1
