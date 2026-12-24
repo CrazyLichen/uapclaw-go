@@ -12,10 +12,28 @@ import (
 	"sync"
 	"time"
 
+	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	coresymphony "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/flow"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration/language"
 	swarmcommon "github.com/uapclaw/uapclaw-go/internal/swarm/common"
 )
+
+// CandidatePushFunc 候选审批卡推送函数（Python push_evolution_event(ctx,
+// EvolutionPushContext(transport, channel_id, session_id), request_id, payload,
+// build_server_push_message) 调用形态收敛为单函数注入缝）。
+type CandidatePushFunc func(ctx context.Context, requestID string, payload map[string]any, channelID, sessionID string) error
+
+// flowStartTask Flow 启动恢复任务（Python asyncio.Task 承载：单飞 goroutine
+// + 结果通道）。
+type flowStartTask struct {
+	// done 任务完成信号
+	done chan struct{}
+	// candidates 恢复候选（done 后可读）
+	candidates []flow.CombinationCandidate
+	// err 任务错误
+	err error
+}
 
 // SwarmSymphonyService 持有所有 Agent 工具共用的进程级 Symphony runtime
 // （对齐 service.py:212）。
@@ -42,6 +60,21 @@ type SwarmSymphonyService struct {
 	statusGeneration   int
 	// notifiedCandidates 已通知候选（(recipe_id,version)→"id:ver"）
 	notifiedCandidates map[string]bool
+	// candidateLocks 候选通知互斥（Python (recipe_id,version)→asyncio.Lock 字典承载）
+	candidateLocks sync.Map
+	// flowStarted Flow 启动恢复已执行（service.py _flow_started）
+	flowStarted bool
+	// flowStartTask Flow 启动恢复在途任务（service.py _flow_start_task；单飞 goroutine 承载）
+	flowStartTask *flowStartTask
+	// flowStartRuntime 与 flowStartTask 绑定的 runtime（service.py _flow_start_runtime）
+	flowStartRuntime *SymphonyRuntimeType
+	// recoveredCandidates 启动恢复候选挂起队列（service.py _recovered_candidates）
+	recoveredCandidates []flow.CombinationCandidate
+	// candidatePush 审批卡推送函数缝（Python host_services.
+	// RuntimeHostPushTransport()+push_evolution_event 等价承载；依赖倒置——
+	// server 侧 16.11 接线注入 evolutionhelpers.PushEvolutionEvent 适配，
+	// runtime→server 会成环故以函数注入，偏差 D-16.8a-7；nil 时 notify warn 降级）
+	candidatePush CandidatePushFunc
 	// installReceipts 安装回执
 	installReceipts map[string]map[string]any
 	// configProvider 配置读取缝（测试注入；nil 走 symphony_config 默认）
@@ -95,8 +128,9 @@ func (s *SwarmSymphonyService) cachedGraphStatus(
 		return cached
 	}
 	buildStatus := func() map[string]any {
-		// 新鲜度跟随发布图谱捕获的模型身份：当前默认模型是在线规划关注点，
-		// 仅因默认模型变更不应让该图谱失效。（对齐 Python 原注释语义）
+		// Freshness follows the model identity captured by the published graph.
+		// The current default model is an online planning concern and must not
+		// make that graph stale merely because it changed.（注释原文）
 		result, err := GraphStatus(skillsRoot, graphDir, nil, config, nil)
 		if err != nil {
 			return map[string]any{"success": false, "detail": fmt.Sprintf("%v", err)}
@@ -342,8 +376,8 @@ func (s *SwarmSymphonyService) Plan(ctx context.Context, query string, mode stri
 	return result
 }
 
-// SubmitEvolutionAndNotify 提交 Rail 图对并投递新安装候选（对齐 service.py:615；
-// Flow 段 16.8 未实装——submit_evolution 桩化后本方法降级 no-op）。
+// SubmitEvolutionAndNotify 提交 Rail 图对并投递新安装候选（对齐 service.py:814；
+// 16.8a 真身——D-16.6a-b2-1 桩回收）。
 func (s *SwarmSymphonyService) SubmitEvolutionAndNotify(ctx context.Context, plannedGraph, executionGraph map[string]any, sessionID, captureMode, channelID string) error {
 	config, err := s.LoadServiceConfig()
 	if err != nil {
@@ -352,14 +386,134 @@ func (s *SwarmSymphonyService) SubmitEvolutionAndNotify(ctx context.Context, pla
 	if !config.Enabled || !swarmcommon.EvolutionFlowEnabled(config) {
 		return nil
 	}
-	// runtime.submit_evolution → 16.10 观测桩错误承载（D-16.6a-b2-1）——
-	// Python 在此处捕获异常仅 Warn，Go 同形降级
 	runtime, runtimeErr := s.runtimeFor(config, nil)
 	if runtimeErr != nil {
 		return nil
 	}
-	_, _ = runtime.SubmitEvolution(plannedGraph, executionGraph, sessionID, captureMode)
+	result, submitErr := runtime.SubmitEvolution(plannedGraph, executionGraph, sessionID, captureMode)
+	if submitErr != nil {
+		// Python: submit_evolution 内部已捕获异常 warn；此处兜底同形降级
+		logger.Warn(logger.ComponentAgentCore).Err(submitErr).Msg("Symphony graph evolution submission failed")
+		return nil
+	}
+	var receiptCandidates []flow.CombinationCandidate
+	if result != nil {
+		receiptCandidates = result.NewCandidates
+	}
+	recovered := []flow.CombinationCandidate{}
+	// Python try: started_candidates = await self._start_flow(runtime)
+	started, startErr := s.startFlow(ctx, runtime)
+	if startErr != nil {
+		logger.Warn(logger.ComponentAgentCore).Msgf("Symphony Flow startup recovery failed (%s)", "error")
+	} else {
+		recovered = append(recovered, s.recoveredCandidates...)
+		recovered = append(recovered, started...)
+		if pyStrOf(executionGraph["outcome"]) == "success" {
+			// Python: 成功任务提供会话上下文，消费共享留存队列
+			s.recoveredCandidates = nil
+		} else {
+			// Python: 启动恢复无来源会话——取消/部分成功不得推送无关历史推荐，
+			// 候选回留存队列等下一个成功任务
+			s.recoveredCandidates = uniqueCandidates(recovered)
+			recovered = nil
+		}
+	}
+	candidates := uniqueCandidates(append(append([]flow.CombinationCandidate{}, recovered...), receiptCandidates...))
+	for i := range candidates {
+		if err := s.notifyCandidate(ctx, &candidates[i], sessionID, channelID); err != nil {
+			logger.Warn(logger.ComponentAgentCore).Msg("Symphony candidate delivery failed")
+		}
+	}
 	return nil
+}
+
+// startFlow Flow 启动恢复单飞（对齐 service.py:876 _start_flow；
+// asyncio.create_task→单飞 goroutine + 完成通道承载）。
+func (s *SwarmSymphonyService) startFlow(ctx context.Context, runtime *SymphonyRuntimeType) ([]flow.CombinationCandidate, error) {
+	if s.closing {
+		return nil, fmt.Errorf("Symphony service is closing")
+	}
+	if runtime.FlowEngine == nil || s.flowStarted {
+		return nil, nil
+	}
+	retry := false
+	if s.flowStartTask != nil {
+		if s.flowStartRuntime != runtime {
+			select {
+			case <-s.flowStartTask.done:
+			default:
+				return nil, fmt.Errorf("Symphony Flow is preparing for another runtime")
+			}
+		}
+		select {
+		case <-s.flowStartTask.done:
+			retry = s.flowStartTask.err != nil
+		default:
+			retry = true
+		}
+	} else {
+		retry = true
+	}
+	if retry {
+		task := &flowStartTask{done: make(chan struct{})}
+		go func() {
+			defer close(task.done)
+			candidates, err := runtime.FlowEngine.Start()
+			task.candidates = candidates
+			task.err = err
+		}()
+		s.flowStartTask = task
+		s.flowStartRuntime = runtime
+	}
+	task := s.flowStartTask
+	select {
+	case <-task.done:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if s.closing {
+		return nil, fmt.Errorf("Symphony service is closing")
+	}
+	// Python: 恢复候选只有一个认领方；其余调用方经 submit_evolution_and_notify
+	// 消费共享留存队列
+	if s.flowStarted {
+		return nil, nil
+	}
+	s.flowStarted = true
+	return task.candidates, nil
+}
+
+// notifyCandidate 投递一条候选审批卡（对齐 service.py:911 _notify_candidate；
+// 去重锁 + 推送 + 已通知标记；candidatePush nil → warn 降级，偏差 D-16.8a-7）。
+func (s *SwarmSymphonyService) notifyCandidate(ctx context.Context, candidate *flow.CombinationCandidate, sessionID, channelID string) error {
+	key := candidateKey(candidate.RecipeID, candidate.Version)
+	lockAny, _ := s.candidateLocks.LoadOrStore(key, &sync.Mutex{})
+	lock := lockAny.(*sync.Mutex)
+	lock.Lock()
+	defer lock.Unlock()
+	if s.notifiedCandidates[key] {
+		return nil
+	}
+	requestID := ExperienceRequestID(candidate.RecipeID, candidate.Version)
+	payload := CandidateQuestion(candidate, requestID)
+	if s.candidatePush == nil {
+		// Python: push 异常→warn 不中断；Go 推送函数未注入同形降级
+		logger.Warn(logger.ComponentAgentCore).Str("request_id", requestID).
+			Msg("Symphony candidate push unavailable")
+		s.notifiedCandidates[key] = true
+		return nil
+	}
+	if err := s.candidatePush(ctx, requestID, payload, channelID, sessionID); err != nil {
+		return err
+	}
+	// Python: 投递成功即记进程级守卫（用户未应答也不重推）
+	s.notifiedCandidates[key] = true
+	return nil
+}
+
+// SetCandidatePush 注入审批卡推送函数（16.11 server 侧接线入口；测试注入缝）。
+func (s *SwarmSymphonyService) SetCandidatePush(push CandidatePushFunc) {
+	s.candidatePush = push
 }
 
 // Start Flow 恢复启动（对齐 service.py:687 start；Flow 未实装 → no-op）。
@@ -558,19 +712,35 @@ func (s *SwarmSymphonyService) runtimeFor(config *swarmcommon.SymphonyConfig, ll
 	return s.runtime, nil
 }
 
-// createRuntime 创建 runtime（对齐 service.py:566 _create_runtime；
-// Flow 段 16.8 未实装——flow_engine 恒 nil，偏差 D-16.6a-b2-1）。
+// createRuntime 创建 runtime（对齐 service.py:744 _create_runtime；
+// Flow 段 16.8a 装配真身——D-16.6a-b2-1 桩回收）。
 func (s *SwarmSymphonyService) createRuntime(config *swarmcommon.SymphonyConfig, llmConfig *LLMConfig, withFlow bool) (*SymphonyRuntimeType, error) {
 	model, err := ModelFromConfig(llmConfig)
 	if err != nil {
 		return nil, err
+	}
+	// Python: flow_engine = None；with_flow and evolution_flow_enabled(config) 双门控
+	var flowEngine *flow.SymphonyFlowEngine
+	if withFlow && swarmcommon.EvolutionFlowEnabled(config) {
+		// Python: flow_dir = config.paths.graph_dir.parent / "flow"
+		flowDir := filepath.Join(filepath.Dir(config.Paths.GraphDir), "flow")
+		llm := NewCoreModelSymphonyLLM(model)
+		flowEngine = flow.NewSymphonyFlowEngine(
+			flowDir,
+			FlowConfigFromSwarm(config),
+			llm,
+			nil,
+			nil,
+			flow.NewPackageReviewGate(flow.NewLLMPackageReviewAgent(llm)),
+			flow.SkillPackAdapter{},
+		)
 	}
 	orchestrationCfg, err := OrchestrationConfigFromSwarm(config, "")
 	if err != nil {
 		return nil, err
 	}
 	observer := symphonyObserverAdapterOf(ModelResponseObserverFromConfig(llmConfig))
-	return coresymphony.NewSymphonyRuntime(
+	runtime, err := coresymphony.NewSymphonyRuntime(
 		config.Paths.GraphDir,
 		[]any{},
 		model,
@@ -582,6 +752,22 @@ func (s *SwarmSymphonyService) createRuntime(config *swarmcommon.SymphonyConfig,
 		nil,
 		GraphScopeID(config.Paths.GraphDir),
 	)
+	if err != nil {
+		return nil, err
+	}
+	// Python 构造参数 flow_engine=flow_engine——Go 构造后字段注入（D-16.8a-8）
+	runtime.FlowEngine = flowEngine
+	return runtime, nil
+}
+
+// FlowConfigFromSwarm Host 蒸馏阈值→Core 契约映射（对齐 service.py:70
+// _symphony_flow_config：仅 min_successes/min_pack_success_rate 两字段；
+// Enabled/MaxNarrativeExamples 沿 Core 缺省）。
+func FlowConfigFromSwarm(config *swarmcommon.SymphonyConfig) *flow.SymphonyFlowConfig {
+	cfg := flow.DefaultSymphonyFlowConfig()
+	cfg.MinSuccesses = config.Evolution.Flow.MinSuccesses
+	cfg.MinPackSuccessRate = config.Evolution.Flow.MinPackSuccessRate
+	return &cfg
 }
 
 // retireRuntime 关闭被替换 runtime（对齐 service.py:580；同步形态承载）。

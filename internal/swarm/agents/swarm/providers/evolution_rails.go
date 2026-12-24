@@ -18,6 +18,7 @@ import (
 	symllm "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/interfaces"
 	coreorchestration "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/swarmsnapshot"
+	swarmtools "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/tools"
 	buildctx "github.com/uapclaw/uapclaw-go/internal/swarm/agents/swarm/buildctx"
 	swarmcommon "github.com/uapclaw/uapclaw-go/internal/swarm/common"
 	swarmsymphony "github.com/uapclaw/uapclaw-go/internal/swarm/runtime/symphony"
@@ -395,12 +396,21 @@ func buildSymphonyGraphEvolutionRail(params map[string]any, view *buildctx.Swarm
 			logger.Warn(logComponent).Err(llmErr).Msg("[swarm.symphony_graph_evolution] evaluator llm build failed; fail-closed decisions")
 		}
 	}
+	// 提交缝 16.8a 已替换（D-16.7-5 挂账回收）：service-backed submitter 走
+	// submit_evolution_and_notify→runtime.SubmitEvolution→flow 投影真链；
+	// 构建失败降级 RegistrySubmitter（进程内登记表）——与 Python try/except 行为一致
+	var submitter evolution.SymphonyEvolutionSubmitter
+	if service := swarmtools.GetSwarmSymphonyService(); service != nil {
+		submitter = newServiceEvolutionSubmitter(service, view.Channel)
+	} else {
+		submitter = evolution.NewRegistrySubmitter()
+	}
 	rail, railErr := evolution.NewSymphonyGraphEvolutionRail(
 		nil,
 		capabilityProvider,
 		graphSnapshotProvider,
 		evaluatorLLM,
-		evolution.NewRegistrySubmitter(),
+		submitter,
 		nil,
 		true,
 		3,
@@ -461,4 +471,25 @@ func deepOf(agent agentinterfaces.BaseAgent) harnessinterfaces.DeepAgentInterfac
 		return deep
 	}
 	return nil
+}
+
+// serviceEvolutionSubmitter 提交缝真链 submitter（16.8a 提交缝替换；Python
+// _build_graph_evolution_rail 的 submit_evolution 闭包等价承载）。
+type serviceEvolutionSubmitter struct {
+	// service 进程级 Symphony 服务
+	service *swarmsymphony.SwarmSymphonyService
+	// channelID 构建期捕获的通道（rail 生命周期绑定一次构建，Python
+	// channel_id callable 等价收敛）
+	channelID string
+}
+
+// newServiceEvolutionSubmitter 构造真链 submitter。
+func newServiceEvolutionSubmitter(service *swarmsymphony.SwarmSymphonyService, channelID string) evolution.SymphonyEvolutionSubmitter {
+	return &serviceEvolutionSubmitter{service: service, channelID: channelID}
+}
+
+// SubmitEvolution 提交图对至 service 真链（对齐 experience.py:31 submit_evolution：
+// service.submit_evolution_and_notify(planned, execution, session_id=, capture_mode=, channel_id=)）。
+func (s *serviceEvolutionSubmitter) SubmitEvolution(ctx context.Context, plannedGraph, executionGraph map[string]any, sessionID, captureMode string) error {
+	return s.service.SubmitEvolutionAndNotify(ctx, plannedGraph, executionGraph, sessionID, captureMode, s.channelID)
 }

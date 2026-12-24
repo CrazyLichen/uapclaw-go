@@ -15,9 +15,14 @@
 //	├── adapter.go             # ← adapter.py（swarm↔core 适配）
 //	├── build.go               # ← build.py:62-561（builder/状态/入口）
 //	├── build_support.go       # ← build.py:562-872 + service.py 缓存/digest 段
-//	├── service.go             # ← service.py:70-1246 主体段
-//	├── service_candidates.go # ← service.py 候选追问/flow 段
+//	├── service.go             # ← service.py:70-1246 主体段（16.8a 装配真身+notify 链）
+//	├── service_candidates.go # ← service.py:94-1019 候选/flow 段（16.8a 真数据源）
 //	└── service_web.go        # ← service.py web payload/build log 段
+//
+// 16.8a：D-16.6a-b2-1 Flow 装配桩回收——createRuntime 双门控注入
+// SymphonyFlowEngine（flow_dir=graph 父/flow）；SubmitEvolutionAndNotify
+// 真链（恢复队列+候选推送 candidatePush 注入缝，偏差 D-16.8a-7）；候选
+// 数据源接 flow.ListCandidates；消费面 WS 注册 ⤴️16.11。
 //
 // 对应 Python 代码：jiuwenswarm/runtime/symphony/
 package symphony

@@ -2,11 +2,13 @@ package symphony
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/flow"
 	swarmcommon "github.com/uapclaw/uapclaw-go/internal/swarm/common"
 )
 
@@ -179,5 +181,115 @@ func withTempConfig(t *testing.T, svc *SwarmSymphonyService) {
 	})
 	svc.ConfigProvider = func() (*swarmcommon.SymphonyConfig, error) {
 		return config, nil
+	}
+}
+
+// TestCreateRuntime_Flow门控 复现 16.8a 装配真身（service.py:744 _create_runtime）：
+// 门控关 → FlowEngine nil；门控开 → 引擎注入且 flowDir=graph 父目录/flow。
+func TestCreateRuntime_Flow门控(t *testing.T) {
+	root := t.TempDir()
+	newConfig := func(flowEnabled bool) *swarmcommon.SymphonyConfig {
+		config := swarmcommon.SymphonyConfigFromDict(map[string]any{
+			"paths":     map[string]any{"skills_root": filepath.Join(root, "skills"), "graph_dir": filepath.Join(root, "graph")},
+			"evolution": map[string]any{"flow": map[string]any{"enabled": flowEnabled}},
+		})
+		return config
+	}
+	llmConfig := &LLMConfig{Model: "fake-m", ModelClientConfig: map[string]any{"client_provider": "llm_OpenAI", "api_key": "k", "api_base": "http://127.0.0.1:1"}}
+	svc := NewSwarmSymphonyService()
+	// 门控关 → FlowEngine nil
+	off, err := svc.createRuntime(newConfig(false), llmConfig, true)
+	if err != nil {
+		t.Fatalf("门控关构造失败: %v", err)
+	}
+	if off.FlowEngine != nil {
+		t.Fatal("门控关应无 FlowEngine")
+	}
+	// 门控开 → 注入 + flowDir=graph 父/flow
+	on, err := svc.createRuntime(newConfig(true), llmConfig, true)
+	if err != nil {
+		t.Fatalf("门控开构造失败: %v", err)
+	}
+	if on.FlowEngine == nil {
+		t.Fatal("门控开应注入 FlowEngine")
+	}
+	wantDir := filepath.Join(root, "flow")
+	if on.FlowEngine.Store.Root != wantDir {
+		t.Fatalf("flowDir = %q, want %q", on.FlowEngine.Store.Root, wantDir)
+	}
+	// withFlow=false → nil（service.py:744 with_flow 参数语义）
+	if noFlow, err := svc.createRuntime(newConfig(true), llmConfig, false); err != nil || noFlow.FlowEngine != nil {
+		t.Fatalf("withFlow=false 应 nil: %v", err)
+	}
+}
+
+// TestNotifyCandidate_推送缝 16.8a 审批卡推送链：
+// 未注入 candidatePush → warn 降级仍记守卫；注入 fake → 卡片 payload 断言 + 去重。
+func TestNotifyCandidate_推送缝(t *testing.T) {
+	svc := NewSwarmSymphonyService()
+	withTempConfig(t, svc)
+	candidate := &flow.CombinationCandidate{
+		RecipeID: "r1", Version: 2, Name: "海报组合",
+		Applicability: "适合做海报", Structure: [][3]string{{"a", "b", "seq"}},
+	}
+	// 未注入推送 → 降级 + 记守卫
+	if err := svc.notifyCandidate(context.Background(), candidate, "s", "c"); err != nil {
+		t.Fatalf("nil 推送应降级 nil: %v", err)
+	}
+	if !svc.notifiedCandidates["r1\x002"] {
+		t.Fatal("降级路径也应记守卫（Python 投递成功即记）")
+	}
+	// 注入 fake → 重置守卫后推一次，卡片字段断言
+	delete(svc.notifiedCandidates, "r1\x002")
+	var gotPayload map[string]any
+	var gotReqID string
+	svc.SetCandidatePush(func(ctx context.Context, requestID string, payload map[string]any, channelID, sessionID string) error {
+		gotPayload = payload
+		gotReqID = requestID
+		if channelID != "c" || sessionID != "s" {
+			t.Fatalf("channel/session = %q/%q", channelID, sessionID)
+		}
+		return nil
+	})
+	if err := svc.notifyCandidate(context.Background(), candidate, "s", "c"); err != nil {
+		t.Fatalf("fake 推送失败: %v", err)
+	}
+	wantReq := ExperienceRequestID("r1", 2)
+	if gotReqID != wantReq {
+		t.Fatalf("request_id = %q, want %q", gotReqID, wantReq)
+	}
+	if gotPayload["event_type"] != "chat.ask_user_question" {
+		t.Fatalf("event_type = %v", gotPayload["event_type"])
+	}
+	meta := gotPayload["evolution_meta"].(map[string]any)
+	if meta["approval_kind"] != "install" || meta["recipe_id"] != "r1" || meta["recipe_version"] != 2 {
+		t.Fatalf("evolution_meta = %v", meta)
+	}
+	// 去重：二次不推
+	gotPayload = nil
+	_ = svc.notifyCandidate(context.Background(), candidate, "s", "c")
+	if gotPayload != nil {
+		t.Fatal("去重失败：二次推送")
+	}
+	// 推送失败 → 错误传播（Python raise 由调用方 warn）
+	svc.notifiedCandidates = map[string]bool{}
+	svc.SetCandidatePush(func(ctx context.Context, requestID string, payload map[string]any, channelID, sessionID string) error {
+		return errors.New("push down")
+	})
+	if err := svc.notifyCandidate(context.Background(), candidate, "s", "c"); err == nil {
+		t.Fatal("推送失败应传播错误")
+	}
+}
+
+// TestUniqueCandidates_去重保序 对齐 service.py:94 _unique_candidates。
+func TestUniqueCandidates_去重保序(t *testing.T) {
+	in := []flow.CombinationCandidate{
+		{RecipeID: "a", Version: 1},
+		{RecipeID: "b", Version: 1},
+		{RecipeID: "a", Version: 1},
+	}
+	out := uniqueCandidates(in)
+	if len(out) != 2 || out[0].RecipeID != "a" || out[1].RecipeID != "b" {
+		t.Fatalf("unique = %+v", out)
 	}
 }
