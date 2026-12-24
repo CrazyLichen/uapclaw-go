@@ -250,7 +250,7 @@ func runExperiment(product string, experiment map[string]any, parentCtx context.
 	if len(pageErrors) > 20 {
 		pageErrors = pageErrors[:20]
 	}
-	facts["page_errors"] = toAnySlice(pageErrors)
+	facts["page_errors"] = anySliceOf(pageErrors)
 	return facts, shots, stuck, nil
 }
 
@@ -506,7 +506,7 @@ func readAllBytes(r interface{ Read([]byte) (int, error) }) []byte {
 }
 
 // toAnySlice []string → []any。
-func toAnySlice(values []string) []any {
+func anySliceOf(values []string) []any {
 	out := make([]any, 0, len(values))
 	for _, v := range values {
 		out = append(out, v)

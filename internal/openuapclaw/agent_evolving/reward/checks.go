@@ -485,6 +485,14 @@ func ctxTimeout(seconds int) context.Context {
 	return ctx
 }
 
+// anyItems any → []any（非切片返回空）。
+func anyItems(value any) []any {
+	if list, ok := value.([]any); ok {
+		return list
+	}
+	return nil
+}
+
 // contains 工具表包含判断。
 func contains(list []string, value string) bool {
 	for _, item := range list {
