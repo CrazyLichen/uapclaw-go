@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	mcptypes "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/tool/mcp/types"
 )
 
 // fakeMcpChild reconcile 能力面替身（mock 只在边界：这里是 adapter 协作缝）。
@@ -54,6 +55,16 @@ func (f *fakeMcpChild) SelectedMcpSnapshot() map[string]bool {
 func (f *fakeMcpChild) SetSelectedMcpNames(names map[string]bool) { f.selected = names }
 
 func (f *fakeMcpChild) RegisteredMcpHasName(name string) bool { return f.registered[name] > 0 }
+
+func (f *fakeMcpChild) RegisteredMcpServersSnapshot() map[string]*mcptypes.McpServerConfig {
+	return map[string]*mcptypes.McpServerConfig{}
+}
+
+func (f *fakeMcpChild) RegisterMcpServerInstance(_ context.Context, _ *mcptypes.McpServerConfig, _ string) error {
+	return nil
+}
+
+func (f *fakeMcpChild) UnregisterMcpServerByID(_ context.Context, _ string) error { return nil }
 
 // 满足 AgentAdapter 需要全部方法——嵌入既有测试基座（testhelpers 基座或既有 fake）。
 // 复用包内既有 fakeAgentAdapter（grep 确认名称后嵌入）。

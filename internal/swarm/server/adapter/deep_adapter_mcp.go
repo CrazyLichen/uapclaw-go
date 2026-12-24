@@ -45,8 +45,6 @@ func (d *DeepAdapter) registerMcpServersFromConfig(ctx context.Context, configBa
 				Msg("MCP service registration failed, skipping")
 			continue
 		}
-		d.registeredMCPServerIDs[config.ServerID] = true
-		d.registeredMCPServers[config.ServerID] = config
 	}
 
 	logger.Info(logComponent).
@@ -76,8 +74,6 @@ func (d *DeepAdapter) syncMcpServersForRuntime(ctx context.Context, configBase m
 			if err := d.unregisterMcpServer(ctx, id); err != nil {
 				logger.Warn(logComponent).Err(err).Str("server_id", id).Msg("MCP service removal failed")
 			}
-			delete(d.registeredMCPServerIDs, id)
-			delete(d.registeredMCPServers, id)
 		}
 	}
 
@@ -92,8 +88,6 @@ func (d *DeepAdapter) syncMcpServersForRuntime(ctx context.Context, configBase m
 				logger.Warn(logComponent).Err(err).Str("server_id", config.ServerID).Msg("MCP service registration failed")
 				continue
 			}
-			d.registeredMCPServerIDs[config.ServerID] = true
-			d.registeredMCPServers[config.ServerID] = config
 		}
 	}
 
@@ -212,13 +206,33 @@ func (d *DeepAdapter) isMcpServerEntryEnabled(entry map[string]any) bool {
 	return enabled
 }
 
-// registerMcpServer 注册 MCP 服务到 ResourceMgr。
-// Python: _register_mcp_server() (line 1061-1100)
+// registerMcpServer 注册 MCP 服务：ResourceMgr 全局注册 + 本 adapter 实例的
+// ability_manager.add + 自身 registeredMCPServers 簿记。
+// Python: _register_mcp_server()/_register_static_mcp_server
+// （interface_deep.py:5983-6175）——ResourceMgr 是进程级全局注册面；模型可见的
+// 工具面来自会话 agent 的 AbilityManager.ListToolInfo MCP 懒加载（am.mcpServers），
+// 漏挂则 mcp_* 工具永不进 tools schema（Python :6093/:6162 ability_manager.add）。
+// 簿记（:6095-6097/:6164-6165 _registered_mcp_server_ids/_registered_mcp_servers）
+// 与 Python 同址在注册体内维护，调用方不再重复登记。
 func (d *DeepAdapter) registerMcpServer(ctx context.Context, config *mcptypes.McpServerConfig, tag string) error {
 	_, err := runner.GetResourceMgr().AddMcpServer(ctx, config, resources_manager.WithMcpTag(resources_manager.Tag(tag)))
 	if err != nil {
 		return fmt.Errorf("AddMcpServer 失败: %w", err)
 	}
+	// Python: self._instance.ability_manager.add(cfg)（:6093 kernel 段/:6162 直连段）
+	if d.instance != nil {
+		if am := d.instance.AbilityManager(); am != nil {
+			if result := am.Add(config); !result.Added {
+				logger.Warn(logComponent).
+					Str("server_id", config.ServerID).
+					Str("server_name", config.ServerName).
+					Str("reason", result.Reason).
+					Msg("MCP ability registration skipped")
+			}
+		}
+	}
+	d.registeredMCPServerIDs[config.ServerID] = true
+	d.registeredMCPServers[config.ServerID] = config
 	logger.Info(logComponent).
 		Str("server_id", config.ServerID).
 		Str("server_name", config.ServerName).
@@ -227,13 +241,23 @@ func (d *DeepAdapter) registerMcpServer(ctx context.Context, config *mcptypes.Mc
 	return nil
 }
 
-// unregisterMcpServer 从 ResourceMgr 移除 MCP 服务。
+// unregisterMcpServer 从 ResourceMgr 移除 MCP 服务，并从本 adapter 实例的
+// ability_manager 摘除（Python :6136-6140 ability_manager.remove(server_name)）
+// 与簿记（:6141-6143 discard/pop）。簿记与 Python 同址在注销体内维护。
 // Python: _unregister_mcp_server() (line 1101-1130)
 func (d *DeepAdapter) unregisterMcpServer(ctx context.Context, serverID string) error {
 	_, err := runner.GetResourceMgr().RemoveMcpServer(ctx, serverID)
 	if err != nil {
 		return fmt.Errorf("RemoveMcpServer 失败: %w", err)
 	}
+	if cfg := d.registeredMCPServers[serverID]; cfg != nil && d.instance != nil {
+		if am := d.instance.AbilityManager(); am != nil {
+			// Python: remove 失败仅告警不阻断（:6139-6140 except → warning）。
+			_ = am.Remove(cfg.ServerName)
+		}
+	}
+	delete(d.registeredMCPServerIDs, serverID)
+	delete(d.registeredMCPServers, serverID)
 	logger.Info(logComponent).
 		Str("server_id", serverID).
 		Msg("MCP service removed")
@@ -390,6 +414,17 @@ type mcpReconcileTarget interface {
 	SelectedMcpSnapshot() map[string]bool
 	SetSelectedMcpNames(names map[string]bool)
 	RegisteredMcpHasName(name string) bool
+	// RegisterMcpServerInstance 单实例注册：ResourceMgr 全局注册 + 本实例
+	// ability_manager.add + 自身 registeredMCPServers 簿记。Python 逐 adapter
+	// 调用 register_mcp_server（:6246），各自挂各自的 instance 能力面。
+	RegisterMcpServerInstance(ctx context.Context, config *mcptypes.McpServerConfig, tag string) error
+	// RegisteredMcpServersSnapshot 本 adapter 已注册 MCP 配置快照
+	// （Python: adapter._registered_mcp_servers 只读消费，:6286-6290）。
+	RegisteredMcpServersSnapshot() map[string]*mcptypes.McpServerConfig
+	// UnregisterMcpServerByID 单实例注销（按 server_id）：ResourceMgr 移除 +
+	// 本实例 ability_manager.remove + 自身簿记清理。Python 逐 adapter 消费
+	// 各自的 _registered_mcp_servers 后调 _unregister_mcp_server（:6286-6300）。
+	UnregisterMcpServerByID(ctx context.Context, serverID string) error
 }
 
 // RegisterMcpByName 按名注册一个 MCP（state.json/config.yaml 合并列表）。
@@ -430,7 +465,9 @@ func (d *DeepAdapter) RegisterMcpByName(ctx context.Context, name string) error 
 				Msg("[JiuWenSwarmDeepAdapter] register_mcp_by_name: invalid entry")
 			continue
 		}
-		if err := d.registerMcpServer(ctx, cfg, "agent.mcp"); err != nil {
+		// Python: adapter.register_mcp_server(cfg, tag=tag)——逐 target 各自注册
+		// 并挂各自 instance 的 ability_manager（:6246），不是只在 parent 注册一次。
+		if err := target.RegisterMcpServerInstance(ctx, cfg, "agent.mcp"); err != nil {
 			logger.Warn(logComponent).Err(err).Str("name", name).
 				Msg("[JiuWenSwarmDeepAdapter] register_mcp_by_name failed")
 			if firstError == "" {
@@ -438,10 +475,6 @@ func (d *DeepAdapter) RegisterMcpByName(ctx context.Context, name string) error 
 			}
 			continue
 		}
-		// Python: adapter.register_mcp_server 内部更新 _registered_mcp_servers；
-		// Go 的 map 维护在调用方（registerMcpServersFromConfig 同款），此处补记。
-		d.registeredMCPServerIDs[cfg.ServerID] = true
-		d.registeredMCPServers[cfg.ServerID] = cfg
 		appliedAny = true
 	}
 	if !appliedAny {
@@ -454,19 +487,20 @@ func (d *DeepAdapter) RegisterMcpByName(ctx context.Context, name string) error 
 }
 
 // UnregisterMcpByName 按名注销一个 MCP（无全量 reload）。
-// 传播到全部 live 会话子适配器——否则子 adapter 的 MCP 仍注册、断联后
-// agent 运行仍能调用那些工具。Python: unregister_mcp_by_name（:6279-6316）。
+// 传播到全部 live 会话子适配器——每个 target 消费各自的 registeredMCPServers
+// （Python :6286-6300 逐 adapter 取 _registered_mcp_servers），注销后子 adapter
+// 的 agent 运行不再能调用那些工具。Python: unregister_mcp_by_name（:6279-6316）。
 func (d *DeepAdapter) UnregisterMcpByName(ctx context.Context, name string) error {
 	removedAny := false
 	for _, target := range d.mcpReconcileTargets() {
 		if !target.HasLiveMcpInstance() {
 			continue
 		}
-		for serverID, cfg := range d.registeredMCPServers {
+		for serverID, cfg := range target.RegisteredMcpServersSnapshot() {
 			if cfg.ServerName != name {
 				continue
 			}
-			if err := d.unregisterMcpServer(ctx, serverID); err != nil {
+			if err := target.UnregisterMcpServerByID(ctx, serverID); err != nil {
 				logger.Warn(logComponent).Err(err).Str("name", name).
 					Msg("[JiuWenSwarmDeepAdapter] unregister_mcp_by_name failed")
 				continue
@@ -565,9 +599,16 @@ func (d *DeepAdapter) ReconcileSessionMcp(ctx context.Context, sessionID string,
 }
 
 // mcpReconcileTargets reconcile 目标集：本 adapter + 全部 live 会话子适配器。
-// Python: _iter_mcp_target_adapters（self 优先、children 后）。
+// Python: _iter_mcp_target_adapters（:6256-6274）——会话级子适配器只拥有自己，
+// 不得递归到 parent 的会话池（_is_session_scoped_adapter → [self]）。
 func (d *DeepAdapter) mcpReconcileTargets() []mcpReconcileTarget {
 	targets := []mcpReconcileTarget{}
+	if d.isSessionScoped {
+		if t, ok := d.selfAsMcpReconcileTarget(); ok {
+			targets = append(targets, t)
+		}
+		return targets
+	}
 	if t, ok := d.selfAsMcpReconcileTarget(); ok {
 		targets = append(targets, t)
 	}
@@ -592,6 +633,28 @@ func (d *DeepAdapter) RegisteredMcpHasName(name string) bool {
 // selfAsMcpReconcileTarget 自身满足能力面。
 func (d *DeepAdapter) selfAsMcpReconcileTarget() (mcpReconcileTarget, bool) {
 	return d, true
+}
+
+// RegisterMcpServerInstance 单实例注册（mcpReconcileTarget 能力面导出包装）。
+// Python: adapter._register_mcp_server（:5983-6175，逐 adapter 调用）。
+func (d *DeepAdapter) RegisterMcpServerInstance(ctx context.Context, config *mcptypes.McpServerConfig, tag string) error {
+	return d.registerMcpServer(ctx, config, tag)
+}
+
+// UnregisterMcpServerByID 单实例注销（mcpReconcileTarget 能力面导出包装）。
+// Python: adapter._unregister_mcp_server（:6117-6155，逐 adapter 调用）。
+func (d *DeepAdapter) UnregisterMcpServerByID(ctx context.Context, serverID string) error {
+	return d.unregisterMcpServer(ctx, serverID)
+}
+
+// RegisteredMcpServersSnapshot 本 adapter 已注册 MCP 配置快照
+// （Python: adapter._registered_mcp_servers 只读消费）。
+func (d *DeepAdapter) RegisteredMcpServersSnapshot() map[string]*mcptypes.McpServerConfig {
+	out := make(map[string]*mcptypes.McpServerConfig, len(d.registeredMCPServers))
+	for id, cfg := range d.registeredMCPServers {
+		out[id] = cfg
+	}
+	return out
 }
 
 // HasLiveMcpInstance live 实例判据（Python: adapter._instance is None 检查）。
@@ -631,16 +694,6 @@ func sortStrings(s []string) { sort.Strings(s) }
 // 套件用替身承载 ResourceMgr 真连接）。
 func (d *DeepAdapter) SetSessionChildForTest(child AgentAdapter) {
 	d.sessionAdapters.remember("itest-session", child)
-}
-
-// RegisteredMcpServerIDForTest 按 server_name 查已注册 server_id（集成缝）。
-func (d *DeepAdapter) RegisteredMcpServerIDForTest(name string) string {
-	for id, cfg := range d.registeredMCPServers {
-		if strings.TrimSpace(cfg.ServerName) == name {
-			return id
-		}
-	}
-	return ""
 }
 
 // StartMcpPrewarm web 渠道 root adapter 后台预热 connected MCP 的进程级连接
