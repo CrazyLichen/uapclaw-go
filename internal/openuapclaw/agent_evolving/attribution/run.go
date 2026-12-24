@@ -2,6 +2,8 @@ package attribution
 
 import (
 	"context"
+	"fmt"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -641,6 +643,18 @@ func runRewardAgentDeepPath(signals []*DiagnosticSignal, runMeta map[string]any,
 	return RewardDiagnosis(reward, signals, runMeta, tiers), nil
 }
 
+// logComponentRun 归因编排日志组件常量。
+const logComponentRun = logger.ComponentAgentServer
+
+// dumpRunMetaDebug 调试钩子：UAPCLAW_REWARD_DEBUG=1 时把 run_meta 落盘
+// （22.10a 真链排障用；生产关闭）。
+func dumpRunMetaDebug(runMeta map[string]any) {
+	if os.Getenv("UAPCLAW_REWARD_DEBUG") == "" {
+		return
+	}
+	_ = os.WriteFile("/tmp/reward_run_meta_debug.json", []byte(fmt.Sprintf("%v", runMeta)), 0o644)
+}
+
 func RunDiagnosis(
 	runID string,
 	language string,
@@ -657,6 +671,7 @@ func RunDiagnosis(
 	rewardModel RewardModelRoute,
 	rewardAgentFactory RewardAgentRunnerFactory,
 ) (*DiagnosisResult, error) {
+	dumpRunMetaDebug(map[string]any{"_enter": "RunDiagnosis", "has_artifacts": taskParse != nil && (len(taskParse.MessageArtifacts) > 0 || len(taskParse.FileArtifacts) > 0)})
 	keywordStarted := time.Now().UnixNano()
 	signals, keywordMeta := RunKeywordDiagnosis(nodesBySubagent, userRequests, keywordMode, jevClient, jevThreshold, jevConcurrency)
 	EmitSingleLLMEvent(nil, "keyword_diag", "", []int{0}, keywordStarted, time.Now().UnixNano(), nil, nil, nil, 0, nil)
@@ -667,8 +682,15 @@ func RunDiagnosis(
 		runMeta["user_messages_not_feedback"] = dropped
 	}
 	hasArtifacts := len(taskParse.MessageArtifacts) > 0 || len(taskParse.FileArtifacts) > 0
+	logger.Info(logComponentRun).
+		Int("message_artifacts", len(taskParse.MessageArtifacts)).
+		Int("file_artifacts", len(taskParse.FileArtifacts)).
+		Bool("has_artifacts", hasArtifacts).
+		Msg("[attribution] task parse artifact counts")
 	if !hasArtifacts {
+		logger.Warn(logComponentRun).Msg("[attribution] reward skipped: no artifacts")
 		runMeta["reward"] = map[string]any{"skipped": "no artifacts"}
+		dumpRunMetaDebug(runMeta)
 		return RuleJevResult(signals, runMeta, userAttribution), nil
 	}
 	if rewardEngine == nil {
@@ -678,16 +700,24 @@ func RunDiagnosis(
 	if !RewardEnabled() {
 		// ATTRIBUTION_REWARD=agent → Reward deep agent 路径（reward_agent.py；
 		// 22.10a 接线，run.go:620 挂账回收）。
+		dumpRunMetaDebug(runMeta)
 		return runRewardAgentDeepPath(signals, runMeta, userAttribution, taskParse, language, rewardModel, rewardAgentFactory)
 	}
 	payload, rewardMeta, err := RunReward(taskParse, nodesBySubagent, userAttribution, rewardEngine, rewardModel, language)
+	dumpRunMetaDebug(runMeta)
 	if err != nil {
+		logger.Warn(logComponentRun).
+			Err(err).
+			Msg("[attribution] reward leg failed; falling back to rule_jev")
 		runMeta["reward"] = map[string]any{"engine": "reward", "failed": "RewardError", "error": truncate(err.Error(), 200)}
 		return RuleJevResult(signals, runMeta, userAttribution), nil
 	}
 	runMeta["reward"] = rewardMeta
 	reward, err := RewardResultFromPayload(payload)
 	if err != nil {
+		logger.Warn(logComponentRun).
+			Err(err).
+			Msg("[attribution] reward payload schema invalid; falling back to rule_jev")
 		runMeta["reward"] = map[string]any{"engine": "reward", "failed": "RewardSchemaError", "error": truncate(err.Error(), 200)}
 		return RuleJevResult(signals, runMeta, userAttribution), nil
 	}
