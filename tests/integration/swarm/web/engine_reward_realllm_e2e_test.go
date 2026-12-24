@@ -133,7 +133,17 @@ func (s *RewardEngineRealE2ESuite) startDiagnosis(sid string) string {
 func (s *RewardEngineRealE2ESuite) waitTerminal(sid, diagnosisID string) map[string]any {
 	var record map[string]any
 	for attempt := 0; attempt < 900; attempt++ {
-		frame := s.getDiagnosisTolerant(sid, diagnosisID)
+		// attempt 级兜底：gateway 转发 handler 偶发挂起（22.10a 真链留观），
+		// 超时即丢弃本次轮询重试，避免整测卡死。
+		frameCh := make(chan *wsFrame, 1)
+		go func() { frameCh <- s.getDiagnosisTolerant(sid, diagnosisID) }()
+		var frame *wsFrame
+		select {
+		case frame = <-frameCh:
+		case <-time.After(45 * time.Second):
+			frame = nil
+			s.wsConn = nil
+		}
 		if frame != nil && frame.OK {
 			result, _ := frame.Payload["result"].(map[string]any)
 			if result == nil {

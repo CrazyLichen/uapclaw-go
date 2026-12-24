@@ -3,6 +3,7 @@ package diagnosis
 import (
 	"context"
 	"fmt"
+	"os"
 	"regexp"
 	"sort"
 	"strings"
@@ -583,6 +584,10 @@ func (e *AttributionCoreEngine) resultWithoutSignals(ctx context.Context, inputs
 
 // stageAttribute 阶段三编排（attribution_engine.py:1026）。
 func (e *AttributionCoreEngine) stageAttribute(ctx context.Context, inputs *EngineInputs, text map[string]string, queue *engineQueue, modelName string, sliced map[string][]*attribution.TrajectoryNode, sink *queueStatusSink, parsed *attribution.TaskParseResult, diagnosis *attribution.DiagnosisResult) EngineResult {
+	if os.Getenv("UAPCLAW_REWARD_DEBUG") != "" {
+		_ = os.WriteFile("/tmp/reward_stage_trace.json",
+			[]byte(fmt.Sprintf("%s stage attribute entered signals=%d", time.Now().Format("15:04:05"), len(diagnosis.Signals))), 0o644)
+	}
 	queue.push(&EngineEvent{StageID: "attribute", Kind: EngineEventStageStarted, Title: strPtrEngine(text["stage_attribute"])})
 	language := inputs.Locale
 	if !anyNonPerfect(diagnosis.Signals) {
