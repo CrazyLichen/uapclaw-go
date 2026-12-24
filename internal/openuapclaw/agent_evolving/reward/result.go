@@ -70,7 +70,7 @@ func Build(task string, results []map[string]any, totalScore any, summary string
 		}
 		category := map[string]any{
 			"category_id": stringOf(r["id"]), "category_name": name,
-			"rubric": stringOf(r["goal"]),
+			"rubric":  stringOf(r["goal"]),
 			"comment": orElse(stringOf(r["summary"]), FallbackComment(r)),
 			"score":   r["score"],
 			"issues":  majorIssues(r),
@@ -99,7 +99,7 @@ func Build(task string, results []map[string]any, totalScore any, summary string
 				"rubric": stringOf(c["text"]), "comment": stringOf(c["reason"]),
 				"score": itemScore[stringOf(c["status"])], "status": stringOf(c["status"]),
 				"type": itemType, "gain": gains[ref],
-				"from_user_note": source == "feedback" || source == "user_note",
+				"from_user_note":      source == "feedback" || source == "user_note",
 				"from_process_signal": source == "process_signal",
 			})
 		}
@@ -113,7 +113,7 @@ func Build(task string, results []map[string]any, totalScore any, summary string
 	}
 	return map[string]any{
 		"schema_version": SchemaVersion, "meta": fullMeta,
-		"total": map[string]any{"score": totalScore, "summary": summary},
+		"total":      map[string]any{"score": totalScore, "summary": summary},
 		"categories": categories, "sub_category_items": items,
 	}
 }
@@ -296,4 +296,3 @@ func orElse(primary, fallback string) string {
 	}
 	return fallback
 }
-

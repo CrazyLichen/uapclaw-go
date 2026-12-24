@@ -228,10 +228,10 @@ func ResultRow(rid string, serves []string, facts map[string]any, labelled [][2]
 	}
 	return map[string]any{
 		"id": rid, "criteria": anySliceOf(serves), "tool": facts["tool"],
-		"ok":         CheckFailed(facts) == "" && exitOK,
-		"result":     Clip(decodeUTF8Replace(data), limit),
+		"ok":          CheckFailed(facts) == "" && exitOK,
+		"result":      Clip(decodeUTF8Replace(data), limit),
 		"screenshots": anySliceOf(labels),
-		"full":       "read_evidence id=" + rid,
+		"full":        "read_evidence id=" + rid,
 	}
 }
 
@@ -294,10 +294,10 @@ func Gather(ctx context.Context, criteria []map[string]any, evidenceCtx map[stri
 		seed["limits"] = map[string]any{"rounds": float64(turns)}
 		if len(already) > 0 {
 			alreadyAny := make([]any, 0, len(already))
-		for _, row := range already {
-			alreadyAny = append(alreadyAny, row)
-		}
-		seed["already_run"] = alreadyAny
+			for _, row := range already {
+				alreadyAny = append(alreadyAny, row)
+			}
+			seed["already_run"] = alreadyAny
 		}
 		failure = runner.RunRound(ctx, run, seed, turns, already, run.Stop())
 		if limitReachedRe.MatchString(failure) { // 轮限是正常停止（evidence_agent.py:454-456）
