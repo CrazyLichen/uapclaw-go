@@ -115,10 +115,11 @@ func TestSymphonyGraphEngine_Plan_true路径降级Warn(t *testing.T) {
 }
 
 // TestSymphonyGraphEngine_观测桩_不panic且返回未实现
+// 16.8a D-16.8a-1：SubmitObservation 改受理降级（收下+合成 receipt），其余桩不变。
 func TestSymphonyGraphEngine_观测桩_不panic且返回未实现(t *testing.T) {
 	_, engine := newFacadeTestService(t)
-	if _, err := engine.SubmitObservation(GraphEvolutionInput{}); err == nil {
-		t.Fatal("SubmitObservation 桩应返回未实现")
+	if receipt, err := engine.SubmitObservation(GraphEvolutionInput{}); err != nil || receipt == nil || !receipt.Accepted {
+		t.Fatalf("SubmitObservation 应受理降级: %+v %v", receipt, err)
 	}
 	if _, err := engine.GetSnapshot("default", ""); err == nil {
 		t.Fatal("GetSnapshot 桩应返回未实现")
