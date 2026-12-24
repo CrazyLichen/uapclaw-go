@@ -1408,6 +1408,100 @@ func TestScanLocalSkills_已安装标志(t *testing.T) {
 	}
 }
 
+// TestRegisterUnmanagedLocalSkills 验证手拷入 skills 目录、未登记的技能在
+// skills.list 前被补登记为 local（Python: _register_unmanaged_local_skills），
+// 与 UI 导入技能完全等价（可展示/卸载/禁用）
+func TestRegisterUnmanagedLocalSkills(t *testing.T) {
+	tmpDir := t.TempDir()
+	sm := NewSkillManager(tmpDir)
+
+	// 手拷技能目录（不走任何导入流程）
+	manualDir := filepath.Join(sm.skillsDir, "manual-skill")
+	os.MkdirAll(manualDir, 0o755)
+	os.WriteFile(filepath.Join(manualDir, "SKILL.md"), []byte("---\nname: manual-skill\ndescription: 手拷技能\n---\n\n# Manual\n"), 0o644)
+
+	// 下划线目录应跳过
+	hiddenDir := filepath.Join(sm.skillsDir, "_hidden", "hidden-skill")
+	os.MkdirAll(hiddenDir, 0o755)
+	os.WriteFile(filepath.Join(hiddenDir, "SKILL.md"), []byte("---\nname: hidden-skill\n---\n"), 0o644)
+
+	skills, err := sm.HandleSkillsList(context.Background(), map[string]any{})
+	if err != nil {
+		t.Fatalf("HandleSkillsList 出错: %v", err)
+	}
+
+	// 补登记后应出现在列表里且 source=local
+	found := false
+	for _, s := range skills["skills"].([]map[string]any) {
+		if toString(s["name"]) == "manual-skill" {
+			found = true
+			if toString(s["source"]) != "local" {
+				t.Errorf("补登记技能 source 应为 local，实际: %v", s["source"])
+			}
+			if s["installed"] != true {
+				t.Errorf("补登记技能应带 installed=true，实际: %v", s["installed"])
+			}
+		}
+	}
+	if !found {
+		t.Error("手拷技能应被补登记并出现在 skills.list 中")
+	}
+
+	// local_skills 账本应有记录（origin/source 与 import_local 一致）
+	localSkills := sm.GetLocalSkills()
+	var record map[string]any
+	for _, ls := range localSkills {
+		if toString(ls["name"]) == "manual-skill" {
+			record = ls
+		}
+	}
+	if record == nil {
+		t.Fatal("local_skills 账本应补登记 manual-skill")
+	}
+	if toString(record["origin"]) != "local" || toString(record["source"]) != "local" {
+		t.Errorf("账本记录 origin/source 应均为 local，实际: %v", record)
+	}
+
+	// 幂等：再次列举不重复登记
+	sm.HandleSkillsList(context.Background(), map[string]any{})
+	count := 0
+	for _, ls := range sm.GetLocalSkills() {
+		if toString(ls["name"]) == "manual-skill" {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Errorf("重复列举不应重复登记，manual-skill 记录数: %d", count)
+	}
+}
+
+// TestRegisterUnmanagedLocalSkills_内置排除 验证与内置目录同名的文件夹不被改登记
+func TestRegisterUnmanagedLocalSkills_内置排除(t *testing.T) {
+	tmpDir := t.TempDir()
+	name := "some-builtin-skill"
+
+	// 指向临时 resources 结构，使内置目录含同名技能（摆脱对真实 resources 的环境依赖）
+	resDir := filepath.Join(tmpDir, "resources")
+	builtinDir := filepath.Join(resDir, "agent", "workspace", "skills")
+	os.MkdirAll(filepath.Join(builtinDir, name), 0o755)
+	os.WriteFile(filepath.Join(builtinDir, name, "SKILL.md"), []byte("---\nname: "+name+"\n---\n"), 0o644)
+	t.Setenv("UAPCLAW_RESOURCES_DIR", resDir)
+
+	sm := NewSkillManager(tmpDir)
+
+	skillDir := filepath.Join(sm.skillsDir, name)
+	os.MkdirAll(skillDir, 0o755)
+	os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte("---\nname: "+name+"\ndescription: 内置同名\n---\n"), 0o644)
+
+	sm.registerUnmanagedLocalSkills()
+
+	for _, ls := range sm.GetLocalSkills() {
+		if toString(ls["name"]) == name {
+			t.Error("与内置目录同名的文件夹不应被补登记为 local")
+		}
+	}
+}
+
 // TestScanBuiltinSkills_空 验证空内置目录
 func TestScanBuiltinSkills_空(t *testing.T) {
 	tmpDir := t.TempDir()

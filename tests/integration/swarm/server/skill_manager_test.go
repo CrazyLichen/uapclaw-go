@@ -175,6 +175,84 @@ func (s *SkillManagerSuite) TestImportLocal_重复导入与force覆盖() {
 	s.Len(s.mgr.GetLocalSkills(), 1, "force 覆盖不应产生重复记录")
 }
 
+// TestSkillsList_导入技能installed标志与补登记 2026-12-24 真实报障用例：
+// 界面导入/手拷入 skills 目录的技能，在专家创建的技能抽屉（skills.list →
+// normalizeSkillOption，installed===true 才可勾选）里曾被渲染成"未安装"卡片
+// 并显示安装按钮；点击安装时前端推导 name@local 的 installSpec，后端报
+// 「未找到 marketplace: local」。根因：Go scanLocalSkills 漏掉 Python
+// _scan_one_skill_dir 的 meta["installed"]=True；手拷技能还缺
+// _register_unmanaged_local_skills 的补登记（无法卸载/禁用/无需重启可见）。
+//
+// 真实链路：SkillManager 构造/listening 补登记 → local_skills 账本落盘 →
+// agent-data 索引刷新 → skills.list 带 installed 标志 → 新实例（重启）后仍可见。
+func (s *SkillManagerSuite) TestSkillsList_导入技能installed标志与补登记() {
+	dataDir := s.isolateDataDir()
+	workspaceRoot := filepath.Join(dataDir, "agent", "workspace")
+
+	// 模拟用户手拷技能目录（未经任何导入/安装流程，无账本记录）
+	skillDir := filepath.Join(workspaceRoot, "skills", "ui-imported")
+	s.Require().NoError(os.MkdirAll(skillDir, 0o755))
+	s.Require().NoError(os.WriteFile(
+		filepath.Join(skillDir, "SKILL.md"),
+		[]byte("---\nname: ui-imported\ndescription: 界面导入技能\nversion: 1.0.0\n---\n\n# Imported\n"),
+		0o600,
+	))
+	// state 为空壳：技能目录存在但账本无记录（报障现场的初始态）
+	s.Require().NoError(os.WriteFile(
+		filepath.Join(workspaceRoot, "skills", "skills_state.json"),
+		[]byte(`{"installed_plugins":[],"local_skills":[]}`),
+		0o600,
+	))
+
+	// NewSkillManager 构造期补登记（Python __init__ 同点）——技能无需重启即可见
+	mgr := skillpkg.NewSkillManager(workspaceRoot)
+
+	result, err := mgr.HandleSkillsList(s.Ctx, map[string]any{"with_installed": true})
+	s.Require().NoError(err)
+
+	var target map[string]any
+	for _, item := range result["skills"].([]map[string]any) {
+		if toString(item["name"]) == "ui-imported" {
+			target = item
+			break
+		}
+	}
+	s.Require().NotNil(target, "手拷技能应出现在 skills.list 中")
+	// 前端契约：installed===true 才渲染为"可勾选"，否则显示安装按钮
+	s.Equal(true, target["installed"], "导入技能应带 installed=true（否则前端显示安装按钮）")
+	s.Equal("local", toString(target["source"]), "source 应为 local（而非 project）")
+	s.Equal(true, target["enabled"], "默认启用")
+
+	// 补登记落盘：local_skills 账本含该技能（与 import_local 写入同形），
+	// 使其可被卸载/禁用/查看详情（与 UI 导入完全等价）
+	state := s.readStateAt(filepath.Join(workspaceRoot, "skills", "skills_state.json"))
+	locals, ok := state["local_skills"].([]any)
+	s.Require().True(ok, "local_skills 应为数组")
+	s.Require().Len(locals, 1)
+	record, ok := locals[0].(map[string]any)
+	s.Require().True(ok)
+	s.Equal("ui-imported", record["name"])
+	s.Equal("local", record["source"])
+	s.Equal("local", record["origin"])
+
+	// 补登记技能可被禁用（管理面等价性的直接证据）
+	toggle, err := mgr.HandleSkillsToggle(s.Ctx, map[string]any{"name": "ui-imported", "enabled": false})
+	s.Require().NoError(err)
+	s.True(toBool(toggle["success"]), "补登记技能应可禁用: %v", toggle)
+	s.Contains(mgr.ListExecutionDisabledSkills(), "ui-imported", "应进入执行禁用列表")
+
+	// 模拟 server 重启：新实例从磁盘恢复后列表仍可见且 enabled=false 生效
+	restarted := skillpkg.NewSkillManager(workspaceRoot)
+	result2, err := restarted.HandleSkillsList(s.Ctx, map[string]any{})
+	s.Require().NoError(err)
+	for _, item := range result2["skills"].([]map[string]any) {
+		if toString(item["name"]) == "ui-imported" {
+			s.Equal(true, item["installed"], "重启后 installed 标志应保持")
+			s.Equal(false, item["enabled"], "重启后禁用状态应生效")
+		}
+	}
+}
+
 // TestTeamSkillsHub_Info透传 对齐 Python: test_handle_skills_team_skills_hub_info
 //
 // 说明：Python 单测直接替换 _team_skills_hub_http_get_data 返回 data dict，绕过 HTTP 封装；
@@ -674,7 +752,11 @@ func (s *SkillManagerSuite) writeSkillDir(name, description, version string) str
 
 // readState 读取工作区的 skills_state.json
 func (s *SkillManagerSuite) readState() map[string]any {
-	statePath := filepath.Join(s.workspace, "skills", "skills_state.json")
+	return s.readStateAt(filepath.Join(s.workspace, "skills", "skills_state.json"))
+}
+
+// readStateAt 读取指定路径的 skills_state.json
+func (s *SkillManagerSuite) readStateAt(statePath string) map[string]any {
 	data, err := os.ReadFile(statePath)
 	s.Require().NoError(err, "读取 state 失败: %s", statePath)
 	var state map[string]any
