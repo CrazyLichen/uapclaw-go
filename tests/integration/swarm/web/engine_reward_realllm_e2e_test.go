@@ -4,7 +4,6 @@ package web_test
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"os"
 	"strings"
@@ -12,14 +11,15 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/suite"
+
 )
 
 // RewardEngineRealE2ESuite 22.10a Reward 引擎真链 e2e（LLM_API_KEY 真模型，
-// ark coding 端点；套件契约对齐 trajectory_team_view_realllm）：reward 五步
-// 全真链（真出题/真取证/真判定/代码计分）+ 归因摘要收口；独立套件不与
-// 22.9/22.10 realllm 混装。
+// ark coding 端点；装配契约对齐 trajectory_team_view_realllm 的 Real 套件）：
+// reward 五步全真链（真出题/真取证/真判定/代码计分）+ 真归因摘要收口；独立套件
+// 不与 22.9/22.10 realllm 混装。
 type RewardEngineRealE2ESuite struct {
-	TrajectoryTeamViewE2ESuite
+	TrajectoryTeamViewRealE2ESuite
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
@@ -32,12 +32,13 @@ func TestRewardEngineRealE2ESuite(t *testing.T) {
 	suite.Run(t, new(RewardEngineRealE2ESuite))
 }
 
-// TestA_reward真链五步_文本交付物 写文件 → 诊断 run：真 task_parse 汇报产物 →
-// reward 真出题（真模型写判定维度）→ 真取证（read 检查读沙盒文件）→ 真判定 →
-// 代码计分 → payload 进信号 → 真归因摘要收口 → 记录 completed 且 reward 评价非空。
+// TestA_reward真链五步_文本交付物 真链聊天写文件 → 真 task_parse 汇报产物 →
+// reward 真出题 → 真取证（read 检查读沙盒文件）→ 真判定 → 代码计分 → payload 进
+// 信号 → 真归因摘要收口 → 记录 completed 且 reward 评价非空。
 func (s *RewardEngineRealE2ESuite) TestA_reward真链五步_文本交付物() {
-	sid := s.createAndChatSessionNonStreaming("请在 workspace 写一个报告文件再总结")
-	s.Require().NoError(writeWorkspaceFile(s.dataDir, "report.md", "# 季度报告\n核心结论：数据链路完整，三阶段全部通过。\n配套细节齐全。\n"))
+	sid := s.realChatSession("请在 workspace 写一个季度报告文件 report.md，内容含标题与结论，然后总结")
+	s.Require().NoError(writeWorkspaceFile(s.dataDir, "report.md",
+		"# 季度报告\n核心结论：数据链路完整，三阶段全部通过。\n配套细节齐全。\n"))
 
 	s.Require().Eventually(func() bool {
 		frame := s.callTrajectory("trajectory.subjects.list",
@@ -48,16 +49,17 @@ func (s *RewardEngineRealE2ESuite) TestA_reward真链五步_文本交付物() {
 		}
 		items, _ := result["items"].([]any)
 		return len(items) > 0
-	}, 40*time.Second, 1*time.Second, "subjects.list 应收敛非空")
+	}, 60*time.Second, 1*time.Second, "subjects.list 应收敛非空")
 
 	diagnosisID := s.startDiagnosis(sid)
 	record := s.waitTerminal(sid, diagnosisID)
-	s.Require().Equal("completed", record["status"], "真链 reward 全链应完结")
+	s.Require().Equal("completed", record["status"],
+		"真链 reward 全链应完结；error=%v run_meta=%v", record["error"], record["run_meta"])
 
 	reward, hasReward := record["reward"].(map[string]any)
 	if hasReward && reward != nil {
 		overall, _ := reward["overall"].(map[string]any)
-		s.T().Logf("真链 reward total=%v", overall["total_score"])
+		s.T().Logf("真链 reward total=%v dimensions=%d", overall["total_score"], len(reward["dimensions"].([]any)))
 		s.Require().NotEmpty(reward["dimensions"], "真链 reward 维度应非空")
 	} else {
 		// 真模型偶发取证零检查（EvidenceError）→ 降级回落不中断；留观记录
@@ -66,19 +68,7 @@ func (s *RewardEngineRealE2ESuite) TestA_reward真链五步_文本交付物() {
 	}
 }
 
-// createAndChatSessionNonStreaming 建会话并跑一轮非流式聊天（引擎 e2e 需要
-// 完结步落链）。
-func (s *RewardEngineRealE2ESuite) createAndChatSessionNonStreaming(query string) string {
-	base := s.baseURL()
-	status, body := s.postJSON(base+"/api/v1/sessions", []byte("{}"))
-	s.Require().Equal(201, status)
-	sid, _ := body["data"].(map[string]any)["session_id"].(string)
-	s.Require().NotEmpty(sid)
-	respStatus, respBody := s.postJSON(base+"/api/v1/chat/completions", []byte(
-		fmt.Sprintf(`{"session_id":%q,"query":%q,"mode":"agent","enable_streaming":false}`, sid, query)))
-	s.Require().Equal(200, respStatus, "非流式聊天应成功: %s", respBody)
-	return sid
-}
+// ──────────────────────────── 非导出函数 ────────────────────────────
 
 // startDiagnosis 启动 full scope 诊断 run（202 收敛，EMPTY_SCOPE 暂态重试）。
 func (s *RewardEngineRealE2ESuite) startDiagnosis(sid string) string {
