@@ -157,18 +157,19 @@ func TestToRewardPayload_维度与计数(t *testing.T) {
 	}
 	payload, err := ToRewardPayload(result, "zh")
 	require.NoError(t, err)
-	dimensions := payload["dimensions"].([]map[string]any)
+	dimensions := listOfAny(payload["dimensions"])
 	require.Len(t, dimensions, 3)
+	dim := func(i int) map[string]any { return dimensions[i].(map[string]any) }
 	// 未满足要求（weak）排最前
-	assert.Contains(t, dimensions[0]["requirement"], "[要求] 有图表")
-	assert.Equal(t, "weak", dimensions[0]["tier"])
-	assert.Equal(t, 0.0, dimensions[0]["score"])
+	assert.Contains(t, dim(0)["requirement"], "[要求] 有图表")
+	assert.Equal(t, "weak", dim(0)["tier"])
+	assert.Equal(t, 0.0, dim(0)["score"])
 	// 挑战 partial → fair + 80
-	assert.Contains(t, dimensions[1]["requirement"], "[挑战]")
-	assert.Equal(t, "fair", dimensions[1]["tier"])
-	assert.Equal(t, 80.0, dimensions[1]["score"])
+	assert.Contains(t, dim(1)["requirement"], "[挑战]")
+	assert.Equal(t, "fair", dim(1)["tier"])
+	assert.Equal(t, 80.0, dim(1)["score"])
 	// blind 维度被剔除
-	assert.NotContains(t, dimensions[0]["requirement"], "好看")
+	assert.NotContains(t, dim(0)["requirement"], "好看")
 	overall := payload["overall"].(map[string]any)
 	assert.Equal(t, 87, overall["total_score"], "四舍五入")
 	comment := overall["comment"].(string)

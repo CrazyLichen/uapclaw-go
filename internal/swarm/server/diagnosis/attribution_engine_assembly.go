@@ -129,14 +129,13 @@ func (a *taskParseLLMAdapter) Invoke(messages []map[string]any, tools []map[stri
 // NewAttributionCoreEngine 装配正式引擎（host.py:36 build_diagnosis_engine
 // 选型点闭合；22.10a：Reward 引擎真身 + agent 工厂接线，D-22.10-10 回收）。
 func NewAttributionCoreEngine() *diagnosis.AttributionCoreEngine {
-	engine := diagnosis.NewAttributionCoreEngine(
+	return diagnosis.NewAttributionCoreEngine(
 		buildTaskParseModel,
 		defaultWorkspaceResolver,
 		buildRunnerFactory(),
+		buildRewardEngine(),
+		buildRewardAgentFactory(),
 	)
-	engine.RewardEngine = buildRewardEngine()
-	engine.RewardAgentFactory = buildRewardAgentFactory()
-	return engine
 }
 
 // buildTaskParseModel 任务解析模型工厂。

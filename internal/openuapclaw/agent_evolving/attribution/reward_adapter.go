@@ -404,11 +404,20 @@ func ToRewardPayload(result map[string]any, language string) (map[string]any, er
 		}
 		categories = append(categories, entry)
 	}
+	// JSON wire 形态（[]any 载体，与 agent 提交路径一致；22.10a 修正）
+	dimensionList := make([]any, 0, len(dimensions))
+	for _, dimension := range dimensions {
+		dimensionList = append(dimensionList, dimension)
+	}
+	categoryList := make([]any, 0, len(categories))
+	for _, category := range categories {
+		categoryList = append(categoryList, category)
+	}
 	return map[string]any{
 		"schema_version": SchemaVersion,
 		"overall":        map[string]any{"comment": comment, "total_score": int(anyToFloat(total) + 0.5)},
-		"categories":     categories,
-		"dimensions":     dimensions,
+		"categories":     categoryList,
+		"dimensions":     dimensionList,
 	}, nil
 }
 

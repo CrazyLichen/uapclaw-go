@@ -691,8 +691,9 @@ func RunDiagnosis(
 		runMeta["reward"] = map[string]any{"engine": "reward", "failed": "RewardSchemaError", "error": truncate(err.Error(), 200)}
 		return RuleJevResult(signals, runMeta, userAttribution), nil
 	}
-	tiers := make([]string, 0, len(payload["dimensions"].([]map[string]any)))
-	for _, dimension := range payload["dimensions"].([]map[string]any) {
+	var tiers []string
+	for _, dimensionAny := range listOfAny(payload["dimensions"]) {
+		dimension, _ := dimensionAny.(map[string]any)
 		tiers = append(tiers, stringOf(dimension["tier"]))
 	}
 	return RewardDiagnosis(reward, signals, runMeta, tiers), nil

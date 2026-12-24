@@ -363,9 +363,12 @@ func NewAttributionCoreEngine(
 	taskParseModel func(*ResolvedDiagnosisModel) (attribution.TaskParseLLM, error),
 	workspaceResolver func(string) string,
 	runnerFactory func(*EngineInputs, string, []*attribution.AttributionTool, bool) (attribution.AttributionAgentRunner, error),
+	rewardEngine attribution.RewardEngine,
+	rewardAgentFactory attribution.RewardAgentRunnerFactory,
 ) *AttributionCoreEngine {
 	return &AttributionCoreEngine{
 		TaskParseModel: taskParseModel, WorkspaceResolver: workspaceResolver, RunnerFactory: runnerFactory,
+		RewardEngine: rewardEngine, RewardAgentFactory: rewardAgentFactory,
 	}
 }
 
