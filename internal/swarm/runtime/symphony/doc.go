@@ -17,6 +17,8 @@
 //	├── build_support.go       # ← build.py:562-872 + service.py 缓存/digest 段
 //	├── service.go             # ← service.py:70-1246 主体段（16.8a 装配真身+notify 链）
 //	├── service_candidates.go # ← service.py:94-1019 候选/flow 段（16.8a 真数据源）
+//	├── experience.go         # ← experience.py:61-73 残余段（ParseRecipeReference；
+//	│                          _build_graph_evolution_rail 16.7 已覆盖，D-16.8a-5）
 //	└── service_web.go        # ← service.py web payload/build log 段
 //
 // 16.8a：D-16.6a-b2-1 Flow 装配桩回收——createRuntime 双门控注入
