@@ -3,6 +3,7 @@ package evaluation
 import (
 	"context"
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -270,3 +271,320 @@ func TestChildHasInputContext_输入上下文(t *testing.T) {
 	ev3.Case = noInput
 	assert.False(t, childHasInputContext(ev3))
 }
+
+// ──────────────────────────── 语义 LLM 评估器测试 ────────────────────────────
+
+// llmEnabledContext 构造启用 fake LLM 的上下文
+func llmEnabledContext(fp *models.CapabilityFingerprint, fake *fakeSymphonyLLM) *EvaluationContext {
+	ev := NewEvaluationContext(fp)
+	ev.LLMEnabled = true
+	ev.LLM = fake
+	return ev
+}
+
+// TestDescriptionQuality_空描述与判分 验证确定性失败与 LLM 判分
+func TestDescriptionQuality_空描述与判分(t *testing.T) {
+	evaluator := NewDescriptionQualityEvaluator()
+	fp := testFingerprint()
+	fp.Description = "  "
+	result := evaluator.Evaluate(context.Background(), llmEnabledContext(fp, &fakeSymphonyLLM{}))
+	assert.Equal(t, models.MetricStatusFail, result.Status)
+	assert.Equal(t, "The capability description is empty.", result.Reason)
+	require.Len(t, result.Failures, 1)
+	assert.Equal(t, "missing_description", result.Failures[0].Code)
+	require.Len(t, result.Suggestions, 1)
+	assert.Equal(t, "add_capability_description", result.Suggestions[0].Code)
+
+	fp2 := testFingerprint()
+	fake := &fakeSymphonyLLM{responses: []any{map[string]any{"score": 1.0, "reason": "ok"}}}
+	result2 := evaluator.Evaluate(context.Background(), llmEnabledContext(fp2, fake))
+	assert.Equal(t, models.MetricStatusPass, result2.Status)
+}
+
+// TestClassificationConsistency_全空与判分 验证分类一致性前置判定
+func TestClassificationConsistency_全空与判分(t *testing.T) {
+	evaluator := NewClassificationConsistencyEvaluator()
+	fp := testFingerprint()
+	fp.Classification = ""
+	fp.Tags = nil
+	result := evaluator.Evaluate(context.Background(), llmEnabledContext(fp, &fakeSymphonyLLM{}))
+	assert.Equal(t, models.MetricStatusFail, result.Status)
+	assert.Equal(t, "The fingerprint has neither a classification nor tags.", result.Reason)
+	require.Len(t, result.Failures, 1)
+	assert.Equal(t, "missing_classification", result.Failures[0].Code)
+	require.Len(t, result.Suggestions, 1)
+	assert.Equal(t, "add_classification", result.Suggestions[0].Code)
+	assert.Equal(t, models.SuggestionPriorityMedium, result.Suggestions[0].Priority)
+
+	// 分类空但 tags 非空 → 进 LLM 判分
+	fp2 := testFingerprint()
+	fp2.Classification = ""
+	fake := &fakeSymphonyLLM{responses: []any{map[string]any{"score": 0.0, "reason": "不一致"}}}
+	result2 := evaluator.Evaluate(context.Background(), llmEnabledContext(fp2, fake))
+	assert.Equal(t, models.MetricStatusFail, result2.Status)
+}
+
+// TestAccuracy_精确匹配短路 验证 exact_match 分支不调模型
+func TestAccuracy_精确匹配短路(t *testing.T) {
+	evaluator := NewAccuracyEvaluator()
+	traceCase := testCase()
+	traceCase.Output = map[string]any{"ticket": "MU5101"}
+	traceCase.ExpectedOutput = map[string]any{"ticket": "MU5101"}
+	fake := &fakeSymphonyLLM{}
+	ev := llmEnabledContext(testFingerprint(), fake)
+	ev.Case = traceCase
+	result := evaluator.Evaluate(context.Background(), ev)
+	assert.Equal(t, models.MetricStatusPass, result.Status)
+	require.NotNil(t, result.Score)
+	assert.Equal(t, 1.0, *result.Score)
+	assert.Equal(t, "Output exactly matches the supplied expected output.", result.Reason)
+	assert.Equal(t, "exact_match", result.Details["evaluation_method"])
+	assert.Equal(t, 0, fake.calls)
+}
+
+// TestAccuracy_缺失输出与判分载荷 验证 missing_output 与 reference_time 注入
+func TestAccuracy_缺失输出与判分载荷(t *testing.T) {
+	evaluator := NewAccuracyEvaluator()
+	// 无可用输入证据 → not_applicable missing_output
+	emptyCase := &models.EvaluationCase{
+		CaseID: "case_empty", CapabilityID: "skill_flight", CapabilityType: "skill",
+	}
+	ev := llmEnabledContext(testFingerprint(), &fakeSymphonyLLM{})
+	ev.Case = emptyCase
+	result := evaluator.Evaluate(context.Background(), ev)
+	assert.Equal(t, models.MetricStatusNotApplicable, result.Status)
+	assert.Equal(t, "missing_output", result.Details["not_applicable_code"])
+	assert.Equal(t, "The trace has no usable message or output.", result.Reason)
+
+	// 事件时间来源
+	eventTime := "2026-12-25T10:00:00+08:00"
+	okCase := testCase()
+	okCase.EventTime = &eventTime
+	fake := &fakeSymphonyLLM{responses: []any{map[string]any{"score": 1.0, "reason": "准确"}}}
+	ev2 := llmEnabledContext(testFingerprint(), fake)
+	ev2.Case = okCase
+	result2 := evaluator.Evaluate(context.Background(), ev2)
+	assert.Equal(t, models.MetricStatusPass, result2.Status)
+	require.Len(t, fake.prompts, 1)
+	assert.Contains(t, fake.prompts[0], `"reference_time":"2026-12-25T10:00:00+08:00"`)
+	assert.Contains(t, fake.prompts[0], `"reference_time_source":"event_time"`)
+
+	// 无事件时间 → 评估时间
+	noTimeCase := testCase()
+	fake2 := &fakeSymphonyLLM{responses: []any{map[string]any{"score": 0.0, "reason": "错"}}}
+	ev3 := llmEnabledContext(testFingerprint(), fake2)
+	ev3.Case = noTimeCase
+	result3 := evaluator.Evaluate(context.Background(), ev3)
+	assert.Equal(t, models.MetricStatusFail, result3.Status)
+	require.Len(t, fake2.prompts, 1)
+	assert.Contains(t, fake2.prompts[0], `"reference_time_source":"evaluation_time"`)
+	assert.Contains(t, fake2.prompts[0], "+00:00")
+}
+
+// TestCompleteness_缺失输出失败与判分 验证 fail/suggest 与 LLM 判分
+func TestCompleteness_缺失输出失败与判分(t *testing.T) {
+	evaluator := NewCompletenessEvaluator()
+	emptyCase := &models.EvaluationCase{
+		CaseID: "case_empty", CapabilityID: "skill_flight", CapabilityType: "skill",
+	}
+	ev := llmEnabledContext(testFingerprint(), &fakeSymphonyLLM{})
+	ev.Case = emptyCase
+	result := evaluator.Evaluate(context.Background(), ev)
+	assert.Equal(t, models.MetricStatusFail, result.Status)
+	assert.Equal(t, "The trace contains no usable message or output.", result.Reason)
+	require.Len(t, result.Failures, 1)
+	assert.Equal(t, "missing_output", result.Failures[0].Code)
+	require.Len(t, result.Suggestions, 1)
+	assert.Equal(t, "produce_complete_output", result.Suggestions[0].Code)
+
+	fake := &fakeSymphonyLLM{responses: []any{map[string]any{"score": 1.0, "reason": "完成"}}}
+	ev2 := llmEnabledContext(testFingerprint(), fake)
+	ev2.Case = testCase()
+	result2 := evaluator.Evaluate(context.Background(), ev2)
+	assert.Equal(t, models.MetricStatusPass, result2.Status)
+	// 载荷来自 _outputEvaluationPayload（直接评估原样）
+	require.Len(t, fake.prompts, 1)
+	assert.Contains(t, fake.prompts[0], `"query":"订明天去上海的机票"`)
+}
+
+// TestCapabilitySelection_调用判定 验证无调用不适用与有调用判分
+func TestCapabilitySelection_调用判定(t *testing.T) {
+	evaluator := NewCapabilitySelectionEvaluator()
+	noCallCase := testCase()
+	ev := llmEnabledContext(testFingerprint(), &fakeSymphonyLLM{})
+	ev.Case = noCallCase
+	result := evaluator.Evaluate(context.Background(), ev)
+	assert.Equal(t, models.MetricStatusNotApplicable, result.Status)
+	assert.Equal(t, "missing_capability_calls", result.Details["not_applicable_code"])
+
+	withCall := testCase()
+	withCall.Message = append(withCall.Message, map[string]any{
+		"role": "assistant",
+		"tool_calls": []any{map[string]any{
+			"id": "tc1", "function": map[string]any{"name": "flight_booking", "arguments": "{}"},
+		}},
+	})
+	fake := &fakeSymphonyLLM{responses: []any{map[string]any{"score": 1.0, "reason": "合适"}}}
+	ev2 := llmEnabledContext(testFingerprint(), fake)
+	ev2.Case = withCall
+	result2 := evaluator.Evaluate(context.Background(), ev2)
+	assert.Equal(t, models.MetricStatusPass, result2.Status)
+}
+
+// TestCompositionEffectiveness_调用数门槛 验证 <2 不适用与 >=2 判分
+func TestCompositionEffectiveness_调用数门槛(t *testing.T) {
+	evaluator := NewCompositionEffectivenessEvaluator()
+	oneCall := testCase()
+	oneCall.Message = append(oneCall.Message, map[string]any{
+		"role": "assistant",
+		"tool_calls": []any{map[string]any{
+			"id": "tc1", "function": map[string]any{"name": "a", "arguments": "{}"},
+		}},
+	})
+	ev := llmEnabledContext(testFingerprint(), &fakeSymphonyLLM{})
+	ev.Case = oneCall
+	result := evaluator.Evaluate(context.Background(), ev)
+	assert.Equal(t, models.MetricStatusNotApplicable, result.Status)
+	assert.Equal(t, "insufficient_composition_calls", result.Details["not_applicable_code"])
+	assert.Equal(t, "Composition evaluation requires at least two observed capability calls.", result.Reason)
+
+	twoCalls := testCase()
+	twoCalls.Message = append(twoCalls.Message, map[string]any{
+		"role": "assistant",
+		"tool_calls": []any{
+			map[string]any{"id": "tc1", "function": map[string]any{"name": "a", "arguments": "{}"}},
+			map[string]any{"id": "tc2", "function": map[string]any{"name": "b", "arguments": "{}"}},
+		},
+	})
+	fake := &fakeSymphonyLLM{responses: []any{map[string]any{"score": 1.0, "reason": "有效"}}}
+	ev2 := llmEnabledContext(testFingerprint(), fake)
+	ev2.Case = twoCalls
+	result2 := evaluator.Evaluate(context.Background(), ev2)
+	assert.Equal(t, models.MetricStatusPass, result2.Status)
+}
+
+// TestOutputEvaluationPayload_间接裁剪 验证子能力片段筛选与置空
+func TestOutputEvaluationPayload_间接裁剪(t *testing.T) {
+	traceCase := &models.EvaluationCase{
+		CaseID:         "case_child",
+		CapabilityID:   "skill_child",
+		CapabilityType: "skill",
+		Query:          "订机票",
+		Output:         "子能力输出",
+		ExpectedOutput: "期望",
+		Success:        boolPtr(true),
+		Message: []map[string]any{
+			{"role": "user", "content": "订机票"},
+			{"role": "assistant", "tool_calls": []any{
+				map[string]any{"id": "tc1", "function": map[string]any{"name": "flight_booking", "arguments": "{}"}},
+				map[string]any{"id": "tc2", "function": map[string]any{"name": "other_tool", "arguments": "{}"}},
+			}},
+			{"role": "tool", "tool_call_id": "tc1", "content": "航班结果"},
+			{"role": "tool", "tool_call_id": "tc2", "content": "其他结果"},
+		},
+	}
+	ev := NewEvaluationContext(testFingerprint())
+	ev.Case = traceCase
+	payload := outputEvaluationPayload(ev)
+	casePayload, ok := payload["case"].(map[string]any)
+	require.True(t, ok)
+	assert.Nil(t, casePayload["expected_output"])
+	assert.Nil(t, casePayload["output"])
+	assert.Nil(t, casePayload["success"])
+	message, ok := casePayload["message"].([]any)
+	require.True(t, ok)
+	require.Len(t, message, 3)
+	assert.Equal(t, "user", message[0].(map[string]any)["role"])
+	assistant := message[1].(map[string]any)
+	assert.Equal(t, "assistant", assistant["role"])
+	assert.Nil(t, assistant["content"])
+	toolCalls, ok := assistant["tool_calls"].([]any)
+	require.True(t, ok)
+	require.Len(t, toolCalls, 1)
+	assert.Equal(t, "tc1", toolCalls[0].(map[string]any)["id"])
+	toolMsg := message[2].(map[string]any)
+	assert.Equal(t, "tool", toolMsg["role"])
+	assert.Equal(t, "tc1", toolMsg["tool_call_id"])
+
+	// 直接评估原样返回
+	directCase := testCase()
+	ev2 := NewEvaluationContext(testFingerprint())
+	ev2.Case = directCase
+	directPayload := outputEvaluationPayload(ev2)
+	directCasePayload := directPayload["case"].(map[string]any)
+	assert.Equal(t, "已为您预订", directCasePayload["output"])
+}
+
+// TestCompactAccuracyPayload_裁剪空字段 验证 None/空 query/空 message 删除
+func TestCompactAccuracyPayload_裁剪空字段(t *testing.T) {
+	payload := map[string]any{
+		"case": map[string]any{
+			"query":           "",
+			"message":         []any{},
+			"output":          nil,
+			"expected_output": nil,
+			"success":         true,
+			"output_note":     "keep",
+		},
+	}
+	compacted := compactAccuracyPayload(payload)
+	casePayload := compacted["case"].(map[string]any)
+	_, hasQuery := casePayload["query"]
+	assert.False(t, hasQuery)
+	_, hasMessage := casePayload["message"]
+	assert.False(t, hasMessage)
+	_, hasOutput := casePayload["output"]
+	assert.False(t, hasOutput)
+	assert.Equal(t, true, casePayload["success"])
+	assert.Equal(t, "keep", casePayload["output_note"])
+	// 无 case 原样
+	plain := map[string]any{"fingerprint": map[string]any{}}
+	assert.Equal(t, plain, compactAccuracyPayload(plain))
+}
+
+// TestRubricVerbatim_逐字复制 验证 rubric 常量与 Python 源码字符数一致
+func TestRubricVerbatim_逐字复制(t *testing.T) {
+	counts := map[string]struct {
+		text  string
+		runes int
+	}{
+		"description":              {descriptionQualityRubric, 153},
+		"classification":           {classificationConsistencyRubric, 128},
+		"accuracy":                 {accuracyRubric, 1685},
+		"accuracyInstruction":      {accuracyResponseInstruction, 141},
+		"completeness":             {completenessRubric, 213},
+		"capabilitySelection":      {capabilitySelectionRubric, 163},
+		"compositionEffectiveness": {compositionEffectivenessRubric, 132},
+	}
+	for name, item := range counts {
+		assert.Equal(t, item.runes, len([]rune(item.text)), name)
+	}
+	assert.Contains(t, accuracyRubric, "准确性三值评分标准：")
+	assert.Contains(t, accuracyRubric, "只要存在事实性错误即判定为不及格。")
+	assert.True(t, strings.HasPrefix(accuracyResponseInstruction, "Return only JSON with score 0, 1, or null"))
+}
+
+// TestBuiltinEvaluators_顺序与形态 验证 9 内置评估器顺序/作用域/LLM 标志
+func TestBuiltinEvaluators_顺序与形态(t *testing.T) {
+	evaluators := BuiltinEvaluators()
+	require.Len(t, evaluators, 9)
+	wantIDs := []string{
+		"structure_conformance", "description_quality", "classification_consistency",
+		"success_rate", "latency", "accuracy", "completeness",
+		"capability_selection", "composition_effectiveness",
+	}
+	wantScopes := []EvaluationScope{
+		EvaluationScopeStatic, EvaluationScopeStatic, EvaluationScopeStatic,
+		EvaluationScopeTrace, EvaluationScopeTrace, EvaluationScopeTrace, EvaluationScopeTrace,
+		EvaluationScopeTrace, EvaluationScopeTrace,
+	}
+	wantLLM := []bool{false, true, true, false, false, true, true, true, true}
+	for i, evaluator := range evaluators {
+		assert.Equal(t, wantIDs[i], evaluator.MetricID())
+		assert.Equal(t, wantScopes[i], evaluator.Scope())
+		assert.Equal(t, wantLLM[i], evaluator.RequiresLLM())
+	}
+}
+
+// boolPtr 布尔指针
+func boolPtr(value bool) *bool { return &value }
