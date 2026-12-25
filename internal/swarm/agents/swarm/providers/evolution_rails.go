@@ -396,15 +396,16 @@ func buildSymphonyGraphEvolutionRail(params map[string]any, view *buildctx.Swarm
 			logger.Warn(logComponent).Err(llmErr).Msg("[swarm.symphony_graph_evolution] evaluator llm build failed; fail-closed decisions")
 		}
 	}
-	// 提交缝 16.8a 已替换（D-16.7-5 挂账回收）：service-backed submitter 走
-	// submit_evolution_and_notify→runtime.SubmitEvolution→flow 投影真链；
-	// 构建失败降级 RegistrySubmitter（进程内登记表）——与 Python try/except 行为一致
-	var submitter evolution.SymphonyEvolutionSubmitter
-	if service := swarmtools.GetSwarmSymphonyService(); service != nil {
-		submitter = newServiceEvolutionSubmitter(service, view.Channel)
-	} else {
-		submitter = evolution.NewRegistrySubmitter()
+	// 提交缝 16.8a 已替换（D-16.7-5/16.10 提交缝回填挂账回收）：service-backed
+	// submitter 走 submit_evolution_and_notify→runtime.SubmitEvolution→flow 投影
+	// 真链；service 不可得 → rail 整体 nil（Python evolution_rails.py:63-96
+	// try/except→None；原 RegistrySubmitter 降级分支随临时登记表删除，规则 8）
+	service := swarmtools.GetSwarmSymphonyService()
+	if service == nil {
+		logger.Warn(logComponent).Msg("[swarm.symphony_graph_evolution] service unavailable")
+		return nil, nil
 	}
+	submitter := newServiceEvolutionSubmitter(service, view.Channel)
 	rail, railErr := evolution.NewSymphonyGraphEvolutionRail(
 		nil,
 		capabilityProvider,
