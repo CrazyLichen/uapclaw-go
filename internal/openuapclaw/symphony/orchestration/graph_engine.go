@@ -170,9 +170,14 @@ func (e *SymphonyGraphEngine) Plan(ctx context.Context, query string, candidateI
 
 // SubmitObservation 追加一条规范执行观测供异步学习（对齐 graph_engine.py:156）
 //
-// 偏差 D-16-2-b：⤴️16.10 观测层落地后实装
+// 偏差 D-16.8a-1（16.8a，回收条件 16.10）：Python 侧观测服务不存在即异常中断，
+// runtime.submit_evolution 捕获后 warn 返回——Go 观测层未落（16.10），恒错将
+// 永久阻断 flow 投影，故改「受理降级」：收下输入+warn+合成 receipt。
 func (e *SymphonyGraphEngine) SubmitObservation(value GraphEvolutionInput) (*ObservationReceipt, error) {
-	return nil, fmt.Errorf("observation service is not implemented yet (deferred to 16.10)")
+	logger.Warn(logComponent).
+		Str("event", "observation_submit_degraded").
+		Msg("observation service deferred to 16.10; accepting degraded receipt")
+	return &ObservationReceipt{Accepted: true}, nil
 }
 
 // GetSnapshot 返回不可变静态加观测规划快照（对齐 graph_engine.py:161）

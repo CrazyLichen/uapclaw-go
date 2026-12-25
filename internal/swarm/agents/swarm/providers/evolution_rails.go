@@ -18,6 +18,7 @@ import (
 	symllm "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/interfaces"
 	coreorchestration "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/swarmsnapshot"
+	swarmtools "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/tools"
 	buildctx "github.com/uapclaw/uapclaw-go/internal/swarm/agents/swarm/buildctx"
 	swarmcommon "github.com/uapclaw/uapclaw-go/internal/swarm/common"
 	swarmsymphony "github.com/uapclaw/uapclaw-go/internal/swarm/runtime/symphony"
@@ -395,12 +396,30 @@ func buildSymphonyGraphEvolutionRail(params map[string]any, view *buildctx.Swarm
 			logger.Warn(logComponent).Err(llmErr).Msg("[swarm.symphony_graph_evolution] evaluator llm build failed; fail-closed decisions")
 		}
 	}
+	// 提交缝 16.8a 已替换（D-16.7-5/16.10 提交缝回填挂账回收）：service-backed
+	// submitter 走 submit_evolution_and_notify→runtime.SubmitEvolution→flow 投影
+	// 真链；service 不可得 → rail 整体 nil（Python evolution_rails.py:63-96
+	// try/except→None；原 RegistrySubmitter 降级分支随临时登记表删除，规则 8）
+	service := swarmtools.GetSwarmSymphonyService()
+	if service == nil {
+		logger.Warn(logComponent).Msg("[swarm.symphony_graph_evolution] service unavailable")
+		return nil, nil
+	}
+	// 对齐 Python experience.py:15-58 _build_graph_evolution_rail 的
+	// service.runtime() 急切创建：runtime（含双门控下 flow 引擎）在 rail
+	// 装配期就绪——config/LLM 配置错误在此处暴露为 rail nil（try/except→None），
+	// 而非延迟到首次提交静默吞错（b2 懒建缓存形态的失败面对齐，2026-12-25 拍板）
+	if _, rtErr := service.RuntimeFor(context.Background()); rtErr != nil {
+		logger.Warn(logComponent).Err(rtErr).Msg("[swarm.symphony_graph_evolution] runtime creation failed")
+		return nil, nil
+	}
+	submitter := newServiceEvolutionSubmitter(service, view.Channel)
 	rail, railErr := evolution.NewSymphonyGraphEvolutionRail(
 		nil,
 		capabilityProvider,
 		graphSnapshotProvider,
 		evaluatorLLM,
-		evolution.NewRegistrySubmitter(),
+		submitter,
 		nil,
 		true,
 		3,
@@ -461,4 +480,25 @@ func deepOf(agent agentinterfaces.BaseAgent) harnessinterfaces.DeepAgentInterfac
 		return deep
 	}
 	return nil
+}
+
+// serviceEvolutionSubmitter 提交缝真链 submitter（16.8a 提交缝替换；Python
+// _build_graph_evolution_rail 的 submit_evolution 闭包等价承载）。
+type serviceEvolutionSubmitter struct {
+	// service 进程级 Symphony 服务
+	service *swarmsymphony.SwarmSymphonyService
+	// channelID 构建期捕获的通道（rail 生命周期绑定一次构建，Python
+	// channel_id callable 等价收敛）
+	channelID string
+}
+
+// newServiceEvolutionSubmitter 构造真链 submitter。
+func newServiceEvolutionSubmitter(service *swarmsymphony.SwarmSymphonyService, channelID string) evolution.SymphonyEvolutionSubmitter {
+	return &serviceEvolutionSubmitter{service: service, channelID: channelID}
+}
+
+// SubmitEvolution 提交图对至 service 真链（对齐 experience.py:31 submit_evolution：
+// service.submit_evolution_and_notify(planned, execution, session_id=, capture_mode=, channel_id=)）。
+func (s *serviceEvolutionSubmitter) SubmitEvolution(ctx context.Context, plannedGraph, executionGraph map[string]any, sessionID, captureMode string) error {
+	return s.service.SubmitEvolutionAndNotify(ctx, plannedGraph, executionGraph, sessionID, captureMode, s.channelID)
 }

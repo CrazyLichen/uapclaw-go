@@ -3,20 +3,26 @@ package symphony
 // runtime.go 顶层 Symphony runtime 组合器（一比一对齐 openjiuwen/symphony/runtime.py 267 行；
 // 16.6a 批二前置件——build.py/service.py 的构建/状态/plan 委派全部经本组合器）。
 //
-// 偏差 D-16.6a-b2-1：submit_evolution/_build_graph_evolution_input/capture_graph_snapshot
-// 依赖 observation 的 EvolutionGraph/GraphEvolutionInput/GraphSnapshotRef 与
-// flow.SymphonyFlowEngine（⤴️16.8/16.10 未实装）——沿 16.2 观测桩形态以
-// 「未实装」错误承载；构造/orchestration/close/aclose 为真身。
-// 偏差 D-16.6a-2 同族：async aclose → Go 同步 Close。
+// 16.8a 回填：submit_evolution/_build_graph_evolution_input 真身落地；
+// FlowEngine 转正为 *flow.SymphonyFlowEngine；Aclose Flow 排空段回填。
+// 偏差 D-16.8a-1：graph_engine.SubmitObservation 受理降级（16.10 观测真身回收）。
+// 偏差 D-16.6a-2 同族：async aclose → Go 同步 Close/Aclose。
+// 偏差 D-16.8a-2'：EvolutionGraph pydantic 校验 ⤴️16.10——字典形态承载（D-16.6a-b2-1 延续）。
 
 import (
 	"encoding/json"
 	"fmt"
+	"time"
 
+	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	corellm "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/flow"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/interfaces"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration"
 )
+
+// runtimeLogComponent runtime 组件日志
+const runtimeLogComponent = logger.ComponentAgentCore
 
 // ──────────────────────────── 常量 ────────────────────────────
 
@@ -32,8 +38,8 @@ const (
 type SymphonyRuntime struct {
 	// GraphEngine 图引擎门面
 	GraphEngine *orchestration.SymphonyGraphEngine
-	// FlowEngine Flow 引擎（16.8 未实装，恒 nil）
-	FlowEngine any
+	// FlowEngine Flow 引擎（16.8a 转正；装配双门控下注入）
+	FlowEngine *flow.SymphonyFlowEngine
 	// GraphScopeID 图作用域 ID
 	GraphScopeID string
 	// orchestration 保留 engine 前生命周期/规划入口（对齐 runtime.py:69 注释原文）
@@ -76,7 +82,7 @@ func NewSymphonyRuntime(
 	}
 	return &SymphonyRuntime{
 		GraphEngine:   orchestration.NewSymphonyGraphEngine(orchestrationService, false),
-		FlowEngine:    nil, // 16.8 Flow 未实装
+		FlowEngine:    nil,
 		GraphScopeID:  trimmed,
 		orchestration: orchestrationService,
 	}, nil
@@ -85,10 +91,121 @@ func NewSymphonyRuntime(
 // Orchestration 保留的 pre-engine 生命周期/规划入口（对齐 runtime.py:69 self.orchestration）。
 func (r *SymphonyRuntime) Orchestration() *orchestration.OrchestrationService { return r.orchestration }
 
+// EvolutionSubmitResult 一次图观测与可选 flow 投影的结果（对齐 runtime.py:36）。
+type EvolutionSubmitResult struct {
+	// GraphReceipt 观测受理回执（观测中断时为 nil）
+	GraphReceipt *orchestration.ObservationReceipt
+	// NewCandidates flow 投影产出的组合候选
+	NewCandidates []flow.CombinationCandidate
+}
+
 // SubmitEvolution 提交完整执行图并将成功边投影给 Flow（对齐 runtime.py:80；
-// ⤴️16.10 观测模型/16.8 Flow 未实装——沿 16.2 观测桩形态承载）。
-func (r *SymphonyRuntime) SubmitEvolution(plannedGraph, executionGraph map[string]any, sessionID, captureMode string) (*orchestration.ObservationReceipt, error) {
-	return nil, fmt.Errorf("symphony observation service is not implemented yet (deferred to 16.10)")
+// D-16.8a-1：观测段受理降级——SubmitObservation 收下输入返回合成 receipt）。
+func (r *SymphonyRuntime) SubmitEvolution(plannedGraph, executionGraph map[string]any, sessionID, captureMode string) (*EvolutionSubmitResult, error) {
+	input, err := r.buildGraphEvolutionInput(plannedGraph, executionGraph, sessionID, captureMode)
+	if err != nil {
+		return nil, err
+	}
+	receipt, err := r.GraphEngine.SubmitObservation(input)
+	if err != nil {
+		// 对齐 except Exception → warn + EvolutionSubmitResult(None)
+		logger.Warn(runtimeLogComponent).
+			Str("error_type", fmt.Sprintf("%T", err)).
+			Msg("Symphony graph evolution submission failed")
+		return &EvolutionSubmitResult{GraphReceipt: nil}, nil
+	}
+	projected := successfulExecutionGraph(executionGraph)
+	if r.FlowEngine == nil || projected == nil {
+		return &EvolutionSubmitResult{GraphReceipt: receipt}, nil
+	}
+	candidates, err := r.FlowEngine.Submit(projected)
+	if err != nil {
+		logger.Warn(runtimeLogComponent).
+			Str("error_type", fmt.Sprintf("%T", err)).
+			Msg("Symphony flow evolution submission failed")
+		return &EvolutionSubmitResult{GraphReceipt: receipt}, nil
+	}
+	return &EvolutionSubmitResult{GraphReceipt: receipt, NewCandidates: candidates}, nil
+}
+
+// buildGraphEvolutionInput 规范化图对并组装观测输入（对齐 runtime.py:117；
+// ⤴️16.10 EvolutionGraph/GraphEvolutionInput pydantic 校验——字典形态承载）。
+func (r *SymphonyRuntime) buildGraphEvolutionInput(plannedGraph, executionGraph map[string]any, sessionID, captureMode string) (orchestration.GraphEvolutionInput, error) {
+	graph, isMap := executionGraph["graph"].(map[string]any)
+	if !isMap {
+		return orchestration.GraphEvolutionInput{}, fmt.Errorf("execution_graph.graph must be an object")
+	}
+	evidenceID := trimSpaces(pyStrOf(graph["id"]))
+	if evidenceID == "" {
+		return orchestration.GraphEvolutionInput{}, fmt.Errorf("execution_graph.graph.id must be non-empty")
+	}
+	if captureMode != CaptureModeAgent && captureMode != CaptureModeTeam {
+		return orchestration.GraphEvolutionInput{}, fmt.Errorf("capture_mode must be agent or team")
+	}
+	snapshot := snapshotFromPlan(plannedGraph)
+	if snapshot == nil {
+		snapshot = snapshotFromExecution(executionGraph)
+	}
+	if snapshot == nil {
+		return orchestration.GraphEvolutionInput{}, fmt.Errorf("invoke-start graph snapshot is required")
+	}
+	outcome := taskOutcome(executionGraph)
+	qualityFlags := stringListOrEmpty(executionGraph["quality_flags"])
+	truncated := false
+	for _, flag := range qualityFlags {
+		if flag == "truncated_trace" {
+			truncated = true
+			break
+		}
+	}
+	// EvolutionGraph.model_validate(deepcopy(...)) ⤴️16.10——deepcopy 字典承载
+	plannedValue, plannedIsMap := plannedGraph["graph"].(map[string]any)
+	var plannedModel any
+	if plannedIsMap {
+		plannedModel = deepCopyAny(plannedValue)
+	}
+	executionModel := deepCopyAny(graph).(map[string]any)
+	// Host-resolved member types belong to Flow's artifact eligibility check.
+	// Keep the canonical graph observation unchanged; retain the annotation
+	// on the original execution graph passed to Flow after this validation.
+	rawNodes, _ := executionModel["nodes"].(map[string]any)
+	for _, rawNode := range rawNodes {
+		node, nodeIsMap := rawNode.(map[string]any)
+		if !nodeIsMap {
+			continue
+		}
+		metadata, metaIsMap := node["metadata"].(map[string]any)
+		if !metaIsMap {
+			continue
+		}
+		delete(metadata, "skill_type")
+	}
+	flags := make([]any, 0, len(qualityFlags))
+	for _, flag := range qualityFlags {
+		flags = append(flags, flag)
+	}
+	return orchestration.GraphEvolutionInput{
+		Payload: map[string]any{
+			"evidence_id":    evidenceID,
+			"graph_scope_id": r.GraphScopeID,
+			"observed_at":    time.Now().UTC().Format("2006-01-02T15:04:05.000000-07:00"),
+			"graph_snapshot": deepCopyAny(snapshot),
+			"trace": map[string]any{
+				"trajectory_id": orFirstText(executionGraph["trace_id"], evidenceID),
+				"session_id":    sessionID,
+				"capture_mode":  captureMode,
+				"truncated":     truncated,
+				"quality_flags": flags,
+			},
+			"task": map[string]any{
+				"query":           pyStrOf(executionGraph["query"]),
+				"task_cluster_id": nil,
+				"outcome":         outcome,
+			},
+			"planned_graph":   plannedModel,
+			"execution_graph": executionModel,
+		},
+	}, nil
 }
 
 // CaptureGraphSnapshot 供 Rail invoke-start 注入的公开图谱快照（对齐 runtime.py:166；
@@ -119,10 +236,19 @@ func (r *SymphonyRuntime) Close() error {
 // Aclose 排空图与可选 flow worker（对齐 runtime.py:183；async→同步）。
 func (r *SymphonyRuntime) Aclose() error {
 	if r.FlowEngine != nil {
-		// 16.8 Flow 未实装——排空段随 Flow 落地补齐
-		return fmt.Errorf("symphony flow engine is not implemented yet (deferred to 16.8)")
+		if err := r.FlowEngine.Close(); err != nil {
+			logger.Warn(runtimeLogComponent).
+				Str("error_type", fmt.Sprintf("%T", err)).
+				Msg("Symphony flow runtime close failed")
+		}
 	}
-	return r.GraphEngine.Close()
+	if err := r.GraphEngine.Close(); err != nil {
+		logger.Warn(runtimeLogComponent).
+			Str("error_type", fmt.Sprintf("%T", err)).
+			Msg("Symphony graph runtime close failed")
+		return err
+	}
+	return nil
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
@@ -132,20 +258,31 @@ func snapshotFromPlan(plannedGraph map[string]any) map[string]any {
 	if plannedGraph == nil {
 		return nil
 	}
-	value, isMap := plannedGraph["graph_snapshot"].(map[string]any)
-	if !isMap {
-		return nil
-	}
-	return value
+	return snapshotDictFrom(plannedGraph["graph_snapshot"])
 }
 
 // snapshotFromExecution 执行图快照解析（对齐 runtime.py:215）。
+// 兼容两种载形：map[string]any（跨进程 JSON 解码）与 map[string]string
+// （rail normalizedGraphSnapshot 归一产物——16.7 落形态，e2e 实证修复
+// D-16.8a-9：仅断言 any 形会丢失 rail 快照致 invoke-start snapshot 校验炸）。
 func snapshotFromExecution(executionGraph map[string]any) map[string]any {
-	value, isMap := executionGraph["graph_snapshot"].(map[string]any)
-	if !isMap {
-		return nil
+	return snapshotDictFrom(executionGraph["graph_snapshot"])
+}
+
+// snapshotDictFrom 快照字典归一（any/string 两载形收敛为 map[string]any；
+// Python dict 无类型二义，Go 侧 rail 内部形态与提交通道形态并存需收敛）。
+func snapshotDictFrom(value any) map[string]any {
+	switch v := value.(type) {
+	case map[string]any:
+		return v
+	case map[string]string:
+		out := make(map[string]any, len(v))
+		for key, text := range v {
+			out[key] = text
+		}
+		return out
 	}
-	return value
+	return nil
 }
 
 // taskOutcome 任务结果归一（对齐 runtime.py:225 _task_outcome；⚠️ 依赖
@@ -276,4 +413,29 @@ func pyStrOf(value any) string {
 		return str
 	}
 	return fmt.Sprintf("%v", value)
+}
+
+// ──────────────────────────── 非导出函数（16.8a 语言层助手） ────────────────────────────
+
+// stringListOrEmpty 字符串列表归一（对齐 tuple(str(item) for item in ...)）。
+func stringListOrEmpty(value any) []string {
+	rawList, isList := value.([]any)
+	if !isList {
+		return []string{}
+	}
+	items := make([]string, 0, len(rawList))
+	for _, item := range rawList {
+		items = append(items, pyStrOf(item))
+	}
+	return items
+}
+
+// orFirstText 首个非空文本（对齐 str(execution_graph.get("trace_id") or evidence_id)）。
+func orFirstText(values ...any) string {
+	for _, value := range values {
+		if text := pyStrOf(value); text != "" {
+			return text
+		}
+	}
+	return ""
 }

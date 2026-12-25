@@ -3,7 +3,9 @@ package session
 import (
 	"context"
 	"errors"
+	"fmt"
 	swarmschema "github.com/uapclaw/uapclaw-go/internal/swarm/schema"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -1770,4 +1772,21 @@ func TestRunTeamStream_ExecutionVisible(t *testing.T) {
 // mkChunk 测试 chunk 构造（窄化后流元素类型）。
 func mkChunk(v any) *swarmschema.AgentResponseChunk {
 	return swarmschema.NewAgentResponseChunk("t", "web", map[string]any{"v": v})
+}
+
+// TestMain 包级测试隔离：lifecycle.Guard/State 读磁盘状态
+// （~/.uapclaw/agent/lifecycle/resources/session_<id>.json，10.3.28c 持久化层），
+// 固定 sessionID（s1 等）会读到共享数据目录的历史删除残留（blocked+deleted+
+// write_blocked）→ NOT_FOUND。CI 环境 HOME 干净恒绿，共享开发机必红——
+// 测试统一重定向数据目录到临时目录（根修，非清残留的治标）。
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "uapclaw-session-test-data-*")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "TestMain: mkdir temp:", err)
+		os.Exit(1)
+	}
+	os.Setenv("UAPCLAW_DATA_DIR", dir)
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
 }

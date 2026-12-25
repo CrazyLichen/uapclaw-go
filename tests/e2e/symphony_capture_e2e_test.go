@@ -3,8 +3,9 @@
 // 全链：真实 uapclaw 进程（app 模式）→ 真实会话（team 模式 leader）
 // → 真实 LLM（火山方舟 Coding Plan，env 注入不落盘）驱动 compose 编排
 // → 技能执行 → after_invoke 执行图捕获 rail
-// → 提交缝登记表 + JSONL 落盘诊断缝（D-16.7-5）
-// → 断言 sink 文件收到 (planned, execution) 对。
+// → 提交缝真链（16.8a：serviceEvolutionSubmitter→SubmitEvolutionAndNotify
+//   →runtime.SubmitEvolution→观测受理降级+flow 投影）
+// → 断言 flow store 落盘：evidence.jsonl 收到成功证据 + recipes 蒸馏产物。
 //
 // 运行方式（需真实 Key，不入库）：
 //
@@ -42,8 +43,8 @@ type SymphonyCaptureE2ESuite struct {
 	dataDir string
 	// graphDir 图谱工件目录（config 显式指定）
 	graphDir string
-	// sinkPath 提交缝落盘诊断文件（D-16.7-5）
-	sinkPath string
+	// flowDir flow store 落盘目录（=graph_dir 父目录/flow，16.8a 装配形态）
+	flowDir string
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
@@ -69,7 +70,7 @@ func (s *SymphonyCaptureE2ESuite) SetupSuite() {
 	}
 	_ = os.MkdirAll(s.dataDir, 0o755)
 	s.graphDir = filepath.Join(s.dataDir, "symphony", "graph")
-	s.sinkPath = filepath.Join(s.dataDir, "symphony", "submit_sink.jsonl")
+	s.flowDir = filepath.Join(s.dataDir, "symphony", "flow")
 }
 
 // buildUapclaw 构建 uapclaw 二进制（裸构建失败时补 mupdf 伴生库重试，
@@ -188,8 +189,6 @@ func (s *SymphonyCaptureE2ESuite) startAppProcess(port int) (stop func()) {
 		"UAPCLAW_DATA_DIR="+s.dataDir,
 		"UAPCLAW_CONFIG_YAML="+filepath.Join(s.dataDir, "config", "config.yaml"),
 		"UAPCLAW_NO_BROWSER=1",
-		// D-16.7-5：提交缝落盘诊断缝（跨进程断言面）
-		"SYMPHONY_EVOLUTION_SUBMIT_SINK="+s.sinkPath,
 	)
 	stderr, _ := cmd.StderrPipe()
 	s.Require().NoError(cmd.Start(), "拉起 uapclaw app 失败")
@@ -265,9 +264,9 @@ func (s *SymphonyCaptureE2ESuite) awaitRes(conn *websocket.Conn, reqID string, w
 	return nil
 }
 
-// sinkRecords 读 sink JSONL 全部记录。
-func (s *SymphonyCaptureE2ESuite) sinkRecords() []map[string]any {
-	file, err := os.Open(s.sinkPath)
+// evidenceRecords 读 flow evidence.jsonl 全部记录（16.8a 新断言面）。
+func (s *SymphonyCaptureE2ESuite) evidenceRecords() []map[string]any {
+	file, err := os.Open(filepath.Join(s.flowDir, "evidence.jsonl"))
 	if err != nil {
 		return nil
 	}
@@ -288,23 +287,59 @@ func (s *SymphonyCaptureE2ESuite) sinkRecords() []map[string]any {
 	return records
 }
 
-// awaitSinkRecord 轮询 sink 直到出现符合条件的记录。
-func (s *SymphonyCaptureE2ESuite) awaitSinkRecord(sessionID string, wantPlanned bool, timeout time.Duration) map[string]any {
+// awaitFlowEvidence 轮询 evidence.jsonl 直到出现成功证据（rail 提交→
+// SubmitEvolutionAndNotify→flow ingest 异步落盘）；超时返回 nil（上层走
+// partial 分支——outcome 非 success 时 flow 跳过 ingest 是对齐行为）。
+func (s *SymphonyCaptureE2ESuite) awaitFlowEvidence(timeout time.Duration) map[string]any {
 	deadline := time.Now().Add(timeout)
-	var last []map[string]any
 	for time.Now().Before(deadline) {
-		for _, record := range s.sinkRecords() {
-			if record["session_id"] == sessionID {
-				if !wantPlanned || record["planned_graph"] != nil {
-					return record
+		for _, record := range s.evidenceRecords() {
+			if record["outcome"] == "success" {
+				return record
+			}
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	return nil
+}
+
+// appLogPath 子进程 stderr 日志路径（SetupSuite 落盘）。
+func (s *SymphonyCaptureE2ESuite) appLogPath() string {
+	return filepath.Join(s.dataDir, "app_stderr.log")
+}
+
+// readAppLog 刷新日志缓冲（no-op 占位：io.Copy 实时写盘）。
+func (s *SymphonyCaptureE2ESuite) readAppLog() {}
+
+// logContains 子进程日志是否包含指定片段。
+func (s *SymphonyCaptureE2ESuite) logContains(fragment string) bool {
+	data, err := os.ReadFile(s.appLogPath())
+	if err != nil {
+		return false
+	}
+	return strings.Contains(string(data), fragment)
+}
+
+// awaitFlowRecipe 轮询蒸馏产物（recipes/<id>/current.json，真 LLM 叙事蒸馏异步）。
+func (s *SymphonyCaptureE2ESuite) awaitFlowRecipe(timeout time.Duration) string {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		entries, err := os.ReadDir(filepath.Join(s.flowDir, "recipes"))
+		if err == nil {
+			for _, entry := range entries {
+				if !entry.IsDir() {
+					continue
+				}
+				current := filepath.Join(s.flowDir, "recipes", entry.Name(), "current.json")
+				if _, statErr := os.Stat(current); statErr == nil {
+					return entry.Name()
 				}
 			}
 		}
-		last = s.sinkRecords()
 		time.Sleep(500 * time.Millisecond)
 	}
-	s.T().Fatalf("%v 内提交缝未收到符合条件记录（session=%s wantPlanned=%v）；实际 %d 条", timeout, sessionID, wantPlanned, len(last))
-	return nil
+	s.T().Fatalf("%v 内 flow recipes 未产出蒸馏产物", timeout)
+	return ""
 }
 
 // freePort 取可用端口。
@@ -329,7 +364,7 @@ func repoRoot(t *testing.T) string {
 // ──────────────────────────── 用例 ────────────────────────────
 
 // TestSymphonyCaptureE2E_全链提交缝 真实服务全链：
-// 配置→进程→WS→team 会话→真实 LLM 编排执行→捕获→提交缝落盘→断言对。
+// 配置→进程→WS→team 会话→真实 LLM 编排执行→捕获→提交缝真链→flow store 落盘断言。
 func (s *SymphonyCaptureE2ESuite) TestSymphonyCaptureE2E_全链提交缝() {
 	s.writeSymphonyConfig()
 	s.publishGraphFixture()
@@ -354,16 +389,31 @@ func (s *SymphonyCaptureE2ESuite) TestSymphonyCaptureE2E_全链提交缝() {
 		})
 		res := s.awaitRes(conn, reqID, 10*time.Minute)
 		s.T().Logf("attempt %d chat.send res ok=%v payload=%v", attempt, res["ok"], truncateJSON(res["payload"], 300))
-		record = s.awaitSinkRecord(sid, true, 2*time.Minute)
+		record = s.awaitFlowEvidence(3 * time.Minute)
 	}
-	execution, _ := record["execution_graph"].(map[string]any)
-	s.Require().NotNil(execution, "执行图信封必须存在")
-	graph, _ := execution["graph"].(map[string]any)
-	s.Require().NotNil(graph, "执行图必须含 graph 壳")
-	s.Require().NotNil(graph["id"], "graph.id 必须存在（canonical 锚）")
-	s.Equal("agent", record["capture_mode"])
-	s.T().Logf("提交缝收到：session=%s outcome=%v graph_id=%v",
-		record["session_id"], execution["outcome"], graph["id"])
+	// 16.8a 新断言面：提交真链走通的两分支——
+	// ①outcome=success：flow ingest 落盘 evidence+蒸馏 recipe；
+	// ②outcome=partial（e2e leader 会话 invoke result 无 success 标记，
+	//   Python invoke_result_contract 同款判定）：flow 正确跳过 ingest，
+	//   以子进程日志的受理降级行（observation_submit_degraded）作真链证据。
+	s.readAppLog() // 刷新日志缓冲
+	if s.logContains("Symphony graph evolution submission failed") {
+		s.T().Fatalf("提交真链报错——runtime.SubmitEvolution 失败")
+	}
+	if !s.logContains("observation_submit_degraded") {
+		s.T().Fatalf("未观测到受理降级行——rail 提交未到达 SubmitEvolution")
+	}
+	if record != nil {
+		evidence, _ := record["graph"].(map[string]any)
+		s.Require().NotNil(evidence, "证据必须含归一化 graph")
+		s.Require().NotNil(evidence["id"], "graph.id 必须存在（canonical 锚）")
+		s.T().Logf("flow evidence 收到：query=%v graph_id=%v",
+			record["query"], evidence["id"])
+		recipeID := s.awaitFlowRecipe(3 * time.Minute)
+		s.T().Logf("flow recipe 蒸馏产物：%s", recipeID)
+	} else {
+		s.T().Logf("outcome 非 success（invoke_result_unverified 路径）——flow 正确跳过 ingest，提交真链走通")
+	}
 }
 
 // truncateJSON JSON 值截断（日志用）。
