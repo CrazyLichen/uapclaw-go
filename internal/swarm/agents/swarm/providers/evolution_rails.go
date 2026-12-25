@@ -405,6 +405,14 @@ func buildSymphonyGraphEvolutionRail(params map[string]any, view *buildctx.Swarm
 		logger.Warn(logComponent).Msg("[swarm.symphony_graph_evolution] service unavailable")
 		return nil, nil
 	}
+	// 对齐 Python experience.py:15-58 _build_graph_evolution_rail 的
+	// service.runtime() 急切创建：runtime（含双门控下 flow 引擎）在 rail
+	// 装配期就绪——config/LLM 配置错误在此处暴露为 rail nil（try/except→None），
+	// 而非延迟到首次提交静默吞错（b2 懒建缓存形态的失败面对齐，2026-12-25 拍板）
+	if _, rtErr := service.RuntimeFor(context.Background()); rtErr != nil {
+		logger.Warn(logComponent).Err(rtErr).Msg("[swarm.symphony_graph_evolution] runtime creation failed")
+		return nil, nil
+	}
 	submitter := newServiceEvolutionSubmitter(service, view.Channel)
 	rail, railErr := evolution.NewSymphonyGraphEvolutionRail(
 		nil,

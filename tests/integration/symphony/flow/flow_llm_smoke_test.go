@@ -63,9 +63,9 @@ func (s *LLMSmokeSuite) SetupTest() {
 	s.svc = swarmsymphony.NewSwarmSymphonyService()
 	s.svc.ConfigProvider = func() (*swarmcommon.SymphonyConfig, error) { return config, nil }
 	// 推送缝直吞（冒烟只验证候选产出，不验证卡片投递）
-	s.svc.SetCandidatePush(func(ctx context.Context, requestID string, payload map[string]any, channelID, sessionID string) error {
+	s.svc.SetPushTransport(fakePushTransportIT{fn: func(ctx context.Context, msg map[string]any) error {
 		return nil
-	})
+	}})
 }
 
 // executionPayload 成功执行图对（同 fake 套件形态）。

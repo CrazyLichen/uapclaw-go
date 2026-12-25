@@ -224,7 +224,8 @@ func TestCreateRuntime_Flow门控(t *testing.T) {
 }
 
 // TestNotifyCandidate_推送缝 16.8a 审批卡推送链：
-// 未注入 candidatePush → warn 降级仍记守卫；注入 fake → 卡片 payload 断言 + 去重。
+// 未注入 pushTransport → warn 降级**不记守卫**（对齐 Python push 失败可重推）；
+// 注入 fake transport → server_push 信封断言 + 去重；推送失败错误传播且不记守卫。
 func TestNotifyCandidate_推送缝(t *testing.T) {
 	svc := NewSwarmSymphonyService()
 	withTempConfig(t, svc)
@@ -232,25 +233,21 @@ func TestNotifyCandidate_推送缝(t *testing.T) {
 		RecipeID: "r1", Version: 2, Name: "海报组合",
 		Applicability: "适合做海报", Structure: [][3]string{{"a", "b", "seq"}},
 	}
-	// 未注入推送 → 降级 + 记守卫
+	// 未注入推送 → 降级 + **不记守卫**（Python push 异常→调用方 warn、下次 submit 重推）
 	if err := svc.notifyCandidate(context.Background(), candidate, "s", "c"); err != nil {
 		t.Fatalf("nil 推送应降级 nil: %v", err)
 	}
-	if !svc.notifiedCandidates["r1\x002"] {
-		t.Fatal("降级路径也应记守卫（Python 投递成功即记）")
+	if svc.notifiedCandidates["r1\x002"] {
+		t.Fatal("降级路径不应记守卫（对齐 Python：投递成功才记）")
 	}
-	// 注入 fake → 重置守卫后推一次，卡片字段断言
-	delete(svc.notifiedCandidates, "r1\x002")
-	var gotPayload map[string]any
+	// 注入 fake transport → 推一次，server_push 信封断言
+	var gotMsg map[string]any
 	var gotReqID string
-	svc.SetCandidatePush(func(ctx context.Context, requestID string, payload map[string]any, channelID, sessionID string) error {
-		gotPayload = payload
-		gotReqID = requestID
-		if channelID != "c" || sessionID != "s" {
-			t.Fatalf("channel/session = %q/%q", channelID, sessionID)
-		}
+	svc.SetPushTransport(fakePushTransport{fn: func(ctx context.Context, msg map[string]any) error {
+		gotMsg = msg
+		gotReqID, _ = msg["request_id"].(string)
 		return nil
-	})
+	}})
 	if err := svc.notifyCandidate(context.Background(), candidate, "s", "c"); err != nil {
 		t.Fatalf("fake 推送失败: %v", err)
 	}
@@ -258,27 +255,48 @@ func TestNotifyCandidate_推送缝(t *testing.T) {
 	if gotReqID != wantReq {
 		t.Fatalf("request_id = %q, want %q", gotReqID, wantReq)
 	}
-	if gotPayload["event_type"] != "chat.ask_user_question" {
-		t.Fatalf("event_type = %v", gotPayload["event_type"])
+	if gotMsg["session_id"] != "s" || gotMsg["channel_id"] != "c" {
+		t.Fatalf("信封寻址 = %v/%v", gotMsg["session_id"], gotMsg["channel_id"])
 	}
-	meta := gotPayload["evolution_meta"].(map[string]any)
+	payload := gotMsg["payload"].(map[string]any)
+	if payload["event_type"] != "chat.ask_user_question" {
+		t.Fatalf("event_type = %v", payload["event_type"])
+	}
+	meta := payload["evolution_meta"].(map[string]any)
 	if meta["approval_kind"] != "install" || meta["recipe_id"] != "r1" || meta["recipe_version"] != 2 {
 		t.Fatalf("evolution_meta = %v", meta)
 	}
+	if !svc.notifiedCandidates["r1\x002"] {
+		t.Fatal("投递成功应记守卫")
+	}
 	// 去重：二次不推
-	gotPayload = nil
+	gotMsg = nil
 	_ = svc.notifyCandidate(context.Background(), candidate, "s", "c")
-	if gotPayload != nil {
+	if gotMsg != nil {
 		t.Fatal("去重失败：二次推送")
 	}
-	// 推送失败 → 错误传播（Python raise 由调用方 warn）
+	// 推送失败 → 错误传播 + 不记守卫（Python raise 由调用方 warn、可重推）
 	svc.notifiedCandidates = map[string]bool{}
-	svc.SetCandidatePush(func(ctx context.Context, requestID string, payload map[string]any, channelID, sessionID string) error {
+	svc.SetPushTransport(fakePushTransport{fn: func(ctx context.Context, msg map[string]any) error {
 		return errors.New("push down")
-	})
+	}})
 	if err := svc.notifyCandidate(context.Background(), candidate, "s", "c"); err == nil {
 		t.Fatal("推送失败应传播错误")
 	}
+	if svc.notifiedCandidates["r1\x002"] {
+		t.Fatal("推送失败不应记守卫（下次 submit 重推）")
+	}
+}
+
+// fakePushTransport 恒定行为的推送传输替身。
+type fakePushTransport struct {
+	// fn SendPush 行为
+	fn func(ctx context.Context, msg map[string]any) error
+}
+
+// SendPush 实现 CandidatePushTransport。
+func (f fakePushTransport) SendPush(ctx context.Context, msg map[string]any) error {
+	return f.fn(ctx, msg)
 }
 
 // TestUniqueCandidates_去重保序 对齐 service.py:94 _unique_candidates。

@@ -65,12 +65,23 @@ func (s *FlowChainSuite) SetupTest() {
 	config.Enabled = true
 	s.svc = swarmsymphony.NewSwarmSymphonyService()
 	s.svc.ConfigProvider = func() (*swarmcommon.SymphonyConfig, error) { return config, nil }
-	// 推送缝：捕获审批卡（宿主缝 mock，边界允许）
-	s.svc.SetCandidatePush(func(ctx context.Context, requestID string, payload map[string]any, channelID, sessionID string) error {
-		s.pushReqs = append(s.pushReqs, requestID)
-		s.pushed = append(s.pushed, payload)
+	// 推送缝：捕获审批卡（宿主缝 mock，边界允许）——transport 收 server_push 信封
+	s.svc.SetPushTransport(fakePushTransportIT{fn: func(ctx context.Context, msg map[string]any) error {
+		s.pushReqs = append(s.pushReqs, msg["request_id"].(string))
+		s.pushed = append(s.pushed, msg)
 		return nil
-	})
+	}})
+}
+
+// fakePushTransportIT 推送传输替身（捕获 server_push 信封）。
+type fakePushTransportIT struct {
+	// fn SendPush 行为
+	fn func(ctx context.Context, msg map[string]any) error
+}
+
+// SendPush 实现 EvolutionPushTransport。
+func (f fakePushTransportIT) SendPush(ctx context.Context, msg map[string]any) error {
+	return f.fn(ctx, msg)
 }
 
 // fakeApproveAgent 恒 approved 的评审 agent（LLM 协议端 mock）。
@@ -109,7 +120,7 @@ func (s *FlowChainSuite) TestFake全链_提交到审批卡() {
 	// 审批卡已推送（对称降级 receipt + flow 候选）
 	require.Len(s.T(), s.pushReqs, 1)
 	require.Len(s.T(), s.pushed, 1)
-	card := s.pushed[0]
+	card := s.pushed[0]["payload"].(map[string]any)
 	assert.Equal(s.T(), "chat.ask_user_question", card["event_type"])
 	assert.Equal(s.T(), s.pushReqs[0], card["request_id"])
 	meta := card["evolution_meta"].(map[string]any)
@@ -162,7 +173,7 @@ func (s *FlowChainSuite) TestFake全链_defer重推() {
 		require.NoError(s.T(), s.svc.SubmitEvolutionAndNotify(context.Background(), nil, s.executionPayload(traceID), "s1", "agent", "c1"))
 	}
 	require.Len(s.T(), s.pushed, 1)
-	meta := s.pushed[0]["evolution_meta"].(map[string]any)
+	meta := s.pushed[0]["payload"].(map[string]any)["evolution_meta"].(map[string]any)
 	recipeID := meta["recipe_id"].(string)
 	// defer：清守卫 + release 候选（service.py:944 defer_candidate）
 	s.svc.DeferCandidate(recipeID, 1)

@@ -17,12 +17,15 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/flow"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration/language"
 	swarmcommon "github.com/uapclaw/uapclaw-go/internal/swarm/common"
+	evolutionhelpers "github.com/uapclaw/uapclaw-go/internal/swarm/server/adapter/evolution"
+	sessionmd "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
 )
 
-// CandidatePushFunc 候选审批卡推送函数（Python push_evolution_event(ctx,
-// EvolutionPushContext(transport, channel_id, session_id), request_id, payload,
-// build_server_push_message) 调用形态收敛为单函数注入缝）。
-type CandidatePushFunc func(ctx context.Context, requestID string, payload map[string]any, channelID, sessionID string) error
+// CandidatePushTransport 候选审批卡推送传输（对齐 service.py:929-940 懒 import
+// 集合：RuntimeHostPushTransport + push_evolution_event；Go 经叶子包
+// server/adapter/evolution 的 EvolutionPushTransport 接口注入——16.11 server
+// 侧接线注入 sendPushFunc 适配，规则 10.2 使用方窄依赖；偏差 D-16.8a-7 终态）。
+type CandidatePushTransport = evolutionhelpers.EvolutionPushTransport
 
 // flowStartTask Flow 启动恢复任务（Python asyncio.Task 承载：单飞 goroutine
 // + 结果通道）。
@@ -70,11 +73,11 @@ type SwarmSymphonyService struct {
 	flowStartRuntime *SymphonyRuntimeType
 	// recoveredCandidates 启动恢复候选挂起队列（service.py _recovered_candidates）
 	recoveredCandidates []flow.CombinationCandidate
-	// candidatePush 审批卡推送函数缝（Python host_services.
-	// RuntimeHostPushTransport()+push_evolution_event 等价承载；依赖倒置——
-	// server 侧 16.11 接线注入 evolutionhelpers.PushEvolutionEvent 适配，
-	// runtime→server 会成环故以函数注入，偏差 D-16.8a-7；nil 时 notify warn 降级）
-	candidatePush CandidatePushFunc
+	// pushTransport 审批卡推送传输（CandidatePushTransport=叶子包接口注入；
+	// Python host_services.RuntimeHostPushTransport 等价承载——16.11 server
+	// 侧接线注入 sendPushFunc 适配，偏差 D-16.8a-7 终态；nil 时 notify warn
+	// 降级且不记守卫，对齐 Python push 失败可重推）
+	pushTransport CandidatePushTransport
 	// installReceipts 安装回执
 	installReceipts map[string]map[string]any
 	// configProvider 配置读取缝（测试注入；nil 走 symphony_config 默认）
@@ -484,7 +487,9 @@ func (s *SwarmSymphonyService) startFlow(ctx context.Context, runtime *SymphonyR
 }
 
 // notifyCandidate 投递一条候选审批卡（对齐 service.py:911 _notify_candidate；
-// 去重锁 + 推送 + 已通知标记；candidatePush nil → warn 降级，偏差 D-16.8a-7）。
+// 去重锁 + 推送 + 已通知标记；pushTransport nil → warn 降级**不记守卫**，
+// push 失败同样不记——Python push 异常由调用方 warn、守卫仅在投递成功后设置，
+// 下次 submit 自动重推，偏差 D-16.8a-7）。
 func (s *SwarmSymphonyService) notifyCandidate(ctx context.Context, candidate *flow.CombinationCandidate, sessionID, channelID string) error {
 	key := candidateKey(candidate.RecipeID, candidate.Version)
 	lockAny, _ := s.candidateLocks.LoadOrStore(key, &sync.Mutex{})
@@ -496,14 +501,19 @@ func (s *SwarmSymphonyService) notifyCandidate(ctx context.Context, candidate *f
 	}
 	requestID := ExperienceRequestID(candidate.RecipeID, candidate.Version)
 	payload := CandidateQuestion(candidate, requestID)
-	if s.candidatePush == nil {
-		// Python: push 异常→warn 不中断；Go 推送函数未注入同形降级
+	if s.pushTransport == nil {
+		// Python: push 异常→warn 不记守卫（下次 submit 重推）；
+		// Go 传输未注入（16.11 接线前）同形降级
 		logger.Warn(logger.ComponentAgentCore).Str("request_id", requestID).
-			Msg("Symphony candidate push unavailable")
-		s.notifiedCandidates[key] = true
+			Msg("Symphony candidate push transport unavailable")
 		return nil
 	}
-	if err := s.candidatePush(ctx, requestID, payload, channelID, sessionID); err != nil {
+	pushCtx := &evolutionhelpers.EvolutionPushContext{
+		Transport: s.pushTransport,
+		ChannelID: channelID,
+		SessionID: sessionID,
+	}
+	if err := evolutionhelpers.PushEvolutionEvent(ctx, pushCtx, requestID, payload, sessionmd.BuildServerPushMessage); err != nil {
 		return err
 	}
 	// Python: 投递成功即记进程级守卫（用户未应答也不重推）
@@ -511,9 +521,9 @@ func (s *SwarmSymphonyService) notifyCandidate(ctx context.Context, candidate *f
 	return nil
 }
 
-// SetCandidatePush 注入审批卡推送函数（16.11 server 侧接线入口；测试注入缝）。
-func (s *SwarmSymphonyService) SetCandidatePush(push CandidatePushFunc) {
-	s.candidatePush = push
+// SetPushTransport 注入审批卡推送传输（16.11 server 侧接线入口；测试注入缝）。
+func (s *SwarmSymphonyService) SetPushTransport(transport CandidatePushTransport) {
+	s.pushTransport = transport
 }
 
 // Start Flow 恢复启动（对齐 service.py:687 start；Flow 未实装 → no-op）。
