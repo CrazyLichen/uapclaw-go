@@ -6,6 +6,10 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/reward"
+
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 )
 
 // ──────────────────────────── 常量 ────────────────────────────
@@ -70,6 +74,75 @@ func LabelsOf(language string) map[string]string {
 		lang = "en"
 	}
 	return labels[lang]
+}
+
+// RewardModelRoute 诊断模型的路由读面（reward_adapter.py:113 route_from_model
+// 消费 model.model_client_config / model.model_config 的 Go 等价窄接口；
+// swarm/diagnosis 侧以 ResolvedDiagnosisModel 适配）。
+type RewardModelRoute interface {
+	// RewardRoute 返回 route 字段：模型名/端点/密钥/服务方/请求额外体/读图声明。
+	// 端点或模型名缺失返回错误（reward_adapter.py:127）。
+	RewardRoute() (modelName, apiBase, apiKey, provider string, extraBody map[string]any, vision *bool, err error)
+
+	// Build 编译为模型客户端对象（reward deep agent 路径消费；
+	// reward_adapter.py:434 run_reward 的 model 参数兼两用）。
+	Build() (*llm.Model, error)
+}
+
+// RouteFromModel 诊断模型 → Reward 路由（reward_adapter.py:113-140）。模型自带的
+// 时限不带走：Reward 等慢模型；声明的 supports_vision 变 route 的 vision，不再探测。
+func RouteFromModel(model RewardModelRoute) (map[string]any, error) {
+	modelName, apiBase, apiKey, provider, extraBody, vision, err := model.RewardRoute()
+	if err != nil {
+		return nil, err
+	}
+	if modelName == "" || apiBase == "" {
+		return nil, fmt.Errorf("the diagnosis model has no model name or endpoint; set REWARD_CONFIG to a config file")
+	}
+	route := map[string]any{
+		"model": modelName, "base_url": apiBase, "api_key": apiKey,
+		"provider": orDefault(provider, "OpenAI"),
+	}
+	if extraBody != nil {
+		route["extra_body"] = extraBody
+	}
+	if vision != nil {
+		route["vision"] = *vision
+	}
+	return route, nil
+}
+
+// RewardConfig Reward 配置：$REWARD_CONFIG 或 ~/.reward/config.json 存在时用文件，
+// 否则诊断模型各角色同 route；不设时限（reward_adapter.py:143-154）。
+func RewardConfig(model RewardModelRoute) (map[string]any, error) {
+	if os.Getenv("REWARD_CONFIG") != "" || fileExistsAt(reward.ConfigPath("")) {
+		loaded, err := reward.LoadConfig("")
+		if err != nil {
+			return nil, err
+		}
+		return loaded, nil
+	}
+	route, err := RouteFromModel(model)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"producer": route, "judge": route, "evidence_model": route, "criteria_budget": 3,
+	}, nil
+}
+
+// orDefault 空串回落缺省。
+func orDefault(value, fallback string) string {
+	if value == "" {
+		return fallback
+	}
+	return value
+}
+
+// fileExistsAt 路径存在判断（不 import reward 的私有面）。
+func fileExistsAt(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular()
 }
 
 // RewardEnabled Reward 包默认承担 Reward 阶段，除非 ATTRIBUTION_REWARD=agent
@@ -331,11 +404,20 @@ func ToRewardPayload(result map[string]any, language string) (map[string]any, er
 		}
 		categories = append(categories, entry)
 	}
+	// JSON wire 形态（[]any 载体，与 agent 提交路径一致；22.10a 修正）
+	dimensionList := make([]any, 0, len(dimensions))
+	for _, dimension := range dimensions {
+		dimensionList = append(dimensionList, dimension)
+	}
+	categoryList := make([]any, 0, len(categories))
+	for _, category := range categories {
+		categoryList = append(categoryList, category)
+	}
 	return map[string]any{
 		"schema_version": SchemaVersion,
 		"overall":        map[string]any{"comment": comment, "total_score": int(anyToFloat(total) + 0.5)},
-		"categories":     categories,
-		"dimensions":     dimensions,
+		"categories":     categoryList,
+		"dimensions":     dimensionList,
 	}, nil
 }
 

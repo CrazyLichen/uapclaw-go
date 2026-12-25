@@ -4,6 +4,11 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
+
+	"fmt"
+	"os"
+	"time"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 )
@@ -20,10 +25,15 @@ type ChannelTransport struct {
 	sendCh chan []byte
 	// recvCh 响应通道：AgentServer → Gateway（JSON 字节，统一承载响应/推送/事件）
 	recvCh chan []byte
-	// mu 保护 closed 标志的并发访问
-	mu sync.Mutex
-	// closed 是否已关闭
-	closed bool
+	// sendMu 只保护 send 方向（22.10a 真链实证：send/recv 共用一把锁时，
+	// Send 持锁阻塞在满的 sendCh 会把另一方向的推送饿死——整引擎挂死）
+	sendMu sync.Mutex
+	// recvMu 只保护 recv 方向
+	recvMu sync.Mutex
+	// closed 是否已关闭（atomic 读面为主，Close 串行写）
+	closed atomic.Bool
+	// closeOnce 保证 Close 只关一次
+	closeOnce sync.Once
 }
 
 // ──────────────────────────── 常量 ────────────────────────────
@@ -80,10 +90,15 @@ func NewChannelTransportWithBuffer(sendBuf, recvBuf int) *ChannelTransport {
 // 对齐 Python send_request 的 `async with self._lock: await self._ws.send(...)` 持锁发送语义。
 // Close 同样需要拿锁——Send 卡在缓冲满时 Close 阻塞等锁，
 // 但 Send 有 ctx.Done 出口终会释放锁，无死锁。
+// Send 发送 JSON 字节到 AgentServer（对齐 Python ws.send）。
+// 22.10a 真链排障修正：原实现 send/recv 共用一把 mu——Send 持锁阻塞在满的
+// sendCh 时，另一方向的 TrySendToRecvCh 也要拿同一把锁，整引擎推送饿死
+// （SIGQUIT dump 实证）。现按方向拆锁：Send 持 sendMu（阻塞仅堵本方向），
+// TrySendToRecvCh 用独立 recvMu，互不再牵连。
 func (t *ChannelTransport) Send(ctx context.Context, data []byte) error {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.closed {
+	t.sendMu.Lock()
+	defer t.sendMu.Unlock()
+	if t.closed.Load() {
 		logger.Warn(logComponent).
 			Str("event_type", "channel_transport_send_closed").
 			Msg("send failed: transport closed")
@@ -111,9 +126,9 @@ func (t *ChannelTransport) Send(ctx context.Context, data []byte) error {
 // 绕过 Send 的锁保护，Close 后 send on closed channel panic。
 // 持锁 + closed 检查 + select default，保持原非阻塞丢弃语义（缓冲满时丢弃返回 false）。
 func (t *ChannelTransport) TrySendToRecvCh(data []byte) bool {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.closed {
+	t.recvMu.Lock()
+	defer t.recvMu.Unlock()
+	if t.closed.Load() {
 		return false
 	}
 	select {
@@ -130,9 +145,9 @@ func (t *ChannelTransport) TrySendToRecvCh(data []byte) bool {
 
 // Recv 返回接收通道（对齐 Python ws.recv）。
 func (t *ChannelTransport) Recv() (<-chan []byte, error) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.closed {
+	t.recvMu.Lock()
+	defer t.recvMu.Unlock()
+	if t.closed.Load() {
 		logger.Warn(logComponent).
 			Str("event_type", "channel_transport_recv_closed").
 			Msg("receive failed: transport closed")
@@ -143,14 +158,19 @@ func (t *ChannelTransport) Recv() (<-chan []byte, error) {
 
 // Close 关闭传输通道，释放资源。
 func (t *ChannelTransport) Close() error {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.closed {
-		return nil
-	}
-	t.closed = true
-	close(t.sendCh)
-	close(t.recvCh)
+	t.closeOnce.Do(func() {
+		if os.Getenv("UAPCLAW_REWARD_DEBUG") != "" {
+			_ = os.WriteFile("/tmp/reward_transport_close.json",
+				[]byte(fmt.Sprintf("transport closed | ts=%s", time.Now().Format("15:04:05"))), 0o644)
+		}
+		t.closed.Store(true)
+		t.sendMu.Lock()
+		close(t.sendCh)
+		t.sendMu.Unlock()
+		t.recvMu.Lock()
+		close(t.recvCh)
+		t.recvMu.Unlock()
+	})
 	logger.Info(logComponent).
 		Str("event_type", "channel_transport_closed").
 		Msg("ChannelTransport closed")

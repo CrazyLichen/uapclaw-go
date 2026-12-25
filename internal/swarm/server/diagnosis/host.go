@@ -104,7 +104,7 @@ func (h *DiagnosisHost) buildService() *diag.DiagnosisService {
 			return h.getAgentManager().IsSessionBusy(sessionID)
 		},
 		loadSessionMetadata,
-		diag.NewAttributionCoreEngine(buildTaskParseModel, defaultWorkspaceResolver, buildRunnerFactory()),
+		diag.NewAttributionCoreEngine(buildTaskParseModel, defaultWorkspaceResolver, buildRunnerFactory(), buildRewardEngine(), buildRewardAgentFactory()),
 		resolveDiagnosisModel,
 		func(ctx context.Context, sessionID string, payloads []map[string]any) (bool, map[string]any, error) {
 			response := TriggerTtseInduction(nil, "web", sessionID, payloads,

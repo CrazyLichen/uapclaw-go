@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"sync"
 	"time"
 
@@ -544,7 +545,14 @@ func (s *DiagnosisService) run(ctx context.Context, sessionID string, state *run
 	emit := func(ctx context.Context, event EngineEvent) error {
 		return s.onEngineEvent(ctx, sessionID, state, event)
 	}
+	dumpRunTrace("run started", sessionID, nil)
 	raw, runErr := s.engine.Run(ctx, inputs, emit)
+	dumpRunTrace("engine returned", sessionID, map[string]any{"error": func() any {
+		if runErr != nil {
+			return runErr.Error()
+		}
+		return nil
+	}()})
 	if runErr != nil {
 		if ctx.Err() != nil {
 			// Python asyncio.CancelledError：shutdown 期间为 interrupted，否则 cancelled
@@ -582,7 +590,27 @@ func (s *DiagnosisService) run(ctx context.Context, sessionID string, state *run
 		applyResult(record, filtered)
 		state.recordMu.Unlock()
 	}
+	dumpRunTrace("run finishing", sessionID, map[string]any{"final_status": string(finalStatus)})
 	s.finish(sessionID, state, finalStatus)
+	dumpRunTrace("run finished", sessionID, map[string]any{"final_status": string(finalStatus)})
+}
+
+// dumpRunTrace 生命周期轨迹落盘（UAPCLAW_REWARD_DEBUG=1；22.10a 真链排障）。
+func dumpRunTrace(stage, sessionID string, extra map[string]any) {
+	if os.Getenv("UAPCLAW_REWARD_DEBUG") == "" {
+		return
+	}
+	payload := map[string]any{"stage": stage, "session_id": sessionID, "ts": time.Now().Format("15:04:05")}
+	for k, v := range extra {
+		payload[k] = v
+	}
+	data, _ := json.Marshal(payload)
+	f, err := os.OpenFile("/tmp/reward_run_trace.log", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return
+	}
+	defer func() { _ = f.Close() }()
+	_, _ = f.Write(append(data, '\n'))
 }
 
 // finish 收尾：running 阶段转 failed、落终态并推送状态（Python service.py:520 _finish）
@@ -822,13 +850,28 @@ func (s *DiagnosisService) sendStatus(sessionID string, record *DiagnosisRecord)
 }
 
 // safePush 推送失败只告警不中断（Python service.py:706 _safe_push）
+// safePush 非阻塞推送（Python queue.put_nowait 对齐）：push 卡死（如下游
+// transport 锁被弃连的 WS 消费者占住——22.10a 真链实证）时 10s 超时丢弃，
+// 事件推送不得阻塞引擎主链。
 func (s *DiagnosisService) safePush(ctx context.Context, sessionID string, event string, payload map[string]any) error {
-	if err := s.push(ctx, sessionID, event, payload); err != nil {
+	done := make(chan error, 1)
+	go func() {
+		done <- s.push(ctx, sessionID, event, payload)
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			logger.Warn(logComponent).
+				Err(err).
+				Str("session_id", sessionID).
+				Str("event", event).
+				Msg("[diagnosis] push failed")
+		}
+	case <-time.After(10 * time.Second):
 		logger.Warn(logComponent).
-			Err(err).
 			Str("session_id", sessionID).
 			Str("event", event).
-			Msg("[diagnosis] push failed")
+			Msg("[diagnosis] push timeout, event dropped")
 	}
 	return nil
 }

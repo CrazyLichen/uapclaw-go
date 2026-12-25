@@ -157,7 +157,7 @@ func TestChannelTransport_Close(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Close 失败: %v", err)
 	}
-	if !ct.closed {
+	if !ct.closed.Load() {
 		t.Fatal("closed 标志未设置")
 	}
 }

@@ -17,6 +17,7 @@ package kbadmin
 import (
 	"fmt"
 	"html"
+	"regexp"
 	"strings"
 	"time"
 
@@ -24,6 +25,13 @@ import (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
+
+// reRefHeading 参考资料节标题识别（容忍模型输出裸标题/带 #/带冒号）
+var reRefHeading = regexp.MustCompile(`^#{0,6}\s*参考资料[:：]?\s*$`)
+
+// reRefEntry 参考资料条目识别（[1] xxx / 1. xxx / 1、xxx 等形态 → 统一转
+// `- [n] 标题`；已合规的 `- [n] 标题` 因前导 "- " 不匹配而保持原样）
+var reRefEntry = regexp.MustCompile(`^\[?(\d{1,2})\]?[.、:：]?\s*(\S.*)$`)
 
 // wkKBAnswerSystemPrompt WK 知识库问答系统提示词原文（system_prompt.yaml default_kb）
 const wkKBAnswerSystemPrompt = "You are WeKnora, a knowledge-base question-answering assistant developed by Tencent." + "\n" +
@@ -49,6 +57,7 @@ const kbAnswerFormatMandate = "\n" +
 	"  - You MUST leave one blank line between paragraphs and between sections; do not join consecutive lines into one paragraph.\n" +
 	"  - Use bullet points (`- item`) for enumerations and `**bold**` for key conclusions or numbers.\n" +
 	"- Answer in the same language as the user request (default: 中文).\n" +
+	"- NEVER repeat document titles or file names inside the answer body; cite sources only via [n] handles and the 参考资料 section.\n" +
 	"- End the answer with a `### 参考资料` section listing the sources that support the answer. Put each entry on its own line in the form `- [n] 文档标题`, where n matches the number of the source handle you cited for that document. List at most 5 entries and only documents you actually cited.\n" +
 	"- Do not output anything after the 参考资料 section.\n"
 
@@ -196,4 +205,47 @@ func BuildSearchAnswerContext(hits []SearchHit) string {
 		fmt.Fprintf(&b, "<context id=\"%d\">%s</context>", i+1, hits[i].Text)
 	}
 	return b.String()
+}
+
+// NormalizeSearchAnswer 检索答案确定性归一化（2026-12-26 批）：格式强制段
+// 只是提示词约束，弱模型可能不遵守（实测输出裸文本"参考资料"+"[1] 标题"
+// 且正文复述文档名）。本函数在流末尾对完整答案做机械归一化，不依赖模型自觉：
+// ①\r\n 归一 + 首尾去空白；②参考资料节标题（裸/"#"/带冒号）→ `### 参考资料`；
+// ③节内 `[n] xxx`/`n. xxx` 条目 → `- [n] xxx` 列表（已合规行保持原样）。
+// 无参考资料节的答案原样返回（不虚构结构）；正文 markdown 结构由前端
+// remark-breaks 硬换行渲染（01221a0d4），不在此改写正文。
+func NormalizeSearchAnswer(answer string) string {
+	normalized := strings.ReplaceAll(answer, "\r\n", "\n")
+	normalized = strings.TrimSpace(normalized)
+	lines := strings.Split(normalized, "\n")
+	changed := false
+	inRefs := false
+	for i, line := range lines {
+		if !inRefs {
+			if reRefHeading.MatchString(line) {
+				if line != "### 参考资料" {
+					lines[i] = "### 参考资料"
+					changed = true
+				}
+				inRefs = true
+			}
+			continue
+		}
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		m := reRefEntry.FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		entry := "- [" + m[1] + "] " + m[2]
+		if entry != line {
+			lines[i] = entry
+			changed = true
+		}
+	}
+	if !changed {
+		return normalized
+	}
+	return strings.Join(lines, "\n")
 }
