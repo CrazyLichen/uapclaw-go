@@ -1,7 +1,8 @@
 // Package fingerprint 提供能力指纹的扫描、抽取、评估与产物 I/O
 // （对齐 openjiuwen/symphony/shared/fingerprint/，4536 行子包）。
 //
-// 消费方：16.3 增量/全量构建（指纹缓存与关系提取）、16.9 能力评估、16.2 图谱构建。
+// 消费方：16.3 增量/全量构建（指纹缓存与关系提取）、16.2 图谱构建；
+// 评估依赖 16.9 evaluation 包（nil 套件时构造默认 EvaluationSuite 注入，D-16-1-i 回填）。
 //
 // 文件目录：
 //
