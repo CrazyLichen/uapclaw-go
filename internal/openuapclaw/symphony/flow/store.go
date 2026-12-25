@@ -99,7 +99,7 @@ func (s *FlowStore) AppendEvidence(evidence *RecipeEvidence) bool {
 	if err != nil {
 		return false
 	}
-	defer handle.Close()
+	defer func() { _ = handle.Close() }()
 	_, _ = handle.Write(append(line, '\n'))
 	return true
 }

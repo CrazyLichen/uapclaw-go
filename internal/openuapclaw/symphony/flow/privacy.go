@@ -143,7 +143,7 @@ func pyFieldString(value any, fieldName string) any {
 		return nil
 	default:
 		reflected := reflect.ValueOf(typed)
-		if reflected.Kind() == reflect.Ptr {
+		if reflected.Kind() == reflect.Pointer {
 			reflected = reflected.Elem()
 		}
 		if reflected.Kind() == reflect.Struct {
