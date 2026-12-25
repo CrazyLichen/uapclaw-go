@@ -116,6 +116,11 @@ describe('DocUploadFlow 渲染与交互', () => {
     expect(screen.getByTestId('doc-upload-separators')).toBeInTheDocument();
     expect(screen.getByTestId('doc-upload-token-limit')).toBeInTheDocument();
     expect(screen.getByTestId('doc-upload-languages')).toBeInTheDocument();
+    // 2026-12-19 拍板：新建库默认开启父子分块（对齐系统业务库）——
+    // 父块尺寸输入框默认即出现；点击开关为"关闭"语义（输入框随之隐藏）。
+    expect(screen.getByTestId('doc-upload-parent-size')).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByTestId('doc-upload-parent-child'));
+    expect(screen.queryByTestId('doc-upload-parent-size')).toBeNull();
     await userEvent.setup().click(screen.getByTestId('doc-upload-parent-child'));
     expect(screen.getByTestId('doc-upload-parent-size')).toBeInTheDocument();
   });
