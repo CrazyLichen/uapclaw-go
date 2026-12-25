@@ -3,8 +3,11 @@ package attribution
 import (
 	"testing"
 
+	"fmt"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	llm "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 )
 
 // validPayload 合法载荷样例。
@@ -154,18 +157,19 @@ func TestToRewardPayload_维度与计数(t *testing.T) {
 	}
 	payload, err := ToRewardPayload(result, "zh")
 	require.NoError(t, err)
-	dimensions := payload["dimensions"].([]map[string]any)
+	dimensions := listOfAny(payload["dimensions"])
 	require.Len(t, dimensions, 3)
+	dim := func(i int) map[string]any { return dimensions[i].(map[string]any) }
 	// 未满足要求（weak）排最前
-	assert.Contains(t, dimensions[0]["requirement"], "[要求] 有图表")
-	assert.Equal(t, "weak", dimensions[0]["tier"])
-	assert.Equal(t, 0.0, dimensions[0]["score"])
+	assert.Contains(t, dim(0)["requirement"], "[要求] 有图表")
+	assert.Equal(t, "weak", dim(0)["tier"])
+	assert.Equal(t, 0.0, dim(0)["score"])
 	// 挑战 partial → fair + 80
-	assert.Contains(t, dimensions[1]["requirement"], "[挑战]")
-	assert.Equal(t, "fair", dimensions[1]["tier"])
-	assert.Equal(t, 80.0, dimensions[1]["score"])
+	assert.Contains(t, dim(1)["requirement"], "[挑战]")
+	assert.Equal(t, "fair", dim(1)["tier"])
+	assert.Equal(t, 80.0, dim(1)["score"])
 	// blind 维度被剔除
-	assert.NotContains(t, dimensions[0]["requirement"], "好看")
+	assert.NotContains(t, dim(0)["requirement"], "好看")
 	overall := payload["overall"].(map[string]any)
 	assert.Equal(t, 87, overall["total_score"], "四舍五入")
 	comment := overall["comment"].(string)
@@ -174,13 +178,33 @@ func TestToRewardPayload_维度与计数(t *testing.T) {
 	assert.Contains(t, comment, "不支持读图")
 }
 
-// TestRunReward_桩失败降级 测试引擎桩恒失败（D-22.10-10）。
-func TestRunReward_桩失败降级(t *testing.T) {
+// TestRunReward_引擎失败上抛 测试引擎失败经 RunReward 上抛（桩删除后由
+// 调用方记 RewardError 回落，D-22.10-10 真身语义）。
+func TestRunReward_引擎失败上抛(t *testing.T) {
 	taskParse := &TaskParseResult{TaskDescription: "T"}
-	_, _, err := RunReward(taskParse, nil, "备注", StubRewardEngine{}, "zh")
+	_, _, err := RunReward(taskParse, nil, "备注", failingEngine{}, failingRoute{}, "zh")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "reward engine not yet ported")
+	assert.Contains(t, err.Error(), "boom")
 }
+
+// failingEngine 恒失败引擎。
+type failingEngine struct{}
+
+// Run 恒失败。
+func (failingEngine) Run(task string, artifacts []string, config map[string]any, options map[string]any) (map[string]any, error) {
+	return nil, fmt.Errorf("boom")
+}
+
+// failingRoute 测试路由。
+type failingRoute struct{}
+
+// RewardRoute route 字段。
+func (failingRoute) RewardRoute() (string, string, string, string, map[string]any, *bool, error) {
+	return "model", "http://fake", "key", "OpenAI", nil, nil, nil
+}
+
+// Build 编译面。
+func (failingRoute) Build() (*llm.Model, error) { return nil, fmt.Errorf("unused") }
 
 // TestRewardEnabled_环境开关 测试 ATTRIBUTION_REWARD=agent 切换（reward_adapter.py:108）。
 func TestRewardEnabled_环境开关(t *testing.T) {

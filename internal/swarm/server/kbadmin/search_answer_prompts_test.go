@@ -9,6 +9,29 @@ import (
 	llm "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 )
 
+// TestNormalizeSearchAnswer 确定性归一化：①裸文本参考资料节（2026-12-26
+// 用户实测样本）→ `### 参考资料` + `- [n]` 列表；②已合规答案原样返回；
+// ③无参考资料节不虚构
+func TestNormalizeSearchAnswer(t *testing.T) {
+	// 用户实测样本：裸标题 + `[1] 标题` 条目 + \r\n
+	got := NormalizeSearchAnswer("需求使用人员\r\n根据提供的《需求定义模板》文档，该需求的使用人员为：\r\n运维人员、民警等\r\n参考资料\r\n[1] 需求定义模板.md")
+	want := "需求使用人员\n根据提供的《需求定义模板》文档，该需求的使用人员为：\n运维人员、民警等\n### 参考资料\n- [1] 需求定义模板.md"
+	require.Equal(t, want, got)
+
+	// 变体：带 # 标题 + 编号条目 + 尾部空白
+	got = NormalizeSearchAnswer("## 根因\nxxx\n\n## 参考资料\n1. 手册A\n2、手册B\n  ")
+	want = "## 根因\nxxx\n\n### 参考资料\n- [1] 手册A\n- [2] 手册B"
+	require.Equal(t, want, got)
+
+	// 已合规：原样返回（含前导 "- " 的合规行不二次改写）
+	compliant := "答案\n### 参考资料\n- [1] 手册A"
+	require.Equal(t, compliant, NormalizeSearchAnswer(compliant))
+
+	// 无参考资料节：仅 \r\n 归一 + trim，不虚构结构
+	plain := NormalizeSearchAnswer("  正文第一行\n正文第二行\n\n")
+	require.Equal(t, "正文第一行\n正文第二行", plain)
+}
+
 // TestPrepareAnswerMessagesWithModelContext 终态装配对齐 WK references.go:16-110：
 // ①system 含 ProtocolPrompt（source handling 协议）；②user 为 ModelToolResult
 // JSON（display_type=search_results，行含 knowledge_title/content）；③chunk_id

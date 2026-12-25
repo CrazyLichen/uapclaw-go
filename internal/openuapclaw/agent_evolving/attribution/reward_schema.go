@@ -46,7 +46,7 @@ func ValidateRewardPayload(payload any) []string {
 		if strings.TrimSpace(stringOfAny(overall["comment"])) == "" {
 			errors = append(errors, "overall.comment is required")
 		}
-		totalScore, isNumber := obj["overall"].(map[string]any)["total_score"].(float64)
+		totalScore, isNumber := asNumber(obj["overall"].(map[string]any)["total_score"])
 		if !isNumber {
 			errors = append(errors, "overall.total_score is required and must be a number")
 		} else if totalScore < 0 || totalScore > 100 {
@@ -65,7 +65,7 @@ func ValidateRewardPayload(payload any) []string {
 					continue
 				}
 				if score, exists := category["score"]; exists && score != nil {
-					if _, isNumber := score.(float64); !isNumber {
+					if _, isNumber := asNumber(score); !isNumber {
 						errors = append(errors, fmt.Sprintf("categories[%d].score must be a number", index))
 					}
 				}
@@ -87,7 +87,7 @@ func ValidateRewardPayload(payload any) []string {
 					errors = append(errors, fmt.Sprintf("dimensions[%d].%s is required", index, key))
 				}
 			}
-			score, isNumber := dimension["score"].(float64)
+			score, isNumber := asNumber(dimension["score"])
 			if !isNumber {
 				errors = append(errors, fmt.Sprintf("dimensions[%d].score is required and must be a number", index))
 			} else if score < 0 || score > 100 {
@@ -101,6 +101,21 @@ func ValidateRewardPayload(payload any) []string {
 		}
 	}
 	return errors
+}
+
+// asNumber 数值判定：float64（JSON wire）与 int（进程内构建）都算 number
+// （Python isinstance((int, float)) 语义；22.10a 修正——引擎转换的 payload
+// 是 Go int，此前只认 float64 导致 reward 腿成功路径误判格式错）。
+func asNumber(value any) (float64, bool) {
+	switch v := value.(type) {
+	case float64:
+		return v, true
+	case int:
+		return float64(v), true
+	case int64:
+		return float64(v), true
+	}
+	return 0, false
 }
 
 // ParseRewardPayload 解析并校验提交载荷，失败抛 RewardSchemaError

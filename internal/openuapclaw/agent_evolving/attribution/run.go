@@ -3,6 +3,7 @@ package attribution
 import (
 	"context"
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -10,6 +11,8 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
+
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/reward"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -584,6 +587,74 @@ func RewardDiagnosis(reward *RewardResult, signals []*DiagnosticSignal, runMeta 
 // RunDiagnosis 阶段二：关键词信号，有交付物时接 Reward（run.py:312）。
 // Reward 成功把信号切到 reward 维度；跳过/失败回落 rule/JEV（rule_jev）。
 // 每次回落时非空用户备注降级为 uncertain/user 信号。
+// RewardAgentRunner Reward deep agent 的运行面（ATTRIBUTION_REWARD=agent 路径）。
+type RewardAgentRunner interface {
+	// RunTask 以评审任务驱动 reward deep agent 至提交/收口。
+	RunTask(ctx context.Context, task string) error
+}
+
+// RewardModelBuilder 诊断模型的编译读面（reward deep agent 需要真模型客户端；
+// attribution 不 import swarm/diagnosis，经此窄接口倒置）。
+type RewardModelBuilder interface {
+	// Build 编译为模型客户端对象（调用方持有生命周期）。
+	Build() (*llm.Model, error)
+}
+
+// RewardAgentRunnerFactory reward deep agent 装配缝（harness 装配随引擎批
+// 在 swarm/diagnosis 侧完成，偏差 D-22.10a-3 同款）。
+type RewardAgentRunnerFactory func(language string, model RewardModelBuilder, sink RewardSink, gate *SubmitGate) (RewardAgentRunner, error)
+
+// runRewardAgentDeepPath Reward deep agent 路径（run.py reward agent 分支）：
+// sink 收提交载荷，失败/未提交回落 rule_jev（与引擎失败同语义）。
+func runRewardAgentDeepPath(signals []*DiagnosticSignal, runMeta map[string]any, userAttribution string,
+	taskParse *TaskParseResult, language string, rewardModel RewardModelBuilder, factory RewardAgentRunnerFactory) (*DiagnosisResult, error) {
+	if factory == nil || rewardModel == nil {
+		runMeta["reward"] = map[string]any{"skipped": "no agent runner injected"}
+		return RuleJevResult(signals, runMeta, userAttribution), nil
+	}
+	sink := &memoryRewardSink{}
+	gate := NewSubmitGate()
+	runner, err := factory(language, rewardModel, sink, gate)
+	if err != nil {
+		runMeta["reward"] = map[string]any{"engine": "agent", "failed": "RewardError", "error": truncate(err.Error(), 200)}
+		return RuleJevResult(signals, runMeta, userAttribution), nil
+	}
+	if runErr := runner.RunTask(context.Background(), ReviewTask(taskParse, userAttribution, language)); runErr != nil {
+		runMeta["reward"] = map[string]any{"engine": "agent", "failed": "RewardError", "error": truncate(runErr.Error(), 200)}
+		return RuleJevResult(signals, runMeta, userAttribution), nil
+	}
+	if sink.Payload() == nil {
+		runMeta["reward"] = map[string]any{"engine": "agent", "failed": "not submitted"}
+		return RuleJevResult(signals, runMeta, userAttribution), nil
+	}
+	runMeta["reward"] = map[string]any{"engine": "agent"}
+	payload := sink.Payload()
+	reward, err := RewardResultFromPayload(payload)
+	if err != nil {
+		runMeta["reward"] = map[string]any{"engine": "agent", "failed": "RewardSchemaError", "error": truncate(err.Error(), 200)}
+		return RuleJevResult(signals, runMeta, userAttribution), nil
+	}
+	var tiers []string
+	if dimensions, ok := payload["dimensions"].([]map[string]any); ok {
+		for _, dimension := range dimensions {
+			tiers = append(tiers, stringOf(dimension["tier"]))
+		}
+	}
+	return RewardDiagnosis(reward, signals, runMeta, tiers), nil
+}
+
+// logComponentRun 归因编排日志组件常量。
+const logComponentRun = logger.ComponentAgentServer
+
+// dumpRunMetaDebug 调试钩子：UAPCLAW_REWARD_DEBUG=1 时把 run_meta 落盘
+// （22.10a 真链排障用；生产关闭）。
+func dumpRunMetaDebug(runMeta map[string]any) {
+	if os.Getenv("UAPCLAW_REWARD_DEBUG") == "" {
+		return
+	}
+	_ = os.WriteFile("/tmp/reward_run_meta_debug.json", []byte(fmt.Sprintf("%v", runMeta)), 0o644)
+}
+
 func RunDiagnosis(
 	runID string,
 	language string,
@@ -597,7 +668,10 @@ func RunDiagnosis(
 	jevThreshold float64,
 	jevConcurrency int,
 	rewardEngine RewardEngine,
+	rewardModel RewardModelRoute,
+	rewardAgentFactory RewardAgentRunnerFactory,
 ) (*DiagnosisResult, error) {
+	dumpRunMetaDebug(map[string]any{"_enter": "RunDiagnosis", "has_artifacts": taskParse != nil && (len(taskParse.MessageArtifacts) > 0 || len(taskParse.FileArtifacts) > 0)})
 	keywordStarted := time.Now().UnixNano()
 	signals, keywordMeta := RunKeywordDiagnosis(nodesBySubagent, userRequests, keywordMode, jevClient, jevThreshold, jevConcurrency)
 	EmitSingleLLMEvent(nil, "keyword_diag", "", []int{0}, keywordStarted, time.Now().UnixNano(), nil, nil, nil, 0, nil)
@@ -608,8 +682,15 @@ func RunDiagnosis(
 		runMeta["user_messages_not_feedback"] = dropped
 	}
 	hasArtifacts := len(taskParse.MessageArtifacts) > 0 || len(taskParse.FileArtifacts) > 0
+	logger.Info(logComponentRun).
+		Int("message_artifacts", len(taskParse.MessageArtifacts)).
+		Int("file_artifacts", len(taskParse.FileArtifacts)).
+		Bool("has_artifacts", hasArtifacts).
+		Msg("[attribution] task parse artifact counts")
 	if !hasArtifacts {
+		logger.Warn(logComponentRun).Msg("[attribution] reward skipped: no artifacts")
 		runMeta["reward"] = map[string]any{"skipped": "no artifacts"}
+		dumpRunMetaDebug(runMeta)
 		return RuleJevResult(signals, runMeta, userAttribution), nil
 	}
 	if rewardEngine == nil {
@@ -617,24 +698,32 @@ func RunDiagnosis(
 		return RuleJevResult(signals, runMeta, userAttribution), nil
 	}
 	if !RewardEnabled() {
-		// ATTRIBUTION_REWARD=agent → Reward deep agent 路径随 22.10a 引擎批接线，
-		// 本批以引擎失败回落同语义。
-		runMeta["reward"] = map[string]any{"skipped": "agent engine pending 22.10a"}
-		return RuleJevResult(signals, runMeta, userAttribution), nil
+		// ATTRIBUTION_REWARD=agent → Reward deep agent 路径（reward_agent.py；
+		// 22.10a 接线，run.go:620 挂账回收）。
+		dumpRunMetaDebug(runMeta)
+		return runRewardAgentDeepPath(signals, runMeta, userAttribution, taskParse, language, rewardModel, rewardAgentFactory)
 	}
-	payload, rewardMeta, err := RunReward(taskParse, nodesBySubagent, userAttribution, rewardEngine, language)
+	payload, rewardMeta, err := RunReward(taskParse, nodesBySubagent, userAttribution, rewardEngine, rewardModel, language)
+	dumpRunMetaDebug(runMeta)
 	if err != nil {
+		logger.Warn(logComponentRun).
+			Err(err).
+			Msg("[attribution] reward leg failed; falling back to rule_jev")
 		runMeta["reward"] = map[string]any{"engine": "reward", "failed": "RewardError", "error": truncate(err.Error(), 200)}
 		return RuleJevResult(signals, runMeta, userAttribution), nil
 	}
 	runMeta["reward"] = rewardMeta
 	reward, err := RewardResultFromPayload(payload)
 	if err != nil {
+		logger.Warn(logComponentRun).
+			Err(err).
+			Msg("[attribution] reward payload schema invalid; falling back to rule_jev")
 		runMeta["reward"] = map[string]any{"engine": "reward", "failed": "RewardSchemaError", "error": truncate(err.Error(), 200)}
 		return RuleJevResult(signals, runMeta, userAttribution), nil
 	}
-	tiers := make([]string, 0, len(payload["dimensions"].([]map[string]any)))
-	for _, dimension := range payload["dimensions"].([]map[string]any) {
+	var tiers []string
+	for _, dimensionAny := range listOfAny(payload["dimensions"]) {
+		dimension, _ := dimensionAny.(map[string]any)
 		tiers = append(tiers, stringOf(dimension["tier"]))
 	}
 	return RewardDiagnosis(reward, signals, runMeta, tiers), nil
@@ -868,20 +957,62 @@ func summaryOrNil(runtime AttributionAgentRuntime) *string {
 // Go 侧落位归属偏差 D-22.10-11：rewardstage 不 import attribution 的包环约束，
 // RunReward 编排归本包） ────────────────────────────
 
-// RewardEngine Reward 引擎窄接口（缺口挂账 22.10a）：task 为评审依据文本，
-// artifacts 为现存交付物路径，config 为 Reward 配置载荷。引擎落地后由
-// agent_evolving/reward 的 Go 移植实现本接口。
+// RewardEngine Reward 引擎窄接口（reward_adapter.py:434 run_reward 消费面）：
+// task 为评审依据文本，artifacts 为现存交付物路径，config 为 Reward 配置载荷。
+// 真身 = agent_evolving/reward 包 PipelineRun（22.10a 落地，D-22.10-10 销账）。
+// NewRewardEngine Reward 引擎真身（reward.Reward，D-22.10-10 回收）。
+// evidenceRunnerFactory 由装配层注入：按取证模型路由构造取证 DeepAgent runner
+// （D-22.10a-3；attribution 不 import swarm，经此缝倒置依赖）。
+func NewRewardEngine(evidenceRunnerFactory func(evidenceRoute any) reward.EvidenceRunner) RewardEngine {
+	return &rewardEngineBody{evidenceRunnerFactory: evidenceRunnerFactory}
+}
+
+// rewardEngineBody 引擎真身体（PipelineRun 转调）。
+type rewardEngineBody struct {
+	evidenceRunnerFactory func(evidenceRoute any) reward.EvidenceRunner
+}
+
+// Run 执行一次 Reward 评分。
+func (e *rewardEngineBody) Run(task string, artifacts []string, config map[string]any, options map[string]any) (map[string]any, error) {
+	evidenceRoute := config["producer"]
+	if route, ok := config["evidence_model"]; ok && route != nil {
+		evidenceRoute = route
+	}
+	return reward.Reward(context.Background(), task, artifacts, config,
+		RewardOptionsFromMap(options), e.evidenceRunnerFactory(evidenceRoute))
+}
+
+// RewardOptionsFromMap options map → reward.RewardOptions（run.go:896 调用面
+// 的两键载荷；字段名与 Python RewardOptions 对齐）。
+func RewardOptionsFromMap(options map[string]any) *reward.RewardOptions {
+	out := &reward.RewardOptions{}
+	if options == nil {
+		return out
+	}
+	if v, ok := options["txt_response"].(string); ok {
+		out.TxtResponse = v
+	}
+	if v, ok := options["user_note"].(string); ok {
+		out.UserNote = v
+	}
+	if v, ok := options["process_signal"].(string); ok {
+		out.ProcessSignal = v
+	}
+	if v, ok := options["rubric_path"].(string); ok {
+		out.RubricPath = v
+	}
+	if v, ok := options["criteria"].([]map[string]any); ok {
+		out.Criteria = v
+	}
+	if v, ok := options["previous_result"].(map[string]any); ok {
+		out.PreviousResult = v
+	}
+	return out
+}
+
 type RewardEngine interface {
 	// Run 执行一次 Reward 评分，返回引擎原生结果（ToRewardPayload 消费）。
 	Run(task string, artifacts []string, config map[string]any, options map[string]any) (map[string]any, error)
-}
-
-// StubRewardEngine 引擎桩（D-22.10-10）：恒失败，走 Reward 失败降级路径。
-type StubRewardEngine struct{}
-
-// Run 恒失败。
-func (StubRewardEngine) Run(task string, artifacts []string, config map[string]any, options map[string]any) (map[string]any, error) {
-	return nil, fmt.Errorf("reward engine not yet ported (backfill at plan 22.10a)")
 }
 
 // RunReward 用 Reward 给阶段一交付物评分（reward_adapter.py:434）。
@@ -890,19 +1021,25 @@ func RunReward(
 	nodesBySubagent map[string][]*TrajectoryNode,
 	userAttribution string,
 	engine RewardEngine,
+	rewardModel RewardModelRoute,
 	language string,
 ) (map[string]any, map[string]any, error) {
 	task := ReviewTask(taskParse, userAttribution, language)
 	artifacts := ExistingPaths(taskParse.FileArtifacts)
 	reply := WithSentFiles(FinalReply(taskParse, nodesBySubagent), taskParse, language)
-	config := map[string]any{}
-	result, err := engine.Run(task, artifacts, config, map[string]any{"txt_response": reply, "user_note": userAttribution})
+	// 三段回落：REWARD_CONFIG env → ~/.reward/config.json → 诊断模型 route
+	// （reward_adapter.py:463 reward_config；22.10a 换掉空配置占位）
+	config, err := RewardConfig(rewardModel)
 	if err != nil {
 		return nil, nil, err
 	}
-	payload, err := ToRewardPayload(result, language)
-	if err != nil {
-		return nil, nil, err
+	result, runErr := engine.Run(task, artifacts, config, map[string]any{"txt_response": reply, "user_note": userAttribution})
+	if runErr != nil {
+		return nil, nil, runErr
+	}
+	payload, payloadErr := ToRewardPayload(result, language)
+	if payloadErr != nil {
+		return nil, nil, payloadErr
 	}
 	claims := 0
 	if items, ok := result["sub_category_items"].([]any); ok {
