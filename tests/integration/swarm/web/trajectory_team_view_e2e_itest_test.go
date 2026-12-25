@@ -18,8 +18,8 @@ import (
 	"github.com/stretchr/testify/suite"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/config"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
 	obs "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/observability"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
 	harnessobs "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/observability"
 	"github.com/uapclaw/uapclaw-go/tests/integration/mockllm"
 )

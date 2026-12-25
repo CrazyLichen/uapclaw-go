@@ -308,8 +308,8 @@ func (e *SymphonyFlowEngine) Distill() (*DistillReport, error) {
 			report.RecipesUnchanged = append(report.RecipesUnchanged, result.RecipeID)
 			continue
 		}
-		// Rebuild incompatible legacy recipes from eligible evidence only.
-		// The new immutable version must not infer types for old evidence.
+		// 仅基于合格证据重建不兼容的遗留 recipe：新的不可变版本
+		// 不得为旧证据推断类型。
 		recipe, err := e.buildRecipe(result, group.Records, maxExamples, result.Grade == RecipeGradeVerified)
 		if err != nil {
 			return nil, err
@@ -320,8 +320,8 @@ func (e *SymphonyFlowEngine) Distill() (*DistillReport, error) {
 			report.RecipesUnchanged = append(report.RecipesUnchanged, recipe.RecipeID)
 		}
 	}
-	// Mark the complete input snapshot as processed, including filtered
-	// history. Evidence arriving during awaited work remains pending.
+	// 将完整输入快照（含已过滤的历史）标记为已处理；在等待期间
+	// 到达的证据保持 pending 状态。
 	e.Store.SaveDistillationFingerprint(processedFingerprint)
 	return report, nil
 }

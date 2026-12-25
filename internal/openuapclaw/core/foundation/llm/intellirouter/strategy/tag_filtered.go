@@ -9,12 +9,10 @@ import (
 // TagFiltered 严格 fallback-tag 过滤路由策略。
 // ← strategy/tag_filtered.py:12 TagFilteredStrategy
 //
-// Filter deployments by fallback_tag, then delegate selection.
-// Deployments passed in are already availability-filtered by the router
-// (state is the single source of truth).
-//
-// “model_description“ is intentionally not used for routing. It is carried
-// on Deployment for future cluster-level model understanding.（py:17-22 原文）
+// 按 fallback_tag 过滤 deployments 后委托选择；传入的 deployments
+// 已由 router 做过可用性过滤（state 是唯一事实源）。
+// model_description 有意不参与路由，仅作为 Deployment 上的字段保留，
+// 供将来集群级模型理解使用。（py:17-22 原文）
 type TagFiltered struct {
 	// FallbackTag 固定 fallback 标签 ← py:28 self.fallback_tag（**导出契约**：
 	// 上游 intelli_router_errors.pinned_route_tag 直接读 strategy.fallback_tag）

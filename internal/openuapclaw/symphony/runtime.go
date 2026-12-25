@@ -165,9 +165,8 @@ func (r *SymphonyRuntime) buildGraphEvolutionInput(plannedGraph, executionGraph 
 		plannedModel = deepCopyAny(plannedValue)
 	}
 	executionModel := deepCopyAny(graph).(map[string]any)
-	// Host-resolved member types belong to Flow's artifact eligibility check.
-	// Keep the canonical graph observation unchanged; retain the annotation
-	// on the original execution graph passed to Flow after this validation.
+	// Host 解析的成员类型归属 Flow 的产物资格检查：保持 graph 观测
+	// 不变，把标注保留在随后传给 Flow 的原始执行 graph 上。
 	rawNodes, _ := executionModel["nodes"].(map[string]any)
 	for _, rawNode := range rawNodes {
 		node, nodeIsMap := rawNode.(map[string]any)

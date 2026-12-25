@@ -882,8 +882,7 @@ func (r *ReliableRouter) Completion(ctx context.Context, model string, messages 
 // StreamCompletion 可靠性流式 completion - 自动路由选择和重试。
 // ← reliable_router.py:730-1043 stream_completion（async generator → channel）
 //
-// Retry only happens before the first chunk is received. Once streaming
-// starts, mid-stream errors are raised directly.（py:736-738 原文）
+// 重试只发生在收到首个 chunk 之前；流式一旦开始，流中错误直接抛出。（py:736-738 原文）
 //
 // 意见 B：首个可见 chunk 之前的 chunk（如 role-only 头部块）先进缓冲、
 // 不产出——首个可见 token 前失败切部署时，新部署重发头部 chunk 会让消费者
