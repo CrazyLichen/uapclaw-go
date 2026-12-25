@@ -1,7 +1,6 @@
 package personal_context
 
 import (
-	"fmt"
 	"testing"
 	"time"
 )
@@ -22,14 +21,14 @@ func TestCandidateInTimeRange_三模式(t *testing.T) {
 	runStart := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
 	candidateTime := "2026-12-20T00:00:00Z"
 
-	if !CandidateInTimeRange(candidateTime, map[string]any{"mode": "all"}, runStart) {
-		t.Fatal("all 模式应通过")
+	if ok, err := CandidateInTimeRange(candidateTime, map[string]any{"mode": "all"}, runStart); err != nil || !ok {
+		t.Fatalf("all 模式应通过: err=%v", err)
 	}
 
 	// recent 7 天：12-20 在窗口内
 	recent := map[string]any{"mode": "recent", "recent_days": 7}
-	if !CandidateInTimeRange(candidateTime, recent, runStart) {
-		t.Fatal("recent 7 天内应通过")
+	if ok, err := CandidateInTimeRange(candidateTime, recent, runStart); err != nil || !ok {
+		t.Fatalf("recent 7 天内应通过: err=%v", err)
 	}
 	// recent 1 天：12-20 在窗口外
 	old, err := normalizedTime("2026-12-01T00:00:00Z")
@@ -37,17 +36,17 @@ func TestCandidateInTimeRange_三模式(t *testing.T) {
 		t.Fatal(err)
 	}
 	recentOld := map[string]any{"mode": "recent", "recent_days": 1}
-	if CandidateInTimeRange(old, recentOld, runStart) {
-		t.Fatal("recent 1 天外应拒绝")
+	if ok, err := CandidateInTimeRange(old, recentOld, runStart); err != nil || ok {
+		t.Fatalf("recent 1 天外应拒绝: ok=%v err=%v", ok, err)
 	}
 
 	// fixed 半开区间 [start, end)
 	fixed := map[string]any{"mode": "fixed", "start_at": "2026-12-19T00:00:00Z", "end_at": "2026-12-21T00:00:00Z"}
-	if !CandidateInTimeRange(candidateTime, fixed, runStart) {
-		t.Fatal("fixed 窗口内应通过")
+	if ok, err := CandidateInTimeRange(candidateTime, fixed, runStart); err != nil || !ok {
+		t.Fatalf("fixed 窗口内应通过: err=%v", err)
 	}
-	if CandidateInTimeRange("2026-12-21T00:00:00Z", fixed, runStart) {
-		t.Fatal("fixed 区间终点（半开）应拒绝")
+	if ok, err := CandidateInTimeRange("2026-12-21T00:00:00Z", fixed, runStart); err != nil || ok {
+		t.Fatalf("fixed 区间终点（半开）应拒绝: ok=%v err=%v", ok, err)
 	}
 
 	// 非法模式 / 非法 recent_days / start >= end
@@ -66,15 +65,7 @@ func TestCandidateInTimeRange_三模式(t *testing.T) {
 
 // checkTimeRangeErr 便捷断言 CandidateInTimeRange 是否返回错误。
 func checkTimeRangeErr(candidateTime string, timeRange map[string]any, runStart time.Time) error {
-	var err error
-	func() {
-		defer func() {
-			if r := recover(); r != nil {
-				err = fmt.Errorf("panic: %v", r)
-			}
-		}()
-		CandidateInTimeRange(candidateTime, timeRange, runStart)
-	}()
+	_, err := CandidateInTimeRange(candidateTime, timeRange, runStart)
 	return err
 }
 

@@ -5,7 +5,6 @@ package personal_context
 import (
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/json"
 	"fmt"
 	"regexp"
 	"sort"
@@ -468,58 +467,63 @@ func CompactCursor(cursor map[string]any, hardLimitBytes int, targetBytes int) (
 }
 
 // CandidateInTimeRange 对单个候选时间施加配置的 all/recent/fixed 时间档。
-// Python: cursor_selection.py:173 candidate_in_time_range
-func CandidateInTimeRange(candidateTime string, timeRange map[string]any, runStartedAt time.Time) bool {
+// Python: cursor_selection.py:173 candidate_in_time_range（ValueError → error 上抛）
+func CandidateInTimeRange(candidateTime string, timeRange map[string]any, runStartedAt time.Time) (bool, error) {
 	if runStartedAt.Location() == time.UTC && runStartedAt.IsZero() {
-		panic("run_started_at must include a timezone")
+		return false, fmt.Errorf("run_started_at must include a timezone")
 	}
-	parsed, err := time.Parse(time.RFC3339Nano, strings.Replace(normalizedTimeOrPanic(candidateTime), "Z", "+00:00", 1))
+	normalized, err := normalizedTime(candidateTime)
 	if err != nil {
-		panic("candidate_time must be RFC 3339")
+		return false, err
+	}
+	parsed, err := time.Parse(time.RFC3339Nano, strings.Replace(normalized, "Z", "+00:00", 1))
+	if err != nil {
+		return false, fmt.Errorf("candidate_time must be RFC 3339")
 	}
 	runStart := runStartedAt.UTC()
 	mode, _ := timeRange["mode"].(string)
 	if mode == "all" && len(timeRange) == 1 {
-		return true
+		return true, nil
 	}
 	if mode == "recent" && len(timeRange) == 2 {
 		recentDays, ok := timeRange["recent_days"].(int)
 		if !ok || recentDays <= 0 {
-			panic("recent_days must be a positive integer")
+			return false, fmt.Errorf("recent_days must be a positive integer")
 		}
-		return !runStart.AddDate(0, 0, -recentDays).After(parsed) && !parsed.After(runStart)
+		return !runStart.AddDate(0, 0, -recentDays).After(parsed) && !parsed.After(runStart), nil
 	}
 	if mode == "fixed" && len(timeRange) == 3 {
-		startAt := parseFixedTime(timeRange["start_at"])
-		endAt := parseFixedTime(timeRange["end_at"])
-		if !startAt.Before(endAt) {
-			panic("fixed time range start must be before end")
+		startAt, err := parseFixedTime(timeRange["start_at"])
+		if err != nil {
+			return false, err
 		}
-		return !parsed.Before(startAt) && parsed.Before(endAt)
+		endAt, err := parseFixedTime(timeRange["end_at"])
+		if err != nil {
+			return false, err
+		}
+		if !startAt.Before(endAt) {
+			return false, fmt.Errorf("fixed time range start must be before end")
+		}
+		return !parsed.Before(startAt) && parsed.Before(endAt), nil
 	}
-	panic("time_range must be all, recent, or fixed")
+	return false, fmt.Errorf("time_range must be all, recent, or fixed")
 }
 
 // parseFixedTime 解析 fixed 档的端点时间。
-func parseFixedTime(value any) time.Time {
+func parseFixedTime(value any) (time.Time, error) {
 	text, ok := value.(string)
 	if !ok {
-		panic("fixed endpoints must be RFC 3339 strings")
+		return time.Time{}, fmt.Errorf("fixed endpoints must be RFC 3339 strings")
 	}
-	parsed, err := time.Parse(time.RFC3339Nano, strings.Replace(normalizedTimeOrPanic(text), "Z", "+00:00", 1))
+	normalized, err := normalizedTime(text)
 	if err != nil {
-		panic("fixed endpoints must be RFC 3339")
+		return time.Time{}, err
 	}
-	return parsed
-}
-
-// normalizedTimeOrPanic 归一化时间（时间档校验路径沿用共享助手；错误 → panic 对齐 ValueError 上抛语义）。
-func normalizedTimeOrPanic(value string) string {
-	normalized, err := normalizedTime(value)
+	parsed, err := time.Parse(time.RFC3339Nano, strings.Replace(normalized, "Z", "+00:00", 1))
 	if err != nil {
-		panic(err)
+		return time.Time{}, fmt.Errorf("fixed endpoints must be RFC 3339")
 	}
-	return normalized
+	return parsed, nil
 }
 
 // SelectLatestCandidates 先选新变更，再选最新的未完成历史洞。
@@ -668,17 +672,41 @@ func SelectLatestCandidates(candidates []map[string]any, cursor map[string]any, 
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-// deepCopyAny 深拷贝（Python deepcopy 等价：JSON 往返）。
+// deepCopyAny 深拷贝（Python deepcopy 等价：手工递归，保留 int64 精度；
+// JSON 往返会把纳秒级时间戳打成 float64 损毁 mtime 比对）。
 func deepCopyAny(value any) any {
-	encoded, err := json.Marshal(value)
-	if err != nil {
-		return value
+	switch typed := value.(type) {
+	case map[string]any:
+		copied := make(map[string]any, len(typed))
+		for key, item := range typed {
+			copied[key] = deepCopyAny(item)
+		}
+		return copied
+	case []any:
+		copied := make([]any, len(typed))
+		for index, item := range typed {
+			copied[index] = deepCopyAny(item)
+		}
+		return copied
+	case []map[string]any:
+		copied := make([]any, len(typed))
+		for index, item := range typed {
+			copied[index] = deepCopyAny(item)
+		}
+		return copied
+	case []map[string]string:
+		copied := make([]any, len(typed))
+		for index, item := range typed {
+			converted := make(map[string]any, len(item))
+			for key, text := range item {
+				converted[key] = text
+			}
+			copied[index] = converted
+		}
+		return copied
+	default:
+		return typed
 	}
-	var decoded any
-	if err := json.Unmarshal(encoded, &decoded); err != nil {
-		return value
-	}
-	return decoded
 }
 
 // deepCopyMap map 深拷贝。
