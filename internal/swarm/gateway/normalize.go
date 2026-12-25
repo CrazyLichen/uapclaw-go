@@ -5,6 +5,7 @@ import (
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	cm "github.com/uapclaw/uapclaw-go/internal/swarm/gateway/channel_manager"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/gateway/routing"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 )
 
@@ -20,11 +21,11 @@ type NormAndForwardFunc func(msg *schema.Message) bool
 // ForwardReqMethods 仅转发到 Agent 的 Web method 集合（本体在 schema 包，
 // channel_manager/web 的 HTTP unary 三层路由共用同一事实源）。
 // Python: _FORWARD_REQ_METHODS
-var ForwardReqMethods = schema.WebForwardReqMethods
+var ForwardReqMethods = routing.ForwardReqMethods
 
 // ForwardNoLocalHandlerMethods 仅转发、无本地 handler 的方法集合。
 // Python: _FORWARD_NO_LOCAL_HANDLER_METHODS
-var ForwardNoLocalHandlerMethods = schema.WebForwardNoLocalHandlerMethods
+var ForwardNoLocalHandlerMethods = routing.ForwardNoLocalHandlerMethods
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 

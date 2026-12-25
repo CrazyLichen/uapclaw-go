@@ -3,6 +3,7 @@ package web
 import (
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/gateway/common/requestidentity"
+	gwroute "github.com/uapclaw/uapclaw-go/internal/swarm/gateway/routing"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 )
 
@@ -136,7 +137,7 @@ func (wc *WebChannel) dispatchWebRequest(
 	// ③兜底 METHOD_NOT_FOUND。trajectory.*/diagnosis.*/config.* 等一元读面
 	// 不在 forward 集合 → 直答（D-22.11-2 根因修复）；session.create 等
 	// forward 方法保持管线语义。
-	if schema.WebForwardReqMethods[method] {
+	if gwroute.ForwardReqMethods[method] {
 		if wc.onMessageCb != nil {
 			if wc.onMessageCb(userMessage) {
 				return
