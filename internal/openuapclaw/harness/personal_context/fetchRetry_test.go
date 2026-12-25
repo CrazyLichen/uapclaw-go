@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"testing"
 	"syscall"
+	"testing"
 	"time"
 )
 
