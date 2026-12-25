@@ -1,9 +1,10 @@
 //go:build integration && llm
 
 // 22.11 真链 UI e2e 闭环：真实拉起 uapclaw 整进程（真实网关 + AgentServer +
-// ark 真模型），真实会话跑一轮后直接 HTTP 打八条 GET 读路由断言全非空、
-// POST archive 守卫 405、zip 导出可解包——前端轨迹工作台消费的端点契约面
-// 在真实服务上逐一可用（D-22.11-1 放出的承载面验证）。
+// ark 真模型），真实会话跑一轮后八读路由双面断言——WS RPC 面 + HTTP 面
+// 200 矩阵（D-22.11-2 已修：三层路由 handler 直答 + access 校验 rid 隔离）+ POST archive
+// 守卫 405 + archive.open——前端轨迹工作台消费的端点契约面在真实服务上
+// 逐一可用（D-22.11-1 放出的承载面验证）。
 // 装配拷贝自 TrajectoryTeamViewRealE2ESuite 改真链（trajectory_ui.enabled 前置）。
 //
 //	运行方式: LLM_API_KEY=... LLM_MODEL_NAME=glm-5-3-flash-260828 \
@@ -207,8 +208,8 @@ func (s *TrajectoryUIRealE2ESuite) TestUI_真链八路由全非空() {
 			s.Require().NotEmpty(wsRecords, "WS 面 records 应非空")
 		}
 	}
-	// ③④⑤⑥⑦ 真链读面核心契约走 WS RPC 面（同 AgentServer 同 host；
-	// HTTP 面挂 D-22.11-2，skip 段在用例尾部）。
+	// ③④⑤⑥⑦ 真链读面核心契约先走 WS RPC 面（同 AgentServer 同 host），
+	// 随后 HTTP 面 200 矩阵回归（D-22.11-2 已修）。
 	// records 先行：sequences 解析依赖 records 里的 sequence hash。
 	result, _ := subjectFrame.Payload["result"].(map[string]any)
 	s.Require().NotNil(result, "subject.get 应有 result")
@@ -258,13 +259,26 @@ func (s *TrajectoryUIRealE2ESuite) TestUI_真链八路由全非空() {
 		map[string]any{"session_id": sid, "format": "openjiuwen.trajectory.archive", "archive_version": 2})
 	s.Require().True(archiveFrame.OK, "archive.open 应成功，err=%s code=%s", archiveFrame.Error, archiveFrame.Code)
 
-	// D-22.11-2 证据留痕：HTTP 读面真链 500 deadline exceeded（WS 面同 RPC
-	// 秒回 ok——本用例前段已断言）。缺陷挂账后启用 HTTP 200 矩阵断言。
-	httpStatus, httpBody := s.getJSON(base + "/api/trajectory/sessions/" + sid + "/subjects/main/records")
-	s.T().Logf("[dbg] D-22.11-2 records HTTP status=%d body=%s", httpStatus, truncateJSON(httpBody))
-	if httpStatus != 200 {
-		s.T().Skipf("D-22.11-2 未修复：HTTP 读面真链 %d（已挂账；WS 面断言全绿见前段）", httpStatus)
+	// ⑩ D-22.11-2 修复回归：HTTP 读面真链 200 矩阵（本地 handler 直答修复后）
+	for _, pathName := range []string{
+		"/api/trajectory/sessions/" + sid + "/subjects",
+		"/api/trajectory/sessions/" + sid + "/stream-frames?since_frame_seq=0&limit=50",
+		"/api/trajectory/sessions/" + sid + "/checkpoints",
+		"/api/trajectory/sessions/" + sid + "/usage",
+	} {
+		status, respBody := s.getJSON(base + pathName)
+		if status != 200 {
+			s.T().Logf("[dbg] %s -> %d %s", pathName, status, truncateJSON(respBody))
+		}
+		s.Require().Equal(200, status, "%s HTTP 读面应 200（D-22.11-2 修复后）", pathName)
 	}
+	recordsStatus, recordsBody := s.getJSON(base + "/api/trajectory/sessions/" + sid + "/subjects/main/records?limit=1000")
+	if recordsStatus != 200 {
+		s.T().Logf("[dbg] records %d %s", recordsStatus, truncateJSON(recordsBody))
+	}
+	s.Require().Equal(200, recordsStatus, "records HTTP 读面应 200（D-22.11-2 修复后）")
+	records := mapSlice(recordsBody, "records")
+	s.Require().NotEmpty(records, "records HTTP 面应非空")
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
