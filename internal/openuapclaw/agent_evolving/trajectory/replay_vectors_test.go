@@ -140,6 +140,31 @@ func TestReplayVectors_九向量对拍(t *testing.T) {
 				expCodes = append(expCodes, c.(string))
 			}
 			require.Equal(t, expCodes, gotCodes, "%s issue 码或顺序漂移", name)
+
+			// window_contents（可选）：指定窗口的消息 content 序列。
+			// Python: test_windows.py test_replay_matches_shared_vector 同款子断言。
+			if rawContents, ok := expected["window_contents"].(map[string]any); ok {
+				for winID, expContents := range rawContents {
+					var winWindow []map[string]any
+					for _, subjectWindows := range replay.Windows {
+						if w, ok := subjectWindows[winID]; ok {
+							winWindow = w
+							break
+						}
+					}
+					require.NotNil(t, winWindow, "%s 窗口 %s 缺失", name, winID)
+					var gotContents []string
+					for _, msg := range winWindow {
+						gotContents = append(gotContents, msg["content"].(string))
+					}
+					var expList []string
+					for _, c := range expContents.([]any) {
+						expList = append(expList, c.(string))
+					}
+					require.Equal(t, expList, gotContents,
+						"%s 窗口 %s 的消息 content 序列漂移", name, winID)
+				}
+			}
 		})
 	}
 }
