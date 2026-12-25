@@ -107,7 +107,7 @@ func ModelResponseText(value any) (string, error) {
 
 // pyStrip 首尾空白去除（对齐 Python str.strip()）。
 func pyStrip(value string) string {
-	return strings.Trim(value, " \t\n\r\v\f\x0b\x0c")
+	return strings.Trim(value, " \t\n\r\v\f")
 }
 
 // pyTruncateRunes 按字符截断（对齐 Python 切片语义）。

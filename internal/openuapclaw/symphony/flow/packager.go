@@ -233,7 +233,7 @@ func validateSimpleChain(skillPack map[string]any, recipeID string) error {
 	}
 	rawNodes, _ := skillPack["nodes"].(map[string]any)
 	rawEdges, edgesIsList := skillPack["edges"].([]any)
-	if rawNodes == nil || len(rawNodes) < 2 || !edgesIsList {
+	if len(rawNodes) < 2 || !edgesIsList {
 		return notChain()
 	}
 	indegree := map[string]int{}
