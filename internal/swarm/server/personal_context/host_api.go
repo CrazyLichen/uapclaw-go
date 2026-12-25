@@ -156,8 +156,12 @@ func NewPersonalContextHostAPI(home string, cfg *config.Config) *PersonalContext
 		errLang:    "zh",
 	}
 	// Python host_api.py:765：self._personal_context = PersonalContext(home=self._home)
-	// 挂账②回收：coreRuntime 真身注入（缝1 工厂表空态，24.3b 注册 9 源工厂）。
-	h.core = corepc.NewPersonalContext(absHome, nil)
+	// 挂账②回收：coreRuntime 真身注入。缝1 工厂表（personal_context.py:83-92 _PROVIDER_TYPES）：
+	// 24.3b 批1 注册 local_files，其余 8 源随批2/批3 注册；配置了未注册 provider 时
+	// CreateFetchProvider 报 unknown provider（缝1 注释保留至批3 终删）。
+	h.core = corepc.NewPersonalContext(absHome, map[string]corepc.ContextFetchServiceFactory{
+		"local_files": corepc.NewLocalFilesFetchService,
+	})
 	h.refreshErrorLanguage()
 	return h
 }
