@@ -58,7 +58,7 @@ func TestSubmitEvolution_坏输入三态(t *testing.T) {
 	}
 	// capture_mode 非法
 	_, err = runtime.SubmitEvolution(nil, map[string]any{
-		"graph": map[string]any{"id": "g1"}, "graph_snapshot": map[string]any{"static_revision": "1"},
+		"graph": map[string]any{"id": "g1"}, "graph_snapshot": map[string]string{"static_revision": "1"},
 	}, "s1", "mode")
 	if err == nil || err.Error() != "capture_mode must be agent or team" {
 		t.Fatalf("err = %v", err)
@@ -86,7 +86,7 @@ func TestSubmitEvolution_受理降级后flow投影(t *testing.T) {
 				map[string]any{"source": "a", "target": "b", "metadata": map[string]any{"success": true}},
 			},
 		},
-		"graph_snapshot": map[string]any{"static_revision": "1", "observation_revision": "0"},
+		"graph_snapshot": map[string]string{"static_revision": "1", "observation_revision": "0"},
 		"quality_flags":  []any{"truncated_trace", "partial"},
 	}
 	result, err := runtime.SubmitEvolution(nil, execution, "s1", "team")
@@ -96,8 +96,12 @@ func TestSubmitEvolution_受理降级后flow投影(t *testing.T) {
 	if result.GraphReceipt == nil || !result.GraphReceipt.Accepted {
 		t.Fatalf("受理降级 receipt 应 Accepted=true: %+v", result.GraphReceipt)
 	}
-	// 非 success 不投影
-	failed := deepCopyAny(execution).(map[string]any)
+	// 非 success 不投影（浅拷贝构造：deepCopyAny JSON 往返会改载形，
+	// rail 真实传入是 string 载形——不模拟解码面）
+	failed := map[string]any{}
+	for key, value := range execution {
+		failed[key] = value
+	}
 	failed["outcome"] = "failed"
 	result2, err := runtime.SubmitEvolution(nil, failed, "s1", "agent")
 	if err != nil || result2.GraphReceipt == nil || len(result2.NewCandidates) != 0 {

@@ -744,7 +744,6 @@ func (r *SymphonyGraphEvolutionRail) OnAfterInvoke(ctx context.Context, cbc *age
 // after_invoke 内 suppress/cancelled/interrupt 三分支的门控合并，D-16.7-2）。
 func (r *SymphonyGraphEvolutionRail) AllowEvolutionTrigger(trigger EvolutionTriggerPoint, cbc *agentinterfaces.AgentCallbackContext) bool {
 	if r.submitEvolution == nil && r.inputConsumer == nil {
-		logger.Warn(logComponent).Msg("DBG gate no submitter")
 		return false
 	}
 	capture := r.resolveSymphonyCapture(cbc)

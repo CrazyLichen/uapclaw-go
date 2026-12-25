@@ -254,35 +254,30 @@ func (r *SymphonyRuntime) Aclose() error {
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
 // snapshotFromPlan 计划图快照解析（对齐 runtime.py:207 _snapshot_from_plan）。
-func snapshotFromPlan(plannedGraph map[string]any) map[string]any {
+// 载形定死 rail 真实类型 map[string]string（D-16.7 normalizedGraphSnapshot
+// 产物；提交通道全进程内，无 JSON 跨进程解码面——偏差 D-16.8a-9 终态收窄）。
+func snapshotFromPlan(plannedGraph map[string]any) map[string]string {
 	if plannedGraph == nil {
 		return nil
 	}
-	return snapshotDictFrom(plannedGraph["graph_snapshot"])
+	value, isMap := plannedGraph["graph_snapshot"].(map[string]string)
+	if !isMap {
+		return nil
+	}
+	return value
 }
 
 // snapshotFromExecution 执行图快照解析（对齐 runtime.py:215）。
-// 兼容两种载形：map[string]any（跨进程 JSON 解码）与 map[string]string
-// （rail normalizedGraphSnapshot 归一产物——16.7 落形态，e2e 实证修复
-// D-16.8a-9：仅断言 any 形会丢失 rail 快照致 invoke-start snapshot 校验炸）。
-func snapshotFromExecution(executionGraph map[string]any) map[string]any {
-	return snapshotDictFrom(executionGraph["graph_snapshot"])
-}
-
-// snapshotDictFrom 快照字典归一（any/string 两载形收敛为 map[string]any；
-// Python dict 无类型二义，Go 侧 rail 内部形态与提交通道形态并存需收敛）。
-func snapshotDictFrom(value any) map[string]any {
-	switch v := value.(type) {
-	case map[string]any:
-		return v
-	case map[string]string:
-		out := make(map[string]any, len(v))
-		for key, text := range v {
-			out[key] = text
-		}
-		return out
+// 载形同 snapshotFromPlan（D-16.8a-9：仅认 rail 真实类型，跨进程解码面不存在）。
+func snapshotFromExecution(executionGraph map[string]any) map[string]string {
+	if executionGraph == nil {
+		return nil
 	}
-	return nil
+	value, isMap := executionGraph["graph_snapshot"].(map[string]string)
+	if !isMap {
+		return nil
+	}
+	return value
 }
 
 // taskOutcome 任务结果归一（对齐 runtime.py:225 _task_outcome；⚠️ 依赖

@@ -97,7 +97,7 @@ func (s *FlowChainSuite) executionPayload(traceID string) map[string]any {
 	return map[string]any{
 		"trace_id": traceID, "query": "做海报加二维码", "outcome": "success",
 		// rail invoke-start 注入的图谱快照（16.7 装配形态：CurrentArtifact 版本锚定）
-		"graph_snapshot": map[string]any{"static_revision": "1", "observation_revision": "0"},
+		"graph_snapshot": map[string]string{"static_revision": "1", "observation_revision": "0"},
 		"graph": map[string]any{
 			"id": "g-" + traceID, "type": "execution_graph", "directed": true,
 			"nodes": map[string]any{
