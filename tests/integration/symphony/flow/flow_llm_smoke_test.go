@@ -37,7 +37,7 @@ func (s *LLMSmokeSuite) SetupTest() {
 	s.root = s.T().TempDir()
 	apiBase := os.Getenv("LLM_API_BASE")
 	if apiBase == "" {
-		apiBase = "https://ark.cn-beijing.volces.com/api/v3"
+		apiBase = "https://ark.cn-beijing.volces.com/api/coding/v3"
 	}
 	model := os.Getenv("LLM_MODEL")
 	if model == "" {
