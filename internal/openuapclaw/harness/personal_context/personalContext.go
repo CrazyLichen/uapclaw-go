@@ -20,6 +20,7 @@ import (
 
 	"github.com/uapclaw/uapclaw-go/internal/common/exception"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/embedding"
 )
 
 // ──────────────────────────── 常量 ────────────────────────────
@@ -1023,8 +1024,10 @@ func (e *stopEvent) Wait(ctx context.Context, timeout time.Duration) error {
 // NewPersonalContext 创建 Core 聚合单例。
 // Python: personal_context.py:411 __init__
 // providerFactories 为缝1 工厂表（24.3a 恒空表，D-24.3a-1）。
-func NewPersonalContext(home string, providerFactories map[string]ContextFetchServiceFactory,
-	pipelineEmbedding PipelineEmbedding) *PersonalContext {
+// 偏差回收（spec 24.3b Task6）：pipelineEmbedding 构造参数删除——Python 在
+// pipeline __init__ 内由 embedding_config 构造 APIEmbedding（context_pipeline.py:7614-7627），
+// Go 对齐为 ActivateRuntime 链内构造。
+func NewPersonalContext(home string, providerFactories map[string]ContextFetchServiceFactory) *PersonalContext {
 	expanded := home
 	if strings.HasPrefix(expanded, "~") {
 		if userHome, homeErr := os.UserHomeDir(); homeErr == nil {
@@ -1056,7 +1059,6 @@ func NewPersonalContext(home string, providerFactories map[string]ContextFetchSe
 		fetchStopPhases:          map[string]string{},
 		invalidatedFetchRuns:     map[pipelineRunKey]struct{}{},
 		providerFactories:        providerFactories,
-		pipelineEmbedding:        pipelineEmbedding,
 		queryExecutor:            newQueryExecutor(),
 	}
 }
@@ -1620,6 +1622,27 @@ func (p *PersonalContext) activateRuntimeImpl(ctx context.Context) error {
 	// 停止后的运行时永不复用旧队列：上一个 pipeline 已在生命周期到达
 	// STOPPED 前排空或失败全部项，新队列是新消费者唯一可见的队列。
 	p.pipelineQueue = NewPipelineQueue()
+	// embedding 构造（Python context_pipeline.py:7614-7627：embedding_config 非 None
+	// 时构造 APIEmbedding(timeout=15, max_retries=1, max_batch_size=8, max_concurrent=2)；
+	// 构造失败 → fallback 激活。Go 构造无 IO 恒成功，运行期失败由 pipeline
+	// 的 embeddingFallbackActive 承担）。
+	var embedder PipelineEmbedding
+	if p.embeddingModelName != "" && p.embeddingBaseURL != "" && p.embeddingAPIKey != "" {
+		// 窄接口适配（依赖倒置方向：Core 依赖 retrieval 能力，对齐规则 10.2 窄接口口径）
+		embedder = &pipelineEmbeddingAdapter{
+			inner: embedding.NewAPIEmbedding(embedding.EmbeddingConfig{
+				ModelName: p.embeddingModelName,
+				BaseURL:   p.embeddingBaseURL,
+				APIKey:    p.embeddingAPIKey,
+			},
+				embedding.WithAPITimeout(15*time.Second),
+				embedding.WithAPIMaxRetries(1),
+				embedding.WithAPIMaxBatchSize(8),
+				embedding.WithAPIMaxConcurrent(2)),
+		}
+		logger.Debug(logger.ComponentAgentCore).Msg("PersonalContext semantic embedding state=configured")
+	}
+	p.pipelineEmbedding = embedder
 	pipeline = NewContextPipelineService(p.home, config, p.pipelineQueue, p.pipelineEmbedding,
 		reportPipelinePhase, reportPipelineProfile, reportPipelineResult)
 	if err := pipeline.Start(ctx); err != nil {

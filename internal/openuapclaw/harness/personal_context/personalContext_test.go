@@ -63,7 +63,7 @@ func newTestPersonalContext(t *testing.T, failOnFetch bool) (*PersonalContext, *
 		"local_files": func(config *PersonalContextFetchServiceConfig, home string) (ContextFetchService, error) {
 			return provider, nil
 		},
-	}, nil)
+	})
 	config := &PersonalContextConfig{StrategyProfile: "rules"}
 	config.CollectionEnabled = true
 	config.MaxPagesPerDirectory = DefaultMaxPagesPerDirectory
@@ -211,7 +211,7 @@ func TestPersonalContext_AgentUse开关(t *testing.T) {
 
 // TestPersonalContext_Seam1空表 测试未知 provider 报错（缝1 空表语义）。
 func TestPersonalContext_Seam1空表(t *testing.T) {
-	core := NewPersonalContext(t.TempDir(), nil, nil)
+	core := NewPersonalContext(t.TempDir(), nil)
 	config := &PersonalContextConfig{StrategyProfile: "rules"}
 	config.CollectionEnabled = true
 	config.MaxPagesPerDirectory = DefaultMaxPagesPerDirectory
@@ -238,4 +238,45 @@ func TestShutdown_执行器关停(t *testing.T) {
 	require.Error(t, err, "关停后新查询应报错")
 	// Shutdown 幂等
 	core.Shutdown()
+}
+
+// ──────────────────────────── embedding 激活（24.3b ⑪） ────────────────────────────
+
+// TestActivateRuntime_有嵌入配置构造Embedder 测试三值齐时 ActivateRuntime 构造 embedder。
+func TestActivateRuntime_有嵌入配置构造Embedder(t *testing.T) {
+	core, _ := newTestPersonalContext(t, false)
+	require.NoError(t, core.SetEmbeddingConfiguration("test-model", "http://127.0.0.1:9/embeddings", "k"))
+	result, err := core.RunFetch(context.Background(), nil)
+	require.NoError(t, err)
+	require.Equal(t, "accepted", result["state"])
+	// 等待 run 终结后 pipeline 仍在（激活链构造 embedder）
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		core.fetchMu.Lock()
+		_, active := core.activeFetchRunTasks["svc"]
+		core.fetchMu.Unlock()
+		if !active {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	require.NotNil(t, core.pipelineEmbedding)
+}
+
+// TestActivateRuntime_无配置走规则回落 测试未配置 embedding 时 embedder 恒 nil。
+func TestActivateRuntime_无配置走规则回落(t *testing.T) {
+	core, _ := newTestPersonalContext(t, false)
+	_, err := core.RunFetch(context.Background(), nil)
+	require.NoError(t, err)
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		core.fetchMu.Lock()
+		_, active := core.activeFetchRunTasks["svc"]
+		core.fetchMu.Unlock()
+		if !active {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	require.Nil(t, core.pipelineEmbedding)
 }

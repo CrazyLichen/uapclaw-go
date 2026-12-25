@@ -157,7 +157,7 @@ func NewPersonalContextHostAPI(home string, cfg *config.Config) *PersonalContext
 	}
 	// Python host_api.py:765：self._personal_context = PersonalContext(home=self._home)
 	// 挂账②回收：coreRuntime 真身注入（缝1 工厂表空态，24.3b 注册 9 源工厂）。
-	h.core = corepc.NewPersonalContext(absHome, nil, nil)
+	h.core = corepc.NewPersonalContext(absHome, nil)
 	h.refreshErrorLanguage()
 	return h
 }
