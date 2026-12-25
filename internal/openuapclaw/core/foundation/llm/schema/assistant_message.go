@@ -142,6 +142,12 @@ func (m *AssistantMessage) IsFinished() bool {
 	return m.FinishReason != FinishReasonNull
 }
 
+// GetReasoningContent 返回推理内容（思维链）。观测回调面以该访问器提取
+// reasoning 子 span 文本（callback_handler extractReasoningContent 接口形态）。
+func (m *AssistantMessage) GetReasoningContent() string {
+	return m.ReasoningContent
+}
+
 // ToOpenAIDict 转换为 OpenAI API 格式的 dict，供 LLM 请求使用。
 // 核心转换逻辑：
 //   - ToolCalls 从扁平格式转为 OpenAI 嵌套格式
