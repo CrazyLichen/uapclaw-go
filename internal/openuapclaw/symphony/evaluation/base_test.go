@@ -2,11 +2,13 @@ package evaluation
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/interfaces"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/models"
 )
 
@@ -211,4 +213,281 @@ func TestEvaluator_接口满足(t *testing.T) {
 	ev := NewEvaluationContext(testFingerprint())
 	result := (&fakeEvaluator{BaseEvaluator{MetricIDValue: "x", ScopeValue: EvaluationScopeTrace}}).Evaluate(context.Background(), ev)
 	assert.Equal(t, "x", result.MetricID)
+}
+
+// ──────────────────────────── LLM 判分机器测试 ────────────────────────────
+
+// fakeSymphonyLLM 脚本化 LLM 载体（记录提示词与调用次数）
+type fakeSymphonyLLM struct {
+	responses []any
+	errs      []error
+	prompts   []string
+	calls     int
+}
+
+// Invoke 实现 interfaces.SymphonyLLM
+func (f *fakeSymphonyLLM) Invoke(ctx context.Context, messages interfaces.SymphonyMessages, options *interfaces.InvokeOptions) (any, error) {
+	index := f.calls
+	f.calls++
+	if len(messages.Items) > 0 {
+		if content, ok := messages.Items[0]["content"].(string); ok {
+			f.prompts = append(f.prompts, content)
+		}
+	}
+	if index < len(f.errs) && f.errs[index] != nil {
+		return nil, f.errs[index]
+	}
+	if index < len(f.responses) {
+		return f.responses[index], nil
+	}
+	return nil, assert.AnError
+}
+
+// fakeAssistantMessage 对象形态模型响应（对齐 assistant-message）
+type fakeAssistantMessage struct {
+	Content       string
+	ParserContent any
+}
+
+// fakeTextItem 列表元素对象形态
+type fakeTextItem struct {
+	Text string
+}
+
+// fakeJudge 判分评估器测试载体
+type fakeJudge struct {
+	LLMJudgeEvaluator
+}
+
+// newFakeJudge 构造判分评估器
+func newFakeJudge() *fakeJudge {
+	return &fakeJudge{LLMJudgeEvaluator{
+		BaseEvaluator:       BaseEvaluator{MetricIDValue: "demo", ScopeValue: EvaluationScopeStatic, RequiresLLMValue: true},
+		ResponseInstruction: "INSTR",
+		Rubric:              "RUBRIC",
+	}}
+}
+
+// TestLLMJudge_成功判分 验证 score=1/0 映射 pass/fail 与证据
+func TestLLMJudge_成功判分(t *testing.T) {
+	ev := NewEvaluationContext(testFingerprint())
+	ev.LLMEnabled = true
+	ev.LLM = &fakeSymphonyLLM{responses: []any{map[string]any{"score": 1.0, "reason": "好"}}}
+	judge := newFakeJudge()
+	result := judge.Evaluate(context.Background(), ev)
+	assert.Equal(t, models.MetricStatusPass, result.Status)
+	require.NotNil(t, result.Score)
+	assert.Equal(t, 1.0, *result.Score)
+	assert.Equal(t, "好", result.Reason)
+	assert.Equal(t, "llm", result.Details["evaluation_method"])
+	require.Len(t, result.Evidence, 1)
+	assert.Equal(t, "llm_judgment", result.Evidence[0].EvidenceType)
+	assert.Equal(t, "metric:demo", result.Evidence[0].Reference)
+	// 提示词首轮模板
+	fake := ev.LLM.(*fakeSymphonyLLM)
+	require.Len(t, fake.prompts, 1)
+	assert.True(t, strings.HasPrefix(fake.prompts[0], "RUBRIC\nINSTR\nEvaluation data:\n"))
+	assert.Contains(t, fake.prompts[0], "\"fingerprint\"")
+
+	// score=0 → fail
+	ev2 := NewEvaluationContext(testFingerprint())
+	ev2.LLMEnabled = true
+	ev2.LLM = &fakeSymphonyLLM{responses: []any{map[string]any{"score": 0.0, "reason": "差"}}}
+	result2 := judge.Evaluate(context.Background(), ev2)
+	assert.Equal(t, models.MetricStatusFail, result2.Status)
+	require.NotNil(t, result2.Score)
+	assert.Equal(t, 0.0, *result2.Score)
+}
+
+// TestLLMJudge_未启用或不配模型 验证 not_applicable evaluation_llm_unavailable
+func TestLLMJudge_未启用或不配模型(t *testing.T) {
+	ev := NewEvaluationContext(testFingerprint())
+	fake := &fakeSymphonyLLM{}
+	ev.LLM = fake
+	// llm_enabled=false
+	result := newFakeJudge().Evaluate(context.Background(), ev)
+	assert.Equal(t, models.MetricStatusNotApplicable, result.Status)
+	assert.Equal(t, "evaluation_llm_unavailable", result.Details["not_applicable_code"])
+	assert.Equal(t, 0, fake.calls)
+	// llm 为 nil
+	ev.LLMEnabled = true
+	ev.LLM = nil
+	result = newFakeJudge().Evaluate(context.Background(), ev)
+	assert.Equal(t, models.MetricStatusNotApplicable, result.Status)
+	assert.Equal(t, "evaluation_llm_unavailable", result.Details["not_applicable_code"])
+}
+
+// TestLLMJudge_空值三值评分 验证 allows_null_score 两分支
+func TestLLMJudge_空值三值评分(t *testing.T) {
+	nullResp := map[string]any{"score": nil, "reason": "不适用说明"}
+	ev := NewEvaluationContext(testFingerprint())
+	ev.LLMEnabled = true
+	ev.LLM = &fakeSymphonyLLM{responses: []any{nullResp, nullResp}}
+	judge := newFakeJudge()
+	judge.AllowsNullScore = true
+	result := judge.Evaluate(context.Background(), ev)
+	assert.Equal(t, models.MetricStatusNotApplicable, result.Status)
+	assert.Nil(t, result.Score)
+	assert.Equal(t, "llm_not_applicable", result.Details["not_applicable_code"])
+	assert.Equal(t, "llm", result.Details["evaluation_method"])
+	assert.Equal(t, "不适用说明", result.Reason)
+
+	// 不允许 null：契约失败重试一次后 fail-soft error
+	ev2 := NewEvaluationContext(testFingerprint())
+	fake := &fakeSymphonyLLM{responses: []any{nullResp, nullResp}}
+	ev2.LLMEnabled = true
+	ev2.LLM = fake
+	result2 := newFakeJudge().Evaluate(context.Background(), ev2)
+	assert.Equal(t, models.MetricStatusError, result2.Status)
+	assert.Equal(t, "Semantic evaluation failed (TypeError).", result2.Reason)
+	require.Len(t, result2.Failures, 1)
+	assert.Equal(t, "evaluation_llm_failed", result2.Failures[0].Code)
+	assert.Equal(t, "llm:demo", result2.Evidence[0].Reference)
+	assert.Equal(t, 2, fake.calls)
+}
+
+// TestLLMJudge_响应形态解析 验证 fence/列表/对象/parser_content 分支
+func TestLLMJudge_响应形态解析(t *testing.T) {
+	cases := []struct {
+		name     string
+		response any
+		want     models.MetricStatus
+	}{
+		{"fenced", "\n```json\n{\"score\":1,\"reason\":\"ok\"}\n```\n", models.MetricStatusPass},
+		{"单元素列表映射", []any{map[string]any{"score": 0.0, "reason": "no"}}, models.MetricStatusFail},
+		{"多元素拼接", []any{
+			map[string]any{"text": "{\"score\":1,"},
+			&fakeTextItem{Text: "\"reason\":\"拼接\"}"},
+		}, models.MetricStatusPass},
+		{"对象content", &fakeAssistantMessage{Content: "{\"score\":1,\"reason\":\"ok\"}"}, models.MetricStatusPass},
+		{"对象parser_content", &fakeAssistantMessage{ParserContent: map[string]any{"score": 1.0, "reason": "ok"}}, models.MetricStatusPass},
+		{"字符串列表", []string{"{\"score\":1,", "\"reason\":\"ok\"}"}, models.MetricStatusPass},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ev := NewEvaluationContext(testFingerprint())
+			ev.LLMEnabled = true
+			ev.LLM = &fakeSymphonyLLM{responses: []any{tc.response}}
+			result := newFakeJudge().Evaluate(context.Background(), ev)
+			assert.Equal(t, tc.want, result.Status, "reason=%s", result.Reason)
+		})
+	}
+}
+
+// TestLLMJudge_修复重试一次 验证契约失败带 previous output 重试成功/再失败
+func TestLLMJudge_修复重试一次(t *testing.T) {
+	ev := NewEvaluationContext(testFingerprint())
+	fake := &fakeSymphonyLLM{responses: []any{
+		"not json api_key=abcd1234",
+		map[string]any{"score": 1.0, "reason": "ok"},
+	}}
+	ev.LLMEnabled = true
+	ev.LLM = fake
+	result := newFakeJudge().Evaluate(context.Background(), ev)
+	assert.Equal(t, models.MetricStatusPass, result.Status)
+	require.Len(t, fake.prompts, 2)
+	retryPrompt := fake.prompts[1]
+	assert.Contains(t, retryPrompt, "The previous response did not satisfy the response contract.")
+	assert.Contains(t, retryPrompt, "Validation error:")
+	assert.Contains(t, retryPrompt, "JSONDecodeError")
+	assert.Contains(t, retryPrompt, "<previous_invalid_output>")
+	assert.Contains(t, retryPrompt, "</previous_invalid_output>")
+	assert.Contains(t, retryPrompt, "Re-evaluate against the original rubric and data")
+	// 上轮输出脱敏（敏感赋值被替换）
+	assert.NotContains(t, retryPrompt, "abcd1234")
+
+	// 再失败：第二次仍契约错误 → error（仅重试一次）
+	ev2 := NewEvaluationContext(testFingerprint())
+	fake2 := &fakeSymphonyLLM{responses: []any{"bad", "still bad"}}
+	ev2.LLMEnabled = true
+	ev2.LLM = fake2
+	result2 := newFakeJudge().Evaluate(context.Background(), ev2)
+	assert.Equal(t, models.MetricStatusError, result2.Status)
+	assert.Equal(t, "Semantic evaluation failed (JSONDecodeError).", result2.Reason)
+	assert.Equal(t, 2, fake2.calls)
+}
+
+// TestLLMJudge_调用异常不重试 验证首次 Invoke 报错直接 fail-soft
+func TestLLMJudge_调用异常不重试(t *testing.T) {
+	ev := NewEvaluationContext(testFingerprint())
+	fake := &fakeSymphonyLLM{errs: []error{assert.AnError, nil},
+		responses: []any{nil, map[string]any{"score": 1.0, "reason": "ok"}}}
+	ev.LLMEnabled = true
+	ev.LLM = fake
+	result := newFakeJudge().Evaluate(context.Background(), ev)
+	assert.Equal(t, models.MetricStatusError, result.Status)
+	assert.Contains(t, result.Reason, "Semantic evaluation failed (")
+	assert.Equal(t, 1, fake.calls)
+}
+
+// TestLLMJudge_前置校验短路 验证 ValidateContext 提前返回不调模型
+type shortCircuitJudge struct {
+	fakeJudge
+}
+
+// ValidateContext 覆写提前返回失败结果
+func (s *shortCircuitJudge) ValidateContext(ev *EvaluationContext) *models.MetricResult {
+	return s.Result(ev, nil, models.MetricStatusFail, "missing", nil, nil, nil, nil)
+}
+
+// TestLLMJudge_前置校验短路 验证 ValidateContext 命中即返回
+func TestLLMJudge_前置校验短路(t *testing.T) {
+	ev := NewEvaluationContext(testFingerprint())
+	fake := &fakeSymphonyLLM{}
+	ev.LLMEnabled = true
+	ev.LLM = fake
+	judge := &shortCircuitJudge{fakeJudge: *newFakeJudge()}
+	// Go 嵌入无虚方法分发：构造时绑定外层覆写方法（对齐 BaseScanner 先例）
+	judge.LLMJudgeEvaluator.validateContextHook = judge.ValidateContext
+	result := judge.Evaluate(context.Background(), ev)
+	assert.Equal(t, models.MetricStatusFail, result.Status)
+	assert.Equal(t, "missing", result.Reason)
+	assert.Equal(t, 0, fake.calls)
+}
+
+// TestValidateLLMResponse_契约错误文案 验证各契约失败消息逐字
+func TestValidateLLMResponse_契约错误文案(t *testing.T) {
+	cases := []struct {
+		name       string
+		response   any
+		allowsNull bool
+		wantDetail string
+	}{
+		{"缺score", map[string]any{"reason": "r"}, false, "TypeError: the response score is missing"},
+		{"缺reason", map[string]any{"score": 1.0}, false, "TypeError: the response reason is missing"},
+		{"reason空白", map[string]any{"score": 1.0, "reason": "  "}, false, "TypeError: the response reason is missing"},
+		{"null不允许", map[string]any{"score": nil, "reason": "r"}, false, "TypeError: the response score is not numeric"},
+		{"bool分数", map[string]any{"score": true, "reason": "r"}, false, "TypeError: the response score is not numeric"},
+		{"字符串分数", map[string]any{"score": "1", "reason": "r"}, false, "TypeError: the response score is not numeric"},
+		{"非二值", map[string]any{"score": 0.5, "reason": "r"}, false, "ValueError: the response score is not binary"},
+		{"空列表", []any{}, false, "ValueError: the model returned no response"},
+		{"非映射", 123, true, "TypeError: the model response is not a mapping"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, _, _, err := validateLLMResponse(tc.response, tc.allowsNull)
+			require.Error(t, err)
+			contract, ok := err.(*llmResponseContractError)
+			require.True(t, ok)
+			assert.Equal(t, tc.wantDetail, contract.detail)
+		})
+	}
+	// JSON 语法错误含行/列明细
+	_, _, _, _, err := validateLLMResponse("{bad", false)
+	require.Error(t, err)
+	contract := err.(*llmResponseContractError)
+	assert.Equal(t, "JSONDecodeError", contract.publicType)
+	assert.Contains(t, contract.detail, "line 1, column")
+	assert.Equal(t, "{bad", contract.previousOutput)
+}
+
+// TestSanitizeLLMResponsePreview_截断脱敏 验证 2000 上限与脱敏
+func TestSanitizeLLMResponsePreview_截断脱敏(t *testing.T) {
+	assert.Equal(t, "ok", sanitizeLLMResponsePreview("ok"))
+	redacted := sanitizeLLMResponsePreview("api_key=secret123")
+	assert.NotContains(t, redacted, "secret123")
+	long := strings.Repeat("a", llmResponsePreviewLimit+10)
+	preview := sanitizeLLMResponsePreview(long)
+	assert.Len(t, preview, llmResponsePreviewLimit)
+	assert.True(t, strings.HasSuffix(preview, "..."))
 }
