@@ -38,7 +38,7 @@ func NormalizeMetaName(raw string, fallback string) string {
 	}
 	first := text[0]
 	// 对齐 Python: not text[0].isdigit() and not ("a" <= text[0] <= "z") → fallback 前缀
-	if !((first >= 'a' && first <= 'z') || (first >= '0' && first <= '9')) {
+	if (first < 'a' || first > 'z') && (first < '0' || first > '9') {
 		text = fallback + "-" + text
 	}
 	if len(text) > 64 {
