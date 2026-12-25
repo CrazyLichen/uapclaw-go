@@ -258,20 +258,31 @@ func snapshotFromPlan(plannedGraph map[string]any) map[string]any {
 	if plannedGraph == nil {
 		return nil
 	}
-	value, isMap := plannedGraph["graph_snapshot"].(map[string]any)
-	if !isMap {
-		return nil
-	}
-	return value
+	return snapshotDictFrom(plannedGraph["graph_snapshot"])
 }
 
 // snapshotFromExecution 执行图快照解析（对齐 runtime.py:215）。
+// 兼容两种载形：map[string]any（跨进程 JSON 解码）与 map[string]string
+// （rail normalizedGraphSnapshot 归一产物——16.7 落形态，e2e 实证修复
+// D-16.8a-9：仅断言 any 形会丢失 rail 快照致 invoke-start snapshot 校验炸）。
 func snapshotFromExecution(executionGraph map[string]any) map[string]any {
-	value, isMap := executionGraph["graph_snapshot"].(map[string]any)
-	if !isMap {
-		return nil
+	return snapshotDictFrom(executionGraph["graph_snapshot"])
+}
+
+// snapshotDictFrom 快照字典归一（any/string 两载形收敛为 map[string]any；
+// Python dict 无类型二义，Go 侧 rail 内部形态与提交通道形态并存需收敛）。
+func snapshotDictFrom(value any) map[string]any {
+	switch v := value.(type) {
+	case map[string]any:
+		return v
+	case map[string]string:
+		out := make(map[string]any, len(v))
+		for key, text := range v {
+			out[key] = text
+		}
+		return out
 	}
-	return value
+	return nil
 }
 
 // taskOutcome 任务结果归一（对齐 runtime.py:225 _task_outcome；⚠️ 依赖
