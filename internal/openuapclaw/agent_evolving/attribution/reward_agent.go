@@ -129,6 +129,9 @@ func payloadProp() map[string]any {
 	}
 }
 
+// Payload 已提交载荷读面（22.10a agent 路径消费）。
+func (m *memoryRewardSink) Payload() map[string]any { return m.payload }
+
 // memoryRewardSink 内存提交汇（run.py:203 _MemoryRewardSink 的子包等价）。
 type memoryRewardSink struct {
 	payload map[string]any

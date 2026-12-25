@@ -5,8 +5,11 @@ import (
 	"strings"
 	"testing"
 
+	"fmt"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	llm "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 )
 
 // ──────────────────────────── 测试替身 ────────────────────────────
@@ -51,7 +54,7 @@ func TestRunDiagnosis_全降级矩阵(t *testing.T) {
 	taskParse := &TaskParseResult{TaskDescription: "任务", UserRequest: "请求"}
 
 	// ① 无交付物 → reward skipped
-	result, diagErr := RunDiagnosis("run1", "zh", goldenPool(), nil, "", taskParse, nil, KeywordModeRule, nil, 0.8, 8, nil)
+	result, diagErr := RunDiagnosis("run1", "zh", goldenPool(), nil, "", taskParse, nil, KeywordModeRule, nil, 0.8, 8, nil, nil, nil)
 	require.NoError(t, diagErr)
 	require.NotNil(t, result)
 	assert.Equal(t, SignalModeRuleJev, result.SignalMode)
@@ -61,17 +64,17 @@ func TestRunDiagnosis_全降级矩阵(t *testing.T) {
 
 	// ② 有交付物但引擎 nil → no model injected
 	taskParse.MessageArtifacts = [][2]string{{"main:1", "正文"}}
-	result, diagErr = RunDiagnosis("run2", "zh", goldenPool(), nil, "", taskParse, nil, KeywordModeRule, nil, 0.8, 8, nil)
+	result, diagErr = RunDiagnosis("run2", "zh", goldenPool(), nil, "", taskParse, nil, KeywordModeRule, nil, 0.8, 8, nil, nil, nil)
 	require.NoError(t, diagErr)
 	require.NotNil(t, result)
 	if rewardMeta, ok := result.RunMeta["reward"].(map[string]any); ok {
 		assert.Equal(t, "no model injected", rewardMeta["skipped"])
 	}
 
-	// ③ RewardEnabled + 桩引擎 → 失败回落（D-22.10-10）
+	// ③ RewardEnabled + 失败引擎 → 失败回落（D-22.10-10 真身失败同语义）
 	require.True(t, RewardEnabled())
-	stub := StubRewardEngine{}
-	result, diagErr = RunDiagnosis("run3", "zh", goldenPool(), nil, "", taskParse, nil, KeywordModeRule, nil, 0.8, 8, stub)
+	failingEngine := failingRewardEngine{}
+	result, diagErr = RunDiagnosis("run3", "zh", goldenPool(), nil, "", taskParse, nil, KeywordModeRule, nil, 0.8, 8, failingEngine, stubModelRoute(), nil)
 	require.NoError(t, diagErr)
 	require.NotNil(t, result)
 	assert.Equal(t, SignalModeRuleJev, result.SignalMode)
@@ -81,7 +84,7 @@ func TestRunDiagnosis_全降级矩阵(t *testing.T) {
 	}
 
 	// ④ 非空用户备注 → uncertain/user 信号追加
-	result, diagErr = RunDiagnosis("run4", "zh", goldenPool(), nil, "用户备注内容", taskParse, nil, KeywordModeRule, nil, 0.8, 8, nil)
+	result, diagErr = RunDiagnosis("run4", "zh", goldenPool(), nil, "用户备注内容", taskParse, nil, KeywordModeRule, nil, 0.8, 8, nil, nil, nil)
 	require.NoError(t, diagErr)
 	require.NotNil(t, result)
 	foundUser := false
@@ -92,6 +95,28 @@ func TestRunDiagnosis_全降级矩阵(t *testing.T) {
 	}
 	assert.True(t, foundUser, "用户备注应降级为 user 信号")
 }
+
+// failingRewardEngine 测试用恒失败引擎（22.10a 桩删除后的
+// 失败语义载体）。
+type failingRewardEngine struct{}
+
+// Run 恒失败。
+func (failingRewardEngine) Run(task string, artifacts []string, config map[string]any, options map[string]any) (map[string]any, error) {
+	return nil, fmt.Errorf("boom")
+}
+
+// stubModelRoute 测试路由（RouteFromModel 消费面）。
+func stubModelRoute() RewardModelRoute { return stubRoute{} }
+
+type stubRoute struct{}
+
+// RewardRoute route 字段。
+func (stubRoute) RewardRoute() (string, string, string, string, map[string]any, *bool, error) {
+	return "model", "http://fake", "key", "OpenAI", nil, nil, nil
+}
+
+// Build 编译面（agent 路径不触达）。
+func (stubRoute) Build() (*llm.Model, error) { return nil, fmt.Errorf("unused") }
 
 // TestKeepUserFeedback 反馈过滤（run.py:432）。
 func TestKeepUserFeedback(t *testing.T) {

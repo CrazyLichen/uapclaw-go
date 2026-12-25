@@ -625,6 +625,14 @@ func RunTaskParse(
 			}
 		}
 		if len(errorCalls) > 0 && len(reportCalls) == 0 {
+			if os.Getenv("UAPCLAW_REWARD_DEBUG") != "" {
+				content := ""
+				if response.Content != nil {
+					content = *response.Content
+				}
+				_ = os.WriteFile("/tmp/reward_task_parse_debug.json",
+					[]byte(fmt.Sprintf("calls=%v\ncontent=%s\n=====DIGEST=====\n%s", calls, content, digest)), 0o644)
+			}
 			args, _ := taskParseArguments(errorCalls[0]).(map[string]any)
 			errorType := stringOf(args["error_type"])
 			if errorType == "" {

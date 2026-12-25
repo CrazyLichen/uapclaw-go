@@ -138,6 +138,10 @@ func NewSkillManager(workspaceDir string) *SkillManager {
 	sm.state = sm.loadState()
 	// Python: self._normalize_state(state) — 规范化 state，确保类型正确
 	sm.normalizeState()
+	// Python: __init__ 末尾调用 _register_unmanaged_local_skills——把手拷入
+	// skills 目录、未经安装流程登记的本地技能补登记到 local_skills，使其与
+	// "导入本地技能"完全等价（可展示/卸载/查看详情/禁用）。
+	sm.registerUnmanagedLocalSkills()
 	return sm
 }
 
@@ -170,6 +174,9 @@ func (sm *SkillManager) HandleSkillsList(ctx context.Context, params map[string]
 		}
 	}
 
+	// Python: 每次列举前补登记手拷未登记的本地技能（非企业路径同步执行），
+	// 使其无需重启 server、刷新"我的技能"即可显示（与导入本地技能一致）。
+	sm.registerUnmanagedLocalSkills()
 	local := sm.scanLocalSkills()
 	builtin := sm.scanBuiltinSkills()
 	marketplace := sm.scanMarketplaceSkills()
@@ -2892,12 +2899,74 @@ func (sm *SkillManager) scanLocalSkills() []map[string]any {
 			name := toString(meta["name"])
 			if name != "" {
 				meta["source"] = sm.resolveSkillSource(name)
+				// Python: meta["installed"] = True（_scan_one_skill_dir）——本地目录扫描出的
+				// 技能视为已安装，前端据此决定卡片是"可勾选"还是"显示安装按钮"。
+				meta["installed"] = true
 				meta["enabled"] = GetSkillEnabled(sm.state, name)
 			}
 			skills = append(skills, meta)
 		}
 	}
 	return skills
+}
+
+// registerUnmanagedLocalSkills 补登记手拷入 skills 目录、未经任何安装流程登记的本地技能。
+// Python: SkillManager._register_unmanaged_local_skills（skill_manager.py）。
+//
+// 此类技能在 installed_plugins / local_skills 中均无记录：前端不会把它算进
+// "我的技能"，也无法像导入技能一样卸载/禁用/查看详情。补一条 local_skills
+// 记录（形状与 import_local 写入的一致）使其完全等价。内置技能（用户目录下
+// 与内置目录同名的文件夹）刻意排除，避免改变其来源/行为。登记名使用目录名。
+// Go 无企业版分支（Python 的 is_enterprise 路径），只对齐单机版语义。
+func (sm *SkillManager) registerUnmanagedLocalSkills() {
+	// Python 单线程 async；Go 侧并发调用点（skills.list 与导入链路并发）以 sm.mu
+	// 互斥保护 state 读写，与 HandleSkillsImportLocal 等持锁调用 addLocalSkill 对齐。
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
+
+	entries, err := os.ReadDir(sm.skillsDir)
+	if err != nil {
+		return
+	}
+
+	registered := GetRegisteredSkillNames(sm.state)
+	builtinDir := getBuiltinSkillsDir()
+	builtinExists := builtinDir != "" && dirExists(builtinDir)
+	changed := false
+
+	for _, entry := range entries {
+		if !entry.IsDir() || strings.HasPrefix(entry.Name(), "_") {
+			continue
+		}
+		child := filepath.Join(sm.skillsDir, entry.Name())
+		if sm.tryFindSkillFile(child) == "" {
+			continue
+		}
+		meta := sm.parseSkillMD(sm.tryFindSkillFile(child))
+		if meta == nil {
+			continue
+		}
+		name := entry.Name()
+		if name == "" || registered[name] {
+			continue
+		}
+		// 排除内置技能（用户目录下与 builtin 目录同名的文件夹），避免改变其来源/行为。
+		if builtinExists && dirExists(filepath.Join(builtinDir, name)) {
+			continue
+		}
+		sm.addLocalSkill(map[string]any{
+			"name":   name,
+			"origin": "local",
+			"source": "local",
+		})
+		registered[name] = true
+		changed = true
+	}
+
+	if changed {
+		// Python: if changed: self._refresh_agent_data_indexes()
+		sm.refreshAgentDataIndexes()
+	}
 }
 
 // collectSkillMDPaths 递归收集目录树下所有技能定义文件路径（SKILL.md/skill.md/Skill.md）。
