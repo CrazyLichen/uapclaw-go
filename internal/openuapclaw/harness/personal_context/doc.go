@@ -24,6 +24,8 @@
 //	├── contextPipeline.go              # 单文件 pipeline 全量（context_pipeline.py）
 //	├── cursorSelection.go              # 游标选择与有界游标（fetch/cursor_selection.py）
 //	├── fetchBase.go                    # fetch 四钩子契约 + 工厂签名（fetch/base.py）
+//	├── fetchRetry.go                   # provider 读取有界重试（fetch/retry.py；winerror 判定分 GOOS 文件）
+//	├── fetchLocalFiles.go               # 本地目录 provider（fetch/local_files.py；24.3b 批1）
 //	└── personalContext.go             # Core 编排单例（personal_context.py）
 //
 // 对应 Python 代码：openjiuwen/harness/personal_context/

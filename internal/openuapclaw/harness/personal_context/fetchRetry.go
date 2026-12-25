@@ -44,8 +44,8 @@ type RetryReadOptions struct {
 // retryMaxAttempts 最大尝试次数。Python: retry.py:16 _MAX_ATTEMPTS
 const retryMaxAttempts = 3
 
-// retryMaxJitterSeconds 抖动上限。Python: retry.py:18 _MAX_JITTER_SECONDS
-const retryMaxJitterSeconds = 250 * time.Millisecond
+// retryMaxJitter 抖动上限。Python: retry.py:18 _MAX_JITTER_SECONDS
+const retryMaxJitter = 250 * time.Millisecond
 
 // retryFileChangedErrno 并发修改错误的 errno。Python: retry.py:19 _FILE_CHANGED_ERRNO（ESTALE，缺省 116）
 const retryFileChangedErrno = syscall.ESTALE
@@ -221,10 +221,7 @@ func IsCandidateReadError(err error) bool {
 		return true
 	}
 	var numErr *strconv.NumError
-	if errors.As(root, &numErr) {
-		return true
-	}
-	return false
+	return errors.As(root, &numErr)
 }
 
 // RetryProviderRead 以固定的 PersonalContext 重试预算运行一次 provider 读取。
@@ -261,7 +258,7 @@ func RetryProviderRead[T any](operation func() (T, error), opts RetryReadOptions
 
 // jitterSeconds 随机抖动时长。Python: retry.py:45-46 _jitter_seconds
 func jitterSeconds() time.Duration {
-	return time.Duration(rand.Float64() * float64(retryMaxJitterSeconds))
+	return time.Duration(rand.Float64() * float64(retryMaxJitter))
 }
 
 // retrySafeLabelFor 日志标签白名单化。Python: retry.py:130-132 _safe_label

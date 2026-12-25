@@ -148,10 +148,8 @@ func (s *LocalFilesFetchService) Fetch(ctx context.Context, runID string, cursor
 	candidates []map[string]any, yield func(*FetchBatch) error) error {
 	_ = runID // Python: del run_id
 	nextCursor := map[string]any{}
-	if cursor != nil {
-		for key, value := range cursor {
-			nextCursor[key] = value
-		}
+	for key, value := range cursor {
+		nextCursor[key] = value
 	}
 	// Python: root = await asyncio.to_thread(_root_dir, self._config)
 	root, err := localFilesRootDir(s.config)
@@ -326,8 +324,9 @@ func localFilesScanFiles(root string) ([]map[string]any, error) {
 		// 目录与文件均按 (casefold, name) 排序（Python sorted(key=lambda v: (v.casefold(), v))）
 		sort.Slice(entries, func(i, j int) bool {
 			ni, nj := entries[i].Name(), entries[j].Name()
-			if strings.ToLower(ni) != strings.ToLower(nj) {
-				return strings.ToLower(ni) < strings.ToLower(nj)
+			li, lj := strings.ToLower(ni), strings.ToLower(nj)
+			if li != lj {
+				return li < lj
 			}
 			return ni < nj
 		})
