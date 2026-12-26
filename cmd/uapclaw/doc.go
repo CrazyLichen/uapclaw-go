@@ -23,6 +23,7 @@
 //	├── cmd.go           # 命令定义：newRootCmd / newChatCmd / newServeCmd / newAppCmd 等
 //	├── acp_cmd.go       # ACP 子命令实现：runAcpCmd / resolveAcpGatewayURL / bootstrapInprocServers
 //	├── acp_chat_cmd.go  # acp-chat 冒烟入口：runAcpChat / acpChatDeps / exitCodeFor（10.4.6）
+//	├── symphony_wiring.go # 16.11a：进程内 AgentServer 注入进程 Symphony 服务
 //	└── main.go          # Execute() + main()（//go:build !test 隔离，不参与覆盖率）
 //
 // 对应 Python 代码：无（Go 特有 CLI 入口）

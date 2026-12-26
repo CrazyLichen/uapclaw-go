@@ -170,6 +170,7 @@ func bootstrapInprocServers(ctx context.Context, cfg *config.Config) (*server.Ag
 	var agentServer *server.AgentServer
 	if chTransport != nil {
 		agentServer = server.NewAgentServer(cfg, chTransport)
+		wireSymphonyIntegration(agentServer)
 	}
 
 	// 创建 AppGatewayServer（AgentClient 会等待 AgentServer 就绪后发送 connection.ack）
