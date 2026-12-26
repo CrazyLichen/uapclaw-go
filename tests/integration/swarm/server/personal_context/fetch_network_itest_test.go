@@ -163,11 +163,16 @@ func (s *FetchNetworkSuite) Test04_github真链() {
 	}
 	master := s.sendUnary(schema.ReqMethodPersonalContextRuntimeSetMasterEnabled, map[string]any{"enabled": true})
 	s.Require().True(master.OK)
+	// Python 流：仓库凭据由 authorize_provider 管理（host_api.py:1554-1557 禁止
+	// service payload 携带 credentials）→ 先 authorize 落盘再建源
+	authResp := s.sendUnary(schema.ReqMethodPersonalContextFetchAuthorizeProvider,
+		map[string]any{"provider": "github", "credentials": map[string]any{"token": pat}})
+	s.Require().True(authResp.OK, "authorize: %v", authResp.Payload)
+	s.Require().Equal("authorized", authResp.Payload["state"])
 	service := map[string]any{
 		"service_id": "github-real-1", "provider": "github", "enabled": true,
 		"time_range": map[string]any{"mode": "all"},
 		"source":     map[string]any{"owner": "octocat", "repo": "hello-world", "resources": []any{"readme"}},
-		"credentials": map[string]any{"token": pat},
 	}
 	createResp := s.sendUnary(schema.ReqMethodPersonalContextFetchCreateService, map[string]any{"service": service})
 	s.Require().True(createResp.OK, "github 建源: %v", createResp.Payload)
@@ -184,11 +189,14 @@ func (s *FetchNetworkSuite) Test05_gitcode真链() {
 	}
 	master := s.sendUnary(schema.ReqMethodPersonalContextRuntimeSetMasterEnabled, map[string]any{"enabled": true})
 	s.Require().True(master.OK)
+	authResp := s.sendUnary(schema.ReqMethodPersonalContextFetchAuthorizeProvider,
+		map[string]any{"provider": "gitcode", "credentials": map[string]any{"pat": pat}})
+	s.Require().True(authResp.OK, "gitcode authorize: %v", authResp.Payload)
+	s.Require().Equal("authorized", authResp.Payload["state"])
 	service := map[string]any{
 		"service_id": "gitcode-real-1", "provider": "gitcode", "enabled": true,
 		"time_range": map[string]any{"mode": "all"},
 		"source":     map[string]any{"owner": "mindspore", "repo": "docs", "resources": []any{"readme"}},
-		"credentials": map[string]any{"pat": pat},
 	}
 	createResp := s.sendUnary(schema.ReqMethodPersonalContextFetchCreateService, map[string]any{"service": service})
 	s.Require().True(createResp.OK, "gitcode 建源: %v", createResp.Payload)
