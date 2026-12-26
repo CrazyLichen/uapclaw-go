@@ -5355,7 +5355,11 @@ func (d *DeepAgent) buildInteractionNextWork(
 	coord.IncrementIteration()
 	coord.SetLastResult(result)
 
-	state := d.LoadState(sess)
+	// 对齐 Python 单线程语义：对共享 runtime state 做「复制后改」——原地改
+	// StopConditionState/PendingFollowUps 会与 checkpointer 的异步序列化
+	// （json.Marshal 读同一指针）构成数据竞争（-race 实证），Python asyncio 单线程无此问题。
+	loaded := d.LoadState(sess)
+	state := *loaded
 	exported := coord.GetState()
 	state.StopConditionState = map[string]any{
 		"iteration":        exported.Iteration,
@@ -5364,9 +5368,10 @@ func (d *DeepAgent) buildInteractionNextWork(
 		"evaluator_states": exported.EvaluatorStates,
 	}
 	if ctrl != nil {
-		state.PendingFollowUps = append(state.PendingFollowUps, ctrl.DrainFollowUp()...)
+		followUps := append([]string{}, loaded.PendingFollowUps...)
+		state.PendingFollowUps = append(followUps, ctrl.DrainFollowUp()...)
 	}
-	d.saveState(sess, state)
+	d.saveState(sess, &state)
 
 	if resultType, _ := result["result_type"].(string); resultType == "interrupt" || coord.IsAborted() {
 		return nil
@@ -5375,11 +5380,12 @@ func (d *DeepAgent) buildInteractionNextWork(
 		return nil
 	}
 
-	state = d.LoadState(sess)
-	if len(state.PendingFollowUps) > 0 {
-		query := state.PendingFollowUps[0]
-		state.PendingFollowUps = state.PendingFollowUps[1:]
-		d.saveState(sess, state)
+	loaded = d.LoadState(sess)
+	if len(loaded.PendingFollowUps) > 0 {
+		state = *loaded
+		query := loaded.PendingFollowUps[0]
+		state.PendingFollowUps = append([]string{}, loaded.PendingFollowUps[1:]...)
+		d.saveState(sess, &state)
 
 		inputs := utils.DeepCopyMap(work.Inputs)
 		if inputs == nil {
