@@ -1010,6 +1010,9 @@ func AllReqMethods() []ReqMethod {
 		ReqMethodSkillsGraphCancel,
 		ReqMethodSkillsExperienceList,
 		ReqMethodSkillsExperienceRequest,
+		// Symphony 控制面（16.6a 新-d 常量漏登记 AllReqMethods，16.11a 接线批补登）
+		ReqMethodSymphonyGraphStatus,
+		ReqMethodSymphonyGraph,
 		// 插件
 		ReqMethodPluginsList,
 		ReqMethodPluginsInstall,

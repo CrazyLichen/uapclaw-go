@@ -12,11 +12,11 @@ import (
 // 30.8 -1：kb.task.subscribe 摘除（偏差登记：提交请求自动登记渠道）→ 286；
 // lifecycle +7：session.archive/unarchive/archived.list、project.sessions.archive/delete_archived、
 // cron.sessions.delete、project.lifecycle（web lifecycle 对齐批）→ 293；+1 session.get_metadata → 294；30.10 +1 kb.global.defaults 补登记（曾漏致 gateway unknown method）→ 295；31.5m-ui +3 kb.tag.list/create/delete → 298；
-// 领域十七 B2 +18：rsi.* 十八方法补登记（E2A→AgentRequest 转换曾报「不合法的 ReqMethod 值」）// 2026-12-12 自定义 MCP 连接器批 +8：mcp.* 八方法（Python MCP_* 自定义子集）→ 334；2026-12-21 22.9 批 +6：diagnosis.* 六方法 → 340）；2026-12-26 16.11a +6：skills.graph/experience 六方法 → 346
+// 领域十七 B2 +18：rsi.* 十八方法补登记（E2A→AgentRequest 转换曾报「不合法的 ReqMethod 值」）// 2026-12-12 自定义 MCP 连接器批 +8：mcp.* 八方法（Python MCP_* 自定义子集）→ 334；2026-12-21 22.9 批 +6：diagnosis.* 六方法 → 340）；2026-12-26 16.11a +8：skills.graph/experience 六方法 + Go-only symphony.graph_status/graph 补登记 → 348
 func TestAllReqMethods(t *testing.T) {
 	methods := AllReqMethods()
-	if len(methods) != 346 {
-		t.Fatalf("AllReqMethods() 返回 %d 个方法，want 346", len(methods))
+	if len(methods) != 348 {
+		t.Fatalf("AllReqMethods() 返回 %d 个方法，want 348", len(methods))
 	}
 
 	// 验证无重复
@@ -350,6 +350,29 @@ func TestReqMethod常量值与Python对齐(t *testing.T) {
 	// + skills.retrieval 五 handler 5 + 16.11a 六方法 6）
 	if len(tests) != 171 {
 		t.Errorf("Python 对齐测试覆盖 %d 个常量，want 171", len(tests))
+	}
+}
+
+// TestParseReqMethod_1611a控制面方法 验证 6 个新方法与 Go-only symphony.graph* 可解析
+// （16.6a 常量漏入 AllReqMethods 会让 ParseReqMethod 失败并退化为 chat.send）。
+func TestParseReqMethod_1611a控制面方法(t *testing.T) {
+	for _, want := range []ReqMethod{
+		ReqMethodSkillsGraphBuild,
+		ReqMethodSkillsGraphStatus,
+		ReqMethodSkillsGraphGet,
+		ReqMethodSkillsGraphCancel,
+		ReqMethodSkillsExperienceList,
+		ReqMethodSkillsExperienceRequest,
+		ReqMethodSymphonyGraphStatus,
+		ReqMethodSymphonyGraph,
+	} {
+		got, err := ParseReqMethod(string(want))
+		if err != nil {
+			t.Fatalf("ParseReqMethod(%q) 失败: %v", string(want), err)
+		}
+		if got != want {
+			t.Errorf("ParseReqMethod(%q) = %q, want %q", string(want), got, want)
+		}
 	}
 }
 
