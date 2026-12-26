@@ -253,16 +253,16 @@ func TestRailExecutor_Execute_before出错时走OnException和After(t *testing.T
 		return nil
 	})
 
-	assert.Equal(t, beforeErr, err)
-	assert.False(t, fnCalled) // fn 不应被执行
-	// before 错误走 on_exception → after(finally)
+	// 对齐 Python trigger: 普通 error 被吞，before 失败不进入 handleException → fn 照常执行
+	assert.NoError(t, err)
+	assert.True(t, fnCalled)
+	// before 普通 error 被吞 → 无 on_exception；after 走正常 finally 路径
 	assert.Equal(t, []interfaces.AgentCallbackEvent{
 		interfaces.CallbackBeforeModelCall,
-		interfaces.CallbackOnModelException,
 		interfaces.CallbackAfterModelCall,
 	}, firedEvents)
-	// exception 应被设置
-	assert.Equal(t, beforeErr, cbc.Exception())
+	// 普通 error 被吞，不设 exception（Python: trigger 吞异常不写 ctx.exception）
+	assert.NoError(t, cbc.Exception())
 }
 
 // TestRailExecutor_Execute_before出错无OnException 验证 before 出错但无 on_exception 时走 after(finally)
@@ -291,8 +291,8 @@ func TestRailExecutor_Execute_before出错无OnException(t *testing.T) {
 	re := NewRailExecutor(interfaces.CallbackBeforeModelCall, interfaces.CallbackAfterModelCall, "") // 无 on_exception
 	err := re.Execute(context.Background(), cbc, func() error { return nil })
 
-	assert.Equal(t, beforeErr, err)
-	// before 错误无 on_exception，但仍走 after(finally)
+	// 对齐 Python trigger: 普通 error 被吞 → before 视为成功继续走 fn → after 正常触发
+	assert.NoError(t, err)
 	assert.Equal(t, []interfaces.AgentCallbackEvent{
 		interfaces.CallbackBeforeModelCall,
 		interfaces.CallbackAfterModelCall,
@@ -338,12 +338,11 @@ func TestRailExecutor_Execute_before异常请求重试(t *testing.T) {
 		return nil
 	})
 
-	// 重试后成功
+	// 对齐 Python trigger: before 普通 error 被吞后不再进入 handleException，无重试
 	assert.NoError(t, err)
 	assert.True(t, fnCalled)
-	assert.Equal(t, 2, beforeCallCount) // before 被调用两次
-	// after 应触发两次（每次迭代都触发，finally 语义）
-	assert.Len(t, afterFired, 2)
+	assert.Equal(t, 1, beforeCallCount)
+	assert.Len(t, afterFired, 1)
 }
 
 // TestRailExecutor_Execute_context取消时跳过After 验证 context 取消后 after 事件被跳过
@@ -563,8 +562,8 @@ func TestRailExecutor_Execute_after回调出错无原始异常(t *testing.T) {
 		return nil // fn 成功
 	})
 
-	// 无原始异常时，返回 after 错误
-	assert.Equal(t, afterErr, err)
+	// 对齐 Python trigger: after 普通 error 被吞，Execute 返回 nil
+	assert.NoError(t, err)
 }
 
 // TestRailExecutor_Execute_重试仍失败 验证 on_exception 钩子不请求重试时直接返回错误

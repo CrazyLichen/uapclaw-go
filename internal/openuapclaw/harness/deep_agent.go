@@ -1457,6 +1457,18 @@ func (d *DeepAgent) Stream(ctx context.Context, inputs map[string]any, opts ...a
 			return nil
 		})
 
+		// Stream 外层 before/after 钩子失败：Python 侧该异常从 async generator 抛出
+		// （deep_agent.py:3465 的 lifecycle 不吞异常），由调用方接；Go 无法向已返回的
+		// channel 抛错，改为写 error 帧终止流。ctx 取消不写帧（对齐
+		// shouldReportStreamError：CancelledError 不产出 error 帧，react_agent.py:1549-1554）。
+		if streamErr != nil && !utils.Canceled(ctx) {
+			logger.Error(logComponent).
+				Str("event_type", "stream_lifecycle_error").
+				Err(streamErr).
+				Msg("before/after invoke hook failed in Stream")
+			emitStreamError(ctx, outCh, streamErr)
+		}
+
 		if sess != nil {
 			d.saveState(sess, nil)
 			d.clearState(sess, false)
@@ -1558,6 +1570,12 @@ func (d *DeepAgent) Config() agentinterfaces.AgentConfig {
 // Python: BaseAgent.ability_manager 属性
 func (d *DeepAgent) AbilityManager() agentinterfaces.AbilityManagerInterface {
 	return d.abilityManager
+}
+
+// PromptAttachmentManager 返回会话级动态提示词管理器（可为 nil）。
+// Python: DeepAgent.prompt_attachment_manager 属性（personal_context rail 消费面）。
+func (d *DeepAgent) PromptAttachmentManager() *hprompts.Manager {
+	return d.attachments
 }
 
 // SystemPromptBuilder 返回系统提示词构建器。

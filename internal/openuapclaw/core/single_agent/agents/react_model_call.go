@@ -14,7 +14,6 @@ import (
 	cschema "github.com/uapclaw/uapclaw-go/internal/common/schema"
 	"github.com/uapclaw/uapclaw-go/internal/common/utils"
 	ceinterface "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/interface"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/support"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/usage"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
@@ -84,11 +83,30 @@ func (a *ReActAgent) callModel(
 	// 同步刷新 ctx 上的绑定盒：同一条 ctx 链上的子代理委派能读到完整 14 键。
 	// Python: ctx.context_usage_attribution.clear() + update(attribution)（react_agent.py L1478-1479）
 	rail.UpdateUsageAttribution(ctx, usageAttribution)
-	err := rail.ModelCallRail.Execute(ctx, cbc, func() error {
+
+	// 调用模型。对齐 Python _call_model 的 try/except：
+	// 一次模型异常先经 _recover_from_model_exception 尝试恢复（ContextEngine 压缩等），
+	// 恢复成功则重建 ModelCallInputs 并重跑 before_model_call rails；失败保留原异常。
+	// Python 的 _railed_model_call 带 @rail 装饰器，Go 等价物是
+	// rail.ModelCallRail.Execute 包住 railedModelCall。
+	invoke := func() error {
 		var e error
 		result, e = a.railedModelCall(ctx, cbc, sess)
 		return e
-	})
+	}
+	err := rail.ModelCallRail.Execute(ctx, cbc, invoke)
+	if err != nil {
+		if _, ok := cbc.GetExtra("_model_exception_recovery_attempted"); ok {
+			// 已恢复过一次，直接把异常抛出（对齐 Python: raise）
+		} else if a.recoverFromModelException(ctx, cbc, err) {
+			cbc.SetExtra("_model_exception_recovery_attempted", true)
+			// 恢复钩子允许改上下文：重建 preview + ModelCallInputs 后再跑 rails
+			rebuilt := a.buildModelCallInputs(modelCtx, tools)
+			rebuilt.ContextUsageAttribution = usageAttribution
+			cbc.SetInputs(rebuilt)
+			err = rail.ModelCallRail.Execute(ctx, cbc, invoke)
+		}
+	}
 
 	// 恢复 inputs，确保 reactLoop 中 cbc.Inputs() 仍为 *InvokeInputs
 	cbc.SetInputs(savedInputs)
@@ -99,6 +117,51 @@ func (a *ReActAgent) callModel(
 	}
 
 	return result, err
+}
+
+// buildModelCallInputs 构造 ModelCallInputs（preview 消息 + tools + 归属）。
+// Python: _call_model / _railed_model_call 中的 ctx.inputs = ModelCallInputs(...)
+func (a *ReActAgent) buildModelCallInputs(modelCtx ceinterface.ModelContext, tools []cschema.ToolInfoInterface) *interfaces.ModelCallInputs {
+	previewMsgs := make([]llmschema.BaseMessage, 0)
+	previewPrompt := a.promptBuilder.Build()
+	if previewPrompt != "" {
+		previewMsgs = append(previewMsgs, llmschema.NewSystemMessage(previewPrompt))
+	}
+	if modelCtx != nil {
+		msgs, _ := modelCtx.GetMessages(0, true)
+		previewMsgs = append(previewMsgs, msgs...)
+	}
+	return &interfaces.ModelCallInputs{
+		Messages:       previewMsgs,
+		Tools:          tools,
+		ModelContext:   modelCtx,
+		ReactIteration: 0,
+	}
+}
+
+// recoverFromModelException 在上下文引擎支持 recover_from_model_exception 时尝试恢复。
+// Python: ReActAgent._recover_from_model_exception() (react_agent.py L1089-1125)
+func (a *ReActAgent) recoverFromModelException(
+	ctx context.Context,
+	cbc *interfaces.AgentCallbackContext,
+	exc error,
+) bool {
+	if a.contextEngine == nil {
+		return false
+	}
+	streaming := false
+	if v, ok := cbc.GetExtra("_streaming"); ok {
+		streaming, _ = v.(bool)
+	}
+	emitted := 0
+	if cbc.ModelVisibleOutputEmitted() {
+		emitted = 1
+	}
+	contextID := ""
+	if modelCtx := cbc.ModelContext(); modelCtx != nil {
+		contextID = modelCtx.ContextID()
+	}
+	return a.contextEngine.RecoverFromModelException(ctx, cbc.Session(), contextID, exc, streaming, emitted)
 }
 
 // railedModelCall 在 Rail 钩子内执行 LLM 调用。
@@ -244,7 +307,6 @@ func (a *ReActAgent) railedModelCall(ctx context.Context, cbc *interfaces.AgentC
 	}
 
 	var aiMsg *llmschema.AssistantMessage
-	overflowRecovered := false
 	// Python: model.py:30-56 write_llm_route——框架 register_sync 注册的流桥
 	// 在 LLM_ROUTE 事件触发时把 route_metadata 写成 llm_route chunk（session
 	// 由 contextvar get_current_session 注入）。Go 无 contextvar：改为在模型
@@ -255,26 +317,25 @@ func (a *ReActAgent) railedModelCall(ctx context.Context, cbc *interfaces.AgentC
 	// 会话注入从 contextvar 改为闭包——写入时机、chunk 形状、消费方完全一致。
 	routeWriteOff := writeLLMRouteDuring(sess)
 	defer routeWriteOff()
-	for {
-		// 分配本请求用量身份 + 冻结最终窗口报表（Python :1759-1781）：
-		// begin 在调用前执行，恢复重试因此成为新请求而非复用失败尝试的序号
-		//（Python :1425-1429 注释语义）；post_call 不得回查共享上下文。
-		a.beginContextUsageRequest(cbc)
-		a.freezeContextUsageReport(ctx, cbc, contextWindow, usageAttribution)
-		var err error
-		if isStreaming {
-			aiMsg, err = a.callLLMStream(ctx, cbc, llmModel, modelName, messages, contextTools, sess, extraKVPairs)
-		} else {
-			aiMsg, err = a.callLLMInvoke(ctx, llmModel, modelName, messages, contextTools, extraKVPairs)
-		}
-		if err == nil {
-			// 成功路径 emit（Python :1861/:1967）
-			a.emitContextUsage(ctx, cbc, sess, contextWindow, EmitParams{
-				Phase:         usage.PhasePostCall,
-				UsageMetadata: aiMsg.UsageMetadata,
-			})
-			break
-		}
+
+	// 分配本请求用量身份 + 冻结最终窗口报表（Python :1759-1781）：
+	// begin 在调用前执行，恢复重试因此成为新请求而非复用失败尝试的序号
+	//（Python :1425-1429 注释语义）；post_call 不得回查共享上下文。
+	a.beginContextUsageRequest(cbc)
+	a.freezeContextUsageReport(ctx, cbc, contextWindow, usageAttribution)
+	var err error
+	if isStreaming {
+		aiMsg, err = a.callLLMStream(ctx, cbc, llmModel, modelName, messages, contextTools, sess, extraKVPairs)
+	} else {
+		aiMsg, err = a.callLLMInvoke(ctx, llmModel, modelName, messages, contextTools, extraKVPairs)
+	}
+	if err == nil {
+		// 成功路径 emit（Python :1861/:1967）
+		a.emitContextUsage(ctx, cbc, sess, contextWindow, EmitParams{
+			Phase:         usage.PhasePostCall,
+			UsageMetadata: aiMsg.UsageMetadata,
+		})
+	} else {
 		// 拒图降级：请求里带了图、且错误属于「模型/端点不支持图片输入」时，
 		// 不抛错，而是造一条双语提示当 assistant 消息塞进上下文，让模型下一轮换方案。
 		// Python: react_agent.py L1850-1859（invoke）与 L1928-1936（stream）
@@ -293,36 +354,6 @@ func (a *ReActAgent) railedModelCall(ctx context.Context, cbc *interfaces.AgentC
 				Str("event_type", "image_input_unsupported").
 				Msg("model rejected image input, degrading to text guidance")
 			return degraded, nil
-		}
-		// 上下文溢出：压缩一次再重试本轮（只重试一次；流式已吐字则不允许，
-		// 否则会把已发送的前缀重发一遍）。Python: recover_from_model_context_overflow。
-		if !overflowRecovered && modelCtx != nil && a.contextEngine != nil &&
-			support.IsContextOverflowError(err) {
-			emitted := 0
-			if isStreaming && cbc.ModelVisibleOutputEmitted() {
-				emitted = 1
-			}
-			recovered := a.contextEngine.RecoverFromModelContextOverflow(
-				ctx, sess, modelCtx.ContextID(), isStreaming, emitted)
-			logger.Warn(logComponent).
-				Str("event_type", "context_overflow_recovery").
-				Bool("recovered", recovered).
-				Bool("streaming", isStreaming).
-				Int("stream_chunks_emitted", emitted).
-				Err(err).
-				Msg("model reported context overflow")
-			if recovered {
-				overflowRecovered = true
-				if buildErr := buildWindow(); buildErr != nil {
-					a.emitContextUsage(ctx, cbc, sess, contextWindow, EmitParams{Phase: usage.PhasePostCall})
-					return nil, buildErr
-				}
-				if inputs, ok := cbc.Inputs().(*interfaces.ModelCallInputs); ok {
-					inputs.Messages = messages
-					inputs.Tools = contextTools
-				}
-				continue
-			}
 		}
 		// 异常路径也发 post_call 快照（Python :1854/:1945）
 		a.emitContextUsage(ctx, cbc, sess, contextWindow, EmitParams{Phase: usage.PhasePostCall})

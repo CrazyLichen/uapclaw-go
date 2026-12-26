@@ -31,6 +31,7 @@ import (
 	llm "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	model_clients "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/embedding"
 )
 
 // 单进程采集处理与 Context 发布流水线（第一块：常量 + 纯算法层）。
@@ -104,6 +105,17 @@ type PipelineQueue struct {
 // max_retries=1, max_batch_size=8, max_concurrent=2) —— 参数化语义由构造层落实。
 type PipelineEmbedding interface {
 	EmbedDocuments(ctx context.Context, texts []string) ([][]float64, error)
+}
+
+// pipelineEmbeddingAdapter 适配 retrieval.embedding.APIEmbedding 到本包窄接口
+// （EmbedOption 变参收敛为无参调用；构造点 personalContext.go ActivateRuntime）。
+type pipelineEmbeddingAdapter struct {
+	inner *embedding.APIEmbedding
+}
+
+// EmbedDocuments 委托内嵌客户端。
+func (a *pipelineEmbeddingAdapter) EmbedDocuments(ctx context.Context, texts []string) ([][]float64, error) {
+	return a.inner.EmbedDocuments(ctx, texts)
 }
 
 // ContextPipelineService 处理排队批次并在每个完成的 fetch run 后发布一次。

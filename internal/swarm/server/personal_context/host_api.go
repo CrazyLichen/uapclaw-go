@@ -82,6 +82,10 @@ type coreRuntime interface {
 	SetEmbeddingConfiguration(modelName string, baseURL string, apiKey string) error
 	// RunFetch 手动采集轮（personal_context.py:1217）
 	RunFetch(ctx context.Context, serviceID *string) (map[string]any, error)
+	// GetAuthorizationStatus 共享 provider 授权状态（personal_context.py:571）
+	GetAuthorizationStatus(provider string) (map[string]any, error)
+	// AuthorizeProvider 启动或复用 provider 用户 OAuth（personal_context.py:627）
+	AuthorizeProvider(ctx context.Context, provider string, reauthorize bool) (map[string]any, error)
 	// StopFetchRun 停止活跃轮次（personal_context.py:1307）
 	StopFetchRun(ctx context.Context, serviceID string) error
 	// GetFetchRunStatus 运行记录（personal_context.py:1892）
@@ -156,8 +160,20 @@ func NewPersonalContextHostAPI(home string, cfg *config.Config) *PersonalContext
 		errLang:    "zh",
 	}
 	// Python host_api.py:765：self._personal_context = PersonalContext(home=self._home)
-	// 挂账②回收：coreRuntime 真身注入（缝1 工厂表空态，24.3b 注册 9 源工厂）。
-	h.core = corepc.NewPersonalContext(absHome, nil, nil)
+	// 挂账②回收：coreRuntime 真身注入。
+	// 缝1 工厂表已终闭合（D-24.3a-1 销账，2026-12-26 批3）：8 源与 Python
+	// personal_context.py:83-92 _PROVIDER_TYPES 逐一对应（cursor_selection 是
+	// 共用游标助手模块，不在工厂表中）。
+	h.core = corepc.NewPersonalContext(absHome, map[string]corepc.ContextFetchServiceFactory{
+		"local_files":       corepc.NewLocalFilesFetchService,
+		"github":            corepc.NewGithubFetchService,
+		"gitcode":           corepc.NewGitcodeFetchService,
+		"feishu":            corepc.NewFeishuFetchService,
+		"browser_bookmarks": corepc.NewBrowserBookmarksFetchService,
+		"zhihu_reader":      corepc.NewZhihuReaderFetchService,
+		"toutiao_reader":    corepc.NewToutiaoReaderFetchService,
+		"rss_feed":          corepc.NewRssFeedFetchService,
+	})
 	h.refreshErrorLanguage()
 	return h
 }
@@ -2074,69 +2090,192 @@ func (h *PersonalContextHostAPI) GetSource(sourceID string) (map[string]any, *Ho
 // GetAuthorizationStatus 读取 provider 凭据状态（Python get_authorization_status，host_api.py:1743-1819）
 func (h *PersonalContextHostAPI) GetAuthorizationStatus(provider string) (map[string]any, *HostError) {
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	normalizedProvider := strings.ToLower(strings.TrimSpace(provider))
 	if normalizedProvider == "" {
+		h.mu.Unlock()
 		return nil, raiseHostError("provider must be a non-empty string", "", nil, "parameter_invalid")
 	}
 	if _, isRepo := repositoryPATFields[normalizedProvider]; isRepo {
 		if h.storedConfig == nil {
+			h.mu.Unlock()
 			return repositoryAuthorizationResult(normalizedProvider, "not_authorized", nil, ""), nil
 		}
 		providerCredentials, _ := h.storedConfig["provider_credentials"].(map[string]any)
 		current, _ := providerCredentials[normalizedProvider].(map[string]any)
 		field := repositoryPATFields[normalizedProvider]
 		if current == nil || current[field] == nil {
+			h.mu.Unlock()
 			return repositoryAuthorizationResult(normalizedProvider, "not_authorized", nil, ""), nil
 		}
-		// Python host_api.py:1781-1796 真网络验证 _validate_repository_pat——
-		// D-24.3-4 空态：凭据存在但验证挂账 24.3b，统一返回未授权（24.3b 回填后恢复）
-		return repositoryAuthorizationResult(normalizedProvider, "not_authorized", nil, ""), nil
+		credential, _ := current[field].(string)
+		// Python host_api.py:1781-1796 真网络验证 _validate_repository_pat（D-24.3-4 已回收）。
+		// 验证在锁外执行：Python 同样在 operation_lock 释放后才发起网络调用。
+		h.mu.Unlock()
+		account, validationErr := validateRepositoryPat(context.Background(), normalizedProvider, credential)
+		if validationErr != nil {
+			return repositoryAuthorizationResult(normalizedProvider, "authorization_failed", nil,
+				LocalizeError(nil, h.errLang, "authorization_failed")), nil
+		}
+		return repositoryAuthorizationResult(normalizedProvider, "authorized", account, ""), nil
 	}
 	if normalizedProvider != "feishu" {
+		h.mu.Unlock()
 		return nil, raiseHostError("provider does not support authorization", "", nil, "authorization_unsupported")
 	}
 	if h.coreConfig == nil {
+		h.mu.Unlock()
 		return nil, raiseHostError("PersonalContext configuration must be set before provider authorization", "", nil, "not_configured")
 	}
-	// Python host_api.py:1798-1819 Core 设备码流程——D-24.3-4 空态返回未授权（⤴️ 24.3b feishu 源）
-	return repositoryAuthorizationResult(normalizedProvider, "not_authorized", nil, ""), nil
+	// Python host_api.py:1798-1819 Core 设备码流程（D-24.3-4 已回收：真委托 Core）
+	if h.core == nil {
+		h.mu.Unlock()
+		return nil, raiseHostError("PersonalContext core is unavailable", "", nil, "authorization_failed")
+	}
+	h.mu.Unlock()
+	result, err := h.core.GetAuthorizationStatus(normalizedProvider)
+	if err != nil {
+		return nil, raiseHostError("PersonalContext provider authorization status failed", "", err, "authorization_failed")
+	}
+	return LocalizePayload(result, h.errLang).(map[string]any), nil
 }
 
 // AuthorizeProvider 校验或发起 provider 授权（Python authorize_provider，host_api.py:1821-1957）。
-// D-24.3-4：github/gitcode 表单校验保留、网络验证与凭据落盘挂账 24.3b（空态返回未授权）；
-// feishu 设备码流程同样挂账 24.3b。
+// D-24.3-4 已回收：PAT 真验证 + 凭据落盘 + reauthorize 服务同步；feishu 走 Core 设备码流程。
 func (h *PersonalContextHostAPI) AuthorizeProvider(provider string, credentials map[string]any, reauthorize bool) (map[string]any, *HostError) {
 	normalizedProvider := strings.ToLower(strings.TrimSpace(provider))
 	if normalizedProvider == "" {
 		return nil, raiseHostError("provider must be a non-empty string", "", nil, "parameter_invalid")
 	}
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	if _, isRepo := repositoryPATFields[normalizedProvider]; isRepo {
 		field := repositoryPATFields[normalizedProvider]
 		if credentials == nil || len(credentials) != 1 || credentials[field] == nil {
+			h.mu.Unlock()
 			return nil, raiseHostError(normalizedProvider+" credentials must contain only "+field, "", nil, "credentials_invalid")
 		}
 		secret, okS := credentials[field].(string)
 		if !okS || strings.TrimSpace(secret) == "" {
+			h.mu.Unlock()
 			return nil, raiseHostError(normalizedProvider+" credential must be a non-empty string", "", nil, "credentials_invalid")
 		}
-		// Python host_api.py:1854-1926：真验证 + provider_credentials 落盘 + reauthorize 回填——
-		// D-24.3-4 空态：验证挂账 24.3b，不落盘凭据，统一返回未授权
-		return repositoryAuthorizationResult(normalizedProvider, "not_authorized", nil, ""), nil
+		normalizedSecret := strings.TrimSpace(secret)
+		// Python host_api.py:1854-1860：写路径真验证（锁外网络 I/O）
+		h.mu.Unlock()
+		account, validationErr := validateRepositoryPatForWrite(context.Background(), normalizedProvider, normalizedSecret)
+		if validationErr != nil {
+			return nil, validationErr
+		}
+		return h.persistRepositoryCredential(normalizedProvider, field, normalizedSecret, account, reauthorize)
 	}
 	if normalizedProvider != "feishu" {
+		h.mu.Unlock()
 		return nil, raiseHostError("provider does not support authorization", "", nil, "authorization_unsupported")
 	}
 	if credentials != nil {
+		h.mu.Unlock()
 		return nil, raiseHostError("feishu authorization does not accept credentials", "", nil, "credentials_invalid")
 	}
 	if h.coreConfig == nil {
+		h.mu.Unlock()
 		return nil, raiseHostError("PersonalContext configuration must be set before provider authorization", "", nil, "not_configured")
 	}
-	// Python host_api.py:1942-1957 Core 设备码流程——D-24.3-4 空态（⤴️ 24.3b feishu 源）
-	return repositoryAuthorizationResult(normalizedProvider, "not_authorized", nil, ""), nil
+	if h.core == nil {
+		h.mu.Unlock()
+		return nil, raiseHostError("PersonalContext core is unavailable", "", nil, "authorization_failed")
+	}
+	h.mu.Unlock()
+	// Python host_api.py:1942-1957：Core 设备码流程（真委托）
+	result, err := h.core.AuthorizeProvider(context.Background(), normalizedProvider, reauthorize)
+	if err != nil {
+		return nil, raiseHostError("PersonalContext provider authorization failed", "", err, "authorization_failed")
+	}
+	return LocalizePayload(result, h.errLang).(map[string]any), nil
+}
+
+// persistRepositoryCredential PAT 验证通过后的凭据落盘与服务同步。
+// Python: host_api.py:1862-1926（stored 更新 + reauthorize 服务回填 + 持久化三形态）
+func (h *PersonalContextHostAPI) persistRepositoryCredential(provider string, field string, secret string,
+	account map[string]string, reauthorize bool) (map[string]any, *HostError) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var stored map[string]any
+	if h.storedConfig != nil {
+		stored = deepCopyMap(h.storedConfig)
+	} else {
+		stored = initialStoredConfig(defaultModels(), false)
+	}
+	providerCredentials, _ := stored["provider_credentials"].(map[string]any)
+	if providerCredentials == nil {
+		providerCredentials = map[string]any{}
+	}
+	providerCredentials[provider] = map[string]any{field: secret}
+	stored["provider_credentials"] = providerCredentials
+	matchingServiceIDs := map[string]bool{}
+	if reauthorize {
+		services, _ := stored["fetch_services"].([]any)
+		for _, serviceAny := range services {
+			service, ok := serviceAny.(map[string]any)
+			if !ok || service["provider"] != provider {
+				continue
+			}
+			service["credentials"] = map[string]any{field: secret}
+			if serviceID, ok := service["service_id"].(string); ok {
+				matchingServiceIDs[serviceID] = true
+			}
+		}
+	}
+	models := defaultModels()
+	preparedStored, herr := prepareStoredConfig(stored, models)
+	if herr != nil {
+		return nil, herr
+	}
+	payload, serr := serializeConfig(preparedStored)
+	if serr != nil {
+		return nil, serr
+	}
+	if h.storedConfig == nil {
+		if herr := h.applyConfigurationLocked(preparedStored, preparedStored, payload, false, nil, ""); herr != nil {
+			return nil, herr
+		}
+	} else if reauthorize && len(matchingServiceIDs) > 0 {
+		// Python _apply_live_update_locked：apply/rollback 切换服务凭据
+		apply := func() *HostError { return h.replaceFetchServiceCredentialsLocked(preparedStored, matchingServiceIDs) }
+		rollback := func() *HostError { return h.replaceFetchServiceCredentialsLocked(h.storedConfig, matchingServiceIDs) }
+		if herr := h.applyLiveUpdateLocked(preparedStored, preparedStored, payload, apply, rollback, false, false); herr != nil {
+			return nil, herr
+		}
+	} else {
+		if herr := publishYaml(h.configPath, payload); herr != nil {
+			return nil, raiseHostError("PersonalContext provider credential could not be saved", "", herr,
+				"CONTEXT_PROACTIVE_FILE_EXECUTION_ERROR")
+		}
+		h.storedConfig = deepCopyMap(preparedStored)
+	}
+	return repositoryAuthorizationResult(provider, "authorized", account, ""), nil
+}
+
+// replaceFetchServiceCredentialsLocked 服务凭据热替换（Python _replace_fetch_service_credentials 装配缝）。
+func (h *PersonalContextHostAPI) replaceFetchServiceCredentialsLocked(stored map[string]any, matchingServiceIDs map[string]bool) *HostError {
+	if h.core == nil {
+		return nil
+	}
+	replacements := make([]*corepc.PersonalContextFetchServiceConfig, 0)
+	fetchServices, _ := stored["fetch_services"].([]any)
+	for _, serviceAny := range fetchServices {
+		service, ok := serviceAny.(map[string]any)
+		if !ok {
+			continue
+		}
+		serviceID, _ := service["service_id"].(string)
+		if !matchingServiceIDs[serviceID] {
+			continue
+		}
+		config, err := corepc.FetchServiceConfigFromDict(service)
+		if err == nil {
+			replacements = append(replacements, config)
+		}
+	}
+	return asHostError(h.core.ReplaceFetchServiceCredentials(replacements), "", "", "")
 }
 
 // Start 按需加载一次配置文件并启动 Core（Python start，host_api.py:1959-1992）。
