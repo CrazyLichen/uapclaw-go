@@ -25,7 +25,7 @@
 // SymphonyFlowEngine（flow_dir=graph 父/flow）；SubmitEvolutionAndNotify
 // 真链（恢复队列+候选推送 transport 接口注入缝——叶子包 adapter/evolution
 // EvolutionPushTransport，偏差 D-16.8a-7 终态）；候选
-// 数据源接 flow.ListCandidates；消费面 WS 注册 ⤴️16.11。
+// 数据源接 flow.ListCandidates；消费面 WS 注册已随 16.11a 接线（skills.experience.*/skills.graph.*）。
 //
 // 对应 Python 代码：jiuwenswarm/runtime/symphony/
 package symphony

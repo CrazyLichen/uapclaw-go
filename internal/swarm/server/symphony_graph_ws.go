@@ -1,13 +1,14 @@
 package server
 
-// symphony_graph_ws.go Symphony 图谱状态/载荷 RPC handler（16.6a 批二最小 handler，
-// 偏差 新-d：Python service.py 无独立 WS 模块——`_web_graph_payload`/
-// `graph_status` 的通道消费面；method 常量本批落，WS 转发接线随 16.11）。
+// symphony_graph_ws.go Symphony 图谱状态/载荷 RPC handler（16.6a 批二偏差
+// 新-d：Python service.py 无独立 WS 模块——`_web_graph_payload`/`graph_status`
+// 的 Go-only 通道消费面；16.11a 完成转发表登记与进程服务注入接线）。
 
 import (
 	"context"
 	"fmt"
 
+	swarmtools "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/tools"
 	swruntimesymphony "github.com/uapclaw/uapclaw-go/internal/swarm/runtime/symphony"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 )
@@ -46,6 +47,10 @@ func (s *AgentServer) handleSymphonyGraph(ctx context.Context, request *schema.A
 }
 
 // SetSymphonyService 注入 Symphony 应用装配服务（16.11 集成批接线入口）。
+// 同步进程单例，保证 SkillManager/Toolkit 与本服务共享同一实例。
 func (s *AgentServer) SetSymphonyService(service *swruntimesymphony.SwarmSymphonyService) {
 	s.symphonyService = service
+	if service != nil {
+		swarmtools.SetSwarmSymphonyService(service)
+	}
 }

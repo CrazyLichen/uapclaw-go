@@ -328,6 +328,9 @@ func (s *AgentServer) Start(ctx context.Context) error {
 	// 装配失败只告警不阻断启动（Python 侧 signals.degraded 后继续）。
 	s.initProactiveEngine(ctx)
 
+	// 16.11a：绑定 Symphony 候选推送传输并异步启动 Flow 候选恢复。
+	s.wireSymphonyRuntime()
+
 	ctx, s.cancel = context.WithCancel(ctx)
 	go s.run(ctx)
 
@@ -433,6 +436,9 @@ func (s *AgentServer) Stop() error {
 
 	// 7. 等待主循环退出
 	<-s.stopCh
+
+	// 16.11a：关闭 Symphony 应用服务（与启动恢复对称）。
+	s.closeSymphonyService()
 
 	logger.Info(logComponent).Msg("AgentServer stopped")
 	return nil

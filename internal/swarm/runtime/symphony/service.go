@@ -23,8 +23,8 @@ import (
 
 // CandidatePushTransport 候选审批卡推送传输（对齐 service.py:929-940 懒 import
 // 集合：RuntimeHostPushTransport + push_evolution_event；Go 经叶子包
-// server/adapter/evolution 的 EvolutionPushTransport 接口注入——16.11 server
-// 侧接线注入 sendPushFunc 适配，规则 10.2 使用方窄依赖；偏差 D-16.8a-7 终态）。
+// server/adapter/evolution 的 EvolutionPushTransport 接口注入——16.11a 已由
+// AgentServer 绑定 sendPush 适配，规则 10.2 使用方窄依赖；D-16.8a-7 已回收）。
 type CandidatePushTransport = evolutionhelpers.EvolutionPushTransport
 
 // flowStartTask Flow 启动恢复任务（Python asyncio.Task 承载：单飞 goroutine
@@ -74,9 +74,8 @@ type SwarmSymphonyService struct {
 	// recoveredCandidates 启动恢复候选挂起队列（service.py _recovered_candidates）
 	recoveredCandidates []flow.CombinationCandidate
 	// pushTransport 审批卡推送传输（CandidatePushTransport=叶子包接口注入；
-	// Python host_services.RuntimeHostPushTransport 等价承载——16.11 server
-	// 侧接线注入 sendPushFunc 适配，偏差 D-16.8a-7 终态；nil 时 notify warn
-	// 降级且不记守卫，对齐 Python push 失败可重推）
+	// 16.11a 由 AgentServer.wireSymphonyRuntime 绑定 SendPush（D-16.8a-7 回收）；
+	// nil 时 notify warn 降级且不记守卫，对齐 Python push 失败可重推）
 	pushTransport CandidatePushTransport
 	// installReceipts 安装回执
 	installReceipts map[string]map[string]any
@@ -523,7 +522,7 @@ func (s *SwarmSymphonyService) notifyCandidate(ctx context.Context, candidate *f
 	return nil
 }
 
-// SetPushTransport 注入审批卡推送传输（16.11 server 侧接线入口；测试注入缝）。
+// SetPushTransport 注入审批卡推送传输（16.11a Assembly 链路已接线；测试注入缝）。
 func (s *SwarmSymphonyService) SetPushTransport(transport CandidatePushTransport) {
 	s.pushTransport = transport
 }
