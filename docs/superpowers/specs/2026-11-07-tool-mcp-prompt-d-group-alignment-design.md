@@ -568,7 +568,7 @@ D-A → D-B 有依赖（D-02 的宽限钩子是 D-04 的一部分）。C/D/E 三
 | 编号 | Python 符号 + 位置 | Go 等价位置 | 偏差性质 | 理由 | 回收条件 |
 | --- | --- | --- | --- | --- | --- |
 | D-A-1 | `_resolve_max_output_chars`（`bash/_tool.py:113-126`）用 `min(200, value)` 把负数放大为 200 | `resolveBashMaxOutputChars` + schema `minimum:0` | 负数在 schema 层被拒，不进解析函数 | 模型传负数属非法输入，静默放大成 200 更危险 | 无（不回退） |
-| D-B-1 | 上游 `fe99da2` 同时引入 `ToolCallResilienceRail` 三层重试 | 不实现 | 功能裁剪 | 重试会给非幂等工具造成重复副作用；先解决挂死，失败交给模型自我纠正 | 产品确认需要工具级重试时 |
+| D-B-1 | 上游 `fe99da2` 同时引入 `ToolCallResilienceRail` 三层重试 | 不实现 | 功能裁剪 | 重试会给非幂等工具造成重复副作用；先解决挂死，失败交给模型自我纠正 | 产品确认需要工具级重试时。**✅ 已修订（2026-12-26）**：随 24.3c 一比一移植 ToolCallResilienceRail（internal/openuapclaw/harness/rails/toolCallResilienceRail.go），但仅挂到 PersonalContext 内部 agent_use 面；其他 agent 默认 rails 不变。见 docs/superpowers/specs/2026-12-26-24.3c-agent-use-design.md |
 | D-D-1 | `_is_binary_check_exempt`（`filesystem.py`）把 pdf/ipynb/image 合成一个判断 | `read_file.go:113` 内联三条件 | 结构等价，未抽函数 | Go 侧只有一处消费，抽函数无收益 | 出现第二个消费点时 |
 | D-E-1 | `McpToolResult` 作为 `invoke` 返回值的独立类型，`ability_manager` 用 `isinstance` 识别 | `Tool.Invoke` 签名固定 `(map, error)`，用 `__mcp_result__` 键携带结构体 | 携带方式不同，识别点相同 | 改 `Tool` 接口签名会波及全仓实现者 | Go 侧 `Tool.Invoke` 收敛为统一返回结构时 |
 
