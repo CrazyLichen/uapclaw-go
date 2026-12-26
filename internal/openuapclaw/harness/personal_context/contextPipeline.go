@@ -16468,3 +16468,986 @@ func (q *PipelineQueue) Size() int {
 	defer q.mu.Unlock()
 	return q.pending
 }
+
+// ──────────────────────────── agent recluster 映射带（24.3c）────────────────────────────
+// Python: context_pipeline.py:5617-6241（10 符号一比一移植）。
+
+// agentReclusterItem 一个 scope 根下可直接重排的条目集合。
+// Python: _agent_recluster_items 返回 tuple[list[Path], list[Path], set[str]]。
+type agentReclusterItem struct {
+	Directories []string
+	Pages       []string
+	Staying     map[string]struct{}
+}
+
+// agentReclusterScopeRoots 归一化并校验 scope 路径（去重、去嵌套）。
+// Python: context_pipeline.py:5617 _agent_recluster_scope_roots
+func agentReclusterScopeRoots(contextRoot string, scopePaths []string) ([]string, error) {
+	roots := make([]string, 0, len(scopePaths))
+	for _, value := range scopePaths {
+		raw := strings.TrimSpace(strings.ReplaceAll(value, "\\", "/"))
+		var root string
+		if raw == "" || raw == "." {
+			root = contextRoot
+		} else {
+			validated, err := validatedRelativePath(raw, "Context recluster scope")
+			if err != nil {
+				return nil, pipelineError("Context recluster scope escaped Context")
+			}
+			root = filepath.Join(contextRoot, filepath.FromSlash(validated))
+		}
+		if !withinRoot(root, contextRoot) {
+			return nil, pipelineError("Context recluster scope escaped Context")
+		}
+		if !pipelinePathIsDir(root) || pipelinePathIsLinkOrReparse(root) {
+			return nil, pipelineError("Context recluster scope is not a directory")
+		}
+		entries, err := os.ReadDir(extendedPath(root))
+		if err != nil {
+			return nil, pipelineError("Context recluster scope could not be inspected")
+		}
+		if len(entries) == 0 {
+			display := raw
+			if display == "" {
+				display = "."
+			}
+			return nil, pipelineError(fmt.Sprintf("Context recluster scope is an empty directory: %s", display))
+		}
+		found := false
+		for _, existing := range roots {
+			if filepath.Clean(existing) == filepath.Clean(root) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			roots = append(roots, filepath.Clean(root))
+		}
+	}
+	var filtered []string
+	for _, root := range roots {
+		nested := false
+		for _, parent := range roots {
+			if root != parent && withinRoot(root, parent) {
+				nested = true
+				break
+			}
+		}
+		if !nested {
+			filtered = append(filtered, root)
+		}
+	}
+	if filtered == nil {
+		filtered = []string{}
+	}
+	return filtered, nil
+}
+
+// agentReclusterItems 收集每个 scope 根下可直接聚类的目录与页面。
+// Python: context_pipeline.py:5647 _agent_recluster_items
+func agentReclusterItems(contextRoot string, scopeRoots []string) (map[string]agentReclusterItem, error) {
+	_ = contextRoot
+	items := make(map[string]agentReclusterItem, len(scopeRoots))
+	for _, root := range scopeRoots {
+		entries, err := os.ReadDir(extendedPath(root))
+		if err != nil {
+			return nil, pipelineError("Context recluster scope could not be inspected")
+		}
+		names := make([]string, 0, len(entries))
+		for _, entry := range entries {
+			names = append(names, entry.Name())
+		}
+		sort.Strings(names)
+		directories := []string{}
+		pages := []string{}
+		staying := map[string]struct{}{}
+		for _, name := range names {
+			entry := filepath.Join(root, name)
+			if pipelinePathIsLinkOrReparse(entry) {
+				continue
+			}
+			if pipelinePathIsDir(entry) {
+				hasOrdinaryPage := false
+				if _, reserved := reservedContextSegments[name]; !reserved {
+					for _, matched := range walkTreePaths(entry) {
+						matchedName := filepath.Base(matched)
+						if strings.EqualFold(filepath.Ext(matchedName), ".md") &&
+							!strings.EqualFold(matchedName, "description.md") &&
+							pipelinePathIsFile(matched) && !pipelinePathIsLinkOrReparse(matched) {
+							hasOrdinaryPage = true
+							break
+						}
+					}
+				}
+				if _, reserved := reservedContextSegments[name]; reserved || !hasOrdinaryPage {
+					staying[strings.ToLower(name)] = struct{}{}
+					continue
+				}
+				directories = append(directories, entry)
+				continue
+			}
+			if strings.EqualFold(path.Ext(name), ".md") &&
+				!strings.EqualFold(name, "description.md") && pipelinePathIsFile(entry) {
+				pages = append(pages, entry)
+			}
+		}
+		items[filepath.Clean(root)] = agentReclusterItem{
+			Directories: directories,
+			Pages:       pages,
+			Staying:     staying,
+		}
+	}
+	return items, nil
+}
+
+// agentReclusterDirectoryRecord 目录聚类语义记录。
+// Python: context_pipeline.py:5690 _agent_recluster_directory_record
+func agentReclusterDirectoryRecord(contextRoot, directory string) (string, SemanticRecord) {
+	relative, err := filepath.Rel(contextRoot, directory)
+	if err != nil {
+		relative = directory
+	}
+	return filepath.ToSlash(relative), directorySemanticParts(directory, "")
+}
+
+// agentReclusterNormalizePosixPath 归一化斜杠相对路径。
+func agentReclusterNormalizePosixPath(value string) string {
+	cleaned := path.Clean(strings.ReplaceAll(value, "\\", "/"))
+	if cleaned == "." {
+		return ""
+	}
+	return cleaned
+}
+
+// agentReclusterTreeSortLess 按 hierarchyNodeKey 排序（Python sorted key=_hierarchy_node_key）。
+func agentReclusterTreeSortLess(a, b hierarchyNode) bool {
+	if len(a.Members) == 0 || len(b.Members) == 0 {
+		return len(a.Members) < len(b.Members)
+	}
+	return a.Members[0] < b.Members[0]
+}
+
+// assignReclusterTreeTargets 为一个 scope 根命名层级树并写出 mapping。
+// Python: context_pipeline.py:5709 _assign_recluster_tree_targets
+func assignReclusterTreeTargets(
+	treeRoots []hierarchyNode,
+	anchor string,
+	records map[string]SemanticRecord,
+	vectors map[string]map[string]float64,
+	staying map[string]struct{},
+	kindByID map[string]string,
+	relativeByID map[string]string,
+	mapping map[string]string,
+) error {
+	semanticNodeName := func(members []string) (string, error) {
+		proposed, err := semanticClusterName(members, records, vectors)
+		if err != nil {
+			return "", err
+		}
+		if proposed == "主题" || func() bool {
+			_, reserved := reservedContextSegments[strings.ToLower(proposed)]
+			return reserved
+		}() {
+			proposed = "内容主题"
+		}
+		return proposed, nil
+	}
+
+	var prepareNames func(nodes []hierarchyNode) error
+	prepareNames = func(nodes []hierarchyNode) error {
+		for index := range nodes {
+			node := &nodes[index]
+			members := node.Members
+			if len(node.Children) > 0 {
+				if err := prepareNames(node.Children); err != nil {
+					return err
+				}
+				if hierarchyNodeIsCoherent(*node, false, 0) {
+					base, err := semanticNodeName(members)
+					if err != nil {
+						return err
+					}
+					named, err := safeSemanticName(base + "等主题")
+					if err != nil {
+						return err
+					}
+					node.Name = named
+				} else {
+					childNames := make([]string, 0, len(node.Children))
+					for _, child := range node.Children {
+						childNames = append(childNames, child.Name)
+					}
+					named, err := reclusterNavigationName(childNames, "")
+					if err != nil {
+						return err
+					}
+					node.Name = named
+				}
+				continue
+			}
+			named, err := semanticNodeName(members)
+			if err != nil {
+				return err
+			}
+			node.Name = named
+		}
+		return nil
+	}
+
+	pageTargetStem := func(itemID string, usedNames map[string]struct{}) (string, error) {
+		title := records[itemID].Title
+		relative := relativeByID[itemID]
+		stem := strings.TrimSuffix(path.Base(relative), path.Ext(relative))
+		if !SemanticContextSegmentIsSafe(stem+".md", true) {
+			derived, err := semanticPageStem(title, "")
+			if err != nil {
+				return "", err
+			}
+			stem = derived
+		}
+		if _, used := usedNames[strings.ToLower(stem)]; used {
+			derived, err := semanticPageStem(title, "")
+			if err != nil {
+				return "", err
+			}
+			stem = derived
+		}
+		suffixLength := 6
+		for {
+			if _, used := usedNames[strings.ToLower(stem)]; !used {
+				break
+			}
+			digest := Digest(itemID)
+			if suffixLength > len(digest) {
+				suffixLength = len(digest)
+			}
+			derived, err := semanticPageStem(title, digest[:suffixLength])
+			if err != nil {
+				return "", err
+			}
+			stem = derived
+			suffixLength += 2
+		}
+		usedNames[strings.ToLower(stem)] = struct{}{}
+		return stem, nil
+	}
+
+	assignLeafTargets := func(members []string, current string) error {
+		usedPageNames := map[string]struct{}{}
+		for _, itemID := range members {
+			relative := relativeByID[itemID]
+			var target string
+			if kindByID[itemID] == "directory" {
+				target = path.Join(current, path.Base(relative))
+			} else {
+				stem, err := pageTargetStem(itemID, usedPageNames)
+				if err != nil {
+					return err
+				}
+				target = path.Join(current, stem+".md")
+			}
+			if target != relative {
+				mapping[relative] = target
+			}
+		}
+		return nil
+	}
+
+	var assignNodes func(nodes []hierarchyNode, parent string, topLevel bool) error
+	assignNodes = func(nodes []hierarchyNode, parent string, topLevel bool) error {
+		usedNames := map[string]struct{}{}
+		if topLevel {
+			for name := range staying {
+				usedNames[name] = struct{}{}
+			}
+			for _, node := range nodes {
+				if len(node.Children) == 0 && len(node.Members) == 1 &&
+					kindByID[node.Members[0]] == "directory" {
+					usedNames[strings.ToLower(path.Base(relativeByID[node.Members[0]]))] = struct{}{}
+				}
+			}
+		}
+		sortedNodes := append([]hierarchyNode(nil), nodes...)
+		sort.SliceStable(sortedNodes, func(i, j int) bool {
+			return agentReclusterTreeSortLess(sortedNodes[i], sortedNodes[j])
+		})
+		for _, node := range sortedNodes {
+			members := node.Members
+			children := node.Children
+			if topLevel && len(children) == 0 && len(members) == 1 {
+				continue
+			}
+			for _, member := range members {
+				if kindByID[member] == "directory" {
+					usedNames[strings.ToLower(path.Base(relativeByID[member]))] = struct{}{}
+				}
+			}
+			name, err := uniqueReclusterDirectoryName(node.Name, members, usedNames)
+			if err != nil {
+				return err
+			}
+			current := path.Join(parent, name)
+			if len(children) > 0 {
+				if err := assignNodes(children, current, false); err != nil {
+					return err
+				}
+			} else {
+				if err := assignLeafTargets(members, current); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+
+	if err := prepareNames(treeRoots); err != nil {
+		return err
+	}
+	return assignNodes(treeRoots, anchor, true)
+}
+
+// planAgentReclusterMapping 为各 scope 根生成层级聚类移动映射。
+// Python: context_pipeline.py:5813 _plan_agent_recluster_mapping
+func planAgentReclusterMapping(
+	contextRoot string,
+	scopeRoots []string,
+	itemsByRoot map[string]agentReclusterItem,
+	recordsByID map[string]SemanticRecord,
+	kindByID map[string]string,
+	relativeByID map[string]string,
+	denseVectorsByID map[string][]float64,
+	maxPagesPerDirectory int,
+	maxSubdirectoriesPerDirectory int,
+) (map[string]string, error) {
+	mapping := map[string]string{}
+	memberCapacity := maxPagesPerDirectory
+	if maxSubdirectoriesPerDirectory < memberCapacity {
+		memberCapacity = maxSubdirectoriesPerDirectory
+	}
+	if memberCapacity < 1 {
+		memberCapacity = 1
+	}
+	for _, root := range scopeRoots {
+		item := itemsByRoot[filepath.Clean(root)]
+		rootIDs := make([]string, 0, len(item.Directories)+len(item.Pages))
+		for _, directory := range item.Directories {
+			relative, relErr := filepath.Rel(contextRoot, directory)
+			if relErr != nil {
+				return nil, pipelineError("Context recluster path escaped Context")
+			}
+			rootIDs = append(rootIDs, "dir:"+filepath.ToSlash(relative))
+		}
+		for _, page := range item.Pages {
+			relative, relErr := filepath.Rel(contextRoot, page)
+			if relErr != nil {
+				return nil, pipelineError("Context recluster path escaped Context")
+			}
+			rootIDs = append(rootIDs, "page:"+filepath.ToSlash(relative))
+		}
+		if len(rootIDs) < 2 {
+			continue
+		}
+		records := map[string]SemanticRecord{}
+		for _, id := range rootIDs {
+			records[id] = recordsByID[id]
+		}
+		vectors := ClusteringSparseVectors(records)
+		var dense map[string][]float64
+		if denseVectorsByID != nil {
+			complete := true
+			dense = map[string][]float64{}
+			for _, id := range rootIDs {
+				vec, ok := denseVectorsByID[id]
+				if !ok {
+					complete = false
+					break
+				}
+				dense[id] = vec
+			}
+			if !complete {
+				dense = nil
+			}
+		}
+		maxRootNodes := maxSubdirectoriesPerDirectory - len(item.Staying)
+		if maxRootNodes < 1 {
+			maxRootNodes = 1
+		}
+		_, treeRoots, treeErr := BuildHierarchicalClusterTree(vectors, memberCapacity,
+			maxSubdirectoriesPerDirectory, maxRootNodes, true, dense, nil, false, 0, nil)
+		if treeErr != nil {
+			return nil, treeErr
+		}
+		anchorRelative, relErr := filepath.Rel(contextRoot, root)
+		if relErr != nil {
+			return nil, pipelineError("Context recluster path escaped Context")
+		}
+		anchor := agentReclusterNormalizePosixPath(filepath.ToSlash(anchorRelative))
+		if err := assignReclusterTreeTargets(treeRoots, anchor, records, vectors,
+			item.Staying, kindByID, relativeByID, mapping); err != nil {
+			return nil, err
+		}
+	}
+	return mapping, nil
+}
+
+// agentReclusterGroup 一个 group_names 指定的目标分组。
+type agentReclusterGroup struct {
+	PinnedID string
+	Prefix   string
+	Record   SemanticRecord
+}
+
+// assignAgentReclusterGroups 将 scope 条目归入 agent 指定分组，并返回未分配/超容量列表。
+// Python: context_pipeline.py:5875 _assign_agent_recluster_groups
+func assignAgentReclusterGroups(
+	contextRoot string,
+	scopeRoots []string,
+	itemsByRoot map[string]agentReclusterItem,
+	recordsByID map[string]SemanticRecord,
+	groupNames []string,
+	maxPagesPerDirectory int,
+	maxSubdirectoriesPerDirectory int,
+) (map[string]string, []string, []string, error) {
+	mapping := map[string]string{}
+	unassigned := []string{}
+	overCapacity := []string{}
+	names := make([]string, 0, len(groupNames))
+	seenNames := map[string]struct{}{}
+	for _, value := range groupNames {
+		name := strings.Join(strings.Fields(value), " ")
+		if name == "" {
+			continue
+		}
+		key := strings.ToLower(name)
+		if _, seen := seenNames[key]; seen {
+			continue
+		}
+		seenNames[key] = struct{}{}
+		names = append(names, name)
+	}
+	if len(names) == 0 {
+		return mapping, unassigned, overCapacity, nil
+	}
+	sort.SliceStable(names, func(i, j int) bool {
+		ci, cj := strings.ToLower(names[i]), strings.ToLower(names[j])
+		if ci != cj {
+			return ci < cj
+		}
+		return names[i] < names[j]
+	})
+	for _, root := range scopeRoots {
+		item := itemsByRoot[filepath.Clean(root)]
+		itemIDs := make([]string, 0, len(item.Directories)+len(item.Pages))
+		dirRelByID := map[string]string{}
+		for _, directory := range item.Directories {
+			relative, relErr := filepath.Rel(contextRoot, directory)
+			if relErr != nil {
+				return nil, nil, nil, pipelineError("Context recluster path escaped Context")
+			}
+			rel := filepath.ToSlash(relative)
+			id := "dir:" + rel
+			dirRelByID[id] = rel
+			itemIDs = append(itemIDs, id)
+		}
+		for _, page := range item.Pages {
+			relative, relErr := filepath.Rel(contextRoot, page)
+			if relErr != nil {
+				return nil, nil, nil, pipelineError("Context recluster path escaped Context")
+			}
+			itemIDs = append(itemIDs, "page:"+filepath.ToSlash(relative))
+		}
+		if len(itemIDs) == 0 {
+			continue
+		}
+		anchorRelative, relErr := filepath.Rel(contextRoot, root)
+		if relErr != nil {
+			return nil, nil, nil, pipelineError("Context recluster path escaped Context")
+		}
+		anchor := agentReclusterNormalizePosixPath(filepath.ToSlash(anchorRelative))
+
+		usedNames := map[string]struct{}{}
+		for name := range item.Staying {
+			usedNames[name] = struct{}{}
+		}
+		for _, directory := range item.Directories {
+			usedNames[strings.ToLower(filepath.Base(directory))] = struct{}{}
+		}
+		groups := make([]agentReclusterGroup, 0, len(names))
+		pinnedIDs := map[string]struct{}{}
+		for _, name := range names {
+			pinnedID := ""
+			for _, directory := range item.Directories {
+				relative, relErr := filepath.Rel(contextRoot, directory)
+				if relErr != nil {
+					continue
+				}
+				relative = filepath.ToSlash(relative)
+				candidateID := "dir:" + relative
+				if _, already := pinnedIDs[candidateID]; already {
+					continue
+				}
+				if strings.EqualFold(name, filepath.Base(directory)) || strings.EqualFold(name, relative) {
+					pinnedID = candidateID
+					break
+				}
+			}
+			if pinnedID != "" {
+				pinnedIDs[pinnedID] = struct{}{}
+				groups = append(groups, agentReclusterGroup{
+					PinnedID: pinnedID,
+					Prefix:   strings.TrimPrefix(pinnedID, "dir:"),
+					Record:   recordsByID[pinnedID],
+				})
+				continue
+			}
+			safeName, safeErr := safeSemanticName(name)
+			if safeErr != nil {
+				return nil, nil, nil, safeErr
+			}
+			unique, uniqueErr := uniqueReclusterDirectoryName(safeName, []string{name}, usedNames)
+			if uniqueErr != nil {
+				return nil, nil, nil, uniqueErr
+			}
+			prefix := path.Join(anchor, unique)
+			groups = append(groups, agentReclusterGroup{
+				Record: SemanticRecord{Title: unique, Headings: []string{}, Preview: unique},
+				Prefix: prefix,
+			})
+		}
+
+		corpus := map[string]SemanticRecord{}
+		for _, itemID := range itemIDs {
+			corpus[itemID] = recordsByID[itemID]
+		}
+		for index, group := range groups {
+			corpus[fmt.Sprintf("group:%d", index)] = group.Record
+		}
+		vectors := ClusteringSparseVectors(corpus)
+
+		assignments := map[string]int{}
+		sortedItemIDs := append([]string(nil), itemIDs...)
+		sort.Strings(sortedItemIDs)
+		for _, itemID := range sortedItemIDs {
+			if _, pinned := pinnedIDs[itemID]; pinned {
+				continue
+			}
+			bestIndex := -1
+			bestScore := semanticAcceptFloor
+			for index := range groups {
+				score := SparseVectorCosine(vectors[itemID], vectors[fmt.Sprintf("group:%d", index)])
+				if score >= semanticAcceptFloor && (bestIndex < 0 || score > bestScore) {
+					bestIndex = index
+					bestScore = score
+				}
+			}
+			if bestIndex < 0 {
+				unassigned = append(unassigned, strings.SplitN(itemID, ":", 2)[1])
+				continue
+			}
+			assignments[itemID] = bestIndex
+		}
+
+		movable := map[string]struct{}{}
+		for itemID := range assignments {
+			movable[strings.SplitN(itemID, ":", 2)[1]] = struct{}{}
+		}
+		projectedPages := make([]int, len(groups))
+		projectedSubdirectories := make([]int, len(groups))
+		for index, group := range groups {
+			if group.PinnedID == "" {
+				continue
+			}
+			pinnedPath := filepath.Join(contextRoot, filepath.FromSlash(group.Prefix))
+			pagesCount, countErr := directoryOrdinaryMarkdownCount(pinnedPath)
+			if countErr != nil {
+				return nil, nil, nil, countErr
+			}
+			subdirsCount, subErr := directoryDirectSubdirectoryCount(pinnedPath)
+			if subErr != nil {
+				return nil, nil, nil, subErr
+			}
+			projectedPages[index] = pagesCount
+			projectedSubdirectories[index] = subdirsCount
+		}
+
+		pageStemsByPrefix := map[string]map[string]struct{}{}
+		assignedIDs := make([]string, 0, len(assignments))
+		for itemID := range assignments {
+			assignedIDs = append(assignedIDs, itemID)
+		}
+		sort.Strings(assignedIDs)
+		for _, itemID := range assignedIDs {
+			index := assignments[itemID]
+			prefix := groups[index].Prefix
+			relative := strings.SplitN(itemID, ":", 2)[1]
+			var target string
+			if strings.HasPrefix(itemID, "dir:") {
+				name := path.Base(relative)
+				target = path.Join(prefix, name)
+				suffixLength := 6
+				for {
+					if target == relative {
+						break
+					}
+					if !pipelinePathExists(filepath.Join(contextRoot, filepath.FromSlash(target))) {
+						break
+					}
+					if _, moving := movable[target]; moving {
+						break
+					}
+					digest := Digest(itemID)
+					if suffixLength > len(digest) {
+						suffixLength = len(digest)
+					}
+					truncated, trErr := truncateSemanticContextSegment(path.Base(relative), digest[:suffixLength])
+					if trErr != nil {
+						return nil, nil, nil, trErr
+					}
+					name = truncated
+					suffixLength += 2
+					target = path.Join(prefix, name)
+				}
+				projectedSubdirectories[index]++
+			} else {
+				usedStems := pageStemsByPrefix[prefix]
+				if usedStems == nil {
+					usedStems = map[string]struct{}{}
+					pageStemsByPrefix[prefix] = usedStems
+				}
+				title := recordsByID[itemID].Title
+				stem := strings.TrimSuffix(path.Base(relative), path.Ext(relative))
+				if !SemanticContextSegmentIsSafe(stem+".md", true) {
+					derived, err := semanticPageStem(title, "")
+					if err != nil {
+						return nil, nil, nil, err
+					}
+					stem = derived
+				}
+				if _, used := usedStems[strings.ToLower(stem)]; used {
+					derived, err := semanticPageStem(title, "")
+					if err != nil {
+						return nil, nil, nil, err
+					}
+					stem = derived
+				}
+				suffixLength := 6
+				for {
+					target = path.Join(prefix, stem+".md")
+					occupied := false
+					if target != relative && pipelinePathIsFile(filepath.Join(contextRoot, filepath.FromSlash(target))) {
+						if _, moving := movable[target]; !moving {
+							occupied = true
+						}
+					}
+					if _, used := usedStems[strings.ToLower(stem)]; !used && !occupied {
+						break
+					}
+					digest := Digest(itemID)
+					if suffixLength > len(digest) {
+						suffixLength = len(digest)
+					}
+					derived, err := semanticPageStem(title, digest[:suffixLength])
+					if err != nil {
+						return nil, nil, nil, err
+					}
+					stem = derived
+					suffixLength += 2
+				}
+				usedStems[strings.ToLower(stem)] = struct{}{}
+				projectedPages[index]++
+			}
+			if target != relative {
+				mapping[relative] = target
+			}
+		}
+
+		for index, group := range groups {
+			var problems []string
+			if projectedPages[index] > maxPagesPerDirectory {
+				problems = append(problems, fmt.Sprintf("%d ordinary pages", projectedPages[index]))
+			}
+			if projectedSubdirectories[index] > maxSubdirectoriesPerDirectory {
+				problems = append(problems, fmt.Sprintf("%d subdirectories", projectedSubdirectories[index]))
+			}
+			if len(problems) > 0 {
+				overCapacity = append(overCapacity, fmt.Sprintf("%s projects %s (limit %d pages / %d subdirectories)",
+					group.Prefix, strings.Join(problems, " and "), maxPagesPerDirectory, maxSubdirectoriesPerDirectory))
+			}
+		}
+	}
+	return mapping, unassigned, overCapacity, nil
+}
+
+// preflightAgentReclusterMapping 校验 agent 编辑的映射不破坏页面契约。
+// Python: context_pipeline.py:6042 _preflight_agent_recluster_mapping
+func preflightAgentReclusterMapping(contextRoot string, mapping map[string]string, scopeRoots []string) error {
+	if len(mapping) == 0 {
+		return pipelineError("Context recluster mapping is empty")
+	}
+	type pathPair struct{ old, new string }
+	var directoryEntries []pathPair
+	var pageEntries []pathPair
+	keys := make([]string, 0, len(mapping))
+	for oldRelative := range mapping {
+		keys = append(keys, oldRelative)
+	}
+	sort.Strings(keys)
+	for _, oldRelative := range keys {
+		newRelative := mapping[oldRelative]
+		validatedOld, oldErr := validatedRelativePath(oldRelative, "recluster source path")
+		if oldErr != nil {
+			return oldErr
+		}
+		validatedNew, newErr := validatedRelativePath(newRelative, "recluster target path")
+		if newErr != nil {
+			return newErr
+		}
+		oldPure := agentReclusterNormalizePosixPath(validatedOld)
+		newPure := agentReclusterNormalizePosixPath(validatedNew)
+		if strings.EqualFold(path.Base(oldPure), "description.md") ||
+			strings.EqualFold(path.Base(newPure), "description.md") {
+			return pipelineError("Context reclustering cannot move description.md")
+		}
+		oldIsPage := strings.EqualFold(path.Ext(oldPure), ".md")
+		newIsPage := strings.EqualFold(path.Ext(newPure), ".md")
+		if oldIsPage != newIsPage {
+			return pipelineError("Context reclustering paths must keep the .md extension")
+		}
+		oldPath := filepath.Join(contextRoot, filepath.FromSlash(oldPure))
+		inScope := false
+		for _, root := range scopeRoots {
+			if strings.HasPrefix(oldPath, root+string(filepath.Separator)) {
+				inScope = true
+				break
+			}
+		}
+		if !inScope {
+			kind := "directory"
+			if oldIsPage {
+				kind = "page"
+			}
+			return pipelineError(fmt.Sprintf("Context reclustering source %s is outside the selected scope", kind))
+		}
+		if oldIsPage {
+			if len(strings.Split(newPure, "/")) < 2 {
+				return pipelineError("ordinary Markdown pages cannot be placed directly under context/")
+			}
+			pageEntries = append(pageEntries, pathPair{old: oldPure, new: newPure})
+			continue
+		}
+		if len(strings.Split(newPure, "/")) < 2 {
+			return pipelineError("Context directories cannot be placed directly under context/")
+		}
+		if oldPure == newPure {
+			return pipelineError("Context reclustering cannot move a directory into itself")
+		}
+		oldAncestorOfNew := oldPure != newPure && strings.HasPrefix(newPure, oldPure+"/")
+		if oldAncestorOfNew {
+			return pipelineError("Context reclustering cannot move a directory into itself")
+		}
+		if _, reserved := reservedContextSegments[path.Base(oldPure)]; reserved {
+			return pipelineError("Context reclustering cannot move a reserved directory")
+		}
+		for _, part := range strings.Split(newPure, "/") {
+			if _, reserved := reservedContextSegments[part]; reserved {
+				return pipelineError("Context reclustering cannot move a directory into a reserved directory")
+			}
+		}
+		if !pipelinePathIsDir(oldPath) || pipelinePathIsLinkOrReparse(oldPath) {
+			return pipelineError("Context reclustering source directory is invalid")
+		}
+		hasOrdinaryPage := false
+		for _, matched := range walkTreePaths(oldPath) {
+			if !pipelinePathIsFile(matched) || pipelinePathIsLinkOrReparse(matched) {
+				continue
+			}
+			if !strings.EqualFold(path.Ext(matched), ".md") {
+				return pipelineError("Context reclustering directories may only contain Markdown files")
+			}
+			if !strings.EqualFold(filepath.Base(matched), "description.md") {
+				hasOrdinaryPage = true
+			}
+		}
+		if !hasOrdinaryPage {
+			return pipelineError("Context reclustering source directory has no pages to move")
+		}
+		directoryEntries = append(directoryEntries, pathPair{old: oldPure, new: newPure})
+	}
+	for i, first := range directoryEntries {
+		for _, second := range directoryEntries[i+1:] {
+			if strings.HasPrefix(second.old, first.old+"/") || strings.HasPrefix(first.old, second.old+"/") {
+				return pipelineError("Context reclustering directory entries cannot be nested")
+			}
+			if first.new == second.new {
+				return pipelineError("Context reclustering directory targets are duplicated")
+			}
+			if strings.HasPrefix(second.new, first.new+"/") || strings.HasPrefix(first.new, second.new+"/") {
+				return pipelineError("Context reclustering directory targets cannot be nested")
+			}
+			movesIntoMoved := first.new == second.old || second.new == first.old ||
+				strings.HasPrefix(first.new, second.old+"/") || strings.HasPrefix(second.new, first.old+"/")
+			if movesIntoMoved {
+				return pipelineError("Context reclustering cannot move a directory into a directory being moved")
+			}
+		}
+	}
+	for _, dirEntry := range directoryEntries {
+		for _, page := range pageEntries {
+			if strings.HasPrefix(page.old, dirEntry.old+"/") {
+				return pipelineError("Context reclustering page entries cannot be inside a moved directory")
+			}
+			if strings.HasPrefix(page.new, dirEntry.old+"/") {
+				return pipelineError("Context reclustering page targets cannot be inside a moved directory")
+			}
+		}
+	}
+	return nil
+}
+
+// expandAgentReclusterMapping 将目录条目展开为逐页移动映射。
+// Python: context_pipeline.py:_expand_agent_recluster_mapping
+func expandAgentReclusterMapping(contextRoot string, mapping map[string]string) (map[string]string, error) {
+	expanded := map[string]string{}
+	for oldRelative, newRelative := range mapping {
+		oldPure := agentReclusterNormalizePosixPath(oldRelative)
+		newPure := agentReclusterNormalizePosixPath(newRelative)
+		if strings.EqualFold(path.Ext(oldPure), ".md") {
+			expanded[oldPure] = newPure
+			continue
+		}
+		oldPath := filepath.Join(contextRoot, filepath.FromSlash(oldPure))
+		for _, page := range walkTreePaths(oldPath) {
+			name := filepath.Base(page)
+			isOrdinaryPage := strings.EqualFold(filepath.Ext(name), ".md") &&
+				!strings.EqualFold(name, "description.md") &&
+				pipelinePathIsFile(page) && !pipelinePathIsLinkOrReparse(page)
+			if !isOrdinaryPage {
+				continue
+			}
+			rel, relErr := filepath.Rel(oldPath, page)
+			if relErr != nil {
+				return nil, pipelineError("Context recluster path escaped Context")
+			}
+			suffix := filepath.ToSlash(rel)
+			expanded[path.Join(oldPure, suffix)] = path.Join(newPure, suffix)
+		}
+	}
+	return expanded, nil
+}
+
+// agentReclusterPlan 计算一次 agent scope 重排建议。
+// Python: context_pipeline.py:6128 _agent_recluster_plan
+func agentReclusterPlan(
+	ctx context.Context,
+	contextRoot string,
+	scopePaths []string,
+	embedTexts SemanticEmbedder,
+	maxPagesPerDirectory int,
+	maxSubdirectoriesPerDirectory int,
+	groupNames []string,
+) (map[string]any, error) {
+	scopeRoots, err := agentReclusterScopeRoots(contextRoot, scopePaths)
+	if err != nil {
+		return nil, err
+	}
+	itemsByRoot, err := agentReclusterItems(contextRoot, scopeRoots)
+	if err != nil {
+		return nil, err
+	}
+	itemCount := 0
+	for _, item := range itemsByRoot {
+		itemCount += len(item.Directories) + len(item.Pages)
+	}
+	if itemCount == 0 || (groupNames == nil && itemCount < 2) {
+		return map[string]any{"mapping": map[string]string{}, "unassigned": []string{}, "over_capacity": []string{}}, nil
+	}
+	recordsByID := map[string]SemanticRecord{}
+	kindByID := map[string]string{}
+	relativeByID := map[string]string{}
+	for _, root := range scopeRoots {
+		item := itemsByRoot[filepath.Clean(root)]
+		for _, directory := range item.Directories {
+			relative, record := agentReclusterDirectoryRecord(contextRoot, directory)
+			id := "dir:" + relative
+			recordsByID[id] = record
+			kindByID[id] = "directory"
+			relativeByID[id] = relative
+		}
+		for _, page := range item.Pages {
+			relative, record := contextPageSemanticRecord(contextRoot, page, nil)
+			id := "page:" + relative
+			recordsByID[id] = record
+			kindByID[id] = "page"
+			relativeByID[id] = relative
+		}
+	}
+	if groupNames != nil {
+		mapping, unassigned, overCapacity, groupErr := assignAgentReclusterGroups(contextRoot, scopeRoots,
+			itemsByRoot, recordsByID, groupNames, maxPagesPerDirectory, maxSubdirectoriesPerDirectory)
+		if groupErr != nil {
+			return nil, groupErr
+		}
+		return map[string]any{"mapping": mapping, "unassigned": unassigned, "over_capacity": overCapacity}, nil
+	}
+	var denseVectors map[string][]float64
+	if embedTexts != nil {
+		ids := make([]string, 0, len(recordsByID))
+		for id := range recordsByID {
+			ids = append(ids, id)
+		}
+		sort.Strings(ids)
+		texts := make([]string, len(ids))
+		for index, id := range ids {
+			record := recordsByID[id]
+			texts[index] = SemanticEmbeddingText(record.Title, record.Headings, record.Preview)
+		}
+		if raw, embedErr := embedTexts(texts); embedErr == nil {
+			vectors := ValidatedEmbeddingVectors(raw, len(ids))
+			if vectors != nil {
+				denseVectors = map[string][]float64{}
+				for index, id := range ids {
+					denseVectors[id] = vectors[index]
+				}
+			}
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	mapping, planErr := planAgentReclusterMapping(contextRoot, scopeRoots, itemsByRoot, recordsByID,
+		kindByID, relativeByID, denseVectors, maxPagesPerDirectory, maxSubdirectoriesPerDirectory)
+	if planErr != nil {
+		return nil, planErr
+	}
+	return map[string]any{"mapping": mapping, "unassigned": []string{}, "over_capacity": []string{}}, nil
+}
+
+// agentReclusterApply 校验并原子应用 agent 编辑后的重排映射。
+// Python: context_pipeline.py:6217 _agent_recluster_apply
+func agentReclusterApply(
+	ctx context.Context,
+	contextRoot string,
+	mapping map[string]string,
+	scopePaths []string,
+	sourceRoot string,
+	relocations map[string]string,
+) (map[string]struct{}, error) {
+	scopeRoots, err := agentReclusterScopeRoots(contextRoot, scopePaths)
+	if err != nil {
+		return nil, err
+	}
+	if err := preflightAgentReclusterMapping(contextRoot, mapping, scopeRoots); err != nil {
+		return nil, err
+	}
+	expanded, err := expandAgentReclusterMapping(contextRoot, mapping)
+	if err != nil {
+		return nil, err
+	}
+	if len(expanded) == 0 {
+		return map[string]struct{}{}, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return applyContextReclustering(contextRoot, sourceRoot, expanded, scopeRoots, relocations)
+}
