@@ -462,7 +462,13 @@ func parseLLMResponse(response any) (map[string]any, string, error) {
 		if !isSequence(response) {
 			if _, isMap := response.(map[string]any); !isMap {
 				if content, ok := objectAttr(response, "content"); ok {
-					response = content
+					// Go 核心 AssistantMessage.content 为 MessageContent（Stringer 文本承载），
+					// 对齐 Python 属性 str 形态，统一取文本值
+					if text, isText := stringerText(content); isText {
+						response = text
+					} else {
+						response = content
+					}
 				}
 			}
 		}
@@ -490,7 +496,7 @@ func parseLLMResponse(response any) (map[string]any, string, error) {
 				continue
 			}
 			if text, ok := objectAttr(item, "text"); ok {
-				if s, ok := text.(string); ok {
+				if s, isText := stringerText(text); isText {
 					parts.WriteString(s)
 				}
 			}
@@ -793,6 +799,17 @@ func sequenceItems(value any) ([]any, bool) {
 		return out, true
 	}
 	return nil, false
+}
+
+// stringerText 取字符串或 Stringer 文本（对齐 content/text 属性 str 形态）。
+func stringerText(value any) (string, bool) {
+	if text, ok := value.(string); ok {
+		return text, true
+	}
+	if stringer, ok := value.(fmt.Stringer); ok {
+		return stringer.String(), true
+	}
+	return "", false
 }
 
 // errorTypeName Go error 类型名（对齐 Python type(exc).__name__）。

@@ -491,3 +491,27 @@ func TestSanitizeLLMResponsePreview_截断脱敏(t *testing.T) {
 	assert.Len(t, preview, llmResponsePreviewLimit)
 	assert.True(t, strings.HasSuffix(preview, "..."))
 }
+
+// fakeTextContent 对齐 core schema.MessageContent（Stringer 文本承载）
+type fakeTextContent struct{ text string }
+
+// String 返回纯文本
+func (c fakeTextContent) String() string { return c.text }
+
+// fakeCoreMessage 对齐 core AssistantMessage 对象形态（Content 为 Stringer 值）
+type fakeCoreMessage struct {
+	Content fakeTextContent
+}
+
+// TestLLMJudge_CoreAssistantMessage形态 验证 MessageContent Stringer 文本解析
+func TestLLMJudge_CoreAssistantMessage形态(t *testing.T) {
+	ev := NewEvaluationContext(testFingerprint())
+	ev.LLMEnabled = true
+	ev.LLM = &fakeSymphonyLLM{responses: []any{&fakeCoreMessage{
+		Content: fakeTextContent{text: `{"score":1,"reason":"ok"}`},
+	}}}
+	result := newFakeJudge().Evaluate(context.Background(), ev)
+	assert.Equal(t, models.MetricStatusPass, result.Status)
+	require.NotNil(t, result.Score)
+	assert.Equal(t, 1.0, *result.Score)
+}

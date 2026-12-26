@@ -57,15 +57,19 @@ func realModelFromEnv(t *testing.T) *realModelAdapter {
 	if apiKey == "" {
 		t.Skip("LLM_API_KEY/OPENAI_API_KEY 未配置，跳过真模型用例")
 	}
+	apiBase := os.Getenv("LLM_API_BASE")
+	if apiBase == "" {
+		apiBase = "https://ark.cn-beijing.volces.com/api/coding/v3"
+	}
 	modelName := os.Getenv("LLM_MODEL_NAME")
 	if modelName == "" {
-		t.Skip("LLM_MODEL_NAME 未配置，跳过真模型用例")
+		modelName = "deepseek-v4.1-flash"
 	}
 	model, err := corellm.NewModel(&schema.ModelClientConfig{
 		ClientID:       "symphony-evaluation-llm",
 		ClientProvider: "llm_OpenAI",
 		APIKey:         apiKey,
-		APIBase:        os.Getenv("LLM_API_BASE"),
+		APIBase:        apiBase,
 		Timeout:        120,
 	}, &schema.ModelRequestConfig{ModelName: modelName})
 	require.NoError(t, err)
