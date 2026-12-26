@@ -71,7 +71,7 @@ func TestGitcodeRewriteReadmeLinks_链接改写(t *testing.T) {
 	sha := strings.Repeat("9", 40)
 	markdown := "[docs](docs/guide.md) ![img](assets/p.png) [skip](#anchor) [abs](/root/x.md) [ext](https://e.com/a)"
 	rewritten := gitcodeRewriteReadmeLinks(markdown, "o", "r", sha)
-	if !strings.Contains(rewritten, "https://gitcode.com/o/r/blob/"+sha+"/docs/g.md") {
+	if !strings.Contains(rewritten, "https://gitcode.com/o/r/blob/"+sha+"/docs/guide.md") {
 		t.Fatalf("相对链接未改写: %s", rewritten)
 	}
 	if !strings.Contains(rewritten, "https://gitcode.com/o/r/raw/"+sha+"/assets/p.png") {
