@@ -160,6 +160,10 @@ models:
 	}
 	symphonyConfig := swarmcommon.SymphonyConfigFromDict(symphonyRaw)
 	s.service.ConfigProvider = func() (*swarmcommon.SymphonyConfig, error) { return symphonyConfig, nil }
+	// 默认模型读取缝（RuntimeFor(nil) 的 LLMConfigFromDefaultModel 经 ConfigProvider 读 models.defaults）
+	swarmcommon.SetSymphonyConfigLoader(func() (map[string]any, error) {
+		return map[string]any{"symphony": symphonyRaw, "models": symphonyRaw["models"]}, nil
+	})
 
 	tr := transport.NewChannelTransport()
 	agentClient := routing.NewAgentClient(tr)
