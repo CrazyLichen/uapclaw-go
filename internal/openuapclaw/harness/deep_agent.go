@@ -1560,6 +1560,12 @@ func (d *DeepAgent) AbilityManager() agentinterfaces.AbilityManagerInterface {
 	return d.abilityManager
 }
 
+// PromptAttachmentManager 返回会话级动态提示词管理器（可为 nil）。
+// Python: DeepAgent.prompt_attachment_manager 属性（personal_context rail 消费面）。
+func (d *DeepAgent) PromptAttachmentManager() *hprompts.Manager {
+	return d.attachments
+}
+
 // SystemPromptBuilder 返回系统提示词构建器。
 // Python: DeepAgent.system_prompt_builder 属性
 func (d *DeepAgent) SystemPromptBuilder() saprompts.SystemPromptBuilderInterface {
