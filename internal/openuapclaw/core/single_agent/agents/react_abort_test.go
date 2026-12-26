@@ -30,9 +30,9 @@ type cancelAwareContextEngine struct {
 	saveCalls int
 	// modelUpdates 记录 UpdateModelContext 调用参数
 	modelUpdates [][2]any
-	// recoveryCalls RecoverFromModelContextOverflow 调用次数
+	// recoveryCalls RecoverFromModelException 调用次数
 	recoveryCalls int
-	// recoveryResult RecoverFromModelContextOverflow 返回值
+	// recoveryResult RecoverFromModelException 返回值
 	recoveryResult bool
 	// sawCanceledCtx SaveContexts 是否收到了已取消的 ctx
 	sawCanceledCtx bool
@@ -107,9 +107,9 @@ func (e *cancelAwareContextEngine) SaveContexts(
 	return map[string]any{"saved": true}, nil
 }
 
-// RecoverFromModelContextOverflow 记录溢出自愈调用（B-07 用例断言用）。
-func (e *cancelAwareContextEngine) RecoverFromModelContextOverflow(
-	_ context.Context, _ sessioninterfaces.SessionFacade, _ string, _ bool, _ int,
+// RecoverFromModelException 记录溢出自愈调用（B-07 用例断言用）。
+func (e *cancelAwareContextEngine) RecoverFromModelException(
+	_ context.Context, _ sessioninterfaces.SessionFacade, _ string, _ error, _ bool, _ int,
 ) bool {
 	e.recoveryCalls++
 	return e.recoveryResult

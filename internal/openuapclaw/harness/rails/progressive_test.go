@@ -926,8 +926,8 @@ func (h *snapshotHistory) GetContext(_ string, _ string) ceinterface.ModelContex
 // UpdateModelContext 空实现。
 func (h *snapshotHistory) UpdateModelContext(_ string, _ int) {}
 
-// RecoverFromModelContextOverflow 空实现。
-func (h *snapshotHistory) RecoverFromModelContextOverflow(_ context.Context, _ sessioninterfaces.SessionFacade, _ string, _ bool, _ int) bool {
+// RecoverFromModelException 空实现。
+func (h *snapshotHistory) RecoverFromModelException(_ context.Context, _ sessioninterfaces.SessionFacade, _ string, _ error, _ bool, _ int) bool {
 	return false
 }
 

@@ -15,6 +15,7 @@ import (
 	cecontext "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/context"
 	iface "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/interface"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/schema"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/support"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/token"
 	llm_schema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner/callback"
@@ -420,14 +421,15 @@ func (ce *contextEngine) UpdateModelContext(modelName string, contextWindowToken
 	}
 }
 
-// RecoverFromModelContextOverflow 模型报上下文溢出后压缩一次，返回是否值得重试。
+// RecoverFromModelException 模型调用异常后尝试恢复：仅对上下文溢出错误压缩一次。
 // 只有压缩真的发生（结果标识为 compressed）才允许重试，否则重试必然再次溢出。
 // 流式场景已向用户吐字时直接拒绝：重试会把已发送前缀重复输出。
-// Python: ContextEngine.recover_from_model_context_overflow()
-func (ce *contextEngine) RecoverFromModelContextOverflow(
+// Python: ContextEngine.recover_from_model_exception() (context_engine.py L415-469)
+func (ce *contextEngine) RecoverFromModelException(
 	ctx context.Context,
 	sess sessioninterfaces.SessionFacade,
 	contextID string,
+	exception error,
 	streaming bool,
 	streamChunksEmitted int,
 ) bool {
@@ -436,6 +438,10 @@ func (ce *contextEngine) RecoverFromModelContextOverflow(
 			Str("event_type", "context_recovery_skipped").
 			Int("stream_chunks_emitted", streamChunksEmitted).
 			Msg("skip model context recovery: streaming output already emitted")
+		return false
+	}
+	// Python: if not self.is_context_overflow_error(exception): return False
+	if !support.IsContextOverflowError(exception) {
 		return false
 	}
 	result, err := ce.CompressContext(ctx, contextID, sess)
