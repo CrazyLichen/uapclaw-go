@@ -30,7 +30,8 @@ import (
 // ──────────────────────────── 常量 ────────────────────────────
 
 // githubAPIRoot GitHub REST API 根地址。Python: github.py:25 _API_ROOT
-const githubAPIRoot = "https://api.github.com"
+// （var：集成测试经 httptest 上游重写注入；生产恒默认值）
+var githubAPIRoot = "https://api.github.com"
 
 // githubBatchSize 批大小。Python: github.py:26 _BATCH_SIZE
 const githubBatchSize = 20
@@ -200,11 +201,13 @@ func githubReadMarker(candidate string) (map[string]any, error) {
 // githubRemoveTree 递归删除目录（symlink/非目录拒绝）。Python: github.py:112-117 _remove_tree
 func githubRemoveTree(path string) error {
 	info, err := os.Lstat(path)
-	exists := err == nil
-	if exists || (err != nil && !os.IsNotExist(err)) {
-		return githubFetchError("GitHub materialized path is not a directory", err)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			return githubFetchError("GitHub materialized path is not a directory", err)
+		}
+		return nil // 不存在视为已删除（Python path.exists() 分支不进入）
 	}
-	if exists && (info.Mode()&os.ModeSymlink != 0 || !info.IsDir()) {
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
 		return githubFetchError("GitHub materialized path is not a directory", nil)
 	}
 	if err := os.RemoveAll(path); err != nil {
@@ -479,10 +482,10 @@ func githubReadRetryReason(err error) string {
 // githubRequestHeaders GitHub REST 请求头（REST 与 archive 下载共用）。
 func githubRequestHeaders(token string) map[string]string {
 	return map[string]string{
-		"Accept":                 "application/vnd.github+json",
-		"Authorization":          "Bearer " + token,
-		"X-GitHub-Api-Version":   "2022-11-28",
-		"User-Agent":             "jiuwen-personal-context",
+		"Accept":               "application/vnd.github+json",
+		"Authorization":        "Bearer " + token,
+		"X-GitHub-Api-Version": "2022-11-28",
+		"User-Agent":           "jiuwen-personal-context",
 	}
 }
 
@@ -1050,11 +1053,11 @@ func githubResourceCandidate(payload map[string]any, owner string, repo string, 
 		originalRef = fmt.Sprintf("https://github.com/%s/%s", owner, repo)
 	}
 	metadata := map[string]any{
-		"resource":           resource,
-		"repository":         fmt.Sprintf("github:%s/%s", owner, repo),
-		"number":             identifier,
-		"updated_at":         candidateTime,
-		"content_truncated":  truncated,
+		"resource":             resource,
+		"repository":           fmt.Sprintf("github:%s/%s", owner, repo),
+		"number":               identifier,
+		"updated_at":           candidateTime,
+		"content_truncated":    truncated,
 		"raw_snapshot_omitted": rawSnapshot == nil,
 	}
 	item := &RawChangeItem{
