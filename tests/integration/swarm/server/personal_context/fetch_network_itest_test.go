@@ -99,7 +99,8 @@ func TestFetchNetworkSuite(t *testing.T) {
 
 // ──────────────────────────── 用例 ────────────────────────────
 
-// Test01_四源工厂注册 五网络源 create_service 经缝1 工厂表建立成功。
+// Test01_四源工厂注册 无凭据前置源 create_service 经缝1 工厂表建立成功
+// （批3 后 8 源全注册）。
 func (s *FetchNetworkSuite) Test01_四源工厂注册() {
 	master := s.sendUnary(schema.ReqMethodPersonalContextRuntimeSetMasterEnabled, map[string]any{"enabled": true})
 	s.Require().True(master.OK)
@@ -113,6 +114,12 @@ func (s *FetchNetworkSuite) Test01_四源工厂注册() {
 	}{
 		{"feishu-it-1", "feishu", map[string]any{"mode": "wiki_space", "wiki_space_id": "712345"}},
 		{"rss-it-1", "rss_feed", map[string]any{"feed_url": "https://example.com/feed.xml"}},
+		{"bookmarks-it-1", "browser_bookmarks", map[string]any{
+			"profile": "Default", "bookmarks_path": s.T().TempDir() + "/Bookmarks",
+			"include_subfolders": true, "fetch_page_content": false,
+		}},
+		{"zhihu-it-1", "zhihu_reader", map[string]any{"column_url": "https://www.zhihu.com/column/c_123456"}},
+		{"toutiao-it-1", "toutiao_reader", map[string]any{"profile_url": "https://www.toutiao.com/c/user/token/MS4wLjABAAAAxabC=/"}},
 	}
 	for _, tc := range cases {
 		service := map[string]any{
@@ -125,15 +132,16 @@ func (s *FetchNetworkSuite) Test01_四源工厂注册() {
 	}
 }
 
-// Test02_未注册provider拒绝 cursor_selection 未注册（批3）→ 配置应被拒。
+// Test02_未注册provider拒绝 未知 provider → 配置应被拒（缝1 空表语义；
+// 批3 后 8 源全注册，改用不在白名单的非法 provider 名）。
 func (s *FetchNetworkSuite) Test02_未注册provider拒绝() {
 	service := map[string]any{
-		"service_id": "cursor-it-1", "provider": "cursor_selection", "enabled": false,
+		"service_id": "unknown-it-1", "provider": "unknown_provider", "enabled": false,
 		"time_range": map[string]any{"mode": "all"},
 		"source":     map[string]any{},
 	}
 	resp := s.sendUnary(schema.ReqMethodPersonalContextFetchCreateService, map[string]any{"service": service})
-	s.Require().False(resp.OK, "未注册 provider 应拒绝（缝1 空表语义）")
+	s.Require().False(resp.OK, "未知 provider 应拒绝（配置白名单）")
 }
 
 // Test03_rss非https拒绝 rss feed_url 强制 https。

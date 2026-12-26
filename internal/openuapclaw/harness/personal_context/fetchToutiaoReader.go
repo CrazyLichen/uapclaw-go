@@ -854,11 +854,7 @@ func toutiaoRelativeTimestamp(value any, now time.Time) float64 {
 			age = count * toutiaoRelativeUnitSeconds[matched[2]]
 		}
 	}
-	anchor := now
-	if anchor.Location() != time.UTC && anchor.Location() != time.Local {
-		// 非 UTC/本地时区仍直接取时间戳（Go time 恒携带位置）
-	}
-	_ = anchor
+	// Python anchor 允许 naive datetime 补 UTC；Go time 恒携带位置，直接取 Unix 秒
 	return float64(now.Unix()) - age
 }
 

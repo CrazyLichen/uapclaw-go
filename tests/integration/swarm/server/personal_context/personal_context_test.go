@@ -437,16 +437,14 @@ func (s *PersonalContextSuite) Test12_缝语义() {
 	masterResp := s.sendUnary(schema.ReqMethodPersonalContextRuntimeSetMasterEnabled, map[string]any{"enabled": true})
 	s.Require().True(masterResp.OK)
 	// 未注册工厂的 provider：建源通过（配置层白名单）；run_one 时 createFetchProvider
-	// 在建任务前解析 → 整轮 CONFIG_INVALID 拒绝（Python personal_context.py:1267-1270 语义）。
-	// 批2 后 rss_feed 已注册缝1，未注册改用 cursor_selection（批3 注册）。
+	// 批3 后 8 源全注册缝1（D-24.3a-1 销账）：工厂空表语义仅 Core 内部可达
+	// （config 白名单在 create 层即拒绝未知 provider，与 Python normalizeSource
+	// 白名单语义一致）；Core createFetchProvider 的 CONFIG_INVALID 路径由
+	// personalContext_test 单测覆盖（缝1 空表语义）。
 	resp := s.sendUnary(schema.ReqMethodPersonalContextFetchCreateService, map[string]any{"service": map[string]any{
-		"service_id": "browser-unreg-1", "provider": "browser_bookmarks", "enabled": true,
+		"service_id": "unknown-unreg-1", "provider": "unknown_provider", "enabled": true,
 		"time_range": map[string]any{"mode": "all"},
 		"source":     map[string]any{},
 	}})
-	s.Require().True(resp.OK)
-	runResp := s.sendUnary(schema.ReqMethodPersonalContextFetchRunOne,
-		map[string]any{"service_id": "browser-unreg-1"})
-	s.Require().False(runResp.OK, "空工厂表未知 provider 应整轮拒绝")
-	s.Equal("CONTEXT_PROACTIVE_CONFIG_INVALID", runResp.Payload["status"])
+	s.Require().False(resp.OK, "白名单外 provider 应在 create 层拒绝")
 }

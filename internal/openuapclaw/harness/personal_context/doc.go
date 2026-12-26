@@ -6,8 +6,8 @@
 // Python 真相源：openjiuwen/harness/personal_context/（host 壳在
 // internal/swarm/server/personal_context/，24.3 已合 main）。
 //
-// 缝（spec「已知偏差」）：缝1 fetch 工厂表（providerFactories 构造参数，
-// 24.3b 注册 9 源后删除）；缝2 agent_use 函数类型桩（24.3c 回填后删除）。
+// 缝（spec「已知偏差」）：缝1 fetch 工厂表已终闭合（D-24.3a-1 销账，
+// 24.3b 批3 8 源工厂全注册）；缝2 agent_use 函数类型桩（24.3c 回填后删除）。
 //
 // 文件目录：
 //

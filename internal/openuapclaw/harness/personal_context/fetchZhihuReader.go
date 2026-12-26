@@ -524,11 +524,8 @@ func zhihuListPage(payload any) ([]map[string]any, bool, error) {
 	}
 	isEnd := true
 	if paging, ok := object["paging"].(map[string]any); ok {
-		isEnd = paging["is_end"] == true
 		if isEndFlag, ok := paging["is_end"].(bool); ok {
 			isEnd = isEndFlag
-		} else {
-			isEnd = true
 		}
 	}
 	return page, isEnd, nil

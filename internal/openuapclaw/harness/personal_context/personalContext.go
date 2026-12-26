@@ -1,4 +1,4 @@
-// PersonalContext Core 编排单例：run 生命周期 / 工厂表（缝1）/ 游标原子 JSON / 状态投影。
+// PersonalContext Core 编排单例：run 生命周期 / 工厂表 / 游标原子 JSON / 状态投影。
 // 对应 Python 代码：openjiuwen/harness/personal_context/personal_context.py（一比一移植；
 // 授权链 :515-806/:1744 随挂账①延后 24.3b，_cancel_authorization 结构保留）。
 package personal_context
@@ -80,9 +80,10 @@ type PersonalContext struct {
 	queryExecutor     *queryExecutor
 	queryExecutorOnce sync.Once
 
-	// providerFactories 工厂注入缝（构造参数）。
-	// ⤴️ 缝1(fetch 工厂缝)：对齐 Python personal_context.py:83 _PROVIDER_TYPES。
-	// 24.3b 回填：装配层注册 9 源工厂后删除本缝，见 spec「已知偏差」D-24.3a-1。
+	// providerFactories 工厂表。
+	// Python: personal_context.py:83-92 _PROVIDER_TYPES（D-24.3a-1 已销账：
+	// 24.3b 批3 终闭合——8 源工厂经 Host 构造注入，装配/测试亦可经
+	// RegisterFetchProviderFactory 注册）。
 	providerFactories map[string]ContextFetchServiceFactory
 }
 
@@ -1027,7 +1028,7 @@ func (e *stopEvent) Wait(ctx context.Context, timeout time.Duration) error {
 
 // NewPersonalContext 创建 Core 聚合单例。
 // Python: personal_context.py:411 __init__
-// providerFactories 为缝1 工厂表（24.3a 恒空表，D-24.3a-1）。
+// providerFactories 为工厂表（对齐 Python _PROVIDER_TYPES；D-24.3a-1 已销账）。
 // 偏差回收（spec 24.3b Task6）：pipelineEmbedding 构造参数删除——Python 在
 // pipeline __init__ 内由 embedding_config 构造 APIEmbedding（context_pipeline.py:7614-7627），
 // Go 对齐为 ActivateRuntime 链内构造。
@@ -1069,9 +1070,8 @@ func NewPersonalContext(home string, providerFactories map[string]ContextFetchSe
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 
-// RegisterFetchProviderFactory 注册 provider 工厂（缝1 注册面）。
-// ⤴️ 缝1(fetch 工厂缝)：24.3a 装配/测试经本方法注册；24.3b 注册 9 源工厂后
-// 该调用成为生产装配路径，缝注释按 spec「已知偏差」D-24.3a-1 删除。
+// RegisterFetchProviderFactory 注册 provider 工厂（对齐 Python
+// personal_context.py:83-92 _PROVIDER_TYPES 注册语义；D-24.3a-1 已销账）。
 func (p *PersonalContext) RegisterFetchProviderFactory(provider string, factory ContextFetchServiceFactory) {
 	p.providerFactories[provider] = factory
 }
@@ -2593,7 +2593,7 @@ func (p *PersonalContext) setLastError(err error, operation string) {
 	}
 }
 
-// CreateFetchProvider 缝1 工厂构造 provider。
+// CreateFetchProvider 工厂构造 provider。
 // Python: personal_context.py:1758 _create_fetch_provider
 func (p *PersonalContext) createFetchProvider(config *PersonalContextFetchServiceConfig) (ContextFetchService, error) {
 	factory, known := p.providerFactories[config.Provider]

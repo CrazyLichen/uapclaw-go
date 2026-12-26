@@ -312,8 +312,10 @@ func bookmarksNormalizeURL(value string) string {
 		if strings.Contains(host, ":") && !strings.HasPrefix(host, "[") {
 			host = "[" + host + "]"
 		}
-		if port := parsed.Port(); port != "" &&
-			!((scheme == "http" && port == "80") || (scheme == "https" && port == "443")) {
+		// 非默认端口保留（Python: not ((http and 80) or (https and 443))）
+		port := parsed.Port()
+		isDefaultPort := (scheme == "http" && port == "80") || (scheme == "https" && port == "443")
+		if port != "" && !isDefaultPort {
 			host = host + ":" + port
 		}
 		path := parsed.Path
@@ -919,8 +921,8 @@ func bookmarksFetchPageContentOnce(ctx context.Context, rawURL string) (map[stri
 			return nil, &httpStatusError{status: response.StatusCode, err: fmt.Errorf("page returned an unsuccessful HTTP status %d", response.StatusCode)}
 		}
 		contentType := strings.ToLower(response.Header.Get("Content-Type"))
-		if contentType != "" && !(strings.HasPrefix(contentType, "text/") ||
-			strings.Contains(contentType, "html") || strings.Contains(contentType, "xml")) {
+		if contentType != "" && !strings.HasPrefix(contentType, "text/") &&
+			!strings.Contains(contentType, "html") && !strings.Contains(contentType, "xml") {
 			_ = response.Body.Close()
 			return nil, fmt.Errorf("page content type is not text or HTML")
 		}

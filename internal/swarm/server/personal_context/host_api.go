@@ -160,16 +160,19 @@ func NewPersonalContextHostAPI(home string, cfg *config.Config) *PersonalContext
 		errLang:    "zh",
 	}
 	// Python host_api.py:765：self._personal_context = PersonalContext(home=self._home)
-	// 挂账②回收：coreRuntime 真身注入。缝1 工厂表（personal_context.py:83-92 _PROVIDER_TYPES）：
-	// 24.3b 批2 已注册五源（local_files/github/gitcode/feishu/rss_feed）；余四源
-	// （browser_bookmarks/zhihu_reader/toutiao_reader/cursor_selection）随批3 注册；
-	// 期间配置了未注册 provider 时 CreateFetchProvider 报 unknown provider（缝1 注释保留至批3 终删）。
+	// 挂账②回收：coreRuntime 真身注入。
+	// 缝1 工厂表已终闭合（D-24.3a-1 销账，2026-12-26 批3）：8 源与 Python
+	// personal_context.py:83-92 _PROVIDER_TYPES 逐一对应（cursor_selection 是
+	// 共用游标助手模块，不在工厂表中）。
 	h.core = corepc.NewPersonalContext(absHome, map[string]corepc.ContextFetchServiceFactory{
-		"local_files": corepc.NewLocalFilesFetchService,
-		"github":      corepc.NewGithubFetchService,
-		"gitcode":     corepc.NewGitcodeFetchService,
-		"feishu":      corepc.NewFeishuFetchService,
-		"rss_feed":    corepc.NewRssFeedFetchService,
+		"local_files":       corepc.NewLocalFilesFetchService,
+		"github":            corepc.NewGithubFetchService,
+		"gitcode":           corepc.NewGitcodeFetchService,
+		"feishu":            corepc.NewFeishuFetchService,
+		"browser_bookmarks": corepc.NewBrowserBookmarksFetchService,
+		"zhihu_reader":      corepc.NewZhihuReaderFetchService,
+		"toutiao_reader":    corepc.NewToutiaoReaderFetchService,
+		"rss_feed":          corepc.NewRssFeedFetchService,
 	})
 	h.refreshErrorLanguage()
 	return h
