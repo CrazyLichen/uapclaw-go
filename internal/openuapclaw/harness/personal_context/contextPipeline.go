@@ -160,10 +160,12 @@ type pipelineRunKey struct {
 	runID     string
 }
 
-// RunPersonalContextAgentOptions agent 调用选项（缝2 载体，字段对齐 :9086 实参）。
+// RunPersonalContextAgentOptions agent 调用选项（字段对齐 agent_support.run_personal_context_agent 实参）。
 type RunPersonalContextAgentOptions struct {
+	ModelClient                   *llmschema.ModelClientConfig
+	ModelRequest                  *llmschema.ModelRequestConfig
 	SandboxPath                   string
-	Messages                      []any
+	Messages                      []llmschema.BaseMessage
 	ValidateResult                func(text string, candidatePath string) []string
 	MaxPagesPerDirectory          int
 	MaxSubdirectoriesPerDirectory int

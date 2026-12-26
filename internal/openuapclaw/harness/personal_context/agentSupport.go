@@ -31,6 +31,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session"
 	agentinterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
 	sysop "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/sys_operation"
+	_ "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/sys_operation/local"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness"
 	hconfig "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/harness_config"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails"
@@ -1393,4 +1394,351 @@ func restoreSandbox(sandbox, baseline string) error {
 		}
 	}
 	return copyTreeContents(baseline, sandbox)
+}
+
+// agentErrorWithCause 构建携带原始因果的 agent 执行错误。
+func agentErrorWithCause(message string, cause error, fallbackAllowed ...bool) error {
+	if message == "" {
+		message = "PersonalContext agent execution failed"
+	}
+	allow := true
+	if len(fallbackAllowed) > 0 {
+		allow = fallbackAllowed[0]
+	}
+	opts := []exception.ErrorOption{
+		exception.WithMsg(truncateRunes(message, maxValidationErrorChars)),
+		exception.WithDetails(map[string]any{"fallback_allowed": allow}),
+	}
+	if cause != nil {
+		opts = append(opts, exception.WithCause(cause))
+	}
+	return BuildError(StatusCodeContextProactivePipelineExecutionError, opts...)
+}
+
+// isLengthLimitedResultFor 读取 invoke 结果或上下文末条消息的 finish_reason 判定长度受限。
+// Python: _is_length_limited_result(result)；Go invoke 正常 answer 结果 map 缺少
+// finish_reason，故回退读取 ModelContext 末条 AssistantMessage（偏差 D-24.3c-5）。
+func isLengthLimitedResultFor(ctx context.Context, agent *harness.DeepAgent, sessionID string, result any) bool {
+	if isLengthLimitedResult(result) {
+		return true
+	}
+	if agent == nil || sessionID == "" {
+		return false
+	}
+	history, err := currentAgentContext(ctx, agent, sessionID)
+	if err != nil || len(history) == 0 {
+		return false
+	}
+	last, ok := history[len(history)-1].(*llmschema.AssistantMessage)
+	if !ok || last == nil {
+		return false
+	}
+	_, limited := lengthFinishReasons[strings.ToLower(last.FinishReason)]
+	return limited
+}
+
+// discardLengthLimitedTail 安全移除被截断的末条 assistant 轮次。
+// Python: agent_support.py:474 _discard_length_limited_tail
+func discardLengthLimitedTail(ctx context.Context, agent *harness.DeepAgent, sessionID string, result any) bool {
+	if agent == nil || sessionID == "" || !isLengthLimitedResultFor(ctx, agent, sessionID, result) {
+		return false
+	}
+	history, err := currentAgentContext(ctx, agent, sessionID)
+	if err != nil || len(history) == 0 {
+		return false
+	}
+	lastAssistant, ok := history[len(history)-1].(*llmschema.AssistantMessage)
+	if !ok || lastAssistant == nil {
+		return false
+	}
+	// Python 用对象身份比较 history[-1] != result；Go result 为 map，按输出文本对应。
+	if resultMap, ok := result.(map[string]any); ok {
+		if output, exists := resultMap["output"]; exists {
+			outputText, _ := output.(string)
+			if outputText != lastAssistant.Content.Text() {
+				return false
+			}
+		}
+	}
+	if err := ValidatePersonalContextMessages(history[:len(history)-1]); err != nil {
+		return false
+	}
+	reactAgent := agent.ReactAgent()
+	if reactAgent == nil {
+		return false
+	}
+	contextEngine := reactAgent.ContextEngine()
+	if contextEngine == nil {
+		return false
+	}
+	modelContext := contextEngine.GetContext("default_context_id", sessionID)
+	if modelContext == nil {
+		return false
+	}
+	popped := modelContext.PopMessages(1, true)
+	return len(popped) == 1 && popped[0] != nil
+}
+
+// invokeWithLengthRecovery 调用 agent 并在 length 截断时安全续写（≤3 次）。
+// Python: agent_support.py:1089 _invoke_with_length_recovery
+func invokeWithLengthRecovery(ctx context.Context, agent *harness.DeepAgent, sess *session.Session,
+	sessionID, query string) (map[string]any, string, error) {
+	effectiveQuery := query
+	continuationsUsed := 0
+	for {
+		result, err := agent.Invoke(ctx, map[string]any{"query": effectiveQuery}, agentinterfaces.WithSession(sess))
+		if err != nil {
+			return nil, "", err
+		}
+		if !isLengthLimitedResultFor(ctx, agent, sessionID, result) {
+			return result, "", nil
+		}
+		if !discardLengthLimitedTail(ctx, agent, sessionID, result) {
+			return result, "agent length continuation history is unsafe", nil
+		}
+		if continuationsUsed >= maxLengthContinuations {
+			return result, "agent length continuation exhausted", nil
+		}
+		continuationsUsed++
+		effectiveQuery = lengthContinuationQuery
+	}
+}
+
+// invokeAndValidate 调用 agent 并执行结果校验（含错误修复分类）。
+// Python: agent_support.py:1110 _invoke_and_validate
+func invokeAndValidate(ctx context.Context, agent *harness.DeepAgent, sess *session.Session,
+	messages []llmschema.BaseMessage, sandbox string, validateResult func(text, candidatePath string) []string,
+	query *string) (string, []string, bool, error) {
+	effectiveQuery := ""
+	if query != nil {
+		effectiveQuery = *query
+	} else {
+		derived, err := queryFromMessages(messages)
+		if err != nil {
+			return "", nil, false, err
+		}
+		effectiveQuery = derived
+	}
+	sessionID := sess.GetSessionID()
+	result, lengthError, invokeErr := invokeWithLengthRecovery(ctx, agent, sess, sessionID, effectiveQuery)
+	if invokeErr != nil {
+		var baseErr *exception.BaseError
+		if errors.As(invokeErr, &baseErr) {
+			if !isRepairableInvokeError(invokeErr) {
+				return "", nil, false, invokeErr
+			}
+			return "", []string{"agent invocation failed"}, true, nil
+		}
+		if isOSErrorCandidate(invokeErr) || hasOSErrorCause(invokeErr) {
+			return "", nil, false, agentErrorWithCause("agent execution failed", invokeErr, false)
+		}
+		// Go RuntimeError 对应形态不可直接识别；未归类异常一律按不可回退处理（spec §4.3）。
+		return "", nil, false, agentErrorWithCause("agent execution failed", invokeErr, false)
+	}
+	if lengthError != "" {
+		return "", []string{lengthError}, true, nil
+	}
+	text, textErr := resultText(result)
+	if textErr != nil {
+		detail := strings.ToLower(textErr.Error())
+		if strings.Contains(detail, "empty output") || strings.Contains(detail, "exceeds the configured size limit") {
+			// 文件系统 DeepAgent 业务结果在 sandbox 内，空/超长确认串不应绕过权威校验。
+			text = ""
+		} else {
+			return "", nil, false, textErr
+		}
+	}
+	validation := validateResult(text, sandbox)
+	return text, validationErrors(validation), false, nil
+}
+
+// agentRuntime 一次 runPersonalContextAgent 内的运行期资源集合。
+type agentRuntime struct {
+	agent         *harness.DeepAgent
+	rails         []agentinterfaces.AgentRail
+	sess          *session.Session
+	sessionID     string
+	callbacks     []registeredAgentCallback
+	state         *agentCallbackState
+	contextSeeded bool
+}
+
+// buildAgentRuntime 构造 model/rail/agent/session 并完成 PreRun 与可选上下文播种。
+func buildAgentRuntime(ctx context.Context, opts RunPersonalContextAgentOptions, sandbox string,
+	maxPagesPerDirectory, maxSubdirectoriesPerDirectory int, historyClosed bool) (*agentRuntime, error) {
+	model, err := llm.NewModel(opts.ModelClient, opts.ModelRequest)
+	if err != nil {
+		return nil, err
+	}
+	contextProcessorRail, err := makeContextProcessorRail(opts.ModelClient, opts.ModelRequest)
+	if err != nil {
+		return nil, err
+	}
+	agent, agentRails, err := makeAgent(ctx, model, sandbox, contextProcessorRail,
+		maxPagesPerDirectory, maxSubdirectoriesPerDirectory, opts.ReclusterPlan, opts.ReclusterApply)
+	if err != nil {
+		return nil, err
+	}
+	callbacks, state, err := registerAgentCallbacks(ctx, agent, sandbox,
+		maxPagesPerDirectory, maxSubdirectoriesPerDirectory, opts.ProgressHook)
+	if err != nil {
+		cleanupRuntime(ctx, agent, agentRails, nil, "", nil, nil)
+		return nil, err
+	}
+	sessionID := "personal-context-agent-" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	sess := session.CreateAgentSession(sessionID, agent.Card(), nil)
+	initialQuery, queryErr := currentUserQueryValue(opts.Messages)
+	if queryErr != nil {
+		cleanupRuntime(ctx, agent, agentRails, sess, sessionID, callbacks, state)
+		return nil, queryErr
+	}
+	if err := sess.PreRun(ctx, map[string]any{"query": initialQuery}); err != nil {
+		cleanupRuntime(ctx, agent, agentRails, sess, sessionID, callbacks, state)
+		return nil, err
+	}
+	runtime := &agentRuntime{
+		agent:     agent,
+		rails:     agentRails,
+		sess:      sess,
+		sessionID: sessionID,
+		callbacks: callbacks,
+		state:     state,
+	}
+	if historyClosed && len(opts.Messages) > 0 {
+		if _, ok := currentUserQuery(opts.Messages); ok {
+			seeded, seedErr := seedAgentContext(ctx, agent, sess, sessionID, opts.Messages[:len(opts.Messages)-1])
+			if seedErr == nil {
+				runtime.contextSeeded = seeded
+			}
+		}
+	}
+	return runtime, nil
+}
+
+// currentUserQueryValue 返回当前用户 query；无则退回 queryFromMessages。
+func currentUserQueryValue(messages []llmschema.BaseMessage) (string, error) {
+	if query, ok := currentUserQuery(messages); ok {
+		return query, nil
+	}
+	return queryFromMessages(messages)
+}
+
+// validationErrorDetailLast 将验证详情拆行后用 " ; " 连接（对齐 Python errors 拼接）。
+func validationErrorDetailLast(errorsList []string) string {
+	detail := validationDetails(errorsList)
+	lines := strings.Split(detail, "\n")
+	return strings.Join(lines, " ; ")
+}
+
+// runPersonalContextAgent 运行一次真实 DeepAgent，含一次原地修复与一次干净重做。
+// Python: agent_support.py:1167 run_personal_context_agent
+func runPersonalContextAgent(ctx context.Context, opts RunPersonalContextAgentOptions) (string, error) {
+	sandbox, err := ensureSandbox(opts.SandboxPath)
+	if err != nil {
+		return "", err
+	}
+	originalMessages := append([]llmschema.BaseMessage(nil), opts.Messages...)
+	historyClosed := true
+	if err := ValidatePersonalContextMessages(opts.Messages); err != nil {
+		historyClosed = false
+	}
+	baseline, err := snapshotSandbox(sandbox)
+	if err != nil {
+		return "", agentErrorWithCause("agent sandbox baseline failed", err, false)
+	}
+	maxPages := opts.MaxPagesPerDirectory
+	if maxPages <= 0 {
+		maxPages = DefaultMaxPagesPerDirectory
+	}
+	maxSubdirectories := opts.MaxSubdirectoriesPerDirectory
+	if maxSubdirectories <= 0 {
+		maxSubdirectories = DefaultMaxSubdirectoriesPerDirectory
+	}
+	var runtime *agentRuntime
+	defer func() {
+		if runtime != nil {
+			cleanupRuntime(ctx, runtime.agent, runtime.rails, runtime.sess, runtime.sessionID, runtime.callbacks, runtime.state)
+		}
+		_ = makeTreeWritable(baseline)
+		_ = removeTree(baseline)
+	}()
+	handleErr := func(runErr error) (string, error) {
+		if runErr == nil {
+			return "", nil
+		}
+		if errors.Is(runErr, context.Canceled) || errors.Is(runErr, context.DeadlineExceeded) || ctx.Err() != nil {
+			if ctx.Err() != nil {
+				return "", ctx.Err()
+			}
+			return "", runErr
+		}
+		var baseErr *exception.BaseError
+		if errors.As(runErr, &baseErr) {
+			return "", runErr
+		}
+		return "", agentErrorWithCause("", runErr, true)
+	}
+	runtime, err = buildAgentRuntime(ctx, opts, sandbox, maxPages, maxSubdirectories, historyClosed)
+	if err != nil {
+		return handleErr(err)
+	}
+	initialQuery, err := currentUserQueryValue(opts.Messages)
+	if err != nil {
+		return handleErr(err)
+	}
+	result, validationErrs, invocationFailed, err := invokeAndValidate(ctx, runtime.agent, runtime.sess,
+		opts.Messages, sandbox, opts.ValidateResult, &initialQuery)
+	if err != nil {
+		return handleErr(err)
+	}
+	if len(validationErrs) == 0 {
+		return result, nil
+	}
+	repairAllowed := runtime.contextSeeded
+	if repairAllowed {
+		history, histErr := currentAgentContext(ctx, runtime.agent, runtime.sessionID)
+		if histErr != nil || (invocationFailed && len(history) == 0) {
+			repairAllowed = false
+		} else if err := ValidatePersonalContextMessages(history); err != nil {
+			repairAllowed = false
+		}
+	}
+	if repairAllowed {
+		repairMsg := repairMessage(validationErrs)
+		opts.Messages = append(opts.Messages, repairMsg)
+		repairQuery := repairMsg.GetContent().Text()
+		result, validationErrs, _, err = invokeAndValidate(ctx, runtime.agent, runtime.sess,
+			opts.Messages, sandbox, opts.ValidateResult, &repairQuery)
+		if err != nil {
+			return handleErr(err)
+		}
+		if len(validationErrs) == 0 {
+			return result, nil
+		}
+	}
+	// 原地修复失败/不可用：销毁会话并恢复基线，从原始 sandbox/messages 重新做一次。
+	cleanupRuntime(ctx, runtime.agent, runtime.rails, runtime.sess, runtime.sessionID, runtime.callbacks, runtime.state)
+	runtime = nil
+	if err := restoreSandbox(sandbox, baseline); err != nil {
+		return "", agentErrorWithCause("agent sandbox restore failed", err, false)
+	}
+	opts.Messages = append([]llmschema.BaseMessage(nil), originalMessages...)
+	runtime, err = buildAgentRuntime(ctx, opts, sandbox, maxPages, maxSubdirectories, historyClosed)
+	if err != nil {
+		return handleErr(err)
+	}
+	initialQuery, err = currentUserQueryValue(opts.Messages)
+	if err != nil {
+		return handleErr(err)
+	}
+	redoQuery := cleanRedoQuery(initialQuery, validationErrs)
+	result, validationErrs, _, err = invokeAndValidate(ctx, runtime.agent, runtime.sess,
+		opts.Messages, sandbox, opts.ValidateResult, &redoQuery)
+	if err != nil {
+		return handleErr(err)
+	}
+	if len(validationErrs) > 0 {
+		return "", agentError("agent output failed validation: " + validationErrorDetailLast(validationErrs))
+	}
+	return result, nil
 }
