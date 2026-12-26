@@ -1,11 +1,11 @@
 package symphony
 
 import (
+	artifactstore "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration/artifacts"
 	"testing"
 
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/flow"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/observation"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration"
 )
 
 func publishRuntimeTestStatic(t *testing.T, root, version string) {
@@ -27,7 +27,7 @@ func publishRuntimeTestStatic(t *testing.T, root, version string) {
 		"graph_identity_hashes": map[string]any{"skill:a": "graph-a-" + version, "skill:b": "graph-b"},
 		"build_protocol_hash":   "protocol-v1",
 	}
-	if _, err := orchestration.NewGraphArtifactStore(root).Publish(payload, version); err != nil {
+	if _, err := artifactstore.NewGraphArtifactStore(root).Publish(payload, version); err != nil {
 		t.Fatalf("publish static graph: %v", err)
 	}
 }

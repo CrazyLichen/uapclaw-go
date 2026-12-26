@@ -1,6 +1,7 @@
 package observation
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -549,7 +550,7 @@ func (g *EvolutionGraph) UnmarshalJSON(data []byte) error {
 		Nodes    map[string]EvolutionGraphNode `json:"nodes"`
 		Edges    []EvolutionGraphEdge          `json:"edges"`
 	}
-	if err := json.Unmarshal(data, &raw); err != nil {
+	if err := decodeStrictJSON(data, &raw); err != nil {
 		return err
 	}
 	directed := true
@@ -566,34 +567,15 @@ func (g *EvolutionGraph) UnmarshalJSON(data []byte) error {
 
 // UnmarshalJSON 解码 TaskOutcome（extra=forbid 对齐 contracts.py:112）。
 func (t *TaskOutcome) UnmarshalJSON(data []byte) error {
-	var raw map[string]json.RawMessage
-	if err := json.Unmarshal(data, &raw); err != nil {
+	var raw struct {
+		Label            TaskOutcomeLabel `json:"label"`
+		EvidenceStrength EvidenceStrength `json:"evidence_strength"`
+		FailureDomain    *FailureDomain   `json:"failure_domain"`
+	}
+	if err := decodeStrictJSON(data, &raw); err != nil {
 		return err
 	}
-	for key := range raw {
-		if key != "label" && key != "evidence_strength" && key != "failure_domain" {
-			return fmt.Errorf("Extra inputs are not permitted: %s", key)
-		}
-	}
-	var label TaskOutcomeLabel
-	var strength EvidenceStrength
-	var domain *FailureDomain
-	if value, ok := raw["label"]; ok {
-		if err := json.Unmarshal(value, &label); err != nil {
-			return err
-		}
-	}
-	if value, ok := raw["evidence_strength"]; ok {
-		if err := json.Unmarshal(value, &strength); err != nil {
-			return err
-		}
-	}
-	if value, ok := raw["failure_domain"]; ok {
-		if err := json.Unmarshal(value, &domain); err != nil {
-			return err
-		}
-	}
-	outcome, err := NewTaskOutcome(label, strength, domain)
+	outcome, err := NewTaskOutcome(raw.Label, raw.EvidenceStrength, raw.FailureDomain)
 	if err != nil {
 		return err
 	}
@@ -603,62 +585,46 @@ func (t *TaskOutcome) UnmarshalJSON(data []byte) error {
 
 // UnmarshalJSON 解码 EvolutionGraphEdge（接受 source/target/relation 别名与 snake_case）。
 func (e *EvolutionGraphEdge) UnmarshalJSON(data []byte) error {
-	var raw map[string]json.RawMessage
-	if err := json.Unmarshal(data, &raw); err != nil {
+	var raw struct {
+		Source       *string `json:"source"`
+		SourceID     *string `json:"source_id"`
+		Target       *string `json:"target"`
+		TargetID     *string `json:"target_id"`
+		Relation     *string `json:"relation"`
+		RelationType *string `json:"relation_type"`
+		Metadata     *struct {
+			Success       *bool          `json:"success"`
+			FailureDomain *FailureDomain `json:"failure_domain"`
+		} `json:"metadata"`
+	}
+	if err := decodeStrictJSON(data, &raw); err != nil {
 		return err
 	}
-	var err error
-	if e.SourceID, err = unmarshalStringAlias(raw, "source", "source_id"); err != nil {
+	sourceID, err := firstAliasValue(raw.Source, raw.SourceID, "source")
+	if err != nil {
 		return err
 	}
-	if e.TargetID, err = unmarshalStringAlias(raw, "target", "target_id"); err != nil {
+	targetID, err := firstAliasValue(raw.Target, raw.TargetID, "target")
+	if err != nil {
 		return err
 	}
-	relation := ""
-	if _, ok := raw["relation"]; ok {
-		relation, err = unmarshalStringAlias(raw, "relation", "relation_type")
-		if err != nil {
-			return err
-		}
-	} else if _, ok := raw["relation_type"]; ok {
-		relation, err = unmarshalStringAlias(raw, "relation_type", "relation")
-		if err != nil {
-			return err
-		}
+	relationType := ""
+	if raw.Relation != nil {
+		relationType = *raw.Relation
+	} else if raw.RelationType != nil {
+		relationType = *raw.RelationType
 	}
-	if relation == "" {
-		relation = "can_feed"
+	if relationType == "" {
+		relationType = "can_feed"
 	}
 	meta := EvolutionEdgeMetadata{}
-	if rawMeta, ok := raw["metadata"]; ok {
-		var metaMap map[string]json.RawMessage
-		if err := json.Unmarshal(rawMeta, &metaMap); err != nil {
-			return err
+	if raw.Metadata != nil {
+		if raw.Metadata.FailureDomain != nil && !isFailureDomain(*raw.Metadata.FailureDomain) {
+			return fmt.Errorf("invalid failure_domain: %s", *raw.Metadata.FailureDomain)
 		}
-		for key := range metaMap {
-			if key != "success" && key != "failure_domain" {
-				return fmt.Errorf("Extra inputs are not permitted: %s", key)
-			}
-		}
-		if successRaw, exists := metaMap["success"]; exists {
-			var success *bool
-			if err := json.Unmarshal(successRaw, &success); err != nil {
-				return err
-			}
-			meta.Success = success
-		}
-		if domainRaw, exists := metaMap["failure_domain"]; exists {
-			var domain *FailureDomain
-			if err := json.Unmarshal(domainRaw, &domain); err != nil {
-				return err
-			}
-			if domain != nil && !isFailureDomain(*domain) {
-				return fmt.Errorf("invalid failure_domain: %s", *domain)
-			}
-			meta.FailureDomain = domain
-		}
+		meta = EvolutionEdgeMetadata{Success: raw.Metadata.Success, FailureDomain: raw.Metadata.FailureDomain}
 	}
-	constructed, err := NewEvolutionGraphEdge(e.SourceID, e.TargetID, relation, &meta)
+	constructed, err := NewEvolutionGraphEdge(sourceID, targetID, relationType, &meta)
 	if err != nil {
 		return err
 	}
@@ -668,22 +634,7 @@ func (e *EvolutionGraphEdge) UnmarshalJSON(data []byte) error {
 
 // UnmarshalJSON 解码 GraphEvolutionInput（extra=forbid、别名、时区校验、脱敏与契约校验）。
 func (i *GraphEvolutionInput) UnmarshalJSON(data []byte) error {
-	var raw map[string]json.RawMessage
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return err
-	}
-	forbidden := []string{"evidence_refs", "actual_output", "calls", "metadata"}
-	_ = forbidden
-	allowed := map[string]bool{
-		"schema_version": true, "evidence_id": true, "graph_scope_id": true, "observed_at": true,
-		"graph_snapshot": true, "trace": true, "task": true, "planned_graph": true, "execution_graph": true,
-	}
-	for key := range raw {
-		if !allowed[key] {
-			return fmt.Errorf("Extra inputs are not permitted: %s", key)
-		}
-	}
-	type alias struct {
+	var decoded struct {
 		SchemaVersion  string           `json:"schema_version"`
 		EvidenceID     string           `json:"evidence_id"`
 		GraphScopeID   string           `json:"graph_scope_id"`
@@ -694,8 +645,7 @@ func (i *GraphEvolutionInput) UnmarshalJSON(data []byte) error {
 		PlannedGraph   *EvolutionGraph  `json:"planned_graph"`
 		ExecutionGraph EvolutionGraph   `json:"execution_graph"`
 	}
-	var decoded alias
-	if err := json.Unmarshal(data, &decoded); err != nil {
+	if err := decodeStrictJSON(data, &decoded); err != nil {
 		return err
 	}
 	parsedTime, err := time.Parse(time.RFC3339Nano, decoded.ObservedAt)
@@ -836,22 +786,29 @@ func validContractText(value any) bool {
 	return utf8.ValidString(text)
 }
 
-func unmarshalStringAlias(raw map[string]json.RawMessage, primary, fallback string) (string, error) {
-	if value, ok := raw[primary]; ok {
-		var out string
-		if err := json.Unmarshal(value, &out); err != nil {
-			return "", err
-		}
-		return out, nil
+func firstAliasValue(primary, fallback *string, name string) (string, error) {
+	if primary != nil {
+		return *primary, nil
 	}
-	if value, ok := raw[fallback]; ok {
-		var out string
-		if err := json.Unmarshal(value, &out); err != nil {
-			return "", err
-		}
-		return out, nil
+	if fallback != nil {
+		return *fallback, nil
 	}
-	return "", fmt.Errorf("missing required field: %s", primary)
+	return "", fmt.Errorf("missing required field: %s", name)
+}
+
+// decodeStrictJSON 用结构体 tag 严格解码（unknown 字段映射为 Pydantic extra=forbid 语义）。
+func decodeStrictJSON(data []byte, target any) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(target); err != nil {
+		const prefix = "json: unknown field "
+		if strings.HasPrefix(err.Error(), prefix) {
+			field := strings.Trim(err.Error()[len(prefix):], "\"")
+			return fmt.Errorf("Extra inputs are not permitted: %s", field)
+		}
+		return err
+	}
+	return nil
 }
 
 func nonEmptyStringSlice(field string, values []string) ([]string, error) {

@@ -1,11 +1,10 @@
 package symphony
 
 import (
+	artifactstore "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration/artifacts"
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration"
 )
 
 func TestResolveGraphArtifactDir_未发布回落根(t *testing.T) {
@@ -18,7 +17,7 @@ func TestResolveGraphArtifactDir_未发布回落根(t *testing.T) {
 func TestResolveGraphArtifactDir_已发布取工件目录(t *testing.T) {
 	root := t.TempDir()
 	payload := map[string]any{"schema_version": "1.0", "generated_at": "2026-12-20T00:00:00Z", "capabilities": []any{}, "nodes": []any{}, "edges": []any{}, "lookup": map[string]any{}}
-	if _, err := orchestration.NewGraphArtifactStore(root).Publish(payload, "v1"); err != nil {
+	if _, err := artifactstore.NewGraphArtifactStore(root).Publish(payload, "v1"); err != nil {
 		t.Fatal(err)
 	}
 	got := ResolveGraphArtifactDir(root)
@@ -34,7 +33,7 @@ func TestGraphExists_两态(t *testing.T) {
 	}
 	root := t.TempDir()
 	payload := map[string]any{"schema_version": "1.0", "generated_at": "2026-12-20T00:00:00Z", "capabilities": []any{}, "nodes": []any{}, "edges": []any{}, "lookup": map[string]any{}}
-	if _, err := orchestration.NewGraphArtifactStore(root).Publish(payload, "v1"); err != nil {
+	if _, err := artifactstore.NewGraphArtifactStore(root).Publish(payload, "v1"); err != nil {
 		t.Fatal(err)
 	}
 	if !GraphExists(root) {

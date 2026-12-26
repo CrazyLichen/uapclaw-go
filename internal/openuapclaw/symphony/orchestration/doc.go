@@ -2,13 +2,14 @@
 // 与对外门面（16.2 技能图谱存储与操作）。
 //
 // 职责：
-//   - artifacts.go：GraphArtifactStore 版本化工件存储（stage → activate 原子切版本、
-//     mutation 幂等台账、disabled 能力过滤）
+//   - artifacts/：GraphArtifactStore 版本化工件存储（stage → activate 原子切版本、
+//     mutation 幂等台账、disabled 能力过滤；子包以破 observation 导入环）
+//   - helpers.go：与 artifacts 子包共享的轻量助手本地副本（Go 包边界）
 //   - mutations.go：变更纯函数层（请求归一化、幂等 journal、inventory 三类归属校验、
 //     delta 计算、身份 hash、稳定序列化）
 //   - mutation_service.go：GraphMutationCoordinator 变更协调器（校验 → 构建 → 原子发布）
-//   - contracts.go：公开结果/进度契约（GraphArtifactStatus、CapabilityGraph 等；
-//     GraphMutationDelta/Result 已在 16.1 迁入 models，偏差 D-16-1-a）
+//   - contracts.go：公开进度契约（CapabilityGraph/OrchestrationPlan 等；GraphMutationDelta/Result
+//     已在 16.1 迁入 models，偏差 D-16-1-a）
 //   - graph/models.go：离线 Skill 图构建的数据契约（SkillGraph/GraphLookup/BuildManifest）
 //   - service.go：OrchestrationService 真身（build 单飞互斥/快照短路/乐观发布/
 //     进度派发器；plan 保持 D-16-2-c 转发 ⤴️16.6）

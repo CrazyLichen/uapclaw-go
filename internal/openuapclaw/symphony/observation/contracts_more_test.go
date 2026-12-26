@@ -157,7 +157,7 @@ var badDomainPtr FailureDomain = "bogus"
 
 func TestServicePureHelpersAdditional(t *testing.T) {
 	// snapshotReferenceReason unknown merged revision
-	source := testSource("static-v1", true)
+	source := testSource(t, "static-v1", true)
 	service := newTestObservationService(t, source)
 	ev := testEvidenceInput("e1", "s1", "static-v1")
 	missingMerged := "merged-unknown"
@@ -184,15 +184,12 @@ func TestServicePureHelpersAdditional(t *testing.T) {
 		t.Fatalf("orchestration outcome=%q", out)
 	}
 	// rebind legacy_ignored
-	stats := map[string]any{"identity_schema": "legacy", "source_id": "extract", "target_id": "summarize", "edge_identity": "x"}
+	stats := &EdgeStats{IdentitySchema: "legacy", SourceID: "extract", TargetID: "summarize", EdgeIdentity: "x"}
 	rebind(stats, BuildStaticGraphIndex("static-v1", testStaticPayload("static-v1", true, "content-summarize-v1")))
-	if stats["binding_status"] != "legacy_ignored" {
-		t.Fatalf("binding=%v", stats["binding_status"])
+	if stats.BindingStatus != "legacy_ignored" {
+		t.Fatalf("binding=%v", stats.BindingStatus)
 	}
-	// intFromAny/boolFromAny/containsString/sortedStrings/privateHash
-	if intFromAny(json.Number("7")) != 7 || intFromAny(int64(8)) != 8 || !boolFromAny(int64(1)) || !boolFromAny(float64(1)) || boolFromAny("x") {
-		t.Fatal("numeric helpers")
-	}
+	// containsString/sortedStrings/privateHash
 	if !containsString([]string{"a", "b"}, "a") || containsString([]string{"a"}, "b") {
 		t.Fatal("containsString")
 	}

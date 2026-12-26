@@ -1,6 +1,7 @@
 package orchestration
 
 import (
+	artifactstore "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration/artifacts"
 	"reflect"
 	"testing"
 )
@@ -43,7 +44,7 @@ func TestOrchestrationProgress_Event_缺键报错(t *testing.T) {
 
 // TestGraphArtifactStatus_zero值 编解码往返
 func TestGraphArtifactStatus_zero值(t *testing.T) {
-	s := GraphArtifactStatus{}
+	s := artifactstore.GraphArtifactStatus{}
 	if s.Exists || s.Fresh || s.Building {
 		t.Fatalf("零值应全 false")
 	}

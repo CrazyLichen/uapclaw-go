@@ -5,7 +5,7 @@ import (
 	"os"
 	"path/filepath"
 
-	coreorchestration "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration"
+	artifactstore "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration/artifacts"
 )
 
 // graph_storage.go Host 构建运行元数据与公开 Core 图谱工件访问
@@ -28,7 +28,7 @@ func ResolveGraphArtifactDir(graphDir string) string {
 	if err != nil {
 		root = graphDir
 	}
-	artifact, artifactErr := coreorchestration.NewGraphArtifactStore(root).CurrentArtifact()
+	artifact, artifactErr := artifactstore.NewGraphArtifactStore(root).CurrentArtifact()
 	if artifactErr == nil && artifact != nil {
 		return filepath.Dir(artifact.GraphPath)
 	}
@@ -38,7 +38,7 @@ func ResolveGraphArtifactDir(graphDir string) string {
 // GraphExists 仅报告公开 Core 工件契约接受的图谱版本
 // （对齐 graph_storage.py:21 graph_exists；OSError/ValueError → false）。
 func GraphExists(graphDir string) bool {
-	store := coreorchestration.NewGraphArtifactStore(graphDir)
+	store := artifactstore.NewGraphArtifactStore(graphDir)
 	artifact, err := store.CurrentArtifact()
 	if err != nil {
 		// OSError 等价：文件系统错误 → false（ValueError 语义同）

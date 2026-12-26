@@ -8,6 +8,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/models"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/observation"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration"
+	artifactstore "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration/artifacts"
 )
 
 // SymphonyGraphEngine 暴露图谱生命周期操作并保持服务内聚的统一门面。
@@ -29,12 +30,12 @@ func NewSymphonyGraphEngine(orchestrationService *orchestration.OrchestrationSer
 	root := orchestrationService.GraphArtifactRoot()
 	return &SymphonyGraphEngine{
 		orchestrationService: orchestrationService,
-		observationService:   observation.NewGraphObservationService(root, orchestration.NewGraphArtifactStore(root)),
+		observationService:   observation.NewGraphObservationService(root),
 	}
 }
 
 // Status 返回工件状态（对齐 graph_engine.py:39）
-func (e *SymphonyGraphEngine) Status(expectedSnapshot map[string]any) (*orchestration.GraphArtifactStatus, error) {
+func (e *SymphonyGraphEngine) Status(expectedSnapshot map[string]any) (*artifactstore.GraphArtifactStatus, error) {
 	return e.orchestrationService.Status(expectedSnapshot, false)
 }
 
@@ -80,7 +81,7 @@ func (e *SymphonyGraphEngine) DeleteSkills(ctx context.Context, changedSkillIDs 
 }
 
 // Build 全量构建（对齐 graph_engine.py:93）
-func (e *SymphonyGraphEngine) Build(ctx context.Context, force bool, progress, progressCallback ProgressCallback, prepareArtifact orchestration.PrepareArtifactHook) (*orchestration.GraphBuildResult, error) {
+func (e *SymphonyGraphEngine) Build(ctx context.Context, force bool, progress, progressCallback ProgressCallback, prepareArtifact orchestration.PrepareArtifactHook) (*artifactstore.GraphBuildResult, error) {
 	result, err := e.orchestrationService.Build(ctx, force, progress, progressCallback, prepareArtifact)
 	if err != nil {
 		return nil, err
@@ -92,7 +93,7 @@ func (e *SymphonyGraphEngine) Build(ctx context.Context, force bool, progress, p
 }
 
 // CancelBuild 取消构建（对齐 graph_engine.py:110）
-func (e *SymphonyGraphEngine) CancelBuild(ctx context.Context) (*orchestration.GraphArtifactStatus, error) {
+func (e *SymphonyGraphEngine) CancelBuild(ctx context.Context) (*artifactstore.GraphArtifactStatus, error) {
 	return e.orchestrationService.CancelBuild(ctx)
 }
 

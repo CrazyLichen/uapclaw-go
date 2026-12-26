@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/models"
-	coreorchestration "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration"
+	artifactstore "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration/artifacts"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/shared/fingerprint"
 	swarmcommon "github.com/uapclaw/uapclaw-go/internal/swarm/common"
 )
@@ -651,8 +651,8 @@ func TestBuilderStatus_已构建Fresh链(t *testing.T) {
 	}
 }
 
-func NewGraphArtifactStoreShell(root string) *coreorchestration.GraphArtifactStore {
-	return coreorchestration.NewGraphArtifactStore(root)
+func NewGraphArtifactStoreShell(root string) *artifactstore.GraphArtifactStore {
+	return artifactstore.NewGraphArtifactStore(root)
 }
 
 func DefaultSymphonyConfigForTest() *swarmcommon.SymphonyConfig {

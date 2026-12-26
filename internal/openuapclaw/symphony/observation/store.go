@@ -51,7 +51,185 @@ type EvidenceRecord struct {
 	// Eligible 是否具备投影资格
 	Eligible bool
 	// Payload 规范化证据载荷
-	Payload map[string]any
+	Payload NormalizedEvidence
+}
+
+// NormalizedTaskOutcome 规范化证据载荷内的任务结果（对齐 service.py normalized.task_outcome）。
+type NormalizedTaskOutcome struct {
+	// Label 任务结果标签
+	Label string `json:"label"`
+	// EvidenceStrength 证据强度
+	EvidenceStrength string `json:"evidence_strength"`
+	// FailureDomain 失败域（无则 null）
+	FailureDomain *string `json:"failure_domain"`
+}
+
+// NormalizedEdge 规范化证据载荷中的边观测（对齐 service.py normalized.edges）。
+type NormalizedEdge struct {
+	// IdentitySchema 点边身份 schema
+	IdentitySchema string `json:"identity_schema"`
+	// SourceID 源能力 ID
+	SourceID string `json:"source_id"`
+	// TargetID 目标能力 ID
+	TargetID string `json:"target_id"`
+	// RelationType 关系类型
+	RelationType string `json:"relation_type"`
+	// SourceContentHash 源端内容哈希
+	SourceContentHash string `json:"source_content_hash"`
+	// TargetContentHash 目标端内容哈希
+	TargetContentHash string `json:"target_content_hash"`
+	// EdgeIdentity 点边身份哈希
+	EdgeIdentity string `json:"edge_identity"`
+	// Outcome success/failure
+	Outcome string `json:"outcome"`
+	// ObservedAsStatic 是否命中静态图边
+	ObservedAsStatic bool `json:"observed_as_static"`
+}
+
+// NormalizedEvidence 规范化证据载荷（对齐 service.py normalize 产物）。
+type NormalizedEvidence struct {
+	// SchemaVersion schema 版本
+	SchemaVersion string `json:"schema_version"`
+	// EvidenceID 证据 ID
+	EvidenceID string `json:"evidence_id"`
+	// GraphScopeID 图作用域
+	GraphScopeID string `json:"graph_scope_id"`
+	// ObservedAt 观测时间（Python isoformat UTC 文本）
+	ObservedAt string `json:"observed_at"`
+	// StaticRevision 静态图版本
+	StaticRevision string `json:"static_revision"`
+	// TrajectoryIDHash 轨迹 ID 哈希
+	TrajectoryIDHash string `json:"trajectory_id_hash"`
+	// SessionIDHash 会话 ID 哈希
+	SessionIDHash string `json:"session_id_hash"`
+	// RequestIDHash 请求 ID 哈希（无则 null）
+	RequestIDHash *string `json:"request_id_hash"`
+	// CaptureMode 捕获模式
+	CaptureMode string `json:"capture_mode"`
+	// TraceRefs 合并排序后的 trace 引用
+	TraceRefs []string `json:"trace_refs"`
+	// TaskOutcome 任务结果
+	TaskOutcome NormalizedTaskOutcome `json:"task_outcome"`
+	// TaskClusterID 任务簇 ID（无则 null）
+	TaskClusterID *string `json:"task_cluster_id"`
+	// Edges 边观测列表
+	Edges []NormalizedEdge `json:"edges"`
+}
+
+// EdgeStats 单个点边身份的累积观测统计（overlay edges 值，对齐 service.py _apply_evidence/_rebind）。
+type EdgeStats struct {
+	// IdentitySchema 点边身份 schema
+	IdentitySchema string `json:"identity_schema"`
+	// EdgeIdentity 点边身份哈希
+	EdgeIdentity string `json:"edge_identity"`
+	// SourceID 源能力 ID
+	SourceID string `json:"source_id"`
+	// TargetID 目标能力 ID
+	TargetID string `json:"target_id"`
+	// RelationType 关系类型
+	RelationType string `json:"relation_type"`
+	// SourceContentHash 源端内容哈希
+	SourceContentHash string `json:"source_content_hash"`
+	// TargetContentHash 目标端内容哈希
+	TargetContentHash string `json:"target_content_hash"`
+	// SuccessCount 成功次数
+	SuccessCount int `json:"success_count"`
+	// FailureCount 失败次数
+	FailureCount int `json:"failure_count"`
+	// AttemptCount 尝试次数
+	AttemptCount int `json:"attempt_count"`
+	// SuccessSessionHashes 成功会话哈希集合
+	SuccessSessionHashes []string `json:"success_session_hashes"`
+	// SuccessSessionsByRevision 按静态版本的成功会话哈希集合
+	SuccessSessionsByRevision map[string][]string `json:"success_sessions_by_revision"`
+	// FailureSessionHashes 失败会话哈希集合
+	FailureSessionHashes []string `json:"failure_session_hashes"`
+	// TaskClusterIDs 任务簇 ID 集合
+	TaskClusterIDs []string `json:"task_cluster_ids"`
+	// EverStatic 是否曾命中静态图
+	EverStatic bool `json:"ever_static"`
+	// FirstObservedAt 首次观测时间
+	FirstObservedAt string `json:"first_observed_at"`
+	// LastObservedAt 最近观测时间
+	LastObservedAt string `json:"last_observed_at"`
+	// LastEvidenceStaticRevision 最近证据静态版本
+	LastEvidenceStaticRevision string `json:"last_evidence_static_revision"`
+	// RuntimeAdjustment 运行期权重调整值
+	RuntimeAdjustment float64 `json:"runtime_adjustment"`
+	// RuntimeWeight 运行期权重
+	RuntimeWeight float64 `json:"runtime_weight"`
+	// BindingStatus 绑定状态
+	BindingStatus string `json:"binding_status"`
+}
+
+// overlayCanonical 观测 overlay 的可哈希规范载荷（对齐 store.py canonical_overlay）。
+type overlayCanonical struct {
+	// SchemaVersion schema 版本
+	SchemaVersion string `json:"schema_version"`
+	// GraphScopeID 图作用域
+	GraphScopeID string `json:"graph_scope_id"`
+	// StaticRevision 静态图版本
+	StaticRevision string `json:"static_revision"`
+	// HighWaterSequence 已投影高水位序号
+	HighWaterSequence int `json:"high_water_sequence"`
+	// Edges 按边身份聚合的统计
+	Edges map[string]*EdgeStats `json:"edges"`
+	// ProjectionStatus 投影状态
+	ProjectionStatus string `json:"projection_status"`
+	// Diagnostics 去重排序诊断
+	Diagnostics []string `json:"diagnostics"`
+}
+
+// ObservationOverlay 观测 overlay 文档（对齐 store.py overlay.json）。
+type ObservationOverlay struct {
+	// SchemaVersion schema 版本
+	SchemaVersion string `json:"schema_version"`
+	// GraphScopeID 图作用域
+	GraphScopeID string `json:"graph_scope_id"`
+	// StaticRevision 静态图版本
+	StaticRevision string `json:"static_revision"`
+	// HighWaterSequence 已投影高水位序号
+	HighWaterSequence int `json:"high_water_sequence"`
+	// Edges 按边身份聚合的统计
+	Edges map[string]*EdgeStats `json:"edges"`
+	// ProjectionStatus 投影状态
+	ProjectionStatus string `json:"projection_status"`
+	// Diagnostics 去重排序诊断
+	Diagnostics []string `json:"diagnostics"`
+	// ObservationRevision 观测 revision
+	ObservationRevision string `json:"observation_revision"`
+	// GeneratedAt 生成时间
+	GeneratedAt string `json:"generated_at"`
+}
+
+// RevisionPointer merged manifest 与 current.json 共用指针结构（对齐 store.py）。
+type RevisionPointer struct {
+	// SchemaVersion schema 版本
+	SchemaVersion string `json:"schema_version"`
+	// GraphScopeID 图作用域
+	GraphScopeID string `json:"graph_scope_id"`
+	// StaticRevision 静态图版本
+	StaticRevision string `json:"static_revision"`
+	// ObservationRevision 观测 revision
+	ObservationRevision string `json:"observation_revision"`
+	// MergedRevision 合并 revision
+	MergedRevision string `json:"merged_revision"`
+	// HighWaterSequence 已投影高水位序号
+	HighWaterSequence int `json:"high_water_sequence"`
+	// GeneratedAt 生成时间
+	GeneratedAt string `json:"generated_at"`
+}
+
+// mergedCanonical merged revision 的可哈希规范载荷（对齐 store.py canonical_merged）。
+type mergedCanonical struct {
+	// SchemaVersion schema 版本
+	SchemaVersion string `json:"schema_version"`
+	// GraphScopeID 图作用域
+	GraphScopeID string `json:"graph_scope_id"`
+	// StaticRevision 静态图版本
+	StaticRevision string `json:"static_revision"`
+	// ObservationRevision 观测 revision
+	ObservationRevision string `json:"observation_revision"`
 }
 
 // EvidenceStore 全 scope 共用的只追加 SQLite 证据日志（对齐 store.py:31）。
@@ -80,7 +258,7 @@ func NewEvidenceStore(root string) *EvidenceStore {
 }
 
 // Append 追加一条证据；同 scope+evidence_id 同内容幂等返回 duplicate，不同内容报错。
-func (s *EvidenceStore) Append(graphScopeID, evidenceID, observedAt string, eligible bool, reason string, payload map[string]any) (EvidenceAppendResult, error) {
+func (s *EvidenceStore) Append(graphScopeID, evidenceID, observedAt string, eligible bool, reason string, payload NormalizedEvidence) (EvidenceAppendResult, error) {
 	if err := s.ensureSchema(); err != nil {
 		return EvidenceAppendResult{}, err
 	}
@@ -155,14 +333,12 @@ func (s *EvidenceStore) IterAfter(graphScopeID string, sequence int) ([]Evidence
 		if err := rows.Scan(&rowSequence, &eligible, &payloadJSON); err != nil {
 			return nil, err
 		}
-		decoder := json.NewDecoder(strings.NewReader(payloadJSON))
-		decoder.UseNumber()
-		var decoded any
-		if err := decoder.Decode(&decoded); err != nil {
+		trimmed := strings.TrimSpace(payloadJSON)
+		if trimmed == "" || trimmed[0] != '{' {
 			continue
 		}
-		payload, ok := normalizeDecodedJSON(decoded).(map[string]any)
-		if !ok {
+		var payload NormalizedEvidence
+		if err := json.Unmarshal([]byte(payloadJSON), &payload); err != nil {
 			continue
 		}
 		records = append(records, EvidenceRecord{Sequence: rowSequence, Eligible: eligible != 0, Payload: payload})
@@ -212,21 +388,17 @@ func (s *RevisionStore) ProjectionLock(graphScopeID string) (func(), error) {
 }
 
 // ReadOverlay 读取指定 scope 当前观测 overlay；无 current 或 revision 空返回 nil。
-func (s *RevisionStore) ReadOverlay(graphScopeID string) (map[string]any, error) {
+func (s *RevisionStore) ReadOverlay(graphScopeID string) (*ObservationOverlay, error) {
 	current, err := s.readCurrent(graphScopeID)
 	if err != nil || current == nil {
 		return nil, err
 	}
 	scopeRoot := s.scopeRoot(graphScopeID)
-	revision := pyString(current["observation_revision"])
+	revision := current.ObservationRevision
 	if revision == "" {
 		return nil, nil
 	}
-	overlay, err := readJSON(fmt.Sprintf("%s/observations/%s/overlay.json", scopeRoot, revision))
-	if err != nil {
-		return nil, err
-	}
-	return overlay, nil
+	return readObservationOverlay(filepath.Join(scopeRoot, "observations", revision, "overlay.json"))
 }
 
 // ReadSnapshot 读取指定 scope 的不可变静态+观测快照（mergedRevision 空表示当前版本）。
@@ -241,32 +413,32 @@ func (s *RevisionStore) ReadSnapshot(graphScopeID, mergedRevision string) (*Grap
 		if info, statErr := os.Stat(manifestPath); statErr != nil || info.IsDir() {
 			return nil, fmt.Errorf("Unknown Symphony merged revision: %s", mergedRevision)
 		}
-		pointer, err = readJSON(manifestPath)
+		pointer, err = readRevisionPointer(manifestPath)
 		if err != nil {
 			return nil, err
 		}
 	}
-	observationRevision := pyString(pointer["observation_revision"])
-	overlay, err := readJSON(filepath.Join(scopeRoot, "observations", observationRevision, "overlay.json"))
+	observationRevision := pointer.ObservationRevision
+	overlay, err := readObservationOverlay(filepath.Join(scopeRoot, "observations", observationRevision, "overlay.json"))
 	if err != nil {
 		return nil, err
 	}
 	return NewGraphSnapshot(
 		graphScopeID,
-		pyString(pointer["static_revision"]),
+		pointer.StaticRevision,
 		observationRevision,
-		pyString(pointer["merged_revision"]),
-		intFromAny(pointer["high_water_sequence"]),
-		overlay,
+		pointer.MergedRevision,
+		pointer.HighWaterSequence,
+		overlay.toMap(),
 	)
 }
 
 // Publish 发布不可变 observation/merged revision 并原子更新 current.json。
-func (s *RevisionStore) Publish(graphScopeID, staticRevision string, highWaterSequence int, edges map[string]map[string]any, generatedAt, projectionStatus string, diagnostics []string) (*GraphSnapshot, error) {
+func (s *RevisionStore) Publish(graphScopeID, staticRevision string, highWaterSequence int, edges map[string]*EdgeStats, generatedAt, projectionStatus string, diagnostics []string) (*GraphSnapshot, error) {
 	if projectionStatus == "" {
 		projectionStatus = "ready"
 	}
-	sortedEdges := make(map[string]any, len(edges))
+	sortedEdges := make(map[string]*EdgeStats, len(edges))
 	edgeKeys := make([]string, 0, len(edges))
 	for key := range edges {
 		edgeKeys = append(edgeKeys, key)
@@ -286,40 +458,44 @@ func (s *RevisionStore) Publish(graphScopeID, staticRevision string, highWaterSe
 		sortedDiagnostics = append(sortedDiagnostics, item)
 	}
 	sort.Strings(sortedDiagnostics)
-	canonicalOverlay := map[string]any{
-		"schema_version":      ObservationSchema,
-		"graph_scope_id":      graphScopeID,
-		"static_revision":     staticRevision,
-		"high_water_sequence": highWaterSequence,
-		"edges":               sortedEdges,
-		"projection_status":   projectionStatus,
-		"diagnostics":         sortedDiagnostics,
+	canonicalOverlay := overlayCanonical{
+		SchemaVersion:     ObservationSchema,
+		GraphScopeID:      graphScopeID,
+		StaticRevision:    staticRevision,
+		HighWaterSequence: highWaterSequence,
+		Edges:             sortedEdges,
+		ProjectionStatus:  projectionStatus,
+		Diagnostics:       sortedDiagnostics,
 	}
 	observationRevision := "observation-" + StableHash(canonicalOverlay)[:20]
-	overlay := copyMap(canonicalOverlay)
-	overlay["observation_revision"] = observationRevision
-	overlay["generated_at"] = generatedAt
-	canonicalMerged := map[string]any{
-		"schema_version":       MergedSchema,
-		"graph_scope_id":       graphScopeID,
-		"static_revision":      staticRevision,
-		"observation_revision": observationRevision,
+	overlay := ObservationOverlay{
+		SchemaVersion:       ObservationSchema,
+		GraphScopeID:        graphScopeID,
+		StaticRevision:      staticRevision,
+		HighWaterSequence:   highWaterSequence,
+		Edges:               sortedEdges,
+		ProjectionStatus:    projectionStatus,
+		Diagnostics:         sortedDiagnostics,
+		ObservationRevision: observationRevision,
+		GeneratedAt:         generatedAt,
+	}
+	canonicalMerged := mergedCanonical{
+		SchemaVersion:       MergedSchema,
+		GraphScopeID:        graphScopeID,
+		StaticRevision:      staticRevision,
+		ObservationRevision: observationRevision,
 	}
 	mergedRevision := "merged-" + StableHash(canonicalMerged)[:20]
-	manifest := copyMap(canonicalMerged)
-	manifest["merged_revision"] = mergedRevision
-	manifest["high_water_sequence"] = highWaterSequence
-	manifest["generated_at"] = generatedAt
-	current := map[string]any{
-		"schema_version":       MergedSchema,
-		"graph_scope_id":       graphScopeID,
-		"static_revision":      staticRevision,
-		"observation_revision": observationRevision,
-		"merged_revision":      mergedRevision,
-		"high_water_sequence":  highWaterSequence,
-		"generated_at":         generatedAt,
+	manifest := RevisionPointer{
+		SchemaVersion:       MergedSchema,
+		GraphScopeID:        graphScopeID,
+		StaticRevision:      staticRevision,
+		ObservationRevision: observationRevision,
+		MergedRevision:      mergedRevision,
+		HighWaterSequence:   highWaterSequence,
+		GeneratedAt:         generatedAt,
 	}
-
+	current := manifest
 	scopeRoot := s.scopeRoot(graphScopeID)
 	release, err := acquireFileLock(s.lockPath, defaultLockTimeout)
 	if err != nil {
@@ -331,22 +507,19 @@ func (s *RevisionStore) Publish(graphScopeID, staticRevision string, highWaterSe
 	if err := writeImmutableJSON(observationPath, overlay); err != nil {
 		return nil, err
 	}
-	overlayRead, err := readJSON(observationPath)
-	if err != nil {
+	if _, err := readObservationOverlay(observationPath); err != nil {
 		return nil, err
 	}
 	if err := writeImmutableJSON(mergedPath, manifest); err != nil {
 		return nil, err
 	}
-	manifestRead, err := readJSON(mergedPath)
-	if err != nil {
+	if _, err := readRevisionPointer(mergedPath); err != nil {
 		return nil, err
 	}
-	current["generated_at"] = manifestRead["generated_at"]
 	if err := writeJSONAtomic(filepath.Join(scopeRoot, "current.json"), current); err != nil {
 		return nil, err
 	}
-	return NewGraphSnapshot(graphScopeID, staticRevision, observationRevision, mergedRevision, highWaterSequence, overlayRead)
+	return NewGraphSnapshot(graphScopeID, staticRevision, observationRevision, mergedRevision, highWaterSequence, overlay.toMap())
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
@@ -408,7 +581,7 @@ func (s *EvidenceStore) connect() (*sql.DB, error) {
 	return connection, nil
 }
 
-func (s *RevisionStore) readCurrent(graphScopeID string) (map[string]any, error) {
+func (s *RevisionStore) readCurrent(graphScopeID string) (*RevisionPointer, error) {
 	path := filepath.Join(s.scopeRoot(graphScopeID), "current.json")
 	if _, err := os.Stat(path); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -416,12 +589,50 @@ func (s *RevisionStore) readCurrent(graphScopeID string) (map[string]any, error)
 		}
 		return nil, err
 	}
-	return readJSON(path)
+	return readRevisionPointer(path)
 }
 
 func (s *RevisionStore) scopeRoot(graphScopeID string) string {
 	scopeHash := StableHash(map[string]any{"graph_scope_id": graphScopeID})[:20]
 	return filepath.Join(s.root, "scopes", scopeHash)
+}
+
+func readRevisionPointer(path string) (*RevisionPointer, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	trimmed := strings.TrimSpace(string(data))
+	if trimmed == "" || trimmed[0] != '{' {
+		return nil, fmt.Errorf("Symphony revision payload must be an object: %s", path)
+	}
+	var pointer RevisionPointer
+	if err := json.Unmarshal(data, &pointer); err != nil {
+		return nil, fmt.Errorf("Symphony revision payload must be an object: %s", path)
+	}
+	return &pointer, nil
+}
+
+func readObservationOverlay(path string) (*ObservationOverlay, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	trimmed := strings.TrimSpace(string(data))
+	if trimmed == "" || trimmed[0] != '{' {
+		return nil, fmt.Errorf("Symphony revision payload must be an object: %s", path)
+	}
+	var overlay ObservationOverlay
+	if err := json.Unmarshal(data, &overlay); err != nil {
+		return nil, fmt.Errorf("Symphony revision payload must be an object: %s", path)
+	}
+	if overlay.Edges == nil {
+		overlay.Edges = map[string]*EdgeStats{}
+	}
+	if overlay.Diagnostics == nil {
+		overlay.Diagnostics = []string{}
+	}
+	return &overlay, nil
 }
 
 func readJSON(path string) (map[string]any, error) {
@@ -442,7 +653,7 @@ func readJSON(path string) (map[string]any, error) {
 	return payload, nil
 }
 
-func writeImmutableJSON(path string, payload map[string]any) error {
+func writeImmutableJSON(path string, payload any) error {
 	if info, err := os.Stat(path); err == nil && !info.IsDir() {
 		existing, readErr := readJSON(path)
 		if readErr != nil {
@@ -450,7 +661,15 @@ func writeImmutableJSON(path string, payload map[string]any) error {
 		}
 		existingCanonical := copyMap(existing)
 		delete(existingCanonical, "generated_at")
-		requestedCanonical := copyMap(payload)
+		normalizedPayload, normalizeErr := normalizeJSONValue(payload)
+		if normalizeErr != nil {
+			return normalizeErr
+		}
+		requestedMap, ok := normalizedPayload.(map[string]any)
+		if !ok {
+			return fmt.Errorf("Symphony revision payload must be an object: %s", path)
+		}
+		requestedCanonical := copyMap(requestedMap)
 		delete(requestedCanonical, "generated_at")
 		left, _ := canonicalJSON(existingCanonical)
 		right, _ := canonicalJSON(requestedCanonical)
@@ -465,7 +684,7 @@ func writeImmutableJSON(path string, payload map[string]any) error {
 	return writeJSONAtomic(path, payload)
 }
 
-func writeJSONAtomic(path string, payload map[string]any) error {
+func writeJSONAtomic(path string, payload any) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
@@ -486,12 +705,76 @@ func writeJSONAtomic(path string, payload map[string]any) error {
 	return nil
 }
 
-func marshalIndentedNoEscape(payload map[string]any) ([]byte, error) {
+func marshalIndentedNoEscape(payload any) ([]byte, error) {
+	normalized, err := normalizeJSONValue(payload)
+	if err != nil {
+		return nil, err
+	}
 	var builder strings.Builder
-	if err := writePythonJSON(&builder, payload, 0); err != nil {
+	if err := writePythonJSON(&builder, normalized, 0); err != nil {
 		return nil, err
 	}
 	return []byte(builder.String()), nil
+}
+
+// toMap 将 overlay 投影为 GraphSnapshot.Overlay 兼容的通用 map 边界。
+func (o *ObservationOverlay) toMap() map[string]any {
+	edges := make(map[string]any, len(o.Edges))
+	for key, stats := range o.Edges {
+		if stats != nil {
+			edges[key] = stats.toMap()
+		}
+	}
+	diagnostics := make([]any, len(o.Diagnostics))
+	for i, item := range o.Diagnostics {
+		diagnostics[i] = item
+	}
+	return map[string]any{
+		"schema_version":       o.SchemaVersion,
+		"graph_scope_id":       o.GraphScopeID,
+		"static_revision":      o.StaticRevision,
+		"high_water_sequence":  o.HighWaterSequence,
+		"edges":                edges,
+		"projection_status":    o.ProjectionStatus,
+		"diagnostics":          diagnostics,
+		"observation_revision": o.ObservationRevision,
+		"generated_at":         o.GeneratedAt,
+	}
+}
+
+// toMap 将单边统计投影为兼容 map 边界。
+func (s EdgeStats) toMap() map[string]any {
+	sessions := make(map[string]any, len(s.SuccessSessionsByRevision))
+	for revision, hashes := range s.SuccessSessionsByRevision {
+		items := make([]any, len(hashes))
+		for i, item := range hashes {
+			items[i] = item
+		}
+		sessions[revision] = items
+	}
+	return map[string]any{
+		"identity_schema":               s.IdentitySchema,
+		"edge_identity":                 s.EdgeIdentity,
+		"source_id":                     s.SourceID,
+		"target_id":                     s.TargetID,
+		"relation_type":                 s.RelationType,
+		"source_content_hash":           s.SourceContentHash,
+		"target_content_hash":           s.TargetContentHash,
+		"success_count":                 s.SuccessCount,
+		"failure_count":                 s.FailureCount,
+		"attempt_count":                 s.AttemptCount,
+		"success_session_hashes":        toAnySlice(s.SuccessSessionHashes),
+		"success_sessions_by_revision":  sessions,
+		"failure_session_hashes":        toAnySlice(s.FailureSessionHashes),
+		"task_cluster_ids":              toAnySlice(s.TaskClusterIDs),
+		"ever_static":                   s.EverStatic,
+		"first_observed_at":             s.FirstObservedAt,
+		"last_observed_at":              s.LastObservedAt,
+		"last_evidence_static_revision": s.LastEvidenceStaticRevision,
+		"runtime_adjustment":            s.RuntimeAdjustment,
+		"runtime_weight":                s.RuntimeWeight,
+		"binding_status":                s.BindingStatus,
+	}
 }
 
 func writePythonJSON(builder *strings.Builder, value any, level int) error {
@@ -624,26 +907,6 @@ func boolToInt(value bool) int {
 		return 1
 	}
 	return 0
-}
-
-func intFromAny(value any) int {
-	switch typed := value.(type) {
-	case float64:
-		return int(typed)
-	case int:
-		return typed
-	case int64:
-		return int(typed)
-	case json.Number:
-		parsed, _ := typed.Int64()
-		return int(parsed)
-	case nil:
-		return 0
-	default:
-		var parsed int
-		_, _ = fmt.Sscanf(pyString(value), "%d", &parsed)
-		return parsed
-	}
 }
 
 func copyMap(source map[string]any) map[string]any {

@@ -3,24 +3,29 @@ package observation
 import (
 	"fmt"
 	"math"
-	"os"
 	"strings"
 	"testing"
 	"time"
+
+	artifactstore "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration/artifacts"
 )
 
-type fakeStaticSource struct {
-	revision string
-	payloads map[string]map[string]any
+type testStaticSource struct {
+	root  string
+	store *artifactstore.GraphArtifactStore
 }
 
-func (s *fakeStaticSource) CurrentVersion() (string, error) { return s.revision, nil }
+func newTestStaticSource(t *testing.T) *testStaticSource {
+	t.Helper()
+	root := t.TempDir()
+	return &testStaticSource{root: root, store: artifactstore.NewGraphArtifactStore(root)}
+}
 
-func (s *fakeStaticSource) Read(version string) (map[string]any, error) {
-	if payload, ok := s.payloads[version]; ok {
-		return payload, nil
+func (s *testStaticSource) publish(t *testing.T, version string, payload map[string]any) {
+	t.Helper()
+	if _, err := s.store.Publish(payload, version); err != nil {
+		t.Fatalf("publish static %s: %v", version, err)
 	}
-	return nil, os.ErrNotExist
 }
 
 func testStaticPayload(version string, includeEdge bool, targetHash string) map[string]any {
@@ -50,10 +55,11 @@ func testStaticPayload(version string, includeEdge bool, targetHash string) map[
 	}
 }
 
-func testSource(version string, includeEdge bool) *fakeStaticSource {
-	return &fakeStaticSource{revision: version, payloads: map[string]map[string]any{
-		version: testStaticPayload(version, includeEdge, "content-summarize-v1"),
-	}}
+func testSource(t *testing.T, version string, includeEdge bool) *testStaticSource {
+	t.Helper()
+	source := newTestStaticSource(t)
+	source.publish(t, version, testStaticPayload(version, includeEdge, "content-summarize-v1"))
+	return source
 }
 
 func tbool(value bool) *bool { return &value }
@@ -83,9 +89,9 @@ func testEvidenceInput(evidenceID, sessionID, staticRevision string) GraphEvolut
 
 func stringPtr(value string) *string { return &value }
 
-func newTestObservationService(t *testing.T, source StaticGraphSource) *GraphObservationService {
+func newTestObservationService(t *testing.T, source *testStaticSource) *GraphObservationService {
 	t.Helper()
-	service := NewGraphObservationService(t.TempDir(), source)
+	service := NewGraphObservationService(source.root)
 	t.Cleanup(func() { _ = service.Close() })
 	return service
 }
@@ -124,7 +130,7 @@ func approx(t *testing.T, got any, want float64) {
 }
 
 func TestService_VerifiedSuccessIdempotentWeakAudit(t *testing.T) {
-	source := testSource("static-v1", true)
+	source := testSource(t, "static-v1", true)
 	service := newTestObservationService(t, source)
 	evidence := testEvidenceInput("evidence-1", "session-1", "static-v1")
 	receipt, err := service.Submit(&evidence)
@@ -169,12 +175,8 @@ func TestService_VerifiedSuccessIdempotentWeakAudit(t *testing.T) {
 }
 
 func TestService_RuntimeOnlyAndRebinding(t *testing.T) {
-	source := &fakeStaticSource{
-		revision: "static-v1",
-		payloads: map[string]map[string]any{
-			"static-v1": testStaticPayload("static-v1", false, "content-summarize-v1"),
-		},
-	}
+	source := newTestStaticSource(t)
+	source.publish(t, "static-v1", testStaticPayload("static-v1", false, "content-summarize-v1"))
 	service := newTestObservationService(t, source)
 	for _, id := range []string{"runtime-1", "runtime-2"} {
 		evidence := testEvidenceInput(id, "session-"+id, "static-v1")
@@ -197,8 +199,7 @@ func TestService_RuntimeOnlyAndRebinding(t *testing.T) {
 		t.Fatalf("revision sessions missing: %#v", stats)
 	}
 	// switch static revision with content change -> invalidated
-	source.revision = "static-v2"
-	source.payloads["static-v2"] = testStaticPayload("static-v2", false, "content-summarize-v2")
+	source.publish(t, "static-v2", testStaticPayload("static-v2", false, "content-summarize-v2"))
 	snapshot, err = service.GetSnapshot("default", "")
 	if err != nil {
 		t.Fatal(err)
@@ -207,11 +208,10 @@ func TestService_RuntimeOnlyAndRebinding(t *testing.T) {
 		t.Fatalf("binding = %v", onlyEdgeStats(t, snapshot)["binding_status"])
 	}
 	// remove summarize endpoint -> orphaned
-	source.revision = "static-v3"
 	payload := testStaticPayload("static-v3", false, "content-summarize-v1")
 	payload["capabilities"] = []any{map[string]any{"capability_id": "extract", "capability_type": "skill", "name": "Extract"}}
 	payload["capability_hashes"] = map[string]any{"skill:extract": "content-extract-v1"}
-	source.payloads["static-v3"] = payload
+	source.publish(t, "static-v3", payload)
 	snapshot, err = service.GetSnapshot("default", "")
 	if err != nil {
 		t.Fatal(err)
@@ -222,7 +222,7 @@ func TestService_RuntimeOnlyAndRebinding(t *testing.T) {
 }
 
 func TestService_ExplicitOrchestrationFailureChangesWeight(t *testing.T) {
-	source := testSource("static-v1", true)
+	source := testSource(t, "static-v1", true)
 	service := newTestObservationService(t, source)
 	success := testEvidenceInput("success", "session-1", "static-v1")
 	if _, err := service.Submit(&success); err != nil {
@@ -261,7 +261,7 @@ func TestService_ExplicitOrchestrationFailureChangesWeight(t *testing.T) {
 }
 
 func TestService_QuarantineAndFreshRevalidation(t *testing.T) {
-	source := testSource("static-v1", true)
+	source := testSource(t, "static-v1", true)
 	service := newTestObservationService(t, source)
 	for _, id := range []string{"old-1", "old-2"} {
 		evidence := testEvidenceInput(id, "session-"+id, "static-v1")
@@ -272,8 +272,7 @@ func TestService_QuarantineAndFreshRevalidation(t *testing.T) {
 	if err := service.Flush(30 * time.Second); err != nil {
 		t.Fatal(err)
 	}
-	source.revision = "static-v2"
-	source.payloads["static-v2"] = testStaticPayload("static-v2", false, "content-summarize-v1")
+	source.publish(t, "static-v2", testStaticPayload("static-v2", false, "content-summarize-v1"))
 	snapshot, err := service.Reproject("default")
 	if err != nil {
 		t.Fatal(err)
@@ -306,7 +305,7 @@ func TestService_QuarantineAndFreshRevalidation(t *testing.T) {
 }
 
 func TestService_MergedRevisionPinnedAndMismatchReasons(t *testing.T) {
-	source := testSource("static-v1", true)
+	source := testSource(t, "static-v1", true)
 	service := newTestObservationService(t, source)
 	first := testEvidenceInput("first", "session-1", "static-v1")
 	if _, err := service.Submit(&first); err != nil {
@@ -350,7 +349,7 @@ func TestService_MergedRevisionPinnedAndMismatchReasons(t *testing.T) {
 }
 
 func TestService_SafeFallbackAndUnknownStaticRevision(t *testing.T) {
-	source := testSource("static-v1", true)
+	source := testSource(t, "static-v1", true)
 	service := newTestObservationService(t, source)
 	// unknown static revision -> audit_only with prefix
 	unknown := testEvidenceInput("unknown", "session-u", "static-missing")
@@ -387,7 +386,7 @@ func TestService_SafeFallbackAndUnknownStaticRevision(t *testing.T) {
 }
 
 func TestService_ReprojectAllSafelyAndFlushClosed(t *testing.T) {
-	source := testSource("static-v1", true)
+	source := testSource(t, "static-v1", true)
 	service := newTestObservationService(t, source)
 	evidence := testEvidenceInput("e1", "session-1", "static-v1")
 	if _, err := service.Submit(&evidence); err != nil {
@@ -413,7 +412,7 @@ func TestService_ReprojectAllSafelyAndFlushClosed(t *testing.T) {
 }
 
 func TestService_NoStaticGraphError(t *testing.T) {
-	service := newTestObservationService(t, &fakeStaticSource{payloads: map[string]map[string]any{}})
+	service := newTestObservationService(t, newTestStaticSource(t))
 	evidence := testEvidenceInput("e1", "session-1", "static-v1")
 	if _, err := service.Submit(&evidence); err == nil || !strings.Contains(err.Error(), "Symphony static graph must be published before observations are accepted.") {
 		t.Fatalf("err = %v", err)
@@ -425,13 +424,13 @@ func TestService_NoStaticGraphError(t *testing.T) {
 
 func TestRuntimeAdjustment_Bounds(t *testing.T) {
 	cases := []struct {
-		stats map[string]any
+		stats *EdgeStats
 		want  float64
 	}{
-		{map[string]any{"success_count": 1, "failure_count": 0}, 0.05},
-		{map[string]any{"success_count": 0, "failure_count": 1}, -0.05},
-		{map[string]any{"success_count": 100, "failure_count": 0}, 1.0},
-		{map[string]any{"success_count": 0, "failure_count": 100}, -1.0},
+		{&EdgeStats{SuccessCount: 1, FailureCount: 0}, 0.05},
+		{&EdgeStats{SuccessCount: 0, FailureCount: 1}, -0.05},
+		{&EdgeStats{SuccessCount: 100, FailureCount: 0}, 1.0},
+		{&EdgeStats{SuccessCount: 0, FailureCount: 100}, -1.0},
 	}
 	for i, tc := range cases {
 		if got := runtimeAdjustment(tc.stats); math.Abs(got-tc.want) > 1e-9 {

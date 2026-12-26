@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"sort"
 	"strings"
 
@@ -225,9 +226,117 @@ func (s *StaticGraphIndex) ValidatesNodes(nodeIDs []string) bool {
 	return true
 }
 
+// normalizeJSONValue 将带 json tag 的结构体/切片/指针归一为 canonical/writer 可消费的通用值。
+func normalizeJSONValue(value any) (any, error) {
+	if value == nil {
+		return nil, nil
+	}
+	switch typed := value.(type) {
+	case json.Number, string, bool, float64, float32:
+		return typed, nil
+	}
+	rv := reflect.ValueOf(value)
+	for rv.Kind() == reflect.Interface || rv.Kind() == reflect.Pointer {
+		if rv.IsNil() {
+			return nil, nil
+		}
+		rv = rv.Elem()
+	}
+	switch rv.Kind() {
+	case reflect.Map:
+		if rv.IsNil() {
+			return map[string]any{}, nil
+		}
+		out := make(map[string]any, rv.Len())
+		iter := rv.MapRange()
+		for iter.Next() {
+			item, err := normalizeJSONValue(iter.Value().Interface())
+			if err != nil {
+				return nil, err
+			}
+			out[fmt.Sprint(iter.Key().Interface())] = item
+		}
+		return out, nil
+	case reflect.Slice, reflect.Array:
+		if rv.Kind() == reflect.Slice && rv.IsNil() {
+			return []any{}, nil
+		}
+		out := make([]any, rv.Len())
+		for i := 0; i < rv.Len(); i++ {
+			item, err := normalizeJSONValue(rv.Index(i).Interface())
+			if err != nil {
+				return nil, err
+			}
+			out[i] = item
+		}
+		return out, nil
+	case reflect.Struct:
+		typ := rv.Type()
+		out := map[string]any{}
+		for i := 0; i < typ.NumField(); i++ {
+			field := typ.Field(i)
+			if field.PkgPath != "" {
+				continue
+			}
+			tag := field.Tag.Get("json")
+			if tag == "-" {
+				continue
+			}
+			name := field.Name
+			omitEmpty := false
+			if tag != "" {
+				parts := strings.Split(tag, ",")
+				if parts[0] != "" {
+					name = parts[0]
+				}
+				for _, option := range parts[1:] {
+					if option == "omitempty" {
+						omitEmpty = true
+					}
+				}
+			}
+			fv := rv.Field(i)
+			if omitEmpty && fv.IsZero() {
+				continue
+			}
+			if !fv.CanInterface() {
+				continue
+			}
+			item, err := normalizeJSONValue(fv.Interface())
+			if err != nil {
+				return nil, err
+			}
+			out[name] = item
+		}
+		return out, nil
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return rv.Int(), nil
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return int64(rv.Uint()), nil
+	case reflect.Float32:
+		return float32(rv.Float()), nil
+	case reflect.Float64:
+		return rv.Float(), nil
+	case reflect.Bool:
+		return rv.Bool(), nil
+	case reflect.String:
+		return rv.String(), nil
+	default:
+		return value, nil
+	}
+}
+
 // canonicalJSON 产出 Python json.dumps(sort_keys=True, ensure_ascii=False,
 // separators=(",",":")) 等价的规范 JSON 文本（浮点走 pythonsem.PyFloatRepr）。
 func canonicalJSON(value any) (string, error) {
+	normalized, err := normalizeJSONValue(value)
+	if err != nil {
+		return "", err
+	}
+	return canonicalJSONNormalized(normalized)
+}
+
+func canonicalJSONNormalized(value any) (string, error) {
 	switch v := value.(type) {
 	case map[string]any:
 		keys := make([]string, 0, len(v))
@@ -247,7 +356,7 @@ func canonicalJSON(value any) (string, error) {
 			}
 			builder.WriteString(encodedKey)
 			builder.WriteByte(':')
-			encodedValue, err := canonicalJSON(v[key])
+			encodedValue, err := canonicalJSONNormalized(v[key])
 			if err != nil {
 				return "", err
 			}
@@ -260,7 +369,7 @@ func canonicalJSON(value any) (string, error) {
 		for key, item := range v {
 			converted[key] = item
 		}
-		return canonicalJSON(converted)
+		return canonicalJSONNormalized(converted)
 	case []any:
 		var builder strings.Builder
 		builder.WriteByte('[')
@@ -268,7 +377,7 @@ func canonicalJSON(value any) (string, error) {
 			if i > 0 {
 				builder.WriteByte(',')
 			}
-			encoded, err := canonicalJSON(item)
+			encoded, err := canonicalJSONNormalized(item)
 			if err != nil {
 				return "", err
 			}
@@ -281,13 +390,13 @@ func canonicalJSON(value any) (string, error) {
 		for i := range v {
 			items[i] = v[i]
 		}
-		return canonicalJSON(items)
+		return canonicalJSONNormalized(items)
 	case []string:
 		items := make([]any, len(v))
 		for i := range v {
 			items[i] = v[i]
 		}
-		return canonicalJSON(items)
+		return canonicalJSONNormalized(items)
 	case string:
 		return encodeJSONString(v)
 	case float64:

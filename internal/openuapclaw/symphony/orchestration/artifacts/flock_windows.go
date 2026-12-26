@@ -1,6 +1,6 @@
 //go:build windows
 
-package orchestration
+package artifacts
 
 import (
 	"golang.org/x/sys/windows"

@@ -5,7 +5,6 @@ import (
 	"os"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/pythonsem"
 )
@@ -66,9 +65,6 @@ func TestUnmarshalAliasVariants(t *testing.T) {
 }
 
 func TestStoreHelperBranchesAndErrors(t *testing.T) {
-	if intFromAny(nil) != 0 || intFromAny("7") != 7 || intFromAny(float64(3)) != 3 || intFromAny(json.Number("4")) != 4 || intFromAny("bad") != 0 {
-		t.Fatal("intFromAny branches")
-	}
 	if pyString(nil) != "" || pyString("x") != "x" || orDefault("", "d") != "d" || orDefault(nil, "d") != "d" {
 		t.Fatal("string helpers")
 	}
@@ -87,13 +83,12 @@ func TestStoreHelperBranchesAndErrors(t *testing.T) {
 		t.Fatalf("err=%v", err)
 	}
 	// service Flush timeout with manually queued blocked task? test immediate nil
-	service := newTestObservationService(t, testSource("static-v1", true))
+	service := newTestObservationService(t, testSource(t, "static-v1", true))
 	if err := service.Flush(0); err != nil {
 		t.Fatal(err)
 	}
 	// ReprojectAllSafely with failing current static read -> error propagated via PublishSafeFallback failure
-	badSource := &fakeStaticSource{revision: "v1", payloads: map[string]map[string]any{}}
-	badService := newTestObservationService(t, badSource)
+	badService := newTestObservationService(t, newTestStaticSource(t))
 	if _, err := badService.PublishSafeFallback("default", "x"); err == nil {
 		t.Fatal("no static graph should error")
 	}
@@ -106,5 +101,3 @@ func TestStoreHelperBranchesAndErrors(t *testing.T) {
 func osWriteFile(path, content string) error {
 	return os.WriteFile(path, []byte(content), 0o644)
 }
-
-var _ = time.Now

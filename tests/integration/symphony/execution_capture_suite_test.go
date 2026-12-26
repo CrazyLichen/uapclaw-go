@@ -5,12 +5,13 @@
 // 真实跨子系统链路（≥3）：harness/rails/evolution（EvolutionRail 基座 Final 回调链 +
 // SymphonyGraphEvolutionRail 扩展）
 // → agent_evolving/trajectory（TrajectorySpanProcessor 真订阅 + 真投影/片段管线）
-// → symphony（interfaces.SymphonyLLM 缝 + orchestration GraphArtifactStore 工件读取）。
+// → symphony（interfaces.SymphonyLLM 缝 + orchestration/artifacts.GraphArtifactStore 工件读取）。
 // mock 仅限 LLM 协议端与提交缝（边界规则：只 mock 网络协议端/宿主缝）。
 package symphonycapture
 
 import (
 	"context"
+	artifactstore "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration/artifacts"
 	"testing"
 
 	"github.com/stretchr/testify/assert"

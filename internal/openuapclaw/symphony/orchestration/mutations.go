@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	artifactstore "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration/artifacts"
 	"maps"
 	"regexp"
 	"sort"
@@ -36,7 +37,7 @@ type MutationRequest struct {
 // 对齐 mutations.py:71
 type MutationJournal struct {
 	// store 工件存储
-	store *GraphArtifactStore
+	store *artifactstore.GraphArtifactStore
 }
 
 // AtomicInventoryProvider 原子库存提供方（对齐 provider.inventory_snapshot）。
@@ -107,7 +108,7 @@ func PrepareMutationRequest(operation MutationOperation, changedSkillIDs []strin
 }
 
 // NewMutationJournal 构造 journal（对齐 mutations.py:74）
-func NewMutationJournal(store *GraphArtifactStore) *MutationJournal {
+func NewMutationJournal(store *artifactstore.GraphArtifactStore) *MutationJournal {
 	return &MutationJournal{store: store}
 }
 

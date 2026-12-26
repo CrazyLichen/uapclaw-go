@@ -9,6 +9,7 @@ package orchestration
 import (
 	"context"
 	"errors"
+	artifactstore "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration/artifacts"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -223,17 +224,17 @@ func TestContractsToDict(t *testing.T) {
 
 func TestStoreCurrentVersionOrEmpty(t *testing.T) {
 	// 空目录 → 忽略错误回空串
-	store := NewGraphArtifactStore(t.TempDir())
-	if store.currentVersionOrEmpty() != "" {
+	store := artifactstore.NewGraphArtifactStore(t.TempDir())
+	if store.CurrentVersionOrEmpty() != "" {
 		t.Fatal("空存储应空串")
 	}
 	// 发布后有版本
 	root := t.TempDir()
 	payload := map[string]any{"schema_version": "1.0", "capabilities": []any{}, "nodes": []any{}, "edges": []any{}, "lookup": map[string]any{}}
-	if _, err := NewGraphArtifactStore(root).Publish(payload, "v9"); err != nil {
+	if _, err := artifactstore.NewGraphArtifactStore(root).Publish(payload, "v9"); err != nil {
 		t.Fatal(err)
 	}
-	if got := NewGraphArtifactStore(root).currentVersionOrEmpty(); got != "v9" {
+	if got := artifactstore.NewGraphArtifactStore(root).CurrentVersionOrEmpty(); got != "v9" {
 		t.Fatalf("current = %q", got)
 	}
 }
@@ -303,7 +304,7 @@ func TestInventoryAndPayloadCoordinator_真身缝(t *testing.T) {
 
 func TestStoreCurrentArtifact_三态(t *testing.T) {
 	// 未发布 → nil,nil
-	empty := NewGraphArtifactStore(t.TempDir())
+	empty := artifactstore.NewGraphArtifactStore(t.TempDir())
 	artifact, err := empty.CurrentArtifact()
 	if err != nil || artifact != nil {
 		t.Fatalf("未发布应 nil,nil: %v %v", artifact, err)
@@ -311,10 +312,10 @@ func TestStoreCurrentArtifact_三态(t *testing.T) {
 	// 发布后 → 版本/路径非空
 	root := t.TempDir()
 	payload := map[string]any{"schema_version": "1.0", "generated_at": "2026-12-20T00:00:00Z", "capabilities": []any{}, "nodes": []any{}, "edges": []any{}, "lookup": map[string]any{}}
-	if _, err := NewGraphArtifactStore(root).Publish(payload, "v3"); err != nil {
+	if _, err := artifactstore.NewGraphArtifactStore(root).Publish(payload, "v3"); err != nil {
 		t.Fatal(err)
 	}
-	artifact, err = NewGraphArtifactStore(root).CurrentArtifact()
+	artifact, err = artifactstore.NewGraphArtifactStore(root).CurrentArtifact()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -395,7 +396,7 @@ func TestCoordinatorFactories_真身缝透传(t *testing.T) {
 
 func TestMutationJournalRecord_成功与失败路径(t *testing.T) {
 	root := t.TempDir()
-	store := NewGraphArtifactStore(root)
+	store := artifactstore.NewGraphArtifactStore(root)
 	journal := NewMutationJournal(store)
 	// 无当前版本记录（noop 语义）
 	result := &models.GraphMutationResult{RequestID: "r1", ChangedCapabilityIDs: []string{"a"}}
@@ -469,7 +470,7 @@ func TestReadJSON_损坏文件分支(t *testing.T) {
 
 func TestActivate_版本过期分支(t *testing.T) {
 	root := t.TempDir()
-	store := NewGraphArtifactStore(root)
+	store := artifactstore.NewGraphArtifactStore(root)
 	payload := map[string]any{"schema_version": "1.0", "generated_at": "2026-12-20T00:00:00Z", "capabilities": []any{}, "nodes": []any{}, "edges": []any{}, "lookup": map[string]any{}}
 	if _, err := store.Publish(payload, "v2"); err != nil {
 		t.Fatal(err)

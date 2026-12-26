@@ -12,6 +12,7 @@ package symphonyorchestration
 import (
 	"context"
 	"encoding/json"
+	artifactstore "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration/artifacts"
 	"testing"
 
 	"github.com/stretchr/testify/suite"
@@ -54,7 +55,7 @@ const fastReadyPlan = `{"title":"t","status":"ready","reason":"chain","steps":[{
 // publishPlanningArtifact 落盘图谱工件。
 func (s *PlanningSuite) publishPlanningArtifact() string {
 	root := s.T().TempDir()
-	store := orchestration.NewGraphArtifactStore(root)
+	store := artifactstore.NewGraphArtifactStore(root)
 	var payload map[string]any
 	s.Require().NoError(json.Unmarshal([]byte(planningArtifactPayload), &payload))
 	_, err := store.Publish(payload, "v1")
@@ -113,7 +114,7 @@ func (s *PlanningSuite) TestBeamModeNeedsInput() {
   "edges": [],
   "lookup": {}
 }`
-	store := orchestration.NewGraphArtifactStore(root)
+	store := artifactstore.NewGraphArtifactStore(root)
 	var parsed map[string]any
 	s.Require().NoError(json.Unmarshal([]byte(payload), &parsed))
 	_, err := store.Publish(parsed, "v1")

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	artifactstore "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration/artifacts"
 )
 
 // ──────────────────────────── 常量 ────────────────────────────
@@ -30,14 +31,6 @@ const logComponent = logger.ComponentAgentCore
 
 // ──────────────────────────── 结构体 ────────────────────────────
 
-// StaticGraphSource 静态图工件读取面（由 orchestration.GraphArtifactStore 实现）。
-// 说明：orchestration/planning 已依赖 observation，Go 包粒度下 observation 不能反向
-// import orchestration，故以最小读取接口注入（偏差 D-16.10-12）。
-type StaticGraphSource interface {
-	CurrentVersion() (string, error)
-	Read(version string) (map[string]any, error)
-}
-
 // aggregateTask 一次 scope 聚合任务（对应 Python Future）。
 type aggregateTask struct {
 	done chan struct{}
@@ -52,7 +45,7 @@ type queuedScope struct {
 
 // GraphObservationService 拥有只追加证据日志与派生图 revision（对齐 service.py:38）。
 type GraphObservationService struct {
-	staticStore   StaticGraphSource
+	staticStore   *artifactstore.GraphArtifactStore
 	evidenceStore *EvidenceStore
 	revisionStore *RevisionStore
 
@@ -75,9 +68,9 @@ type GraphObservationService struct {
 // ──────────────────────────── 导出函数 ────────────────────────────
 
 // NewGraphObservationService 构造观测服务并启动单 worker 聚合器。
-func NewGraphObservationService(graphArtifactRoot string, staticStore StaticGraphSource) *GraphObservationService {
+func NewGraphObservationService(graphArtifactRoot string) *GraphObservationService {
 	service := &GraphObservationService{
-		staticStore:   staticStore,
+		staticStore:   artifactstore.NewGraphArtifactStore(graphArtifactRoot),
 		evidenceStore: NewEvidenceStore(graphArtifactRoot),
 		revisionStore: NewRevisionStore(graphArtifactRoot),
 		dirty:         map[string]bool{},
@@ -97,7 +90,7 @@ func (s *GraphObservationService) Submit(value *GraphEvolutionInput) (*Observati
 	}
 	var eligible bool
 	var reason string
-	var normalized map[string]any
+	var normalized NormalizedEvidence
 	staticIndex, staticErr := s.staticIndex(value.GraphSnapshot.StaticRevision)
 	if staticErr != nil {
 		currentRevision, currentIndex, currentErr := s.currentStaticIndex()
@@ -284,7 +277,7 @@ func (s *GraphObservationService) PublishSafeFallback(graphScopeID, reason strin
 		graphScopeID,
 		staticRevision,
 		0,
-		map[string]map[string]any{},
+		map[string]*EdgeStats{},
 		formatPythonUTC(time.Now()),
 		"safe_fallback",
 		[]string{reason},
@@ -392,16 +385,12 @@ func (s *GraphObservationService) aggregate(graphScopeID string) (*GraphSnapshot
 		return nil, err
 	}
 	if current == nil {
-		current = map[string]any{}
+		current = &ObservationOverlay{Edges: map[string]*EdgeStats{}}
 	}
-	highWater := intFromAny(current["high_water_sequence"])
-	edges := map[string]map[string]any{}
-	if rawEdges, ok := current["edges"].(map[string]any); ok {
-		for key, rawValue := range rawEdges {
-			if value, isMap := rawValue.(map[string]any); isMap {
-				edges[key] = value
-			}
-		}
+	highWater := current.HighWaterSequence
+	edges := current.Edges
+	if edges == nil {
+		edges = map[string]*EdgeStats{}
 	}
 	records, err := s.evidenceStore.IterAfter(graphScopeID, highWater)
 	if err != nil {
@@ -427,7 +416,7 @@ func (s *GraphObservationService) aggregate(graphScopeID string) (*GraphSnapshot
 	)
 }
 
-func (s *GraphObservationService) qualify(value *GraphEvolutionInput, staticRevision string, staticIndex *StaticGraphIndex) (bool, string, map[string]any) {
+func (s *GraphObservationService) qualify(value *GraphEvolutionInput, staticRevision string, staticIndex *StaticGraphIndex) (bool, string, NormalizedEvidence) {
 	reasons := []string{}
 	if value.Trace.Truncated {
 		reasons = append(reasons, "truncated_trace")
@@ -448,7 +437,7 @@ func (s *GraphObservationService) qualify(value *GraphEvolutionInput, staticRevi
 	if snapshotReason := s.snapshotReferenceReason(value); snapshotReason != "" {
 		reasons = append(reasons, snapshotReason)
 	}
-	normalizedEdges := make([]any, 0, len(value.ExecutionGraph.Edges))
+	normalizedEdges := make([]NormalizedEdge, 0, len(value.ExecutionGraph.Edges))
 	for i := range value.ExecutionGraph.Edges {
 		edge := value.ExecutionGraph.Edges[i]
 		identity := EdgeIdentityFromObservation(edge, staticIndex)
@@ -459,12 +448,19 @@ func (s *GraphObservationService) qualify(value *GraphEvolutionInput, staticRevi
 		if outcome == "" {
 			continue
 		}
-		item := identity.ToDict()
-		item["edge_identity"] = identity.IdentityHash()
-		item["outcome"] = outcome
-		_, observedStatic := staticIndex.EdgesByIdentity[identity.IdentityHash()]
-		item["observed_as_static"] = observedStatic
-		normalizedEdges = append(normalizedEdges, item)
+		identityHash := identity.IdentityHash()
+		_, observedStatic := staticIndex.EdgesByIdentity[identityHash]
+		normalizedEdges = append(normalizedEdges, NormalizedEdge{
+			IdentitySchema:    PointEdgeIdentitySchema,
+			SourceID:          identity.SourceID,
+			TargetID:          identity.TargetID,
+			RelationType:      identity.RelationType,
+			SourceContentHash: identity.SourceContentHash,
+			TargetContentHash: identity.TargetContentHash,
+			EdgeIdentity:      identityHash,
+			Outcome:           outcome,
+			ObservedAsStatic:  observedStatic,
+		})
 	}
 	if len(normalizedEdges) == 0 {
 		reasons = append(reasons, "no_qualified_edge_outcome")
@@ -481,38 +477,30 @@ func (s *GraphObservationService) qualify(value *GraphEvolutionInput, staticRevi
 		sortedTraceRefs = append(sortedTraceRefs, ref)
 	}
 	sort.Strings(sortedTraceRefs)
-	var requestHash any
+	var requestHash *string
 	if value.Trace.RequestID != nil && *value.Trace.RequestID != "" {
-		requestHash = privateHash(*value.Trace.RequestID)
+		hash := privateHash(*value.Trace.RequestID)
+		requestHash = &hash
 	}
-	var failureDomain any
+	var failureDomain *string
 	if value.Task.Outcome.FailureDomain != nil {
-		failureDomain = string(*value.Task.Outcome.FailureDomain)
+		text := string(*value.Task.Outcome.FailureDomain)
+		failureDomain = &text
 	}
-	var taskClusterID any
-	if value.Task.TaskClusterID != nil {
-		taskClusterID = *value.Task.TaskClusterID
-	}
-	var queryHashless any
-	_ = queryHashless
-	normalized := map[string]any{
-		"schema_version":     value.SchemaVersion,
-		"evidence_id":        value.EvidenceID,
-		"graph_scope_id":     value.GraphScopeID,
-		"observed_at":        formatPythonUTC(value.ObservedAt),
-		"static_revision":    staticRevision,
-		"trajectory_id_hash": privateHash(value.Trace.TrajectoryID),
-		"session_id_hash":    privateHash(value.Trace.SessionID),
-		"request_id_hash":    requestHash,
-		"capture_mode":       value.Trace.CaptureMode,
-		"trace_refs":         sortedTraceRefs,
-		"task_outcome": map[string]any{
-			"label":             string(value.Task.Outcome.Label),
-			"evidence_strength": string(value.Task.Outcome.EvidenceStrength),
-			"failure_domain":    failureDomain,
-		},
-		"task_cluster_id": taskClusterID,
-		"edges":           normalizedEdges,
+	normalized := NormalizedEvidence{
+		SchemaVersion:    value.SchemaVersion,
+		EvidenceID:       value.EvidenceID,
+		GraphScopeID:     value.GraphScopeID,
+		ObservedAt:       formatPythonUTC(value.ObservedAt),
+		StaticRevision:   staticRevision,
+		TrajectoryIDHash: privateHash(value.Trace.TrajectoryID),
+		SessionIDHash:    privateHash(value.Trace.SessionID),
+		RequestIDHash:    requestHash,
+		CaptureMode:      value.Trace.CaptureMode,
+		TraceRefs:        sortedTraceRefs,
+		TaskOutcome:      NormalizedTaskOutcome{Label: string(value.Task.Outcome.Label), EvidenceStrength: string(value.Task.Outcome.EvidenceStrength), FailureDomain: failureDomain},
+		TaskClusterID:    value.Task.TaskClusterID,
+		Edges:            normalizedEdges,
 	}
 	return len(reasons) == 0, strings.Join(reasons, ","), normalized
 }
@@ -556,127 +544,118 @@ func edgeOutcome(value *GraphEvolutionInput, edgeSuccess *bool, edgeFailureDomai
 	return ""
 }
 
-func applyEvidence(edges map[string]map[string]any, payload map[string]any, staticIndex *StaticGraphIndex) {
-	if pyString(payload["schema_version"]) != GraphEvolutionInputSchema {
+func applyEvidence(edges map[string]*EdgeStats, payload NormalizedEvidence, staticIndex *StaticGraphIndex) {
+	if payload.SchemaVersion != GraphEvolutionInputSchema {
 		return
 	}
-	sessionHash := pyString(payload["session_id_hash"])
-	staticRevision := pyString(payload["static_revision"])
-	taskClusterID := strings.TrimSpace(pyString(payload["task_cluster_id"]))
-	observedAt := pyString(payload["observed_at"])
-	for _, item := range sliceMaps(payload["edges"]) {
-		edgeIdentity := pyString(item["edge_identity"])
+	sessionHash := payload.SessionIDHash
+	staticRevision := payload.StaticRevision
+	taskClusterID := ""
+	if payload.TaskClusterID != nil {
+		taskClusterID = strings.TrimSpace(*payload.TaskClusterID)
+	}
+	observedAt := payload.ObservedAt
+	for i := range payload.Edges {
+		item := payload.Edges[i]
+		edgeIdentity := item.EdgeIdentity
 		if edgeIdentity == "" {
 			continue
 		}
 		stats := edges[edgeIdentity]
 		if stats == nil {
-			stats = map[string]any{
-				"identity_schema":              PointEdgeIdentitySchema,
-				"edge_identity":                edgeIdentity,
-				"source_id":                    item["source_id"],
-				"target_id":                    item["target_id"],
-				"relation_type":                item["relation_type"],
-				"source_content_hash":          item["source_content_hash"],
-				"target_content_hash":          item["target_content_hash"],
-				"success_count":                0,
-				"failure_count":                0,
-				"attempt_count":                0,
-				"success_session_hashes":       []any{},
-				"success_sessions_by_revision": map[string]any{},
-				"failure_session_hashes":       []any{},
-				"task_cluster_ids":             []any{},
-				"ever_static":                  false,
-				"first_observed_at":            observedAt,
+			stats = &EdgeStats{
+				IdentitySchema:            PointEdgeIdentitySchema,
+				EdgeIdentity:              edgeIdentity,
+				SourceID:                  item.SourceID,
+				TargetID:                  item.TargetID,
+				RelationType:              item.RelationType,
+				SourceContentHash:         item.SourceContentHash,
+				TargetContentHash:         item.TargetContentHash,
+				SuccessSessionHashes:      []string{},
+				SuccessSessionsByRevision: map[string][]string{},
+				FailureSessionHashes:      []string{},
+				TaskClusterIDs:            []string{},
+				FirstObservedAt:           observedAt,
 			}
 			edges[edgeIdentity] = stats
 		}
-		outcome := pyString(item["outcome"])
-		successSessions := stringSliceOf(stats["success_session_hashes"])
-		failureSessions := stringSliceOf(stats["failure_session_hashes"])
+		outcome := item.Outcome
 		if outcome == "success" {
-			if sessionHash != "" && !containsString(successSessions, sessionHash) {
-				stats["success_count"] = intFromAny(stats["success_count"]) + 1
+			if sessionHash != "" && !containsString(stats.SuccessSessionHashes, sessionHash) {
+				stats.SuccessCount++
 			}
-			appendUnique(stats, "success_session_hashes", sessionHash)
-			sessionsByRevision := mapOfAny(stats["success_sessions_by_revision"])
-			revisionSessions := stringSliceOf(sessionsByRevision[staticRevision])
+			appendUniqueValue(&stats.SuccessSessionHashes, sessionHash)
+			if stats.SuccessSessionsByRevision == nil {
+				stats.SuccessSessionsByRevision = map[string][]string{}
+			}
+			revisionSessions := append([]string{}, stats.SuccessSessionsByRevision[staticRevision]...)
 			if sessionHash != "" && !containsString(revisionSessions, sessionHash) {
 				revisionSessions = append(revisionSessions, sessionHash)
 			}
 			sort.Strings(revisionSessions)
-			sessionsByRevision[staticRevision] = toAnySlice(revisionSessions)
-			stats["success_sessions_by_revision"] = sessionsByRevision
+			stats.SuccessSessionsByRevision[staticRevision] = revisionSessions
 		} else if outcome == "failure" {
-			if sessionHash != "" && !containsString(failureSessions, sessionHash) {
-				stats["failure_count"] = intFromAny(stats["failure_count"]) + 1
+			if sessionHash != "" && !containsString(stats.FailureSessionHashes, sessionHash) {
+				stats.FailureCount++
 			}
-			appendUnique(stats, "failure_session_hashes", sessionHash)
+			appendUniqueValue(&stats.FailureSessionHashes, sessionHash)
 		}
 		attemptSet := map[string]bool{}
-		for _, value := range stringSliceOf(stats["success_session_hashes"]) {
+		for _, value := range stats.SuccessSessionHashes {
 			attemptSet[value] = true
 		}
-		for _, value := range stringSliceOf(stats["failure_session_hashes"]) {
+		for _, value := range stats.FailureSessionHashes {
 			attemptSet[value] = true
 		}
-		stats["attempt_count"] = len(attemptSet)
+		stats.AttemptCount = len(attemptSet)
 		if taskClusterID != "" {
-			appendUnique(stats, "task_cluster_ids", taskClusterID)
+			appendUniqueValue(&stats.TaskClusterIDs, taskClusterID)
 		}
-		stats["last_observed_at"] = observedAt
-		stats["last_evidence_static_revision"] = staticRevision
-		everStatic := boolFromAny(stats["ever_static"])
-		if boolFromAny(item["observed_as_static"]) {
-			everStatic = true
+		stats.LastObservedAt = observedAt
+		stats.LastEvidenceStaticRevision = staticRevision
+		if item.ObservedAsStatic {
+			stats.EverStatic = true
 		}
 		if _, exists := staticIndex.EdgesByIdentity[edgeIdentity]; exists {
-			everStatic = true
+			stats.EverStatic = true
 		}
-		stats["ever_static"] = everStatic
 		adjustment := runtimeAdjustment(stats)
-		stats["runtime_adjustment"] = adjustment
-		stats["runtime_weight"] = 1.0 + adjustment
+		stats.RuntimeAdjustment = adjustment
+		stats.RuntimeWeight = 1.0 + adjustment
 	}
 }
 
-func rebind(stats map[string]any, staticIndex *StaticGraphIndex) {
-	sourceID := pyString(stats["source_id"])
-	targetID := pyString(stats["target_id"])
-	edgeIdentity := pyString(stats["edge_identity"])
+func rebind(stats *EdgeStats, staticIndex *StaticGraphIndex) {
 	switch {
-	case pyString(stats["identity_schema"]) != PointEdgeIdentitySchema:
-		stats["binding_status"] = "legacy_ignored"
-	case !staticIndex.CapabilityIDs[sourceID] || !staticIndex.CapabilityIDs[targetID]:
-		stats["binding_status"] = "orphaned"
-	case staticIndex.ContentHashByID[sourceID] != pyString(stats["source_content_hash"]) ||
-		staticIndex.ContentHashByID[targetID] != pyString(stats["target_content_hash"]):
-		stats["binding_status"] = "invalidated"
+	case stats.IdentitySchema != PointEdgeIdentitySchema:
+		stats.BindingStatus = "legacy_ignored"
+	case !staticIndex.CapabilityIDs[stats.SourceID] || !staticIndex.CapabilityIDs[stats.TargetID]:
+		stats.BindingStatus = "orphaned"
+	case staticIndex.ContentHashByID[stats.SourceID] != stats.SourceContentHash ||
+		staticIndex.ContentHashByID[stats.TargetID] != stats.TargetContentHash:
+		stats.BindingStatus = "invalidated"
 	default:
-		if _, exists := staticIndex.EdgesByIdentity[edgeIdentity]; exists {
-			stats["binding_status"] = "active_static"
-			stats["ever_static"] = true
-		} else if boolFromAny(stats["ever_static"]) && pyString(stats["last_evidence_static_revision"]) != staticIndex.Revision {
-			stats["binding_status"] = "quarantined"
+		if _, exists := staticIndex.EdgesByIdentity[stats.EdgeIdentity]; exists {
+			stats.BindingStatus = "active_static"
+			stats.EverStatic = true
+		} else if stats.EverStatic && stats.LastEvidenceStaticRevision != staticIndex.Revision {
+			stats.BindingStatus = "quarantined"
 		} else {
-			sessionsByRevision := mapOfAny(stats["success_sessions_by_revision"])
-			currentSuccessSessions := len(stringSliceOf(sessionsByRevision[staticIndex.Revision]))
-			if currentSuccessSessions >= minRuntimeOnlySuccessSessions && intFromAny(stats["failure_count"]) == 0 {
-				stats["binding_status"] = "active_runtime_only"
+			currentSuccessSessions := len(stats.SuccessSessionsByRevision[staticIndex.Revision])
+			if currentSuccessSessions >= minRuntimeOnlySuccessSessions && stats.FailureCount == 0 {
+				stats.BindingStatus = "active_runtime_only"
 			} else {
-				stats["binding_status"] = "insufficient_evidence"
+				stats.BindingStatus = "insufficient_evidence"
 			}
 		}
 	}
 	adjustment := runtimeAdjustment(stats)
-	stats["runtime_adjustment"] = adjustment
-	stats["runtime_weight"] = 1.0 + adjustment
+	stats.RuntimeAdjustment = adjustment
+	stats.RuntimeWeight = 1.0 + adjustment
 }
 
-func runtimeAdjustment(stats map[string]any) float64 {
-	successCount := intFromAny(stats["success_count"])
-	failureCount := intFromAny(stats["failure_count"])
-	raw := runtimeAdjustmentStep * float64(successCount-failureCount)
+func runtimeAdjustment(stats *EdgeStats) float64 {
+	raw := runtimeAdjustmentStep * float64(stats.SuccessCount-stats.FailureCount)
 	if raw < minRuntimeAdjustment {
 		return minRuntimeAdjustment
 	}
@@ -686,22 +665,20 @@ func runtimeAdjustment(stats map[string]any) float64 {
 	return raw
 }
 
-func privateHash(value string) string {
-	sum := sha256.Sum256([]byte(value))
-	return hex.EncodeToString(sum[:])
-}
-
-func appendUnique(stats map[string]any, key, value string) {
+func appendUniqueValue(values *[]string, value string) {
 	if value == "" {
 		return
 	}
-	values := stringSliceOf(stats[key])
-	if containsString(values, value) {
+	if containsString(*values, value) {
 		return
 	}
-	values = append(values, value)
-	sort.Strings(values)
-	stats[key] = toAnySlice(values)
+	*values = append(*values, value)
+	sort.Strings(*values)
+}
+
+func privateHash(value string) string {
+	sum := sha256.Sum256([]byte(value))
+	return hex.EncodeToString(sum[:])
 }
 
 func (s *GraphObservationService) currentStaticIndex() (string, *StaticGraphIndex, error) {
@@ -739,53 +716,12 @@ func (s *GraphObservationService) staticIndex(revision string) (*StaticGraphInde
 
 // ──────────────────────────── 通用辅助 ────────────────────────────
 
-func sliceMaps(raw any) []map[string]any {
-	switch typed := raw.(type) {
-	case []map[string]any:
-		return typed
-	case []any:
-		out := make([]map[string]any, 0, len(typed))
-		for _, item := range typed {
-			if m, ok := item.(map[string]any); ok {
-				out = append(out, m)
-			}
-		}
-		return out
-	default:
-		return nil
-	}
-}
-
-func stringSliceOf(raw any) []string {
-	switch typed := raw.(type) {
-	case []string:
-		return append([]string{}, typed...)
-	case []any:
-		out := make([]string, 0, len(typed))
-		for _, item := range typed {
-			if text, ok := item.(string); ok {
-				out = append(out, text)
-			}
-		}
-		return out
-	default:
-		return nil
-	}
-}
-
 func toAnySlice(values []string) []any {
 	out := make([]any, len(values))
 	for i := range values {
 		out[i] = values[i]
 	}
 	return out
-}
-
-func mapOfAny(raw any) map[string]any {
-	if typed, ok := raw.(map[string]any); ok {
-		return typed
-	}
-	return map[string]any{}
 }
 
 func containsString(values []string, target string) bool {
@@ -795,19 +731,4 @@ func containsString(values []string, target string) bool {
 		}
 	}
 	return false
-}
-
-func boolFromAny(raw any) bool {
-	switch typed := raw.(type) {
-	case bool:
-		return typed
-	case int:
-		return typed != 0
-	case float64:
-		return typed != 0
-	case int64:
-		return typed != 0
-	default:
-		return false
-	}
 }

@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	artifactstore "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration/artifacts"
 	"os"
 	"path/filepath"
 	"sort"
@@ -89,7 +90,7 @@ type OrchestrationService struct {
 	// fingerprintService 指纹服务
 	fingerprintService FingerprintServiceLike
 	// store 工件存储
-	store *GraphArtifactStore
+	store *artifactstore.GraphArtifactStore
 	// mutationJournal 变更台账
 	mutationJournal *MutationJournal
 	// writeLock 写锁（与 16.2 Coordinator 共享同一实例）
@@ -119,7 +120,9 @@ type queuedBuildProgress struct {
 }
 
 // shortCircuitResult 快短路结果哨兵（Build 内部控制流用）。
-type shortCircuitResult struct{ result *GraphBuildResult }
+type shortCircuitResult struct {
+	result *artifactstore.GraphBuildResult
+}
 
 func (e shortCircuitResult) Error() string { return "short-circuit" }
 
@@ -164,7 +167,7 @@ func NewOrchestrationService(params ServiceParams) (*OrchestrationService, error
 	if graphConfig == nil {
 		graphConfig = map[string]any{}
 	}
-	store := NewGraphArtifactStore(params.GraphArtifactRoot)
+	store := artifactstore.NewGraphArtifactStore(params.GraphArtifactRoot)
 	var model *symphonyLLM
 	if params.Model != nil {
 		model = params.Model
@@ -186,7 +189,7 @@ func NewOrchestrationService(params ServiceParams) (*OrchestrationService, error
 }
 
 // Status 工件状态（对齐 service.py:115 status；expected_snapshot nil 时同步刷新）。
-func (s *OrchestrationService) Status(expectedSnapshot map[string]any, building bool) (*GraphArtifactStatus, error) {
+func (s *OrchestrationService) Status(expectedSnapshot map[string]any, building bool) (*artifactstore.GraphArtifactStatus, error) {
 	if expectedSnapshot == nil {
 		capabilities, err := s.SyncCapabilities()
 		if err != nil {
@@ -227,7 +230,7 @@ func (s *OrchestrationService) Read(version string) (CapabilityGraph, error) {
 }
 
 // Build 全量/增量构建发布（对齐 service.py:129 build，步骤顺序不变）。
-func (s *OrchestrationService) Build(ctx context.Context, force bool, progress, progressCallback ProgressCallback, prepareArtifact PrepareArtifactHook) (*GraphBuildResult, error) {
+func (s *OrchestrationService) Build(ctx context.Context, force bool, progress, progressCallback ProgressCallback, prepareArtifact PrepareArtifactHook) (*artifactstore.GraphBuildResult, error) {
 	callback := resolveProgressCallback(progress, progressCallback)
 	dispatcher := newBuildProgressDispatcher(callback)
 	// 单飞互斥（对齐 _build_task 判定）
@@ -283,7 +286,7 @@ func (s *OrchestrationService) Build(ctx context.Context, force bool, progress, 
 					return statusErr
 				}
 				return shortCircuitResult{
-					result: &GraphBuildResult{
+					result: &artifactstore.GraphBuildResult{
 						Version:     status.Version,
 						GraphPath:   filepath.Join(s.graphArtifactRoot, "versions", status.Version, "graph.json"),
 						GeneratedAt: status.GeneratedAt,
@@ -365,7 +368,7 @@ func (s *OrchestrationService) ApplySkillGraphMutation(ctx context.Context, oper
 }
 
 // CancelBuild 取消进行中的构建（对齐 service.py:232 cancel_build）。
-func (s *OrchestrationService) CancelBuild(ctx context.Context) (*GraphArtifactStatus, error) {
+func (s *OrchestrationService) CancelBuild(ctx context.Context) (*artifactstore.GraphArtifactStatus, error) {
 	s.buildMu.Lock()
 	building := s.building
 	if building && s.cancelCurrent != nil {

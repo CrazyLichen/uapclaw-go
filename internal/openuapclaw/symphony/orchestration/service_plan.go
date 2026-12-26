@@ -5,6 +5,7 @@ package orchestration
 import (
 	"context"
 	"fmt"
+	artifactstore "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration/artifacts"
 	"strings"
 
 	"github.com/google/uuid"
@@ -37,11 +38,11 @@ func (s *OrchestrationService) Plan(
 	// 对齐 service.py:256：plan_started
 	emitPlanEvent(callback, "plan_started", map[string]any{"query": query})
 	// 对齐 service.py:257：禁用能力过滤（load_graph_artifacts 错误传播）
-	loaded, loadErr := LoadGraphArtifacts(s.graphArtifactRoot, graphRevision)
+	loaded, loadErr := artifactstore.LoadGraphArtifacts(s.graphArtifactRoot, graphRevision)
 	if loadErr != nil {
 		return nil, loadErr
 	}
-	artifacts := FilterDisabledGraphArtifacts(loaded, disabledCapabilityIDs)
+	artifacts := artifactstore.FilterDisabledGraphArtifacts(loaded, disabledCapabilityIDs)
 	// 对齐 service.py:261：模式校验（config.mode 兜底）
 	planningMode := mode
 	if planningMode == "" {

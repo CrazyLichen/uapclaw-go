@@ -3,6 +3,7 @@ package orchestration
 
 import (
 	"context"
+	artifactstore "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration/artifacts"
 	"os"
 	"path/filepath"
 	"strings"
@@ -322,7 +323,7 @@ func TestOrchestrationStatus_Expected快照合并构建身份(t *testing.T) {
 	if err != nil {
 		t.Fatalf("mergeBuildIdentity: %v", err)
 	}
-	store := NewGraphArtifactStore(root)
+	store := artifactstore.NewGraphArtifactStore(root)
 	payload := minimalGraphPayload("v1")
 	payload["source_snapshot"] = merged
 	if _, err := store.Publish(payload, "v1"); err != nil {

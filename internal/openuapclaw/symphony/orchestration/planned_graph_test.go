@@ -1,17 +1,18 @@
 package orchestration
 
 import (
+	artifactstore "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration/artifacts"
 	"strings"
 	"testing"
 )
 
-func plannedResultFixture() (map[string]any, *GraphArtifacts) {
+func plannedResultFixture() (map[string]any, *artifactstore.GraphArtifacts) {
 	result := map[string]any{"plan_id": "p1", "recommended_plans": []any{map[string]any{
 		"status": "ready", "reason": "r",
 		"steps":          []any{map[string]any{"skill_id": "skill:a"}, map[string]any{"skill_id": "skill:b"}},
 		"can_feed_edges": []any{map[string]any{"source": "skill:a", "target": "skill:b"}},
 	}}}
-	art := &GraphArtifacts{Skills: []map[string]any{
+	art := &artifactstore.GraphArtifacts{Skills: []map[string]any{
 		{"id": "a", "name": "A", "type": "skill"},
 		{"id": "b", "name": "B", "type": "skill"},
 	}}
@@ -109,7 +110,7 @@ func TestCapabilityIDOf(t *testing.T) {
 
 func TestBuildPlannedGraph_SelectPrimaryPlan空结果(t *testing.T) {
 	// plans 键为非列表 → 空 primary → status no_plan（planned_graph.py:54）
-	g, err := BuildPlannedGraph(map[string]any{}, &GraphArtifacts{})
+	g, err := BuildPlannedGraph(map[string]any{}, &artifactstore.GraphArtifacts{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -4,6 +4,7 @@ package symphonyobservation
 
 import (
 	"context"
+	artifactstore "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration/artifacts"
 	"testing"
 	"time"
 
@@ -51,7 +52,7 @@ func staticPayload(version string, targetHash string) map[string]any {
 
 func (s *ObservationChainSuite) TestGraphObservationRealChain() {
 	root := s.T().TempDir()
-	store := orchestration.NewGraphArtifactStore(root)
+	store := artifactstore.NewGraphArtifactStore(root)
 	if _, err := store.Publish(staticPayload("static-v1", "content-summarize-v1"), "static-v1"); err != nil {
 		s.Require().NoError(err)
 	}

@@ -3,6 +3,7 @@ package orchestration
 import (
 	"context"
 	"fmt"
+	artifactstore "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration/artifacts"
 	"strings"
 	"sync"
 
@@ -53,7 +54,7 @@ type mutationState struct {
 // GraphMutationCoordinator 校验、构建并原子发布一次批次图谱变更。
 // 对齐 mutation_service.py:68
 type GraphMutationCoordinator struct {
-	store           *GraphArtifactStore
+	store           *artifactstore.GraphArtifactStore
 	journal         *MutationJournal
 	writeLock       *sync.Mutex
 	modelAvailable  bool
@@ -83,7 +84,7 @@ type GraphPayloadBuilder func(ctx context.Context, req BuildPayloadRequest) (map
 // ──────────────────────────── 导出函数 ────────────────────────────
 // NewGraphMutationCoordinator 构造协调器（对齐 mutation_service.py:71 __init__）
 func NewGraphMutationCoordinator(
-	store *GraphArtifactStore,
+	store *artifactstore.GraphArtifactStore,
 	journal *MutationJournal,
 	writeLock *sync.Mutex,
 	modelAvailable bool,
@@ -362,7 +363,7 @@ func (c *GraphMutationCoordinator) publishPayload(request *MutationRequest, stat
 	if published.Version != result.Version {
 		return raiseMutationError("artifact_invalid",
 			"published graph version does not match the mutation result",
-			c.store.currentVersionOrEmpty(), request.AffectedIDs, nil, nil, "")
+			c.store.CurrentVersionOrEmpty(), request.AffectedIDs, nil, nil, "")
 	}
 	return nil
 }
@@ -375,13 +376,7 @@ func (c *GraphMutationCoordinator) publishFailure(request *MutationRequest, stat
 	}
 	return raiseMutationError("publish_failed",
 		fmt.Sprintf("graph mutation publish failed (%T)", err),
-		c.store.currentVersionOrEmpty(), request.AffectedIDs, nil, err, "write")
-}
-
-// currentVersionOrEmpty 忽略读取错误的当前版本（对齐 Python self._store.current_version() 宽松取值）
-func (s *GraphArtifactStore) currentVersionOrEmpty() string {
-	version, _ := s.CurrentVersion()
-	return version
+		c.store.CurrentVersionOrEmpty(), request.AffectedIDs, nil, err, "write")
 }
 
 // dirOf 取目录

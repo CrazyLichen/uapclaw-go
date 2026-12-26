@@ -11,7 +11,7 @@ import (
 func TestEvidenceStore_AppendIdempotentAndConflict(t *testing.T) {
 	root := t.TempDir()
 	store := NewEvidenceStore(root)
-	payload := map[string]any{"schema_version": GraphEvolutionInputSchema, "evidence_id": "e1", "edges": []any{}}
+	payload := NormalizedEvidence{SchemaVersion: GraphEvolutionInputSchema, EvidenceID: "e1", Edges: []NormalizedEdge{}}
 	first, err := store.Append("default", "e1", "2026-08-25T01:02:03+00:00", true, "", payload)
 	if err != nil || first.Sequence != 1 || first.Duplicate || !first.Eligible {
 		t.Fatalf("first = %+v err=%v", first, err)
@@ -20,7 +20,7 @@ func TestEvidenceStore_AppendIdempotentAndConflict(t *testing.T) {
 	if err != nil || second.Sequence != 1 || !second.Duplicate {
 		t.Fatalf("second = %+v err=%v", second, err)
 	}
-	_, err = store.Append("default", "e1", "2026-08-25T01:02:03+00:00", true, "", map[string]any{"schema_version": GraphEvolutionInputSchema, "evidence_id": "e1", "edges": []any{"x"}})
+	_, err = store.Append("default", "e1", "2026-08-25T01:02:03+00:00", true, "", NormalizedEvidence{SchemaVersion: GraphEvolutionInputSchema, EvidenceID: "e1", Edges: []NormalizedEdge{{EdgeIdentity: "x"}}})
 	if err == nil || !strings.Contains(err.Error(), "evidence_id already refers to different evidence: e1") {
 		t.Fatalf("conflict err = %v", err)
 	}
@@ -49,8 +49,8 @@ func TestRevisionStore_PublishReadImmutableAndErrors(t *testing.T) {
 	if overlay, err := store.ReadOverlay("scope1"); err != nil || overlay != nil {
 		t.Fatalf("empty overlay = %v err=%v", overlay, err)
 	}
-	snapshot, err := store.Publish("scope1", "static-v1", 2, map[string]map[string]any{
-		"edge": {"binding_status": "active_static", "runtime_weight": 1.0, "success_count": 2},
+	snapshot, err := store.Publish("scope1", "static-v1", 2, map[string]*EdgeStats{
+		"edge": {BindingStatus: "active_static", RuntimeWeight: 1.0, SuccessCount: 2},
 	}, "2026-08-25T01:02:03+00:00", "ready", []string{"b", "a", "a", ""})
 	if err != nil {
 		t.Fatal(err)
@@ -90,8 +90,8 @@ func TestRevisionStore_PublishReadImmutableAndErrors(t *testing.T) {
 	if err := os.WriteFile(overlayPath, encoded, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	_, err = store.Publish("scope1", "static-v1", 2, map[string]map[string]any{
-		"edge": {"binding_status": "active_static", "runtime_weight": 1.0, "success_count": 2},
+	_, err = store.Publish("scope1", "static-v1", 2, map[string]*EdgeStats{
+		"edge": {BindingStatus: "active_static", RuntimeWeight: 1.0, SuccessCount: 2},
 	}, "2026-08-25T01:02:03+00:00", "ready", []string{"b", "a"})
 	if err == nil || !strings.Contains(err.Error(), "Immutable Symphony revision already exists with different content:") {
 		t.Fatalf("immutable err = %v", err)
