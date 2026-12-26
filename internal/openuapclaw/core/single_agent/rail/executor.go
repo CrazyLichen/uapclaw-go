@@ -2,6 +2,7 @@ package rail
 
 import (
 	"context"
+	"reflect"
 	"time"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
@@ -112,6 +113,8 @@ func (re *RailExecutor) Execute(
 	fn func() error,
 ) error {
 	attempt := 0
+	// Python: wrapper 入口 ctx.invoke_start_time = time.monotonic() (base.py L1073)
+	cbc.SetInvokeStartTime(float64(time.Now().UnixNano()) / 1e9)
 	for {
 		// 1. 清除残留 retry 请求
 		_ = cbc.ConsumeRetryRequest()
@@ -148,6 +151,15 @@ func (re *RailExecutor) Execute(
 	handleException:
 		// 7. 异常处理（对齐 Python except 块）
 		cbc.SetException(excToRaise)
+
+		// 记录本次失败尝试，供最终错误消息汇总重试次数与原因。
+		// Python: ctx.retry_history.append(RetryRecord(...)) (base.py L1098-1107)
+		cbc.AppendRetryRecord(interfaces.RetryRecord{
+			AttemptIndex:     attempt,
+			ExceptionType:    exceptionTypeName(excToRaise),
+			ExceptionMessage: excToRaise.Error(),
+			Timestamp:        float64(time.Now().UnixNano()) / 1e9,
+		})
 
 		// 7a. 触发 on_exception 钩子
 		if re.OnException != "" {
@@ -204,6 +216,14 @@ func (re *RailExecutor) RailEvents() (before, after, onException interfaces.Agen
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+
+// exceptionTypeName 提取错误类型名（Python type(e).__name__ 等价）。
+func exceptionTypeName(err error) string {
+	if err == nil {
+		return ""
+	}
+	return reflect.TypeOf(err).String()
+}
 
 // fireAfter 触发 after 事件。
 // Python: finally 块中 after 事件触发逻辑 (base.py L642-663)

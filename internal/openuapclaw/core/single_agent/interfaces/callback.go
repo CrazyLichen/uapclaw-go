@@ -89,6 +89,21 @@ type InvokeQuery interface {
 	PlainText() string
 }
 
+// RetryRecord @rail 重试循环内单次失败尝试的不可变记录。
+// 收集在 AgentCallbackContext.retryHistory 上，最终错误消息据此告诉 LLM
+// （与运维）本调用到底重试了几次、每次失败原因、整段耗时。
+// Python: RetryRecord (openjiuwen/core/single_agent/rail/base.py L526-537)
+type RetryRecord struct {
+	// AttemptIndex 失败尝试的索引（0-based）
+	AttemptIndex int
+	// ExceptionType 异常类型名（Python type(e).__name__ 等价）
+	ExceptionType string
+	// ExceptionMessage 异常消息
+	ExceptionMessage string
+	// Timestamp 记录时刻（monotonic 秒）
+	Timestamp float64
+}
+
 // AgentCallbackContext Rail 系统与 Agent 运行时之间的核心中介对象。
 // 承载三个控制机制：Retry（重试）、Force Finish（提前终止）、Steering（外部注入）。
 // 在 ReAct 循环中创建，跨事件生命周期持久存在（extra 字段）。
@@ -117,6 +132,12 @@ type AgentCallbackContext struct {
 	exception error
 	// retryAttempt 当前重试索引号
 	retryAttempt int
+	// retryHistory @rail 重试循环内按时间序累积的失败尝试记录。
+	// Python: AgentCallbackContext.retry_history (rail/base.py L575)
+	retryHistory []RetryRecord
+	// invokeStartTime 本次 @rail 包装调用开始的 monotonic 时刻（秒）。
+	// Python: AgentCallbackContext.invoke_start_time (rail/base.py L580)
+	invokeStartTime float64
 
 	// retryRequest 重试请求信号
 	retryRequest *RetryRequest
@@ -684,6 +705,23 @@ func (c *AgentCallbackContext) RetryAttempt() int { return c.retryAttempt }
 
 // SetRetryAttempt 设置当前重试索引号
 func (c *AgentCallbackContext) SetRetryAttempt(attempt int) { c.retryAttempt = attempt }
+
+// RetryHistory 返回 @rail 重试循环累积的失败尝试记录。
+// Python: AgentCallbackContext.retry_history
+func (c *AgentCallbackContext) RetryHistory() []RetryRecord { return c.retryHistory }
+
+// AppendRetryRecord 追加一条失败尝试记录。
+// Python: ctx.retry_history.append(RetryRecord(...)) (rail/base.py L1100-1107)
+func (c *AgentCallbackContext) AppendRetryRecord(record RetryRecord) {
+	c.retryHistory = append(c.retryHistory, record)
+}
+
+// InvokeStartTime 返回本次 @rail 包装调用开始的 monotonic 时刻（秒）。
+// Python: AgentCallbackContext.invoke_start_time
+func (c *AgentCallbackContext) InvokeStartTime() float64 { return c.invokeStartTime }
+
+// SetInvokeStartTime 设置本次 @rail 包装调用开始的 monotonic 时刻（秒）。
+func (c *AgentCallbackContext) SetInvokeStartTime(ts float64) { c.invokeStartTime = ts }
 
 // BindSteeringQueue 绑定外部 steering 队列。
 // Python: AgentCallbackContext.bind_steering_queue(queue)

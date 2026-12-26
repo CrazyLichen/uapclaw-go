@@ -3,9 +3,11 @@ package rail
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	cb "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner/callback"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/stream"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
@@ -589,4 +591,51 @@ func TestRailExecutor_Execute_重试仍失败(t *testing.T) {
 	// 不重试，直接返回错误
 	assert.Error(t, err)
 	assert.Equal(t, 1, callCount)
+}
+
+// TestRailExecutor_失败尝试追加RetryHistory RailExecutor.Execute 失败尝试写入 retry_history
+func TestRailExecutor_失败尝试追加RetryHistory(t *testing.T) {
+	t.Parallel()
+	mgr := interfaces.NewAgentCallbackManager("test_retry_history")
+	defer mgr.Clear()
+	// on_exception：前两次失败请求重试（对齐 @rail 重试循环）
+	mgr.RegisterCallback(context.Background(), interfaces.CallbackOnModelException, func(_ context.Context, railCtx any) error {
+		cbc := railCtx.(*interfaces.AgentCallbackContext)
+		if cbc.RetryAttempt() < 2 {
+			cbc.RequestRetry(0)
+		}
+		return nil
+	})
+	agent := &fakeRailAgent{cbMgr: mgr}
+	cbc := interfaces.NewAgentCallbackContext(agent, &interfaces.MapInputs{}, nil)
+
+	exec := NewRailExecutor("", "", interfaces.CallbackOnModelException)
+	calls := 0
+	err := exec.Execute(context.Background(), cbc, func() error {
+		calls++
+		if calls < 3 {
+			return fmt.Errorf("transient failure %d", calls)
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 3, calls)
+	history := cbc.RetryHistory()
+	require.Len(t, history, 2)
+	assert.Equal(t, 0, history[0].AttemptIndex)
+	assert.Equal(t, 1, history[1].AttemptIndex)
+	assert.Contains(t, history[0].ExceptionMessage, "transient failure 1")
+	assert.NotZero(t, history[0].Timestamp)
+	assert.Greater(t, history[1].Timestamp, history[0].Timestamp)
+	assert.Greater(t, cbc.InvokeStartTime(), 0.0)
+}
+
+// TestRailExecutor_invokeStartTime单次执行不重试 正常路径也设置 invoke_start_time
+func TestRailExecutor_invokeStartTime单次执行不重试(t *testing.T) {
+	t.Parallel()
+	cbc := interfaces.NewAgentCallbackContext(nil, &interfaces.MapInputs{}, nil)
+	exec := NewRailExecutor("", "", interfaces.CallbackOnModelException)
+	require.NoError(t, exec.Execute(context.Background(), cbc, func() error { return nil }))
+	assert.Greater(t, cbc.InvokeStartTime(), 0.0)
+	assert.Empty(t, cbc.RetryHistory())
 }

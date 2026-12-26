@@ -55,10 +55,27 @@ type ToolCard struct {
 	//
 	// Python: ToolCard.stateless（默认 False，core/foundation/tool/base.py:109-115）
 	Stateless bool `json:"stateless,omitempty"`
+	// ParallelSafe 是否可与同一 assistant 轮内其他工具调用并发执行。
+	// 会变更共享状态或外部资源的工具应显式置 false。
+	// Python: ToolCard.parallel_safe（默认 True，core/foundation/tool/base.py:101-107）。
+	// Go 零值语义不同，用指针承载：nil 等价 True。
+	ParallelSafe *bool `json:"parallel_safe,omitempty"`
+	// Idempotent 相同输入重复调用是否无额外副作用。
+	// 非幂等工具（write/shell/spawn）豁免外层调用级超时，且 resilience rail
+	// 永不重试。默认 False（安全优先）：新工具须显式声明幂等。
+	// Python: ToolCard.idempotent（默认 False，core/foundation/tool/base.py:118-126）
+	Idempotent bool `json:"idempotent,omitempty"`
 	// exposureDeclared 曝光策略是否已解析并锁定
 	exposureDeclared bool
 	// exposureDeclaredSet exposureDeclared 是否被显式设置过（对齐 Python bool|None）
 	exposureDeclaredSet bool
+}
+
+// IsParallelSafe 返回该工具是否可与同轮其他工具调用并发执行。
+// Python: is_parallel_safe（core/foundation/tool/base.py:248-250），
+// nil 沿用默认 True。
+func (c *ToolCard) IsParallelSafe() bool {
+	return c.ParallelSafe == nil || *c.ParallelSafe
 }
 
 // ToolResource Python “Tool | ToolCard“ union 类型的具体替身，外层二选一构造。

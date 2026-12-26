@@ -23,6 +23,7 @@
 //	├── progressive.go      # ProgressiveToolRail 延迟工具目录（exposure 策略 + BM25 检索 + tool_search/tool_call + 目录附件）
 //	├── task_completion.go  # TaskCompletionRail 任务完成检测
 //	├── model_anomaly.go    # ModelAnomalyDetectionRail 模型异常检测（重复输出/瞬时失败/工具循环压缩，priority 70）
+//	├── toolCallResilienceRail.go # ToolCallResilienceRail 工具韧性重试（有界预算 + 可重试分层判定，priority 70；24.3c 仅挂 PersonalContext 内部 agent）
 //	├── task_planning.go    # TaskPlanningRail 任务规划（7个钩子）
 //	├── agent_mode.go       # AgentModeRail plan 模式约束（3个钩子）
 //	├── heartbeat.go        # HeartbeatRail 心跳护栏（3个钩子）
