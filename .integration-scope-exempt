@@ -217,3 +217,8 @@ tests/integration/agentcore/foundation/llm_client
 # （198 行）两棵树——symphony 自洽域天然无法凑满 3 个二级子系统；覆盖量真实
 # 显著，C 类过渡保留
 tests/integration/symphony/orchestration
+
+# symphony 16.9 评估包深测：真 FingerprintService（默认 EvaluationSuite 注入）→
+# evaluation 9 评估器/聚合 → models 契约（723 行覆盖内），按二级子系统只落
+# openuapclaw/symphony 一棵树（symphony 自洽域）；覆盖量真实显著，C 类过渡保留
+tests/integration/symphony/evaluation

@@ -48,7 +48,8 @@ type fakeEvaluator struct {
 }
 
 // Evaluate 实现 QualityEvaluator
-func (f *fakeEvaluator) Evaluate(fingerprint *models.CapabilityFingerprint, _ []models.EvaluationCase) (*models.QualityResult, error) {
+func (f *fakeEvaluator) Evaluate(_ context.Context, fingerprint *models.CapabilityFingerprint,
+	_ []models.EvaluationCase) (*models.QualityResult, error) {
 	f.calls++
 	if f.err != nil {
 		return nil, f.err
@@ -273,14 +274,40 @@ func TestFingerprintService_评估降级(t *testing.T) {
 	if !foundMismatch {
 		t.Fatal("身份不一致应降级")
 	}
-	// 无套件（D-16-1-i）
+	// 无套件 → 默认 EvaluationSuite 注入（16.9 回填 D-16-1-i）
 	service3 := newTestService(t, provider, nil)
 	artifact3, err := service3.Build(context.Background(), false, nil, nil)
 	if err != nil {
 		t.Fatalf("build3: %v", err)
 	}
-	if artifact3.Fingerprints[0].Quality == nil {
-		t.Fatal("无套件应错误降级")
+	quality3 := artifact3.Fingerprints[0].Quality
+	if quality3 == nil {
+		t.Fatal("无套件应注入默认套件")
+	}
+	if len(quality3.Metrics) != 9 {
+		t.Fatalf("默认套件应产出 9 指标，得 %d", len(quality3.Metrics))
+	}
+	if quality3.Metrics[0].MetricID != "structure_conformance" || quality3.Metrics[0].Status != models.MetricStatusPass {
+		t.Fatalf("首指标应结构合规通过，得 %+v", quality3.Metrics[0])
+	}
+	for _, metric := range quality3.Metrics {
+		if metric.Status == models.MetricStatusError && metric.MetricID == "evaluation_suite" {
+			t.Fatalf("不应再走 EVALUATION_SUITE_FAILED 占位：%+v", metric)
+		}
+	}
+	// 质量直校验保留 details 数字原始类型（int 不转 float64）
+	if quality3.Metrics[0].Details["checked_fields"] != 7 {
+		t.Fatalf("checked_fields 应保留 int 7，得 %T %v", quality3.Metrics[0].Details["checked_fields"], quality3.Metrics[0].Details["checked_fields"])
+	}
+	if quality3.Metrics[0].Details["window_result_count"] != 1 {
+		t.Fatalf("window_result_count 应为 1，得 %v", quality3.Metrics[0].Details["window_result_count"])
+	}
+	// 描述为空 → 描述质量确定性失败（validate_context 先于 LLM 启用检查）
+	if quality3.Metrics[1].MetricID != "description_quality" ||
+		quality3.Metrics[1].Status != models.MetricStatusFail ||
+		len(quality3.Metrics[1].Failures) != 1 ||
+		quality3.Metrics[1].Failures[0].Code != "missing_description" {
+		t.Fatalf("描述质量指标形态=%+v", quality3.Metrics[1])
 	}
 }
 

@@ -15,16 +15,38 @@ import (
 
 	"github.com/uapclaw/uapclaw-go/internal/common/exception"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/evaluation"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/interfaces"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/models"
 )
 
-// QualityEvaluator 质量评估窄依赖（对齐 service.py:48 QualityEvaluationSuite Protocol）。
-// 实现方为 16.9 EvaluationSuite；偏差 D-16-1-i：Python __init__ 的
-// EvaluationSuite.default 兜底 ⤴️16.9（evaluation 包落地后回填构造兜底）。
+// QualityEvaluator 质量评估窄依赖（对齐 service.py:57 QualityEvaluationSuite Protocol）。
+// 实现方为 16.9 evaluation.EvaluationSuite（经 suiteQualityEvaluator 适配窄接口）。
 type QualityEvaluator interface {
 	// Evaluate 评估单个指纹及其显式提供的 trace 用例
-	Evaluate(fingerprint *models.CapabilityFingerprint, cases []models.EvaluationCase) (*models.QualityResult, error)
+	Evaluate(ctx context.Context, fingerprint *models.CapabilityFingerprint, cases []models.EvaluationCase) (*models.QualityResult, error)
+}
+
+// suiteQualityEvaluator 16.9 EvaluationSuite → QualityEvaluator 窄接口适配。
+// Python 侧 QualityEvaluationSuite.evaluate(fingerprint, cases=()) 调用 EvaluationSuite.evaluate
+// 的可选 keyword 参数默认；Go 适配层显式传 nil 窗口与全量指标集。
+type suiteQualityEvaluator struct {
+	suite *evaluation.EvaluationSuite
+}
+
+// Evaluate 实现 QualityEvaluator
+func (s *suiteQualityEvaluator) Evaluate(ctx context.Context, fingerprint *models.CapabilityFingerprint,
+	cases []models.EvaluationCase) (*models.QualityResult, error) {
+	return s.suite.Evaluate(ctx, fingerprint, cases, nil, nil)
+}
+
+// CacheSignature 转发套件缓存签名（对齐 Python 直接持有 EvaluationSuite 的 cache_signature）
+func (s *suiteQualityEvaluator) CacheSignature() string {
+	signature := s.suite.CacheSignature()
+	if signature == nil {
+		return ""
+	}
+	return *signature
 }
 
 // fingerprintServiceDeps 构造依赖束
@@ -64,7 +86,7 @@ const serviceLogComponent = logger.ComponentAgentCore
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 // NewFingerprintService 构造（对齐 service.py:71 __init__）。
-// evaluationSuite 为 nil 时评估走错误降级路径（偏差 D-16-1-i）。
+// evaluationSuite 为 nil 时构造默认 EvaluationSuite 注入（对齐 service.py:101 EvaluationSuite.default）。
 func NewFingerprintService(capabilityProvider interfaces.CapabilityProvider, artifactRoot string,
 	llm interfaces.SymphonyLLM, settings *FingerprintSettings, evaluationSuite QualityEvaluator,
 	modelResponseObserver interfaces.ModelResponseObserver) (*FingerprintService, error) {
@@ -74,6 +96,14 @@ func NewFingerprintService(capabilityProvider interfaces.CapabilityProvider, art
 	}
 	if settings == nil {
 		settings = DefaultFingerprintSettings()
+	}
+	if evaluationSuite == nil {
+		defaultSuite, err := evaluation.DefaultEvaluationSuite(llm, settings.EnableLLMEvaluation,
+			settings.EvidenceTextLimit)
+		if err != nil {
+			return nil, err
+		}
+		evaluationSuite = &suiteQualityEvaluator{suite: defaultSuite}
 	}
 	store, err := NewFingerprintArtifactStore(artifactRoot)
 	if err != nil {
@@ -418,21 +448,36 @@ func (s *FingerprintService) extract(ctx context.Context, descriptors []*models.
 func (s *FingerprintService) evaluateFingerprint(ctx context.Context, fingerprint *models.CapabilityFingerprint,
 	cases []models.EvaluationCase) *models.QualityResult {
 	var quality *models.QualityResult
-	if s.evaluation == nil {
-		// 偏差 D-16-1-i：无套件时按套件失败降级（Python default suite 不会失败，Go 侧等价错误路径）
-		quality = evaluationErrorQuality(fingerprint, nil, "EvaluationSuiteUnavailable")
+	raw, err := s.evaluation.Evaluate(ctx, fingerprint, cases)
+	if err != nil {
+		quality = evaluationErrorQuality(fingerprint, err, "")
 	} else {
-		raw, err := s.evaluation.Evaluate(fingerprint, cases)
-		if err != nil {
-			quality = evaluationErrorQuality(fingerprint, err, "")
+		// 对齐 QualityResult.model_validate(raw_quality)：JSON 往返校验
+		validated, validateErr := validateSuiteQuality(raw)
+		if validateErr != nil {
+			quality = evaluationErrorQuality(fingerprint, validateErr, "")
 		} else {
-			quality = raw
+			quality = validated
 		}
 	}
 	if quality.CapabilityID != fingerprint.CapabilityID || quality.CapabilityType != fingerprint.CapabilityType {
 		quality = evaluationErrorQuality(fingerprint, nil, "QualityIdentityMismatch")
 	}
 	return quality
+}
+
+// validateSuiteQuality 套件结果直接校验（对齐 QualityResult.model_validate）。
+// 经 models.NewQualityResult 校验指标身份与字段，保留 Details 数字原始类型（不经 JSON 往返）。
+func validateSuiteQuality(raw *models.QualityResult) (*models.QualityResult, error) {
+	if raw == nil {
+		return nil, fmt.Errorf("evaluation suite returned nil quality result")
+	}
+	validated, err := models.NewQualityResult(raw.CapabilityID, raw.CapabilityType, raw.Score,
+		raw.Metrics, raw.Confidence, raw.SampleCount, raw.EvaluatedAt, raw.Details)
+	if err != nil {
+		return nil, err
+	}
+	return validated, nil
 }
 
 // validateConfiguration 配置校验（对齐 _validate_configuration）
