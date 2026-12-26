@@ -231,34 +231,34 @@ func (uc *UapClawSwarm) runMessageDirect(ctx context.Context, request *schema.Ag
 		return uc.ProcessInterrupt(ctx, request)
 	}
 
-	// 2. 确保 adapter
+	// 2. 无状态 RPC 分支（skills/skilldev/plugins/Skill Graph）不需要 adapter，
+	// 对齐 Python interface.py:3509-3523：在 _ensure_adapter 之前检查，避免触发
+	// adapter 懒初始化；SkillDev 优先于 Skills 判断。
+	if resp, err := uc.handleSkillDevRequest(ctx, request); resp != nil {
+		return resp, err
+	}
+	if resp, err := uc.handleSkillsRequest(ctx, request); resp != nil {
+		return resp, err
+	}
+	if resp, err := uc.handlePluginsRequest(ctx, request); resp != nil {
+		return resp, err
+	}
+
+	// 3. 确保 adapter
 	mode := uc.adapterModeForRequest(request)
 	a, err := uc.ensureAdapter(mode)
 	if err != nil {
 		return nil, err
 	}
 
-	// 3. ANSWER 分支
+	// 4. ANSWER 分支
 	if request.ReqMethod == schema.ReqMethodChatAnswer {
 		return a.HandleUserAnswer(ctx, request)
 	}
 
-	// 4. heartbeat 分支
+	// 5. heartbeat 分支
 	if resp, herr := a.HandleHeartbeat(ctx, request); resp != nil {
 		return resp, herr
-	}
-
-	// 5. SkillDev 分支（非流式），对齐 Python：SkillDev 优先于 Skills 判断
-	if resp, err := uc.handleSkillDevRequest(ctx, request); resp != nil {
-		return resp, err
-	}
-	// 6. Skills 分支
-	if resp, err := uc.handleSkillsRequest(ctx, request); resp != nil {
-		return resp, err
-	}
-	// 7. Plugins 分支
-	if resp, err := uc.handlePluginsRequest(ctx, request); resp != nil {
-		return resp, err
 	}
 
 	// 8. 常规对话
@@ -1354,6 +1354,15 @@ func (uc *UapClawSwarm) handleSkillsRequest(ctx context.Context, request *schema
 	var params map[string]any
 	if err := json.Unmarshal(request.Params, &params); err != nil {
 		params = make(map[string]any)
+	}
+	// 对齐 Python interface.py:2553-2562：会话绑定参数由门面注入（体验候选需
+	// _session_id + _channel_id；导入本地/技能详情需 _session_id）。
+	switch request.ReqMethod {
+	case schema.ReqMethodSkillsImportLocal, schema.ReqMethodSkillsGet, schema.ReqMethodSkillsExperienceRequest:
+		params["_session_id"] = strings.TrimSpace(uc.extractSessionID(request))
+		if request.ReqMethod == schema.ReqMethodSkillsExperienceRequest {
+			params["_channel_id"] = strings.TrimSpace(request.ChannelID)
+		}
 	}
 	result, err := handler(uc.skillManager, ctx, params)
 	if err != nil {

@@ -3,6 +3,7 @@ package skill
 import (
 	"context"
 	"testing"
+	"time"
 
 	swarmcommon "github.com/uapclaw/uapclaw-go/internal/swarm/common"
 	swruntimesymphony "github.com/uapclaw/uapclaw-go/internal/swarm/runtime/symphony"
@@ -101,10 +102,6 @@ func TestSymphonyGraphHandlers_未注入服务(t *testing.T) {
 func TestHandleSkillsGraphBuild_委派后台构建(t *testing.T) {
 	ctx := context.Background()
 	sm, svc := newGraphTestSkillManager(t, true, false)
-	t.Cleanup(func() {
-		_ = svc.CancelBuild(context.Background())
-		_ = svc.Close()
-	})
 	result, err := sm.HandleSkillsGraphBuild(ctx, map[string]any{"force": "yes"})
 	if err != nil {
 		t.Fatalf("graph build 失败: %v", err)
@@ -112,4 +109,19 @@ func TestHandleSkillsGraphBuild_委派后台构建(t *testing.T) {
 	if result["success"] != true || result["background"] != true {
 		t.Errorf("build 应答=%v", result)
 	}
+	// 等待后台构建落盘终态后再清理 TempDir（避免目录删除与构建写日志竞态）。
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		status, statusErr := svc.GraphStatus(ctx)
+		if statusErr == nil {
+			if progress, ok := status["build_progress"].(map[string]any); ok {
+				if state, _ := progress["status"].(string); state != "running" && state != "idle" {
+					break
+				}
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	_ = svc.CancelBuild(ctx)
+	_ = svc.Close()
 }

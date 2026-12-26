@@ -171,6 +171,8 @@ func NewAgentServer(cfg *config.Config, transport transport.AgentTransport) *Age
 	server.agentRuntime = swruntime.NewAgentRuntime(swruntime.AgentRuntimeDeps{
 		Manager:        agentManager,
 		PlanController: server.planController,
+		// 无状态 RPC 兜底 agent（对齐 Python _get_stateless_agent 的 JiuWenSwarm() 构造）
+		NewStatelessAgent: func() swruntime.ChatAgentPort { return runtime.NewUapClaw() },
 		ResetPlanSession: func(sessionID string) {
 			server.planController.ResetSession(sessionID)
 		},

@@ -68,6 +68,9 @@ type AgentRuntimeDeps struct {
 	// ResolveModelCapability 模型目录解析（nil 时跳过 model 存在性校验）
 	// Python: service.py:706-714 resolve_model_capability / :777-782
 	ResolveModelCapability func(model string) (RuntimeModelDescriptor, error)
+	// NewStatelessAgent 无状态 RPC 兜底 agent 工厂（对齐 Python _get_stateless_agent
+	// 未命中 manager 缓存时 new JiuWenSwarm()；server 层注入 server/runtime.NewUapClaw）
+	NewStatelessAgent func() ChatAgentPort
 }
 
 // sessionRuntimeCleaner 可清理会话内存运行时的 manager 能力。
@@ -137,6 +140,12 @@ type AgentRuntime struct {
 	// resolveModelCapability 模型目录解析（可注入）
 	// Python: service.py:706-714 resolve_model_capability
 	resolveModelCapability func(model string) (RuntimeModelDescriptor, error)
+	// statelessAgents 无状态 RPC 兜底 agent 缓存（channel_id → agent）
+	// Python: service.py:417 self._stateless_agents（单租户按 channel 键承载）
+	statelessAgentsMu sync.Mutex
+	statelessAgents   map[string]ChatAgentPort
+	// newStatelessAgent 无状态 RPC 兜底 agent 工厂
+	newStatelessAgent func() ChatAgentPort
 }
 
 // agentExecutionOwnerKey 执行 owner 表的键。
@@ -1091,7 +1100,33 @@ func NewAgentRuntime(deps AgentRuntimeDeps) *AgentRuntime {
 		resetPlanSession:       deps.ResetPlanSession,
 		iterManagers:           deps.IterManagers,
 		resolveModelCapability: deps.ResolveModelCapability,
+		statelessAgents:        make(map[string]ChatAgentPort),
+		newStatelessAgent:      deps.NewStatelessAgent,
 	}
+}
+
+// getStatelessAgent 取无状态 RPC 路径 agent（对齐 Python _get_stateless_agent）：
+// 先取 manager 现存 agent，未命中则按 channel 缓存新建兜底 agent。
+func (r *AgentRuntime) getStatelessAgent(channelID string) (ChatAgentPort, error) {
+	if r.manager != nil {
+		if cached := r.manager.GetChatAgentNoWait(channelID, "agent", "", ""); cached != nil {
+			return cached, nil
+		}
+	}
+	r.statelessAgentsMu.Lock()
+	defer r.statelessAgentsMu.Unlock()
+	if agent := r.statelessAgents[channelID]; agent != nil {
+		return agent, nil
+	}
+	if r.newStatelessAgent == nil {
+		return nil, errors.New("stateless agent factory is not configured")
+	}
+	agent := r.newStatelessAgent()
+	if agent == nil {
+		return nil, errors.New("stateless agent factory returned nil")
+	}
+	r.statelessAgents[channelID] = agent
+	return agent, nil
 }
 
 // CleanupSession 释放一个 Runtime 会话占用的内存资源。
@@ -1226,12 +1261,22 @@ func (r *AgentRuntime) Invoke(ctx context.Context, req *schema.AgentRequest, opt
 			return nil, err
 		}
 	}
-	_, subMode, agent, err := r.prepareTurn(ctx, req, agentDefinition, agentDefinitionFingerprint)
-	if err != nil {
-		return nil, err
+	// Python: service.py:1823 stateless 分支跳过 _prepare_chat_turn（避免改写
+	// params 并触发 adapter 懒初始化，与 _is_stateless_method_request 对齐）。
+	stateless := isStatelessMethodRequest(req)
+	var subMode string
+	var agent ChatAgentPort
+	var turnErr error
+	if stateless {
+		agent, turnErr = r.getStatelessAgent(req.ChannelID)
+	} else {
+		_, subMode, agent, turnErr = r.prepareTurn(ctx, req, agentDefinition, agentDefinitionFingerprint)
+	}
+	if turnErr != nil {
+		return nil, turnErr
 	}
 	// 执行前：同步 plan 状态（Python: service.py:1860 `if not readonly_goal_get`）
-	if r.shouldSyncPlanState(req) {
+	if !stateless && r.shouldSyncPlanState(req) {
 		r.ensurePlanState(ctx, req, subMode, agent)
 	}
 
@@ -1244,8 +1289,9 @@ func (r *AgentRuntime) Invoke(ctx context.Context, req *schema.AgentRequest, opt
 		resp, execErr = agent.ProcessMessage(ctx, req)
 	}
 
-	// 执行后检查工具触发的 plan 退出（对齐 Python check_post_process_exit）
-	if r.shouldCheckPlanExit(req) {
+	// 执行后检查工具触发的 plan 退出（对齐 Python check_post_process_exit；
+	// Python: service.py:1908 `agent is not None and not stateless and not readonly_goal_get`）
+	if !stateless && r.shouldCheckPlanExit(req) {
 		r.checkPlanExit(ctx, req, subMode, agent)
 	}
 	if execErr != nil {
@@ -1284,19 +1330,29 @@ func (r *AgentRuntime) Stream(
 			return err
 		}
 	}
-	_, subMode, agent, err := r.prepareTurn(ctx, req, agentDefinition, agentDefinitionFingerprint)
-	if err != nil {
-		return err
+	// Python: service.py:2520 stateless 分支跳过 _prepare_chat_turn
+	// （与 _is_stateless_method_request 对齐；避免改写 params/触发 adapter）。
+	stateless := isStatelessMethodRequest(req)
+	var subMode string
+	var agent ChatAgentPort
+	var turnErr error
+	if stateless {
+		agent, turnErr = r.getStatelessAgent(req.ChannelID)
+	} else {
+		_, subMode, agent, turnErr = r.prepareTurn(ctx, req, agentDefinition, agentDefinitionFingerprint)
+	}
+	if turnErr != nil {
+		return turnErr
 	}
 	// 执行前：同步 plan 状态（Python: service.py:1860 `if not readonly_goal_get`）
-	if r.shouldSyncPlanState(req) {
+	if !stateless && r.shouldSyncPlanState(req) {
 		r.ensurePlanState(ctx, req, subMode, agent)
 	}
 	// agent 就绪回调：plan 同步之后、启动 stream 之前。
 	// Python: service.py:2587-2590 —— `if on_agent_ready is not None: await on_agent_ready(agent)`
 	// 位置不得前移（上游在 ensure_state 之后）也不得后移（必须在 process_message_stream 之前）。
 	if readyErr := applyStreamOptions(opts).notifyAgentReady(ctx, agent); readyErr != nil {
-		if r.shouldCheckPlanExit(req) {
+		if !stateless && r.shouldCheckPlanExit(req) {
 			r.checkPlanExit(ctx, req, subMode, agent)
 		}
 		return readyErr
@@ -1310,7 +1366,7 @@ func (r *AgentRuntime) Stream(
 		ch, streamErr = agent.ProcessMessageStream(ctx, req)
 	}
 	if streamErr != nil {
-		if r.shouldCheckPlanExit(req) {
+		if !stateless && r.shouldCheckPlanExit(req) {
 			r.checkPlanExit(ctx, req, subMode, agent)
 		}
 		return streamErr
@@ -1331,7 +1387,7 @@ func (r *AgentRuntime) Stream(
 		r.removeTeamResponseWaiter(req, sessionpkg.ExecutionCancelCauseConsumerClosed)
 	}
 	// 流结束：退出事件在 channel 关闭前发出（对齐 Python generator finally 里的 yield）
-	if r.shouldCheckPlanExit(req) {
+	if !stateless && r.shouldCheckPlanExit(req) {
 		r.checkPlanExit(ctx, req, subMode, agent)
 	}
 	return nil

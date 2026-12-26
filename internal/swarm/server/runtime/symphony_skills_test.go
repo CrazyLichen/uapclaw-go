@@ -78,3 +78,33 @@ func TestHandleSkillsRequest_1611控制面方法(t *testing.T) {
 		t.Fatal("payload 不应为 nil")
 	}
 }
+
+func TestHandleSkillsRequest_注入会话与渠道参数(t *testing.T) {
+	method := schema.ReqMethodSkillsExperienceRequest
+	previous := skill.SkillRoutes[method]
+	t.Cleanup(func() { skill.SkillRoutes[method] = previous })
+	var captured map[string]any
+	skill.SkillRoutes[method] = func(_ *skill.SkillManager, _ context.Context, params map[string]any) (map[string]any, error) {
+		captured = params
+		return map[string]any{"success": true}, nil
+	}
+	sessionID := "sess-inject"
+	uc := &UapClawSwarm{skillManager: skill.NewSkillManager(t.TempDir())}
+	req := &schema.AgentRequest{
+		RequestID: "req-inject", ChannelID: "web", SessionID: &sessionID,
+		ReqMethod: method, Params: json.RawMessage(`{"recipe_id":"recipe-1","recipe_version":1}`),
+	}
+	resp, err := uc.handleSkillsRequest(context.Background(), req)
+	if err != nil {
+		t.Fatalf("handleSkillsRequest 失败: %v", err)
+	}
+	if resp == nil || !resp.OK {
+		t.Fatalf("resp=%+v", resp)
+	}
+	if captured["_session_id"] != "sess-inject" {
+		t.Fatalf("_session_id=%v", captured["_session_id"])
+	}
+	if captured["_channel_id"] != "web" {
+		t.Fatalf("_channel_id=%v", captured["_channel_id"])
+	}
+}
