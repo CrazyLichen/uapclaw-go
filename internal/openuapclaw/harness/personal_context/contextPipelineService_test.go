@@ -9,7 +9,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/uapclaw/uapclaw-go/internal/common/exception"
 )
 
 // newTestService 构造测试 pipeline 服务。
@@ -217,18 +216,18 @@ func TestManagedSourceIDsForProcessed_回落(t *testing.T) {
 	require.Regexp(t, `^src_[0-9a-f]{32}$`, result["l1"])
 }
 
-// TestSeam2Stubs_错误码 测试缝2 桩错误码为 154004。
-func TestSeam2Stubs_错误码(t *testing.T) {
-	_, planErr := DefaultAgentReclusterPlanFn(context.Background(), nil, nil)
-	require.Error(t, planErr)
-	baseErr, ok := planErr.(*exception.BaseError)
-	require.True(t, ok)
-	require.Equal(t, 154004, baseErr.Code())
-	require.Contains(t, baseErr.Message(), "agent_use not implemented")
-	_, applyErr := DefaultAgentReclusterApplyFn(context.Background(), nil, nil)
-	require.Error(t, applyErr)
-	_, agentErr := RunPersonalContextAgentFn(context.Background(), RunPersonalContextAgentOptions{})
-	require.Error(t, agentErr)
+// TestSeam2闭合_空scope拒绝 缝2 闭合后 agent recluster 真行为：空目录 scope 拒绝
+// （原 TestSeam2Stubs_错误码 随三桩删除，改真实行为断言）。
+func TestSeam2闭合_空scope拒绝(t *testing.T) {
+	sandbox := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(sandbox, "context", "empty"), 0o755))
+	_, err := agentReclusterScopeRoots(filepath.Join(sandbox, "context"), []string{"empty"})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "empty directory")
+	// 不存在的 scope 同样拒绝
+	_, err = agentReclusterScopeRoots(filepath.Join(sandbox, "context"), []string{"missing"})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "not a directory")
 }
 
 // TestEmbedSemanticTexts_回退 测试无嵌入时回退 nil。

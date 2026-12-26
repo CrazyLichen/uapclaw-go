@@ -175,23 +175,33 @@ type RunPersonalContextAgentOptions struct {
 }
 
 // agentReclusterHooks 将 recluster_context 工具绑定到本 run 的 sandbox 与 embedder。
-// Python: context_pipeline.py:8678 _agent_recluster_hooks（缝2 桩，D-24.3a-2）
+// Python: context_pipeline.py:8678-8711 _agent_recluster_hooks：
+// plan 调 _agent_recluster_plan(:6128)，apply 调 _agent_recluster_apply(:6217)；
+// embedding 经 _embed_semantic_texts 等价（无 embedding 时 nil 走稀疏-only）。
 func (s *ContextPipelineService) agentReclusterHooks(sandbox string, relocations map[string]string) (AgentReclusterPlanFn, AgentReclusterApplyFn) {
 	contextRoot := filepath.Join(sandbox, "context")
 	sourceRoot := s.sourceMetaRoot
 	maxPages := s.config.MaxPagesPerDirectory
 	maxSubdirectories := s.config.MaxSubdirectoriesPerDirectory
-	plan := func(_ context.Context, _ []string, _ []string) (map[string]any, error) {
-		return nil, fmt.Errorf("agent_use not implemented")
+	embedTexts := s.semanticEmbedTexts()
+	plan := func(ctx context.Context, scopePaths []string, groupNames []string) (map[string]any, error) {
+		return agentReclusterPlan(ctx, contextRoot, scopePaths, embedTexts, maxPages, maxSubdirectories, groupNames)
 	}
-	apply := func(_ context.Context, _ map[string]string, _ []string) (map[string]struct{}, error) {
-		return nil, fmt.Errorf("agent_use not implemented")
+	apply := func(ctx context.Context, mapping map[string]string, scopePaths []string) (map[string]struct{}, error) {
+		return agentReclusterApply(ctx, contextRoot, mapping, scopePaths, sourceRoot, relocations)
 	}
-	_ = contextRoot
-	_ = sourceRoot
-	_ = maxPages
-	_ = maxSubdirectories
 	return plan, apply
+}
+
+// semanticEmbedTexts 返回本 run 的语义 embedding 闭包；无 embedding 时 nil。
+// Python: context_pipeline.py _embed_semantic_texts 捕获（agent_recluster_hooks 同款）。
+func (s *ContextPipelineService) semanticEmbedTexts() func([]string) ([][]float64, error) {
+	if s.embedding == nil {
+		return nil
+	}
+	return func(texts []string) ([][]float64, error) {
+		return s.embedding.EmbedDocuments(context.Background(), texts)
+	}
 }
 
 // filesystemWithFallback 三档目录组织回退链。
@@ -1362,32 +1372,6 @@ var balancedSourceLabelPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 // balancedKeywordLetterPattern 关键词须含字母/CJK。
 // Python: context_pipeline.py:6614
 var balancedKeywordLetterPattern = regexp.MustCompile(`[A-Za-z\x{3400}-\x{9fff}]`)
-
-// DefaultAgentReclusterPlanFn 缝2 默认桩：agent_use 未实施。
-// ⤴️ 缝2(agent recluster plan)：Python context_pipeline.py:8689 plan 闭包内调
-// _agent_recluster_plan(:6128)。24.3c 回填 run_personal_context_agent 后删除本桩，
-// 见 spec「已知偏差」D-24.3a-2。
-var DefaultAgentReclusterPlanFn = func(ctx context.Context, scopePaths []string, groupNames []string) (map[string]any, error) {
-	return nil, BuildError(StatusCodeContextProactivePipelineExecutionError,
-		exception.WithMsg("agent_use not implemented: recluster plan unavailable"))
-}
-
-// DefaultAgentReclusterApplyFn 缝2 默认桩：agent_use 未实施。
-// ⤴️ 缝2(agent recluster apply)：Python context_pipeline.py:8702 apply 闭包内调
-// _agent_recluster_apply(:6217)。24.3c 回填后删除本桩，见 spec「已知偏差」D-24.3a-2。
-var DefaultAgentReclusterApplyFn = func(ctx context.Context, mapping map[string]string, scopePaths []string) (map[string]struct{}, error) {
-	return nil, BuildError(StatusCodeContextProactivePipelineExecutionError,
-		exception.WithMsg("agent_use not implemented: recluster apply unavailable"))
-}
-
-// RunPersonalContextAgentFn DeepAgent filesystem 调用函数缝。
-// ⤴️ 缝2(run_personal_context_agent)：Python context_pipeline.py:9086 直调
-// run_personal_context_agent（agent_support.py）。24.3c 回填后删除本缝，
-// 见 spec「已知偏差」D-24.3a-2。
-var RunPersonalContextAgentFn = func(ctx context.Context, opts RunPersonalContextAgentOptions) (string, error) {
-	return "", BuildError(StatusCodeContextProactivePipelineExecutionError,
-		exception.WithMsg("agent_use not implemented: run_personal_context_agent unavailable"))
-}
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 // BaselineContextDirectories 相对路径集合的全部祖先目录。
@@ -16115,8 +16099,8 @@ func (s *ContextPipelineService) filesystemProfileAttempt(ctx context.Context, c
 			reportProgress(percent)
 		}
 		_ = reportAgentTurn
-		// 缝2：agent 调用点（Python :9086 run_personal_context_agent）。
-		output, agentErr := RunPersonalContextAgentFn(ctx, RunPersonalContextAgentOptions{
+		// agent 调用点（Python :9086 run_personal_context_agent，缝2 已闭合）。
+		output, agentErr := RunPersonalContextAgent(ctx, RunPersonalContextAgentOptions{
 			SandboxPath: sandbox,
 			ValidateResult: func(text string, candidatePath string) []string {
 				return validateFilesystemAgentResult(text, sandbox, processed, contextBaseline,
@@ -16469,4 +16453,923 @@ func (q *PipelineQueue) Size() int {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	return q.pending
+}
+
+// ──────────────────────────── agent recluster 映射符号（24.3c 回填，Python :5617-6241） ────────────────────────────
+
+// agentReclusterScopeRoots 解析并校验 scope 路径为 context 下目录根；嵌套 scope 去重。
+// Python: _agent_recluster_scope_roots (context_pipeline.py:5617-5645)
+func agentReclusterScopeRoots(contextRoot string, scopePaths []string) ([]string, error) {
+	roots := []string{}
+	for _, value := range scopePaths {
+		raw := strings.ReplaceAll(fmt.Sprintf("%v", value), "\\", "/")
+		raw = strings.TrimSpace(raw)
+		root := contextRoot
+		if raw != "" && raw != "." {
+			relative, relErr := validatedRelativePath(raw, "Context recluster scope")
+			if relErr != nil {
+				return nil, relErr
+			}
+			root = filepath.Join(contextRoot, filepath.FromSlash(relative))
+		}
+		if !isWithin(root, contextRoot) {
+			return nil, pipelineError("Context recluster scope escaped Context")
+		}
+		if !pathIsDirPipeline(root) || pathIsLinkOrReparsePipeline(root) {
+			return nil, pipelineError("Context recluster scope is not a directory")
+		}
+		// 每个 agent 命名的 scope 必须至少有一个条目（F_05）：空目录不贡献任何
+		// 内容，通常意味着路径错误。
+		entries, readErr := os.ReadDir(extendedPath(root))
+		if readErr != nil {
+			return nil, pipelineError("Context recluster scope could not be inspected")
+		}
+		if len(entries) == 0 {
+			return nil, pipelineError(fmt.Sprintf("Context recluster scope is an empty directory: %s", rawOrDot(raw)))
+		}
+		if !containsPath(roots, root) {
+			roots = append(roots, root)
+		}
+	}
+	// 嵌套在其他选中 scope 内的 scope 已被覆盖；丢弃嵌套项避免一个条目被两个根同时认领。
+	filtered := roots[:0]
+	for _, root := range roots {
+		nested := false
+		for _, parent := range roots {
+			if root != parent && isWithin(root, parent) {
+				nested = true
+				break
+			}
+		}
+		if !nested {
+			filtered = append(filtered, root)
+		}
+	}
+	return filtered, nil
+}
+
+// rawOrDot 空串显示为 "."。
+func rawOrDot(raw string) string {
+	if raw == "" {
+		return "."
+	}
+	return raw
+}
+
+// containsPath 路径列表包含判断（平台宽松）。
+func containsPath(paths []string, target string) bool {
+	for _, path := range paths {
+		if strings.EqualFold(mustAbsolute(path), mustAbsolute(target)) {
+			return true
+		}
+	}
+	return false
+}
+
+// pathIsDirPipeline pipeline 侧目录判断（与 fileTools 语义一致）。
+func pathIsDirPipeline(path string) bool {
+	info, err := os.Stat(extendedPath(path))
+	return err == nil && info.IsDir()
+}
+
+// pathIsLinkOrReparsePipeline pipeline 侧链接/重解析判断。
+func pathIsLinkOrReparsePipeline(path string) bool {
+	if isSymlink(path) {
+		return true
+	}
+	return IsReparsePoint(path)
+}
+
+// agentReclusterItems 收集各 scope 根下可直接聚类的条目。
+// 条目为根的直接子目录中至少持有一个普通页者，加上根下的普通页。
+// 第三元 casefold 记录原地保留的子目录名（reserved/无页/重解析点）继续占位。
+// Python: _agent_recluster_items (context_pipeline.py:5648-5693)
+func agentReclusterItems(contextRoot string, scopeRoots []string) (map[string]agentReclusterRootItems, error) {
+	items := map[string]agentReclusterRootItems{}
+	for _, root := range scopeRoots {
+		var directories []string
+		var pages []string
+		staying := map[string]struct{}{}
+		entries, readErr := os.ReadDir(root)
+		if readErr != nil {
+			return nil, pipelineError("Context recluster scope could not be inspected")
+		}
+		names := make([]string, 0, len(entries))
+		for _, entry := range entries {
+			names = append(names, entry.Name())
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			entry := filepath.Join(root, name)
+			if pathIsLinkOrReparsePipeline(entry) {
+				continue
+			}
+			if pathIsDirPipeline(entry) {
+				if _, reserved := reservedContextSegments[name]; reserved || !agentReclusterDirectoryHasOrdinaryPage(entry) {
+					staying[strings.ToLower(name)] = struct{}{}
+					continue
+				}
+				directories = append(directories, entry)
+				continue
+			}
+			ext := strings.ToLower(filepath.Ext(entry))
+			if ext == ".md" && !strings.EqualFold(name, "description.md") && pathIsFilePipeline(entry) {
+				pages = append(pages, entry)
+			}
+		}
+		items[root] = agentReclusterRootItems{Directories: directories, Pages: pages, Staying: staying}
+	}
+	return items, nil
+}
+
+// agentReclusterRootItems 单个 scope 根下的可聚类条目。
+type agentReclusterRootItems struct {
+	// Directories 持有普通页的直接子目录
+	Directories []string
+	// Pages 根下普通页
+	Pages []string
+	// Staying 原地保留的子目录名（casefold）
+	Staying map[string]struct{}
+}
+
+// pathIsFilePipeline pipeline 侧普通文件判断。
+func pathIsFilePipeline(path string) bool {
+	info, err := os.Stat(extendedPath(path))
+	return err == nil && info.Mode().IsRegular()
+}
+
+// agentReclusterDirectoryHasOrdinaryPage 目录树内是否含普通页。
+func agentReclusterDirectoryHasOrdinaryPage(directory string) bool {
+	for _, matched := range walkTreePaths(directory) {
+		ext := strings.ToLower(filepath.Ext(matched))
+		name := filepath.Base(matched)
+		if ext == ".md" && !strings.EqualFold(name, "description.md") &&
+			pathIsFilePipeline(matched) && !pathIsLinkOrReparsePipeline(matched) {
+			return true
+		}
+	}
+	return false
+}
+
+// agentReclusterDirectoryRecord 以 rules 的名称+描述+成员页信号聚类一个目录。
+// Python: _agent_recluster_directory_record (context_pipeline.py:5696-5699)
+func agentReclusterDirectoryRecord(contextRoot, directory string) (string, SemanticRecord) {
+	relative := relativeToSlash(directory, contextRoot)
+	return relative, directorySemanticParts(directory, "")
+}
+
+// agentReclusterNameCheck 语义节点名预留段修正。
+func agentReclusterNameCheck(proposed string) (string, error) {
+	if proposed == "主题" {
+		return "内容主题", nil
+	}
+	if _, reserved := reservedContextSegments[strings.ToLower(proposed)]; reserved {
+		return "内容主题", nil
+	}
+	return proposed, nil
+}
+
+// agentReclusterPrepareNames 递归为聚类树节点命名。
+// Python: _assign_recluster_tree_targets.prepare_names (context_pipeline.py:5708-5731)
+func agentReclusterPrepareNames(node *hierarchyNode, records map[string]SemanticRecord, vectors map[string]map[string]float64) {
+	if len(node.Children) > 0 {
+		for index := range node.Children {
+			agentReclusterPrepareNames(&node.Children[index], records, vectors)
+		}
+		if hierarchyNodeIsCoherent(*node, false, 0) {
+			proposed, err := semanticClusterName(node.Members, records, vectors)
+			if err == nil {
+				if corrected, checkErr := agentReclusterNameCheck(proposed); checkErr == nil {
+					proposed = corrected
+				}
+			}
+			if safe, safeErr := safeSemanticName(proposed + "等主题"); safeErr == nil {
+				node.Name = safe
+			}
+			return
+		}
+		labels := make([]string, 0, len(node.Children))
+		for _, child := range node.Children {
+			labels = append(labels, child.Name)
+		}
+		if nav, navErr := reclusterNavigationName(labels, ""); navErr == nil {
+			node.Name = nav
+		}
+		return
+	}
+	proposed, err := semanticClusterName(node.Members, records, vectors)
+	if err == nil {
+		if corrected, checkErr := agentReclusterNameCheck(proposed); checkErr == nil {
+			proposed = corrected
+		}
+	}
+	node.Name = proposed
+}
+
+// agentReclusterPageTargetStem 解析页面目标 stem（冲突时加 digest 后缀）。
+// Python: _assign_recluster_tree_targets.page_target_stem (context_pipeline.py:5724-5739)
+func agentReclusterPageTargetStem(itemID string, records map[string]SemanticRecord, relativeByID map[string]string, usedNames map[string]struct{}) string {
+	title := records[itemID].Title
+	stem := purePosixStem(relativeByID[itemID])
+	if !SemanticContextSegmentIsSafe(stem+".md", true) {
+		if safe, err := semanticPageStem(title, ""); err == nil {
+			stem = safe
+		}
+	}
+	if _, used := usedNames[strings.ToLower(stem)]; used {
+		if safe, err := semanticPageStem(title, ""); err == nil {
+			stem = safe
+		}
+	}
+	suffixLength := 6
+	for {
+		if _, used := usedNames[strings.ToLower(stem)]; !used {
+			break
+		}
+		if safe, err := semanticPageStem(title, Digest(itemID)[:suffixLength]); err == nil {
+			stem = safe
+		}
+		suffixLength += 2
+	}
+	usedNames[strings.ToLower(stem)] = struct{}{}
+	return stem
+}
+
+// purePosixStem 取 POSIX 路径的 stem。
+func purePosixStem(relative string) string {
+	base := relative
+	if idx := strings.LastIndex(relative, "/"); idx >= 0 {
+		base = relative[idx+1:]
+	}
+	if dot := strings.LastIndex(base, "."); dot > 0 {
+		return base[:dot]
+	}
+	return base
+}
+
+// purePosixName 取 POSIX 路径的最后一段名。
+func purePosixName(relative string) string {
+	if idx := strings.LastIndex(relative, "/"); idx >= 0 {
+		return relative[idx+1:]
+	}
+	return relative
+}
+
+// agentReclusterAssignLeafTargets 为叶节点成员写 mapping。
+// Python: assign_leaf_targets (context_pipeline.py:5741-5756)
+func agentReclusterAssignLeafTargets(members []string, current string, kindByID, relativeByID map[string]string,
+	records map[string]SemanticRecord, mapping map[string]string) {
+	usedPageNames := map[string]struct{}{}
+	for _, itemID := range members {
+		relative := relativeByID[itemID]
+		var target string
+		if kindByID[itemID] == "directory" {
+			target = purePosixJoin(current, purePosixName(relative))
+		} else {
+			target = purePosixJoin(current, agentReclusterPageTargetStem(itemID, records, relativeByID, usedPageNames)+".md")
+		}
+		if target != relative {
+			mapping[relative] = target
+		}
+	}
+}
+
+// purePosixJoin POSIX 语义路径拼接（PurePosixPath 语义："." 段被吸收，
+// "." / "name" join 结果为 "name"）。
+func purePosixJoin(parts ...string) string {
+	var kept []string
+	for _, part := range parts {
+		if part == "." {
+			continue
+		}
+		kept = append(kept, part)
+	}
+	return strings.Join(kept, "/")
+}
+
+// agentReclusterAssignNodes 递归为节点分配目标目录并写 mapping。
+// Python: assign_nodes (context_pipeline.py:5758-5787)
+func agentReclusterAssignNodes(nodes []hierarchyNode, parent string, topLevel bool,
+	staying map[string]struct{}, kindByID, relativeByID map[string]string,
+	records map[string]SemanticRecord, mapping map[string]string) {
+	usedNames := map[string]struct{}{}
+	if topLevel {
+		for name := range staying {
+			usedNames[name] = struct{}{}
+		}
+		// 孤立根条目保持不动；在任何新组可认领前预占其目录名。
+		for _, node := range nodes {
+			if len(node.Children) == 0 && len(node.Members) == 1 && kindByID[node.Members[0]] == "directory" {
+				usedNames[strings.ToLower(purePosixName(relativeByID[node.Members[0]]))] = struct{}{}
+			}
+		}
+	}
+	for _, node := range nodes {
+		if topLevel && len(node.Children) == 0 && len(node.Members) == 1 {
+			continue
+		}
+		// 以自身目录成员命名的组会把该目录嵌套进自身（B -> B/B）；预占成员
+		// 目录名让组名获得 digest 后缀。
+		for _, member := range node.Members {
+			if kindByID[member] == "directory" {
+				usedNames[strings.ToLower(purePosixName(relativeByID[member]))] = struct{}{}
+			}
+		}
+		name, err := uniqueReclusterDirectoryName(node.Name, node.Members, usedNames)
+		if err != nil {
+			continue
+		}
+		current := purePosixJoin(parent, name)
+		if len(node.Children) > 0 {
+			agentReclusterAssignNodes(node.Children, current, false, staying, kindByID, relativeByID, records, mapping)
+		} else {
+			agentReclusterAssignLeafTargets(node.Members, current, kindByID, relativeByID, records, mapping)
+		}
+	}
+}
+
+// agentReclusterAssignTreeTargets 为一个 scope 根的聚类树命名并写 mapping。
+// Python: _assign_recluster_tree_targets (context_pipeline.py:5702-5791)
+func agentReclusterAssignTreeTargets(treeRoots []hierarchyNode, anchor string,
+	records map[string]SemanticRecord, vectors map[string]map[string]float64,
+	staying map[string]struct{}, kindByID, relativeByID map[string]string, mapping map[string]string) {
+	for index := range treeRoots {
+		agentReclusterPrepareNames(&treeRoots[index], records, vectors)
+	}
+	agentReclusterAssignNodes(treeRoots, anchor, true, staying, kindByID, relativeByID, records, mapping)
+}
+
+// planAgentReclusterMapping 把各 scope 根的目录与页面条目聚成命名簇。
+// 无簇共享的条目保持原地，健康的根永不被搅动。
+// Python: _plan_agent_recluster_mapping (context_pipeline.py:5794-5853)
+func planAgentReclusterMapping(contextRoot string, scopeRoots []string, itemsByRoot map[string]agentReclusterRootItems,
+	recordsByID map[string]SemanticRecord, kindByID, relativeByID map[string]string,
+	denseVectorsByID map[string][]float64, maxPagesPerDirectory, maxSubdirectoriesPerDirectory int) (map[string]string, error) {
+	mapping := map[string]string{}
+	memberCapacity := maxPagesPerDirectory
+	if memberCapacity > maxSubdirectoriesPerDirectory {
+		memberCapacity = maxSubdirectoriesPerDirectory
+	}
+	if memberCapacity < 1 {
+		memberCapacity = 1
+	}
+
+	for _, root := range scopeRoots {
+		item := itemsByRoot[root]
+		var rootIDs []string
+		for _, directory := range item.Directories {
+			rootIDs = append(rootIDs, "dir:"+relativeToSlash(directory, contextRoot))
+		}
+		for _, page := range item.Pages {
+			rootIDs = append(rootIDs, "page:"+relativeToSlash(page, contextRoot))
+		}
+		if len(rootIDs) < 2 {
+			continue
+		}
+		records := map[string]SemanticRecord{}
+		for _, itemID := range rootIDs {
+			records[itemID] = recordsByID[itemID]
+		}
+		// 目录/页面混合条目共享一个纯 BM25 向量空间（F_05：无标题锚点）；
+		// 边切割由每群体两两得分自适应推导，下限 semanticAcceptFloor。
+		vectors := ClusteringSparseVectors(records)
+		dense := map[string][]float64{}
+		if denseVectorsByID != nil {
+			for _, itemID := range rootIDs {
+				if v, ok := denseVectorsByID[itemID]; ok {
+					dense[itemID] = v
+				}
+			}
+			if len(dense) != len(rootIDs) {
+				dense = nil
+			}
+		}
+		maxRootNodes := maxSubdirectoriesPerDirectory - len(item.Staying)
+		if maxRootNodes < 1 {
+			maxRootNodes = 1
+		}
+		_, treeRoots, treeErr := BuildHierarchicalClusterTree(vectors, memberCapacity, maxSubdirectoriesPerDirectory,
+			maxRootNodes, true, dense, nil, false, 0, nil)
+		if treeErr != nil {
+			return nil, treeErr
+		}
+		anchor := relativeToSlash(root, contextRoot)
+		agentReclusterAssignTreeTargets(treeRoots, anchor, records, vectors, item.Staying, kindByID, relativeByID, mapping)
+	}
+	return mapping, nil
+}
+
+// assignAgentReclusterGroups 把每个 scope 条目归入一个 agent 命名的组目录（F_05）。
+// 组名匹配 in-scope 目录条目（名称或 context 相对路径，casefold）时钉住该目录为
+// 组目标：目录原地不动，被指派的同伴移入。其余名称在每个 scope 根下创建一个
+// 新组目录。条目加入 BM25 得分最高且 >= semanticAcceptFloor 的组（并列取排序
+// 最早的组名）；低于下限原地保留并报告 unassigned。预计直接页数或子目录数超
+// 容量的组报告在 over_capacity，供 agent 在应用前拆分或改名。
+// Python: _assign_agent_recluster_groups (context_pipeline.py:5856-6027)
+func assignAgentReclusterGroups(contextRoot string, scopeRoots []string, itemsByRoot map[string]agentReclusterRootItems,
+	recordsByID map[string]SemanticRecord, groupNames []string,
+	maxPagesPerDirectory, maxSubdirectoriesPerDirectory int) (map[string]string, []string, []string, error) {
+	mapping := map[string]string{}
+	unassigned := []string{}
+	overCapacity := []string{}
+	var names []string
+	seenNames := map[string]struct{}{}
+	for _, value := range groupNames {
+		name := strings.Join(strings.Fields(value), " ")
+		name = strings.TrimSpace(name)
+		if name != "" {
+			if _, seen := seenNames[strings.ToLower(name)]; !seen {
+				seenNames[strings.ToLower(name)] = struct{}{}
+				names = append(names, name)
+			}
+		}
+	}
+	if len(names) == 0 {
+		return mapping, unassigned, overCapacity, nil
+	}
+
+	sortedNames := append([]string(nil), names...)
+	sort.Slice(sortedNames, func(i, j int) bool {
+		li, lj := strings.ToLower(sortedNames[i]), strings.ToLower(sortedNames[j])
+		if li != lj {
+			return li < lj
+		}
+		return sortedNames[i] < sortedNames[j]
+	})
+
+	for _, root := range scopeRoots {
+		item := itemsByRoot[root]
+		var itemIDs []string
+		for _, directory := range item.Directories {
+			itemIDs = append(itemIDs, "dir:"+relativeToSlash(directory, contextRoot))
+		}
+		for _, page := range item.Pages {
+			itemIDs = append(itemIDs, "page:"+relativeToSlash(page, contextRoot))
+		}
+		if len(itemIDs) == 0 {
+			continue
+		}
+		anchor := relativeToSlash(root, contextRoot)
+
+		usedNames := map[string]struct{}{}
+		for name := range item.Staying {
+			usedNames[name] = struct{}{}
+		}
+		for _, directory := range item.Directories {
+			usedNames[strings.ToLower(filepath.Base(directory))] = struct{}{}
+		}
+
+		// agentReclusterGroup 单组载体（pinned_id/prefix/record 三元组）。
+		type agentGroup struct {
+			pinnedID string
+			prefix   string
+			record   SemanticRecord
+		}
+		var groups []agentGroup
+		pinnedIDs := map[string]struct{}{}
+		for _, name := range sortedNames {
+			pinnedID := ""
+			for _, directory := range item.Directories {
+				relative := relativeToSlash(directory, contextRoot)
+				candidateID := "dir:" + relative
+				if _, pinned := pinnedIDs[candidateID]; pinned {
+					continue
+				}
+				if strings.EqualFold(name, filepath.Base(directory)) || strings.EqualFold(name, relative) {
+					pinnedID = candidateID
+					break
+				}
+			}
+			if pinnedID != "" {
+				pinnedIDs[pinnedID] = struct{}{}
+				groups = append(groups, agentGroup{
+					pinnedID: pinnedID,
+					prefix:   strings.TrimPrefix(pinnedID, "dir:"),
+					record:   recordsByID[pinnedID],
+				})
+				continue
+			}
+			safe, safeErr := safeSemanticName(name)
+			if safeErr != nil {
+				continue
+			}
+			unique, uniqueErr := uniqueReclusterDirectoryName(safe, []string{name}, usedNames)
+			if uniqueErr != nil {
+				continue
+			}
+			groups = append(groups, agentGroup{
+				pinnedID: "",
+				prefix:   purePosixJoin(anchor, unique),
+				record:   SemanticRecord{Title: unique, Headings: []string{}, Preview: unique},
+			})
+		}
+
+		// 条目与组目标共享一个 BM25 语料，得分可比；dense embedding 专属于
+		// 自动规划器（F_05）。
+		corpus := map[string]SemanticRecord{}
+		for _, itemID := range itemIDs {
+			corpus[itemID] = recordsByID[itemID]
+		}
+		for index, group := range groups {
+			corpus[fmt.Sprintf("group:%d", index)] = group.record
+		}
+		vectors := ClusteringSparseVectors(corpus)
+
+		assignments := map[string]int{}
+		sortedItemIDs := append([]string(nil), itemIDs...)
+		sort.Strings(sortedItemIDs)
+		for _, itemID := range sortedItemIDs {
+			if _, pinned := pinnedIDs[itemID]; pinned {
+				continue
+			}
+			bestIndex := -1
+			bestScore := semanticAcceptFloor
+			for index := range groups {
+				score := SparseVectorCosine(vectors[itemID], vectors[fmt.Sprintf("group:%d", index)])
+				if score >= semanticAcceptFloor && (bestIndex < 0 || score > bestScore) {
+					bestIndex = index
+					bestScore = score
+				}
+			}
+			if bestIndex < 0 {
+				unassigned = append(unassigned, strings.SplitN(itemID, ":", 2)[1])
+				continue
+			}
+			assignments[itemID] = bestIndex
+		}
+
+		movable := map[string]struct{}{}
+		for itemID := range assignments {
+			movable[strings.SplitN(itemID, ":", 2)[1]] = struct{}{}
+		}
+		projectedPages := make([]int, len(groups))
+		projectedSubdirectories := make([]int, len(groups))
+		for index, group := range groups {
+			if group.pinnedID == "" {
+				continue
+			}
+			pinnedPath := filepath.Join(append([]string{contextRoot}, strings.Split(group.prefix, "/")...)...)
+			projectedPages[index], _ = directoryOrdinaryMarkdownCount(pinnedPath)
+			projectedSubdirectories[index], _ = directoryDirectSubdirectoryCount(pinnedPath)
+		}
+
+		pageStemsByPrefix := map[string]map[string]struct{}{}
+		sortedAssigned := make([]string, 0, len(assignments))
+		for itemID := range assignments {
+			sortedAssigned = append(sortedAssigned, itemID)
+		}
+		sort.Strings(sortedAssigned)
+		for _, itemID := range sortedAssigned {
+			index := assignments[itemID]
+			prefix := groups[index].prefix
+			relative := strings.SplitN(itemID, ":", 2)[1]
+			var target string
+			if strings.HasPrefix(itemID, "dir:") {
+				name := purePosixName(relative)
+				target = purePosixJoin(prefix, name)
+				suffixLength := 6
+				for {
+					if target == relative {
+						break
+					}
+					targetPath := filepath.Join(append([]string{contextRoot}, strings.Split(target, "/")...)...)
+					_, occupied := movable[target]
+					if !pathExists(targetPath) || occupied {
+						break
+					}
+					if safe, err := truncateSemanticContextSegment(purePosixName(relative), Digest(itemID)[:suffixLength]); err == nil {
+						name = safe
+					}
+					suffixLength += 2
+					target = purePosixJoin(prefix, name)
+				}
+				projectedSubdirectories[index]++
+			} else {
+				usedStems := pageStemsByPrefix[prefix]
+				if usedStems == nil {
+					usedStems = map[string]struct{}{}
+					pageStemsByPrefix[prefix] = usedStems
+				}
+				title := recordsByID[itemID].Title
+				stem := purePosixStem(relative)
+				if !SemanticContextSegmentIsSafe(stem+".md", true) {
+					if safe, err := semanticPageStem(title, ""); err == nil {
+						stem = safe
+					}
+				}
+				if _, used := usedStems[strings.ToLower(stem)]; used {
+					if safe, err := semanticPageStem(title, ""); err == nil {
+						stem = safe
+					}
+				}
+				suffixLength := 6
+				for {
+					target = prefix + "/" + stem + ".md"
+					targetPath := filepath.Join(append([]string{contextRoot}, strings.Split(target, "/")...)...)
+					_, occupied := movable[target]
+					isOccupied := target != relative && pathIsFilePipeline(targetPath) && !occupied
+					_, stemUsed := usedStems[strings.ToLower(stem)]
+					if !stemUsed && !isOccupied {
+						break
+					}
+					if safe, err := semanticPageStem(title, Digest(itemID)[:suffixLength]); err == nil {
+						stem = safe
+					}
+					suffixLength += 2
+				}
+				usedStems[strings.ToLower(stem)] = struct{}{}
+				projectedPages[index]++
+			}
+			if target != relative {
+				mapping[relative] = target
+			}
+		}
+
+		for index, group := range groups {
+			var problems []string
+			if projectedPages[index] > maxPagesPerDirectory {
+				problems = append(problems, fmt.Sprintf("%d ordinary pages", projectedPages[index]))
+			}
+			if projectedSubdirectories[index] > maxSubdirectoriesPerDirectory {
+				problems = append(problems, fmt.Sprintf("%d subdirectories", projectedSubdirectories[index]))
+			}
+			if len(problems) > 0 {
+				overCapacity = append(overCapacity, fmt.Sprintf(
+					"%s projects %s (limit %d pages / %d subdirectories)",
+					group.prefix, strings.Join(problems, " and "),
+					maxPagesPerDirectory, maxSubdirectoriesPerDirectory))
+			}
+		}
+	}
+	return mapping, unassigned, overCapacity, nil
+}
+
+// preflightAgentReclusterMapping 拒绝破坏页面契约的 agent 编辑映射。
+// Python: _preflight_agent_recluster_mapping (context_pipeline.py:6030-6100)
+func preflightAgentReclusterMapping(contextRoot string, mapping map[string]string, scopeRoots []string) error {
+	if len(mapping) == 0 {
+		return pipelineError("Context recluster mapping is empty")
+	}
+	type pureEntry struct{ old, new string }
+	var directoryEntries []pureEntry
+	var pageEntries []pureEntry
+	// map 迭代无序：按源路径排序保证错误判定确定性
+	keys := make([]string, 0, len(mapping))
+	for key := range mapping {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, oldRelative := range keys {
+		newRelative := mapping[oldRelative]
+		oldNormalized, oldErr := validatedRelativePath(oldRelative, "recluster source path")
+		if oldErr != nil {
+			return oldErr
+		}
+		newNormalized, newErr := validatedRelativePath(newRelative, "recluster target path")
+		if newErr != nil {
+			return newErr
+		}
+		oldPure := oldNormalized
+		newPure := newNormalized
+		if strings.EqualFold(purePosixName(oldPure), "description.md") || strings.EqualFold(purePosixName(newPure), "description.md") {
+			return pipelineError("Context reclustering cannot move description.md")
+		}
+		oldIsPage := strings.EqualFold(filepath.Ext(oldPure), ".md")
+		newIsPage := strings.EqualFold(filepath.Ext(newPure), ".md")
+		if oldIsPage != newIsPage {
+			return pipelineError("Context reclustering paths must keep the .md extension")
+		}
+		oldPath := filepath.Join(append([]string{contextRoot}, strings.Split(oldPure, "/")...)...)
+		inScope := false
+		for _, root := range scopeRoots {
+			if isWithin(oldPath, root) && !strings.EqualFold(mustAbsolute(oldPath), mustAbsolute(root)) {
+				inScope = true
+				break
+			}
+			if strings.EqualFold(mustAbsolute(oldPath), mustAbsolute(root)) {
+				// Python: root in old_path.parents 严格父链；source == root 时不在
+			}
+		}
+		if !inScope {
+			kind := "directory"
+			if oldIsPage {
+				kind = "page"
+			}
+			return pipelineError(fmt.Sprintf("Context reclustering source %s is outside the selected scope", kind))
+		}
+		if oldIsPage {
+			if len(strings.Split(newPure, "/")) < 2 {
+				return pipelineError("ordinary Markdown pages cannot be placed directly under context/")
+			}
+			pageEntries = append(pageEntries, pureEntry{oldPure, newPure})
+			continue
+		}
+		if len(strings.Split(newPure, "/")) < 2 {
+			return pipelineError("Context directories cannot be placed directly under context/")
+		}
+		if oldPure == newPure || purePosixIsParent(oldPure, newPure) {
+			return pipelineError("Context reclustering cannot move a directory into itself")
+		}
+		if _, reserved := reservedContextSegments[purePosixName(oldPure)]; reserved {
+			return pipelineError("Context reclustering cannot move a reserved directory")
+		}
+		for _, part := range strings.Split(newPure, "/") {
+			if _, reserved := reservedContextSegments[part]; reserved {
+				return pipelineError("Context reclustering cannot move a directory into a reserved directory")
+			}
+		}
+		if !pathIsDirPipeline(oldPath) || pathIsLinkOrReparsePipeline(oldPath) {
+			return pipelineError("Context reclustering source directory is invalid")
+		}
+		hasOrdinaryPage := false
+		for _, matched := range walkTreePaths(oldPath) {
+			if !pathIsFilePipeline(matched) || pathIsLinkOrReparsePipeline(matched) {
+				continue
+			}
+			if strings.ToLower(filepath.Ext(matched)) != ".md" {
+				return pipelineError("Context reclustering directories may only contain Markdown files")
+			}
+			if !strings.EqualFold(filepath.Base(matched), "description.md") {
+				hasOrdinaryPage = true
+			}
+		}
+		if !hasOrdinaryPage {
+			return pipelineError("Context reclustering source directory has no pages to move")
+		}
+		directoryEntries = append(directoryEntries, pureEntry{oldPure, newPure})
+	}
+	for index, first := range directoryEntries {
+		for _, second := range directoryEntries[index+1:] {
+			if purePosixIsParent(first.old, second.old) || purePosixIsParent(second.old, first.old) {
+				return pipelineError("Context reclustering directory entries cannot be nested")
+			}
+			if first.new == second.new {
+				return pipelineError("Context reclustering directory targets are duplicated")
+			}
+			if purePosixIsParent(first.new, second.new) || purePosixIsParent(second.new, first.new) {
+				return pipelineError("Context reclustering directory targets cannot be nested")
+			}
+			movesIntoMoved := first.new == second.old || second.new == first.old ||
+				purePosixIsParent(second.old, first.new) || purePosixIsParent(first.old, second.new)
+			if movesIntoMoved {
+				return pipelineError("Context reclustering cannot move a directory into a directory being moved")
+			}
+		}
+	}
+	for _, directoryEntry := range directoryEntries {
+		for _, pageEntry := range pageEntries {
+			if purePosixIsParent(directoryEntry.old, pageEntry.old) {
+				return pipelineError("Context reclustering page entries cannot be inside a moved directory")
+			}
+		}
+	}
+	for _, directoryEntry := range directoryEntries {
+		for _, pageEntry := range pageEntries {
+			if purePosixIsParent(directoryEntry.old, pageEntry.new) {
+				return pipelineError("Context reclustering page targets cannot be inside a moved directory")
+			}
+		}
+	}
+	return nil
+}
+
+// purePosixIsParent 判断 parent 是否为 child 的纯 POSIX 父级。
+func purePosixIsParent(parent, child string) bool {
+	return strings.HasPrefix(child, parent+"/")
+}
+
+// expandAgentReclusterMapping 把目录条目展开为逐页移动；description 自随。
+// Python: _expand_agent_recluster_mapping (context_pipeline.py:6103-6125)
+func expandAgentReclusterMapping(contextRoot string, mapping map[string]string) map[string]string {
+	expanded := map[string]string{}
+	keys := make([]string, 0, len(mapping))
+	for key := range mapping {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, oldRelative := range keys {
+		newRelative := mapping[oldRelative]
+		if strings.EqualFold(filepath.Ext(oldRelative), ".md") {
+			expanded[oldRelative] = newRelative
+			continue
+		}
+		oldPath := filepath.Join(append([]string{contextRoot}, strings.Split(oldRelative, "/")...)...)
+		for _, page := range walkTreePaths(oldPath) {
+			isOrdinaryPage := strings.ToLower(filepath.Ext(page)) == ".md" &&
+				!strings.EqualFold(filepath.Base(page), "description.md") &&
+				pathIsFilePipeline(page) && !pathIsLinkOrReparsePipeline(page)
+			if !isOrdinaryPage {
+				continue
+			}
+			suffixRel, relErr := filepath.Rel(oldPath, page)
+			if relErr != nil {
+				continue
+			}
+			suffixPath := filepath.ToSlash(suffixRel)
+			expanded[purePosixJoin(oldRelative, suffixPath)] = purePosixJoin(newRelative, suffixPath)
+		}
+	}
+	return expanded
+}
+
+// agentReclusterPlan 为 agent scopes 计算一次重组提案。
+// 返回 mapping + unassigned/over_capacity 建议；带 group_names 时按 BM25 亲和
+// 归组（F_05），不带时由语义聚类规划器自行提案且建议为空。
+// Python: _agent_recluster_plan (context_pipeline.py:6128-6214)
+func agentReclusterPlan(ctx context.Context, contextRoot string, scopePaths []string, embedTexts func([]string) ([][]float64, error),
+	maxPagesPerDirectory, maxSubdirectoriesPerDirectory int, groupNames []string) (map[string]any, error) {
+	scopeRoots, err := agentReclusterScopeRoots(contextRoot, scopePaths)
+	if err != nil {
+		return nil, err
+	}
+	itemsByRoot, err := agentReclusterItems(contextRoot, scopeRoots)
+	if err != nil {
+		return nil, err
+	}
+	itemCount := 0
+	for _, item := range itemsByRoot {
+		itemCount += len(item.Directories) + len(item.Pages)
+	}
+	if itemCount == 0 || (groupNames == nil && itemCount < 2) {
+		return map[string]any{"mapping": map[string]string{}, "unassigned": []string{}, "over_capacity": []string{}}, nil
+	}
+
+	recordsByID := map[string]SemanticRecord{}
+	kindByID := map[string]string{}
+	relativeByID := map[string]string{}
+	for _, root := range scopeRoots {
+		item := itemsByRoot[root]
+		for _, directory := range item.Directories {
+			relative, record := agentReclusterDirectoryRecord(contextRoot, directory)
+			itemID := "dir:" + relative
+			recordsByID[itemID] = record
+			kindByID[itemID] = "directory"
+			relativeByID[itemID] = relative
+		}
+		for _, page := range item.Pages {
+			relative, record := contextPageSemanticRecord(contextRoot, page, nil)
+			itemID := "page:" + relative
+			recordsByID[itemID] = record
+			kindByID[itemID] = "page"
+			relativeByID[itemID] = relative
+		}
+	}
+
+	if groupNames != nil {
+		mapping, unassigned, overCapacity, groupErr := assignAgentReclusterGroups(contextRoot, scopeRoots, itemsByRoot,
+			recordsByID, groupNames, maxPagesPerDirectory, maxSubdirectoriesPerDirectory)
+		if groupErr != nil {
+			return nil, groupErr
+		}
+		return map[string]any{"mapping": mapping, "unassigned": unassigned, "over_capacity": overCapacity}, nil
+	}
+
+	var denseVectors map[string][]float64
+	// 与 pipeline 重映射相同的 embedder 契约：没有可用的 dense 向量时，
+	// 规划器确定性地回落到稀疏信号。
+	if embedTexts != nil {
+		orderedIDs := make([]string, 0, len(recordsByID))
+		for itemID := range recordsByID {
+			orderedIDs = append(orderedIDs, itemID)
+		}
+		sort.Strings(orderedIDs)
+		texts := make([]string, 0, len(orderedIDs))
+		for _, itemID := range orderedIDs {
+			record := recordsByID[itemID]
+			texts = append(texts, SemanticEmbeddingText(record.Title, record.Headings, record.Preview))
+		}
+		raw, embedErr := embedTexts(texts)
+		if embedErr == nil {
+			if vectors := ValidatedEmbeddingVectors(raw, len(orderedIDs)); vectors != nil {
+				denseVectors = map[string][]float64{}
+				for index, itemID := range orderedIDs {
+					denseVectors[itemID] = vectors[index]
+				}
+			}
+		}
+	}
+	mapping, planErr := planAgentReclusterMapping(contextRoot, scopeRoots, itemsByRoot, recordsByID,
+		kindByID, relativeByID, denseVectors, maxPagesPerDirectory, maxSubdirectoriesPerDirectory)
+	if planErr != nil {
+		return nil, planErr
+	}
+	return map[string]any{"mapping": mapping, "unassigned": []string{}, "over_capacity": []string{}}, nil
+}
+
+// agentReclusterApply 预检并原子应用一次 agent 编辑的重组映射。
+// Python: _agent_recluster_apply (context_pipeline.py:6217-6239)
+func agentReclusterApply(ctx context.Context, contextRoot string, mapping map[string]string, scopePaths []string,
+	sourceRoot string, relocations map[string]string) (map[string]struct{}, error) {
+	scopeRoots, err := agentReclusterScopeRoots(contextRoot, scopePaths)
+	if err != nil {
+		return nil, err
+	}
+	if err := preflightAgentReclusterMapping(contextRoot, mapping, scopeRoots); err != nil {
+		return nil, err
+	}
+	expanded := expandAgentReclusterMapping(contextRoot, mapping)
+	if len(expanded) == 0 {
+		return map[string]struct{}{}, nil
+	}
+	return applyContextReclustering(contextRoot, sourceRoot, expanded, scopeRoots, relocations)
 }
