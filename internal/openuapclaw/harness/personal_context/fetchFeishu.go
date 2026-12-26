@@ -922,15 +922,15 @@ func feishuBeginConfigInit(ctx context.Context) (*exec.Cmd, io.ReadCloser, strin
 	command.Stdout = pipeWriter
 	command.Stderr = pipeWriter
 	if startErr := command.Start(); startErr != nil {
-		pipeReader.Close()
-		pipeWriter.Close()
+		_ = pipeReader.Close()
+		_ = pipeWriter.Close()
 		return nil, nil, "", feishuCoerceError(startErr)
 	}
 	url, readErr := feishuReadConfigInitURL(pipeReader)
 	if readErr != nil {
 		_ = command.Process.Kill()
-		pipeReader.Close()
-		pipeWriter.Close()
+		_ = pipeReader.Close()
+		_ = pipeWriter.Close()
 		return nil, nil, "", readErr
 	}
 	return command, pipeReader, url, nil
@@ -1445,7 +1445,7 @@ func feishuDownloadWikiFile(ctx context.Context, argv []string, sandboxRoot stri
 		if mkErr != nil {
 			return nil, mkErr
 		}
-		defer os.RemoveAll(attemptRoot)
+		defer func() { _ = os.RemoveAll(attemptRoot) }()
 		outputPath := filepath.Join(attemptRoot, "download")
 		stdout, _, runErr := feishuRunCLIOnce(ctx, argv, feishuCLITimeoutSeconds, attemptRoot)
 		if runErr != nil {

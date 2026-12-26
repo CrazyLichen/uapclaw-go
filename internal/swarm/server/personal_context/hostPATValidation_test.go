@@ -17,9 +17,9 @@ import (
 // overrideUserURL 将 provider 端点重写进 httptest 上游。
 func overrideUserURL(t *testing.T, provider string, upstream *httptest.Server) {
 	t.Helper()
-	original := repositoryUserURLs[provider]
-	repositoryUserURLs[provider] = upstream.URL + "/user"
-	t.Cleanup(func() { repositoryUserURLs[provider] = original })
+	original := RepositoryUserURLForTest(provider)
+	SetRepositoryUserURLForTest(provider, upstream.URL+"/user")
+	t.Cleanup(func() { SetRepositoryUserURLForTest(provider, original) })
 }
 
 // TestValidateRepositoryPat_双端点 200/401/超限/非法载荷。

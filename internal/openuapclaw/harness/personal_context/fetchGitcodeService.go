@@ -101,7 +101,10 @@ func (s *GitCodeFetchService) PrepareRun(ctx context.Context, runID string, runS
 			headSHA, headSHAValid = gitcodeHeadSHA(branch)
 		}
 		if !headTimeValid {
+			// headTimeValid 此分支后不再消费（后续仅用 headTime 字符串，
+			// 对齐 Python head_time or None 语义）——赋值以消警
 			headTime, headTimeValid = gitcodeHeadTime(branch)
+			_ = headTimeValid
 		}
 	}
 

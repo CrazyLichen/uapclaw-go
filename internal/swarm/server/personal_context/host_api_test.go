@@ -683,9 +683,9 @@ func Test授权族空态(t *testing.T) {
 		_, _ = w.Write([]byte(`{"login": "octo", "name": "Octo"}`))
 	}))
 	defer authUpstream.Close()
-	originalUserURL := repositoryUserURLs["github"]
-	repositoryUserURLs["github"] = authUpstream.URL + "/user"
-	t.Cleanup(func() { repositoryUserURLs["github"] = originalUserURL })
+	originalUserURL := RepositoryUserURLForTest("github")
+	SetRepositoryUserURLForTest("github", authUpstream.URL+"/user")
+	t.Cleanup(func() { SetRepositoryUserURLForTest("github", originalUserURL) })
 	out, err = h.AuthorizeProvider("github", map[string]any{"token": "good"}, false)
 	if err != nil || out["state"] != "authorized" {
 		t.Errorf("验证通过应 authorized 且落盘: %v %v", out, err)

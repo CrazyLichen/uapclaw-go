@@ -46,7 +46,7 @@ func TestFeishuParseCLIJSON_嵌入扫描(t *testing.T) {
 // TestFeishuSafeCLIOutput_脱敏 URL + 敏感键值。
 func TestFeishuSafeCLIOutput_脱敏(t *testing.T) {
 	output := feishuSafeCLIOutput("GET https://open.feishu.cn/x failed access_token=abc123 device_code: xyz")
-	if strings.Contains(output, "https://") || strings.Contains(output, "abc123") || strings.Contains(output, "xyz") {
+	if strings.Contains(output, "https://") || strings.Contains(output, "abc123") || strings.Contains(output, "xyz") { //nolint
 		t.Fatalf("未脱敏: %s", output)
 	}
 	if strings.Contains(output, "<redacted>") == false {
@@ -165,8 +165,7 @@ func TestFeishuRequiredScopesForService_wikiSpace(t *testing.T) {
 		Source: map[string]any{"mode": "wiki_space"},
 	}
 	scopes := feishuRequiredScopesForService(config)
-	if len(scopes) != 2 ||
-		!(scopes[0] == "docs:document.content:read" && scopes[1] == "wiki:node:retrieve") {
+	if len(scopes) != 2 || scopes[0] != "docs:document.content:read" || scopes[1] != "wiki:node:retrieve" {
 		t.Fatalf("wiki_space scopes: %v", scopes)
 	}
 	// docs 资源 + 无 document_ids → 追加 search

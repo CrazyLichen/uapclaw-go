@@ -289,9 +289,9 @@ func TestHandleRequest_authorize空态(t *testing.T) {
 		_, _ = w.Write([]byte(`{"login": "octo", "name": "Octo"}`))
 	}))
 	defer upstream.Close()
-	originalUserURL := repositoryUserURLs["github"]
-	repositoryUserURLs["github"] = upstream.URL + "/user"
-	t.Cleanup(func() { repositoryUserURLs["github"] = originalUserURL })
+	originalUserURL := RepositoryUserURLForTest("github")
+	SetRepositoryUserURLForTest("github", upstream.URL+"/user")
+	t.Cleanup(func() { SetRepositoryUserURLForTest("github", originalUserURL) })
 	sender := &fakeWireSender{}
 	req := newTestRequest(schema.ReqMethodPersonalContextFetchAuthorizeProvider,
 		map[string]any{"provider": "github", "credentials": map[string]any{"token": "tok"}}, false)

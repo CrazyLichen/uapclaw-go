@@ -276,11 +276,11 @@ func rssRequestFeedOnce(ctx context.Context, feedURL string) ([]byte, error) {
 		switch response.StatusCode {
 		case 301, 302, 303, 307, 308:
 			if redirectCount >= rssMaxRedirects {
-				response.Body.Close()
+				_ = response.Body.Close()
 				return nil, rssFetchError("RSS feed redirected too many times", nil)
 			}
 			location := response.Header.Get("Location")
-			response.Body.Close()
+			_ = response.Body.Close()
 			if strings.TrimSpace(location) == "" {
 				return nil, rssFetchError("RSS feed redirect is invalid", nil)
 			}
@@ -293,11 +293,11 @@ func rssRequestFeedOnce(ctx context.Context, feedURL string) ([]byte, error) {
 		}
 		if response.StatusCode < 200 || response.StatusCode >= 300 {
 			body, _ := io.ReadAll(response.Body)
-			response.Body.Close()
+			_ = response.Body.Close()
 			return nil, &httpStatusError{status: response.StatusCode, err: fmt.Errorf("RSS feed returned an unsuccessful HTTP status %d: %s", response.StatusCode, truncateText(string(body), 128))}
 		}
 		body, err := rssReadResponseBody(response)
-		response.Body.Close()
+		_ = response.Body.Close()
 		if err != nil {
 			return nil, err
 		}
@@ -908,7 +908,7 @@ func rssElementToXML(element *rssElement) []byte {
 	write = func(node *rssElement) {
 		builder.WriteString("<" + node.Tag)
 		for key, value := range node.Attrs {
-			builder.WriteString(fmt.Sprintf(` %s="%s"`, key, xmlEscape(value)))
+			fmt.Fprintf(&builder, ` %s="%s"`, key, xmlEscape(value))
 		}
 		builder.WriteString(">")
 		builder.WriteString(xmlEscape(node.Text))

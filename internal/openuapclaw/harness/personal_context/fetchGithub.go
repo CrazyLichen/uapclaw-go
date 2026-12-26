@@ -403,7 +403,7 @@ func githubExtractArchive(archiveBytes []byte, candidate string) error {
 			}
 			continue
 		}
-		if info.UncompressedSize64 < 0 || extractedBytes+int(info.UncompressedSize64) > githubMaxExtractedBytes {
+		if extractedBytes+int(info.UncompressedSize64) > githubMaxExtractedBytes {
 			return githubFetchError("GitHub archive exceeds the extracted size limit", nil)
 		}
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
@@ -415,7 +415,7 @@ func githubExtractArchive(archiveBytes []byte, candidate string) error {
 		}
 		destination, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
 		if err != nil {
-			source.Close()
+			_ = source.Close()
 			return githubFetchError("GitHub archive cannot be safely extracted", err)
 		}
 		written := 0
@@ -426,13 +426,13 @@ func githubExtractArchive(archiveBytes []byte, candidate string) error {
 				written += n
 				extractedBytes += n
 				if extractedBytes > githubMaxExtractedBytes {
-					source.Close()
-					destination.Close()
+					_ = source.Close()
+					_ = destination.Close()
 					return githubFetchError("GitHub archive exceeds the extracted size limit", nil)
 				}
 				if _, writeErr := destination.Write(buf[:n]); writeErr != nil {
-					source.Close()
-					destination.Close()
+					_ = source.Close()
+					_ = destination.Close()
 					return githubFetchError("GitHub archive cannot be safely extracted", writeErr)
 				}
 			}
@@ -440,13 +440,13 @@ func githubExtractArchive(archiveBytes []byte, candidate string) error {
 				break
 			}
 			if readErr != nil {
-				source.Close()
-				destination.Close()
+				_ = source.Close()
+				_ = destination.Close()
 				return githubFetchError("GitHub archive cannot be safely extracted", readErr)
 			}
 		}
-		source.Close()
-		destination.Close()
+		_ = source.Close()
+		_ = destination.Close()
 		if written != int(info.UncompressedSize64) {
 			return githubFetchError("GitHub archive entry size is inconsistent", nil)
 		}
@@ -493,19 +493,17 @@ func githubRequestHeaders(token string) map[string]string {
 func githubRequestJSONOnce(ctx context.Context, requestURL string, token string, params map[string]any, allowNotFound bool) (any, error) {
 	httpClient := &http.Client{Timeout: githubRequestTimeoutSeconds * time.Second}
 	requestParams := url.Values{}
-	if params != nil {
-		for key, value := range params {
-			switch typed := value.(type) {
-			case string:
-				requestParams.Set(key, typed)
-			case int:
-				requestParams.Set(key, fmt.Sprintf("%d", typed))
-			case float64:
-				if typed == math.Trunc(typed) {
-					requestParams.Set(key, fmt.Sprintf("%d", int64(typed)))
-				} else {
-					requestParams.Set(key, fmt.Sprintf("%g", typed))
-				}
+	for key, value := range params {
+		switch typed := value.(type) {
+		case string:
+			requestParams.Set(key, typed)
+		case int:
+			requestParams.Set(key, fmt.Sprintf("%d", typed))
+		case float64:
+			if typed == math.Trunc(typed) {
+				requestParams.Set(key, fmt.Sprintf("%d", int64(typed)))
+			} else {
+				requestParams.Set(key, fmt.Sprintf("%g", typed))
 			}
 		}
 	}
@@ -523,7 +521,7 @@ func githubRequestJSONOnce(ctx context.Context, requestURL string, token string,
 	if err != nil {
 		return nil, err
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode == 404 && allowNotFound {
 		return nil, nil
 	}
@@ -564,7 +562,7 @@ func githubDownloadArchiveOnce(ctx context.Context, downloadURL string, token st
 	if err != nil {
 		return nil, err
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return nil, &httpStatusError{status: response.StatusCode, err: fmt.Errorf("GitHub archive request returned an unsuccessful HTTP status %d", response.StatusCode)}
 	}
@@ -1146,7 +1144,8 @@ func githubDiscoverResourceList(ctx context.Context, requestJSON githubMetadataR
 	var lowerBound time.Time
 	var lowerBoundValid bool
 	mode, _ := timeRange["mode"].(string)
-	if mode == "recent" {
+	switch mode {
+	case "recent":
 		recentDays, ok, err := githubRecentDays(timeRange)
 		if err != nil {
 			return nil, err
@@ -1156,7 +1155,7 @@ func githubDiscoverResourceList(ctx context.Context, requestJSON githubMetadataR
 		}
 		lowerBound = runStartedAt.UTC().AddDate(0, 0, -recentDays)
 		lowerBoundValid = true
-	} else if mode == "fixed" {
+	case "fixed":
 		parsed, err := githubParseCandidateTime(timeRange["start_at"], "fixed range")
 		if err != nil {
 			return nil, err
@@ -1412,7 +1411,7 @@ func githubDiscoverCommits(ctx context.Context, requestJSON githubMetadataReques
 	}
 
 	mode, _ := timeRange["mode"].(string)
-	if mode == "recent" {
+	if mode == "recent" { //nolint:staticcheck // QF1003 与 Python if 链步骤对齐
 		recentDays, _, err := githubRecentDays(timeRange)
 		if err != nil {
 			return nil, err

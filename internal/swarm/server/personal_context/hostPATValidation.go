@@ -37,7 +37,7 @@ func validateRepositoryPat(ctx context.Context, provider string, secret string) 
 		return nil, raiseHostError("unsupported repository provider", "", nil, "authorization_unsupported")
 	}
 	httpClient := &http.Client{
-		Timeout:   time.Duration(patValidationTimeoutSeconds * float64(time.Second)),
+		Timeout: time.Duration(patValidationTimeoutSeconds * float64(time.Second)),
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			return http.ErrUseLastResponse // follow_redirects=false
 		},
@@ -55,7 +55,7 @@ func validateRepositoryPat(ctx context.Context, provider string, secret string) 
 		}
 		return nil, raiseHostError("repository provider credential validation request failed", "", nil, "authorization_failed")
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != 200 {
 		return nil, raiseHostError(
 			fmt.Sprintf("repository provider credential validation returned HTTP %d", response.StatusCode),
@@ -143,4 +143,16 @@ func parsePositiveInt(value string) (int, error) {
 		return 0, err
 	}
 	return parsed, nil
+}
+
+// ──────────────────────────── 导出函数（测试缝） ────────────────────────────
+
+// RepositoryUserURLForTest 读取当前 provider user 端点（仅测试注入用）。
+func RepositoryUserURLForTest(provider string) string {
+	return repositoryUserURLs[provider]
+}
+
+// SetRepositoryUserURLForTest 重写 provider user 端点（仅测试注入用）。
+func SetRepositoryUserURLForTest(provider string, url string) {
+	repositoryUserURLs[provider] = url
 }

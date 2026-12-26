@@ -404,8 +404,7 @@ func gitcodeValidateGitTree(payload []byte) (int, int, error) {
 	if payload == nil {
 		return 0, 0, gitcodeFetchError("GitCode tree output is invalid", nil)
 	}
-	split := bytes.Split(payload, []byte{0})
-	entries := split
+	entries := bytes.Split(payload, []byte{0})
 	if len(entries) > 0 && len(entries[len(entries)-1]) == 0 {
 		entries = entries[:len(entries)-1]
 	}
@@ -688,19 +687,17 @@ func gitcodeReadRetryReason(err error) string {
 func gitcodeRequestJSONOnce(ctx context.Context, requestURL string, pat string, params map[string]any, allowNotFound bool) (any, error) {
 	httpClient := &http.Client{Timeout: gitcodeRequestTimeoutSeconds * time.Second}
 	requestParams := url.Values{}
-	if params != nil {
-		for key, value := range params {
-			switch typed := value.(type) {
-			case string:
-				requestParams.Set(key, typed)
-			case int:
-				requestParams.Set(key, fmt.Sprintf("%d", typed))
-			case float64:
-				if typed == math.Trunc(typed) {
-					requestParams.Set(key, fmt.Sprintf("%d", int64(typed)))
-				} else {
-					requestParams.Set(key, fmt.Sprintf("%g", typed))
-				}
+	for key, value := range params {
+		switch typed := value.(type) {
+		case string:
+			requestParams.Set(key, typed)
+		case int:
+			requestParams.Set(key, fmt.Sprintf("%d", typed))
+		case float64:
+			if typed == math.Trunc(typed) {
+				requestParams.Set(key, fmt.Sprintf("%d", int64(typed)))
+			} else {
+				requestParams.Set(key, fmt.Sprintf("%g", typed))
 			}
 		}
 	}
@@ -718,7 +715,7 @@ func gitcodeRequestJSONOnce(ctx context.Context, requestURL string, pat string, 
 	if err != nil {
 		return nil, err
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode == 404 && allowNotFound {
 		return nil, nil
 	}

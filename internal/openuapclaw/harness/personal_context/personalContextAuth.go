@@ -38,7 +38,7 @@ const authorizationConfigInitTimeout = 30.0 * 60.0
 
 // authorizationSteps 合法步集合。Python: :80 _AUTHORIZATION_STEPS
 var authorizationSteps = map[string]bool{
-	authorizationStepConfigInit:         true,
+	authorizationStepConfigInit:          true,
 	authorizationStepDeviceAuthorization: true,
 }
 
@@ -184,17 +184,17 @@ func (p *PersonalContext) AuthorizeProvider(ctx context.Context, provider string
 		return authorizationResult(requiredScopes, grantedScopes, nil, nil, p.authorizationError, &configured, &p.authorizationErrorStep), nil
 	}
 	expiresMonotonic := authorizationExpiryMonotonic(expiresAt, now)
-	timeoutSeconds := expiresMonotonic.Sub(now)
-	if timeoutSeconds > 30*time.Minute {
-		timeoutSeconds = 30 * time.Minute
+	timeoutBudget := expiresMonotonic.Sub(now)
+	if timeoutBudget > 30*time.Minute {
+		timeoutBudget = 30 * time.Minute
 	}
-	if timeoutSeconds < time.Second {
-		timeoutSeconds = time.Second
+	if timeoutBudget < time.Second {
+		timeoutBudget = time.Second
 	}
 	authTask := &authorizationTask{done: make(chan struct{})}
 	go func() {
 		defer close(authTask.done)
-		authErr := feishuFinishAuthorization(ctx, deviceCode, timeoutSeconds.Seconds())
+		authErr := feishuFinishAuthorization(ctx, deviceCode, timeoutBudget.Seconds())
 		if authErr != nil {
 			authTask.err = authErr
 		}
@@ -321,7 +321,7 @@ func authorizationExpiryMonotonic(expiresAt string, now time.Time) time.Time {
 	if err != nil {
 		return now.Add(600 * time.Second)
 	}
-	remaining := expires.Sub(time.Now())
+	remaining := time.Until(expires)
 	if remaining < time.Second {
 		remaining = time.Second
 	}

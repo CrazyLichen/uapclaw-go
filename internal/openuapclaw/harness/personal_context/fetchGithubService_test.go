@@ -5,7 +5,6 @@ package personal_context
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -314,5 +313,4 @@ func TestGithubURLRewrite_参数编码(t *testing.T) {
 	if url.PathEscape("feature/x") == "feature/x" {
 		t.Fatal("PathEscape 应编码斜杠")
 	}
-	_ = fmt.Sprint("")
 }

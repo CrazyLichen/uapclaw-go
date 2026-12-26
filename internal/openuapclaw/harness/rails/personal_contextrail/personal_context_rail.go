@@ -272,7 +272,7 @@ func agentUseEnabled(configPath string) bool {
 	if err != nil {
 		return false
 	}
-	defer handle.Close()
+	defer func() { _ = handle.Close() }()
 	stat, err := handle.Stat()
 	if err != nil || !stat.Mode().IsRegular() || stat.Size() > railMaxConfigBytes {
 		return false
