@@ -12,6 +12,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/tool"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner"
+	callback "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner/callback"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/state"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/sys_operation/cwd"
@@ -298,8 +299,19 @@ func (r *WorktreeRail) BeforeInvoke(ctx context.Context, cbc *interfaces.AgentCa
 	SetCurrentSession(ctx, &ws)
 
 	// 恢复 CWD
+	// Python: set_cwd(stored.worktree_path)（ContextVar 在 Agent 初始化时必然存在）。
+	// Go 的 CwdState 由 ctx 传递；取不到时不能静默跳过——会话已恢复而 CWD 仍在
+	// 主工作树，后续 bash/write_file 会立刻打错目录（可能误删文件）。
+	// 记 Error 后返回 AbortError 中断本次 invoke。
 	cwdState := cwd.CwdStateFromCtx(ctx)
-	if cwdState != nil && ws.WorktreePath != "" {
+	if cwdState == nil {
+		logger.Error(logComponent).
+			Str("event_type", "worktree_rail_cwd_state_missing").
+			Str("worktree_path", ws.WorktreePath).
+			Msg("WorktreeRail.BeforeInvoke: CwdState missing in ctx, aborting to avoid operating in wrong directory")
+		return callback.NewAbortError("worktree CWD restore failed: CwdState missing in context", nil)
+	}
+	if ws.WorktreePath != "" {
 		cwdState.SetCwd(ws.WorktreePath)
 		cwdState.SetOriginalCwd(ws.WorktreePath)
 	}
