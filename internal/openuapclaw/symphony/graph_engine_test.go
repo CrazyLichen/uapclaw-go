@@ -2,6 +2,7 @@ package symphony
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -90,11 +91,8 @@ func TestSymphonyGraphEngine_动态开关False路径不触观测(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := engine.Plan(context.Background(), "q", nil, "cn", nil, nil, "default", "", "", "fast", nil)
-	if err == nil {
-		t.Fatal("无模型应报错")
-	}
-	if err.Error() == "observation service is not implemented yet (deferred to 16.10)" {
-		t.Fatalf("不应触观测: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "requires a model") {
+		t.Fatalf("无模型应报规划模型缺失错误（且不触观测）: %v", err)
 	}
 	_ = engine.Close()
 }
