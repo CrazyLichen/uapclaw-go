@@ -86,3 +86,50 @@ func BuildToolCard(
 	card := tool.NewToolCardWithID(finalID, name, description, inputParams, nil)
 	return card, nil
 }
+
+// ToolCardBuildOptions 建卡选项（对齐 Python ToolCardBuildOptions）。
+// ParallelSafe 为 nil 时沿用默认 true；Idempotent 为 nil 时沿用
+// provider 声明（当前基类统一 false，secure-by-default）。
+type ToolCardBuildOptions struct {
+	// FormatArgs 描述占位符填充参数
+	FormatArgs map[string]string
+	// ParallelSafe 是否可与同轮其他工具调用并发执行（nil → true）
+	ParallelSafe *bool
+	// Idempotent 是否幂等（nil → provider 声明，当前统一 false）
+	Idempotent *bool
+}
+
+// BuildToolCardWithOptions 带选项的统一建卡函数。
+// Python: build_tool_card(..., options=ToolCardBuildOptions(...)) (tools/__init__.py:247-287)
+func BuildToolCardWithOptions(
+	name string,
+	toolID string,
+	language string,
+	options *ToolCardBuildOptions,
+	agentID string,
+) (*tool.ToolCard, error) {
+	var formatArgs map[string]string
+	var parallelSafe *bool
+	idempotentOverride := false
+	haveIdempotentOverride := false
+	if options != nil {
+		formatArgs = options.FormatArgs
+		parallelSafe = options.ParallelSafe
+		if options.Idempotent != nil {
+			idempotentOverride = *options.Idempotent
+			haveIdempotentOverride = true
+		}
+	}
+	card, err := BuildToolCard(name, toolID, language, formatArgs, agentID)
+	if err != nil {
+		return nil, err
+	}
+	// Python: idempotent = provider.is_idempotent() if provider else False；
+	// Go provider 暂无 is_idempotent 钩子（secure-by-default 统一 false），
+	// 仅当显式传值时覆盖。
+	card.ParallelSafe = parallelSafe
+	if haveIdempotentOverride {
+		card.Idempotent = idempotentOverride
+	}
+	return card, nil
+}
