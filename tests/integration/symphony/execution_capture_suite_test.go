@@ -11,7 +11,6 @@ package symphonycapture
 
 import (
 	"context"
-	artifactstore "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration/artifacts"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
