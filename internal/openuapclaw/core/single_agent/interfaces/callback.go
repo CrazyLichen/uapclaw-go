@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"sync"
+	"time"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	cschema2 "github.com/uapclaw/uapclaw-go/internal/common/schema"
@@ -89,6 +91,19 @@ type InvokeQuery interface {
 	PlainText() string
 }
 
+// RetryRecord 一次失败尝试的不可变记录。
+// Python: openjiuwen/core/single_agent/rail/base.py RetryRecord (L527-541)
+type RetryRecord struct {
+	// AttemptIndex 失败尝试索引（0 起）
+	AttemptIndex int
+	// ExceptionType 异常类型名（Python type(e).__name__）
+	ExceptionType string
+	// ExceptionMessage 异常消息
+	ExceptionMessage string
+	// Timestamp 失败时间（用于总耗时）
+	Timestamp time.Time
+}
+
 // AgentCallbackContext Rail 系统与 Agent 运行时之间的核心中介对象。
 // 承载三个控制机制：Retry（重试）、Force Finish（提前终止）、Steering（外部注入）。
 // 在 ReAct 循环中创建，跨事件生命周期持久存在（extra 字段）。
@@ -117,6 +132,10 @@ type AgentCallbackContext struct {
 	exception error
 	// retryAttempt 当前重试索引号
 	retryAttempt int
+	// retryHistory 本次 invoke 每次失败尝试的记录（Python: retry_history）。
+	retryHistory []RetryRecord
+	// invokeStartTime 本次 invoke 起始时间（Python: invoke_start_time）。
+	invokeStartTime time.Time
 
 	// retryRequest 重试请求信号
 	retryRequest *RetryRequest
@@ -678,6 +697,36 @@ func (c *AgentCallbackContext) Exception() error { return c.exception }
 
 // SetException 设置异常对象。
 func (c *AgentCallbackContext) SetException(err error) { c.exception = err }
+
+// RetryHistory 返回本次 invoke 的失败尝试记录副本（Python: retry_history）。
+func (c *AgentCallbackContext) RetryHistory() []RetryRecord {
+	out := make([]RetryRecord, len(c.retryHistory))
+	copy(out, c.retryHistory)
+	return out
+}
+
+// AppendRetryRecord 追加一条失败尝试记录。
+func (c *AgentCallbackContext) AppendRetryRecord(record RetryRecord) {
+	c.retryHistory = append(c.retryHistory, record)
+}
+
+// SetInvokeStartTime 设置本次 invoke 起始时间。
+func (c *AgentCallbackContext) SetInvokeStartTime(t time.Time) { c.invokeStartTime = t }
+
+// InvokeStartTime 返回本次 invoke 起始时间。
+func (c *AgentCallbackContext) InvokeStartTime() time.Time { return c.invokeStartTime }
+
+// exceptionTypeName 返回异常类型名（对齐 Python type(e).__name__）。
+func exceptionTypeName(err error) string {
+	if err == nil {
+		return ""
+	}
+	t := reflect.TypeOf(err)
+	if t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	return t.Name()
+}
 
 // RetryAttempt 返回当前重试索引号
 func (c *AgentCallbackContext) RetryAttempt() int { return c.retryAttempt }

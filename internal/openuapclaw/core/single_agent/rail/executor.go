@@ -2,6 +2,7 @@ package rail
 
 import (
 	"context"
+	"reflect"
 	"time"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
@@ -112,6 +113,7 @@ func (re *RailExecutor) Execute(
 	fn func() error,
 ) error {
 	attempt := 0
+	cbc.SetInvokeStartTime(time.Now())
 	for {
 		// 1. 清除残留 retry 请求
 		_ = cbc.ConsumeRetryRequest()
@@ -148,6 +150,12 @@ func (re *RailExecutor) Execute(
 	handleException:
 		// 7. 异常处理（对齐 Python except 块）
 		cbc.SetException(excToRaise)
+		cbc.AppendRetryRecord(interfaces.RetryRecord{
+			AttemptIndex:     attempt,
+			ExceptionType:    exceptionTypeName(excToRaise),
+			ExceptionMessage: excToRaise.Error(),
+			Timestamp:        time.Now(),
+		})
 
 		// 7a. 触发 on_exception 钩子
 		if re.OnException != "" {
@@ -248,4 +256,16 @@ func (re *RailExecutor) fireAfter(ctx context.Context, cbc *interfaces.AgentCall
 // Go 中 ctx.Err() != nil 等价于协程被取消（context.Canceled）或超时（context.DeadlineExceeded）。
 func isCancelled(ctx context.Context) bool {
 	return ctx.Err() != nil
+}
+
+// exceptionTypeName 返回异常类型名（对齐 Python type(e).__name__）。
+func exceptionTypeName(err error) string {
+	if err == nil {
+		return ""
+	}
+	t := reflect.TypeOf(err)
+	if t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	return t.Name()
 }

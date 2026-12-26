@@ -55,6 +55,12 @@ type ToolCard struct {
 	//
 	// Python: ToolCard.stateless（默认 False，core/foundation/tool/base.py:109-115）
 	Stateless bool `json:"stateless,omitempty"`
+	// Idempotent 是否幂等（重复相同输入无额外副作用）。
+	// Python: ToolCard.idempotent 默认 False（安全优先，写/执行类工具不重试）。
+	Idempotent bool `json:"idempotent,omitempty"`
+	// ParallelSafe 是否可同批并行执行；nil 表示未设置（默认 true）。
+	// Python: ToolCard.parallel_safe 默认 True。
+	ParallelSafe *bool `json:"parallel_safe,omitempty"`
 	// exposureDeclared 曝光策略是否已解析并锁定
 	exposureDeclared bool
 	// exposureDeclaredSet exposureDeclared 是否被显式设置过（对齐 Python bool|None）
@@ -187,6 +193,17 @@ func WithRaiseForStatus(raise bool) ToolOption {
 // WithToolSession 设置会话实例。
 func WithToolSession(sess interfaces.SessionFacade) ToolOption {
 	return func(o *ToolCallOptions) { o.Session = sess }
+}
+
+// IsIdempotent 返回卡片幂等标记（Python: card.idempotent）。
+func (c *ToolCard) IsIdempotent() bool { return c != nil && c.Idempotent }
+
+// IsParallelSafe 返回卡片并行安全标记（未设置按 true，对齐 Python 默认）。
+func (c *ToolCard) IsParallelSafe() bool {
+	if c == nil || c.ParallelSafe == nil {
+		return true
+	}
+	return *c.ParallelSafe
 }
 
 // NewToolCallOptions 从选项列表构造 ToolCallOptions。
