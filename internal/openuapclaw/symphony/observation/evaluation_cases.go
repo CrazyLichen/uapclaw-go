@@ -48,7 +48,7 @@ func (s *EvaluationCaseStore) Append(cases []models.EvaluationCase) error {
 	if err != nil {
 		return err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	for i := range cases {
 		encoded, encodeErr := json.Marshal(cases[i])
 		if encodeErr != nil {
@@ -70,7 +70,7 @@ func (s *EvaluationCaseStore) Load() ([]models.EvaluationCase, error) {
 		}
 		return nil, err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	scanner := bufio.NewScanner(file)
 	scanner.Buffer(make([]byte, 64*1024), 16*1024*1024)
 	cases := []models.EvaluationCase{}

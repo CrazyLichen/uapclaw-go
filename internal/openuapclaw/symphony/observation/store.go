@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -276,7 +277,7 @@ func (s *EvidenceStore) Append(graphScopeID, evidenceID, observedAt string, elig
 	if err != nil {
 		return EvidenceAppendResult{}, err
 	}
-	defer connection.Close()
+	defer func() { _ = connection.Close() }()
 
 	var existingSequence, existingEligible int
 	var existingReason, existingDigest string
@@ -317,7 +318,7 @@ func (s *EvidenceStore) IterAfter(graphScopeID string, sequence int) ([]Evidence
 	if err != nil {
 		return nil, err
 	}
-	defer connection.Close()
+	defer func() { _ = connection.Close() }()
 	rows, err := connection.Query(
 		`SELECT sequence, eligible, payload_json FROM evidence WHERE graph_scope_id = ? AND sequence > ? ORDER BY sequence ASC`,
 		graphScopeID, sequence,
@@ -325,7 +326,7 @@ func (s *EvidenceStore) IterAfter(graphScopeID string, sequence int) ([]Evidence
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	records := []EvidenceRecord{}
 	for rows.Next() {
 		var rowSequence, eligible int
@@ -355,12 +356,12 @@ func (s *EvidenceStore) ScopeIDs() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer connection.Close()
+	defer func() { _ = connection.Close() }()
 	rows, err := connection.Query(`SELECT DISTINCT graph_scope_id FROM evidence ORDER BY graph_scope_id ASC`)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	scopes := []string{}
 	for rows.Next() {
 		var scope string
@@ -537,7 +538,7 @@ func (s *EvidenceStore) ensureSchema() error {
 	if err != nil {
 		return err
 	}
-	defer connection.Close()
+	defer func() { _ = connection.Close() }()
 	if _, err := connection.Exec(`CREATE TABLE IF NOT EXISTS evidence (
 		sequence INTEGER PRIMARY KEY AUTOINCREMENT,
 		graph_scope_id TEXT NOT NULL,
@@ -870,10 +871,10 @@ func writePythonJSON(builder *strings.Builder, value any, level int) error {
 		builder.WriteString(pythonsem.PyFloatRepr(float64(typed)))
 		return nil
 	case int:
-		builder.WriteString(fmt.Sprintf("%d", typed))
+		builder.WriteString(strconv.FormatInt(int64(typed), 10))
 		return nil
 	case int64:
-		builder.WriteString(fmt.Sprintf("%d", typed))
+		builder.WriteString(strconv.FormatInt(int64(typed), 10))
 		return nil
 	case json.Number:
 		builder.WriteString(typed.String())

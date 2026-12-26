@@ -353,7 +353,7 @@ func NewEvolutionGraphFromMap(raw map[string]any) (*EvolutionGraph, error) {
 	if err := json.Unmarshal(data, &decoded); err != nil {
 		return nil, err
 	}
-	if decoded.Directed == false {
+	if !decoded.Directed {
 		// JSON 中未出现 directed 时默认 true；显式 false 保持 false
 		if _, exists := raw["directed"]; !exists {
 			decoded.Directed = true

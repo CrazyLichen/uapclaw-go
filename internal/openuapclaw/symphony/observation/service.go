@@ -97,7 +97,7 @@ func (s *GraphObservationService) Submit(value *GraphEvolutionInput) (*Observati
 		if currentErr != nil {
 			return nil, currentErr
 		}
-		eligible, reason, normalized = s.qualify(value, currentRevision, currentIndex)
+		_, reason, normalized = s.qualify(value, currentRevision, currentIndex)
 		eligible = false
 		if reason == "" {
 			reason = "unknown_static_revision"
@@ -580,7 +580,8 @@ func applyEvidence(edges map[string]*EdgeStats, payload NormalizedEvidence, stat
 			edges[edgeIdentity] = stats
 		}
 		outcome := item.Outcome
-		if outcome == "success" {
+		switch outcome {
+		case "success":
 			if sessionHash != "" && !containsString(stats.SuccessSessionHashes, sessionHash) {
 				stats.SuccessCount++
 			}
@@ -594,7 +595,7 @@ func applyEvidence(edges map[string]*EdgeStats, payload NormalizedEvidence, stat
 			}
 			sort.Strings(revisionSessions)
 			stats.SuccessSessionsByRevision[staticRevision] = revisionSessions
-		} else if outcome == "failure" {
+		case "failure":
 			if sessionHash != "" && !containsString(stats.FailureSessionHashes, sessionHash) {
 				stats.FailureCount++
 			}
