@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -920,10 +921,10 @@ func zhihuCanonicalJSONCompact(value any) string {
 	return zhihuCanonicalJSON(value)
 }
 
-// strconvParseFloat 浮点解析。
+// strconvParseFloat 浮点解析（整串必须可解析，对齐 Python float() 前缀抛错语义）。
 func strconvParseFloat(value string) (float64, error) {
-	var result float64
-	if _, err := fmt.Sscanf(strings.TrimSpace(value), "%g", &result); err != nil {
+	result, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+	if err != nil {
 		return 0, err
 	}
 	return result, nil
