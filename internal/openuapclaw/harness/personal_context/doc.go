@@ -6,8 +6,8 @@
 // Python 真相源：openjiuwen/harness/personal_context/（host 壳在
 // internal/swarm/server/personal_context/，24.3 已合 main）。
 //
-// 缝（spec「已知偏差」）：缝1 fetch 工厂表（providerFactories 构造参数，
-// 24.3b 注册 9 源后删除）；缝2 agent_use 函数类型桩（24.3c 回填后删除）。
+// 缝（spec「已知偏差」）：缝1 fetch 工厂表已终闭合（D-24.3a-1 销账，
+// 24.3b 批3 8 源工厂全注册）；缝2 agent_use 函数类型桩（24.3c 回填后删除）。
 //
 // 文件目录：
 //
@@ -24,6 +24,8 @@
 //	├── contextPipeline.go              # 单文件 pipeline 全量（context_pipeline.py）
 //	├── cursorSelection.go              # 游标选择与有界游标（fetch/cursor_selection.py）
 //	├── fetchBase.go                    # fetch 四钩子契约 + 工厂签名（fetch/base.py）
+//	├── fetchRetry.go                   # provider 读取有界重试（fetch/retry.py；winerror 判定分 GOOS 文件）
+//	├── fetchLocalFiles.go               # 本地目录 provider（fetch/local_files.py；24.3b 批1）
 //	└── personalContext.go             # Core 编排单例（personal_context.py）
 //
 // 对应 Python 代码：openjiuwen/harness/personal_context/

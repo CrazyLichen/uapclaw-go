@@ -5,7 +5,6 @@ package personal_context
 import (
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/json"
 	"fmt"
 	"regexp"
 	"sort"
@@ -467,18 +466,247 @@ func CompactCursor(cursor map[string]any, hardLimitBytes int, targetBytes int) (
 	return compacted, nil
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
-// deepCopyAny 深拷贝（Python deepcopy 等价：JSON 往返）。
-func deepCopyAny(value any) any {
-	encoded, err := json.Marshal(value)
+// CandidateInTimeRange 对单个候选时间施加配置的 all/recent/fixed 时间档。
+// Python: cursor_selection.py:173 candidate_in_time_range（ValueError → error 上抛）
+func CandidateInTimeRange(candidateTime string, timeRange map[string]any, runStartedAt time.Time) (bool, error) {
+	if runStartedAt.Location() == time.UTC && runStartedAt.IsZero() {
+		return false, fmt.Errorf("run_started_at must include a timezone")
+	}
+	normalized, err := normalizedTime(candidateTime)
 	if err != nil {
+		return false, err
+	}
+	parsed, err := time.Parse(time.RFC3339Nano, strings.Replace(normalized, "Z", "+00:00", 1))
+	if err != nil {
+		return false, fmt.Errorf("candidate_time must be RFC 3339")
+	}
+	runStart := runStartedAt.UTC()
+	mode, _ := timeRange["mode"].(string)
+	if mode == "all" && len(timeRange) == 1 {
+		return true, nil
+	}
+	if mode == "recent" && len(timeRange) == 2 {
+		recentDays, ok := timeRange["recent_days"].(int)
+		if !ok || recentDays <= 0 {
+			return false, fmt.Errorf("recent_days must be a positive integer")
+		}
+		return !runStart.AddDate(0, 0, -recentDays).After(parsed) && !parsed.After(runStart), nil
+	}
+	if mode == "fixed" && len(timeRange) == 3 {
+		startAt, err := parseFixedTime(timeRange["start_at"])
+		if err != nil {
+			return false, err
+		}
+		endAt, err := parseFixedTime(timeRange["end_at"])
+		if err != nil {
+			return false, err
+		}
+		if !startAt.Before(endAt) {
+			return false, fmt.Errorf("fixed time range start must be before end")
+		}
+		return !parsed.Before(startAt) && parsed.Before(endAt), nil
+	}
+	return false, fmt.Errorf("time_range must be all, recent, or fixed")
+}
+
+// parseFixedTime 解析 fixed 档的端点时间。
+func parseFixedTime(value any) (time.Time, error) {
+	text, ok := value.(string)
+	if !ok {
+		return time.Time{}, fmt.Errorf("fixed endpoints must be RFC 3339 strings")
+	}
+	normalized, err := normalizedTime(text)
+	if err != nil {
+		return time.Time{}, err
+	}
+	parsed, err := time.Parse(time.RFC3339Nano, strings.Replace(normalized, "Z", "+00:00", 1))
+	if err != nil {
+		return time.Time{}, fmt.Errorf("fixed endpoints must be RFC 3339")
+	}
+	return parsed, nil
+}
+
+// SelectLatestCandidates 先选新变更，再选最新的未完成历史洞。
+// Python: cursor_selection.py:201 select_latest_candidates
+func SelectLatestCandidates(candidates []map[string]any, cursor map[string]any, limit int,
+	retryQuarantined bool) ([]map[string]any, error) {
+	if limit <= 0 {
+		return nil, fmt.Errorf("limit must be a positive integer")
+	}
+	selection, err := selectionCopy(cursor)
+	if err != nil {
+		return nil, err
+	}
+	completedReceipts, _ := selection["completed"].([]map[string]string)
+	completedKeys := map[[3]string]bool{}
+	knownRevisions := map[[2]string]map[string]bool{}
+	for _, receipt := range completedReceipts {
+		completedKeys[versionKey(map[string]any{
+			"resource_lane": receipt["resource_lane"],
+			"stable_id":     receipt["stable_id"],
+			"revision_id":   receipt["revision_id"],
+		})] = true
+		resourceKey := resourceKey(map[string]any{
+			"resource_lane": receipt["resource_lane"],
+			"stable_id":     receipt["stable_id"],
+		})
+		if knownRevisions[resourceKey] == nil {
+			knownRevisions[resourceKey] = map[string]bool{}
+		}
+		knownRevisions[resourceKey][receipt["revision_id"]] = true
+	}
+	failedSelection, _ := selection["failed"].(map[string]any)
+	failedTokenList, _ := failedSelection["tokens"].([]string)
+	failedTokens := map[string]bool{}
+	failedResourcePrefixes := map[string]bool{}
+	for _, token := range failedTokenList {
+		failedTokens[token] = true
+		failedResourcePrefixes[token[:16]] = true
+	}
+	latestSeen, _ := selection["latest_seen_time"].(string)
+	earliest, _ := selection["earliest_considered"].(string)
+
+	// 去重：同版本键取最新候选时间
+	deduplicated := map[[3]string]map[string]any{}
+	var dedupKeys []map[string]any
+	for _, rawCandidate := range candidates {
+		candidate, err := candidateCopy(rawCandidate)
+		if err != nil {
+			return nil, err
+		}
+		key := versionKey(candidate)
+		current, present := deduplicated[key]
+		if !present {
+			deduplicated[key] = candidate
+			dedupKeys = append(dedupKeys, candidate)
+			continue
+		}
+		currentValue, _ := timeSortValue(current["candidate_time"])
+		candidateValue, _ := timeSortValue(candidate["candidate_time"])
+		if candidateValue > currentValue {
+			deduplicated[key] = candidate
+			for index, prior := range dedupKeys {
+				if versionKey(prior) == key {
+					dedupKeys[index] = candidate
+					break
+				}
+			}
+		}
+	}
+
+	type pendingEntry struct {
+		priority  int
+		candidate map[string]any
+	}
+	var pending []pendingEntry
+	for _, candidate := range dedupKeys {
+		key := versionKey(candidate)
+		if completedKeys[key] {
+			continue
+		}
+		token := failureToken(candidate)
+		quarantined := failedTokens[token]
+		if quarantined && !retryQuarantined {
+			continue
+		}
+		revisions := knownRevisions[resourceKey(candidate)]
+		changedRevision := len(revisions) > 0 && !revisions[fmt.Sprintf("%v", candidate["revision_id"])]
+		changedFailedRevision := failedResourcePrefixes[failureResourcePrefix(candidate)] && !quarantined
+		beforeEarliest := earliest != "" &&
+			func() bool {
+				candidateValue, _ := timeSortValue(candidate["candidate_time"])
+				earliestValue, _ := timeSortValue(earliest)
+				return candidateValue < earliestValue
+			}()
+		changedAfterFailure := changedRevision || changedFailedRevision
+		if beforeEarliest && !changedAfterFailure {
+			continue
+		}
+		newlyVisible := latestSeen == "" ||
+			func() bool {
+				candidateValue, _ := timeSortValue(candidate["candidate_time"])
+				latestValue, _ := timeSortValue(latestSeen)
+				return candidateValue > latestValue
+			}()
+		priority := 1
+		if changedRevision || changedFailedRevision || newlyVisible || quarantined {
+			priority = 0
+		}
+		pending = append(pending, pendingEntry{priority: priority, candidate: candidate})
+	}
+
+	candidateValue := func(entry pendingEntry) int {
+		value, _ := timeSortValue(entry.candidate["candidate_time"])
 		return value
 	}
-	var decoded any
-	if err := json.Unmarshal(encoded, &decoded); err != nil {
-		return value
+	sort.SliceStable(pending, func(i, j int) bool {
+		if pending[i].priority != pending[j].priority {
+			return pending[i].priority < pending[j].priority
+		}
+		vi, vj := candidateValue(pending[i]), candidateValue(pending[j])
+		if vi != vj {
+			return vi > vj
+		}
+		li, _ := pending[i].candidate["resource_lane"].(string)
+		lj, _ := pending[j].candidate["resource_lane"].(string)
+		if li != lj {
+			return li < lj
+		}
+		si, _ := pending[i].candidate["stable_id"].(string)
+		sj, _ := pending[j].candidate["stable_id"].(string)
+		if si != sj {
+			return si < sj
+		}
+		ri, _ := pending[i].candidate["revision_id"].(string)
+		rj, _ := pending[j].candidate["revision_id"].(string)
+		return ri < rj
+	})
+	if len(pending) > limit {
+		pending = pending[:limit]
 	}
-	return decoded
+	selected := make([]map[string]any, 0, len(pending))
+	for _, entry := range pending {
+		selected = append(selected, entry.candidate)
+	}
+	return selected, nil
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// deepCopyAny 深拷贝（Python deepcopy 等价：手工递归，保留 int64 精度；
+// JSON 往返会把纳秒级时间戳打成 float64 损毁 mtime 比对）。
+func deepCopyAny(value any) any {
+	switch typed := value.(type) {
+	case map[string]any:
+		copied := make(map[string]any, len(typed))
+		for key, item := range typed {
+			copied[key] = deepCopyAny(item)
+		}
+		return copied
+	case []any:
+		copied := make([]any, len(typed))
+		for index, item := range typed {
+			copied[index] = deepCopyAny(item)
+		}
+		return copied
+	case []map[string]any:
+		copied := make([]any, len(typed))
+		for index, item := range typed {
+			copied[index] = deepCopyAny(item)
+		}
+		return copied
+	case []map[string]string:
+		copied := make([]any, len(typed))
+		for index, item := range typed {
+			converted := make(map[string]any, len(item))
+			for key, text := range item {
+				converted[key] = text
+			}
+			copied[index] = converted
+		}
+		return copied
+	default:
+		return typed
+	}
 }
 
 // deepCopyMap map 深拷贝。
@@ -753,7 +981,11 @@ func selectionCopy(cursor map[string]any) (map[string]any, error) {
 	case []map[string]string:
 		rawCompleted = make([]any, 0, len(completedTyped))
 		for _, item := range completedTyped {
-			rawCompleted = append(rawCompleted, item)
+			converted := make(map[string]any, len(item))
+			for key, value := range item {
+				converted[key] = value
+			}
+			rawCompleted = append(rawCompleted, converted)
 		}
 	default:
 		if typed["completed"] != nil {

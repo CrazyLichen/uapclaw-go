@@ -15,6 +15,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -189,13 +191,21 @@ func (s *PersonalContextSuite) Test05_CreateService_校验链() {
 	s.Len(services, 1)
 }
 
-// TestAuthorize_空态 authorize_provider：github 表单校验通过后空态 not_authorized（D-24.3-4）；
-// rss_feed 报 authorization_unsupported。
+// TestAuthorize_空态 authorize_provider：D-24.3-4 已回收——真网络验证（httptest 上游）
+// 通过后 authorized 并落盘；rss_feed 报 authorization_unsupported。
 func (s *PersonalContextSuite) Test06_Authorize_空态() {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"login": "octo", "name": "Octo"}`))
+	}))
+	defer upstream.Close()
+	originalUserURL := personalcontext.RepositoryUserURLForTest("github")
+	personalcontext.SetRepositoryUserURLForTest("github", upstream.URL+"/user")
+	t := s.T()
+	t.Cleanup(func() { personalcontext.SetRepositoryUserURLForTest("github", originalUserURL) })
 	resp := s.sendUnary(schema.ReqMethodPersonalContextFetchAuthorizeProvider,
 		map[string]any{"provider": "github", "credentials": map[string]any{"token": "tok"}})
 	s.Require().True(resp.OK)
-	s.Equal("not_authorized", resp.Payload["state"])
+	s.Equal("authorized", resp.Payload["state"])
 
 	resp2 := s.sendUnary(schema.ReqMethodPersonalContextFetchAuthorizeProvider,
 		map[string]any{"provider": "rss_feed"})
@@ -427,15 +437,14 @@ func (s *PersonalContextSuite) Test12_缝语义() {
 	masterResp := s.sendUnary(schema.ReqMethodPersonalContextRuntimeSetMasterEnabled, map[string]any{"enabled": true})
 	s.Require().True(masterResp.OK)
 	// 未注册工厂的 provider：建源通过（配置层白名单）；run_one 时 createFetchProvider
-	// 在建任务前解析 → 整轮 CONFIG_INVALID 拒绝（Python personal_context.py:1267-1270 语义）
+	// 批3 后 8 源全注册缝1（D-24.3a-1 销账）：工厂空表语义仅 Core 内部可达
+	// （config 白名单在 create 层即拒绝未知 provider，与 Python normalizeSource
+	// 白名单语义一致）；Core createFetchProvider 的 CONFIG_INVALID 路径由
+	// personalContext_test 单测覆盖（缝1 空表语义）。
 	resp := s.sendUnary(schema.ReqMethodPersonalContextFetchCreateService, map[string]any{"service": map[string]any{
-		"service_id": "rss-unreg-1", "provider": "rss_feed", "enabled": true,
+		"service_id": "unknown-unreg-1", "provider": "unknown_provider", "enabled": true,
 		"time_range": map[string]any{"mode": "all"},
-		"source":     map[string]any{"feed_url": "https://example.com/unreg"},
+		"source":     map[string]any{},
 	}})
-	s.Require().True(resp.OK)
-	runResp := s.sendUnary(schema.ReqMethodPersonalContextFetchRunOne,
-		map[string]any{"service_id": "rss-unreg-1"})
-	s.Require().False(runResp.OK, "空工厂表未知 provider 应整轮拒绝")
-	s.Equal("CONTEXT_PROACTIVE_CONFIG_INVALID", runResp.Payload["status"])
+	s.Require().False(resp.OK, "白名单外 provider 应在 create 层拒绝")
 }

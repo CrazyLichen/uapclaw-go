@@ -3,6 +3,8 @@ package personalcontext
 import (
 	"encoding/json"
 	"strings"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
@@ -282,6 +284,14 @@ func TestHandleRequest_未知method(t *testing.T) {
 // 授权空态经分发面（authorize_provider 表单校验 + D-24.3-4 空态）
 func TestHandleRequest_authorize空态(t *testing.T) {
 	h := newTestHost(t)
+	// D-24.3-4 已回收：authorize 走真网络验证（httptest 上游重写）→ authorized
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"login": "octo", "name": "Octo"}`))
+	}))
+	defer upstream.Close()
+	originalUserURL := RepositoryUserURLForTest("github")
+	SetRepositoryUserURLForTest("github", upstream.URL+"/user")
+	t.Cleanup(func() { SetRepositoryUserURLForTest("github", originalUserURL) })
 	sender := &fakeWireSender{}
 	req := newTestRequest(schema.ReqMethodPersonalContextFetchAuthorizeProvider,
 		map[string]any{"provider": "github", "credentials": map[string]any{"token": "tok"}}, false)
@@ -289,8 +299,8 @@ func TestHandleRequest_authorize空态(t *testing.T) {
 		t.Fatal(err)
 	}
 	payload := decodePayload(t, sender.frames[0])
-	if payload["state"] != "not_authorized" {
-		t.Errorf("授权空态应 not_authorized: %v", payload)
+	if payload["state"] != "authorized" {
+		t.Errorf("验证通过应 authorized: %v", payload)
 	}
 }
 

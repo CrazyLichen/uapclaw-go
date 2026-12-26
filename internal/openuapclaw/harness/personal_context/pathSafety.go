@@ -141,11 +141,11 @@ func SemanticContextSegmentIsSafe(segment string, markdownFile bool) bool {
 
 // IsReparsePoint 既有 Windows 路径是否为文件系统重解析点。
 // Python: path_safety.py:114 is_reparse_point
-// 偏差 D-24.3a-7：Go 标准库不暴露 st_file_attributes；非 Windows 平台恒 false
-// （symlink 检查由 _pathIsLinkOrReparse 的 Lstat 分支承担）。回收条件：24.3b
-// browser_bookmarks LOCALAPPDATA 批次裁决 Windows reparse 支持方案。
-func IsReparsePoint(_ string) bool {
-	return false
+// D-24.3a-7 已回收（2026-12-26 批3 方案 A）：Windows 构建经 x/sys/windows
+// GetFileAttributes 检 FILE_ATTRIBUTE_REPARSE_POINT（pathSafety_windows.go）；
+// 非 Windows 恒 false 与 Python getattr 缺失语义一致（pathSafety_other.go）。
+func IsReparsePoint(pathStr string) bool {
+	return isReparsePointPlatform(pathStr)
 }
 
 // AssertExistingChainIsPlain 拒绝从 path 到受管根之间出现链接或重解析点。
@@ -220,20 +220,13 @@ func ResolveContextRelativePath(root string, value string, mustExist bool) (stri
 
 // extendedPath 返回 Windows 扩展路径而不解析链接。
 // Python: path_safety.py:61 _extended_path —— 非 Windows 原样返回。
-// 偏差 D-24.3a-8：Go 侧按 runtime.GOOS 分支处理；Windows 盘符/UNC 语义随
-// 24.3b browser_bookmarks LOCALAPPDATA 批次裁决后补齐。
+// D-24.3a-8 已回收（2026-12-26 批3 方案 A）：Windows 盘符/UNC 语义经
+// filepath.VolumeName 等价 splitdrive 实现（extendedPathWindows，pathSafety_windows.go）。
 func extendedPath(pathStr string) string {
 	if runtime.GOOS != "windows" {
 		return pathStr
 	}
-	absolute := mustAbsolute(pathStr)
-	if strings.HasPrefix(absolute, `\\?\`) {
-		return absolute
-	}
-	if strings.HasPrefix(absolute, `\\`) {
-		return `\\?\UNC\` + absolute[2:]
-	}
-	return `\\?\` + absolute
+	return extendedPathWindows(pathStr)
 }
 
 // pathExists 探测路径存在性。Python: path_safety.py:76 _path_exists

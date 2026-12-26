@@ -9,6 +9,7 @@ import (
 	atrails "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/rails"
 	agentinterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails"
+	personalcontextrail "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/personal_contextrail"
 	hschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/schema"
 	swarmrails "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/rails"
 	railsymphony "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/rails/symphony"
@@ -250,21 +251,19 @@ func buildHeartbeatRail(params map[string]any, view *buildctx.SwarmBuildContext)
 
 // buildPersonalContextRail 个人上下文 rail（disabled 时也挂载，让活成员
 // 观察到后续开关变化）。
-// 基座 PersonalContextRail 整件 ⤴️24.1（依赖 harness/personal_context 18k 行，
-// 用户裁决随 24.1 回填；「禁用态也挂载」语义随批承接）。
+// 基座 PersonalContextRail 整件已随 24.1 回填（2026-12-26，随 24.3b 批2；
+// 15.20 遗留①销账）。「禁用态也挂载」语义：构造失败 warn 后返回 None（optional rail）。
 // Python: _build_personal_context_rail (member_rails.py:201-212)
 func buildPersonalContextRail(params map[string]any, view *buildctx.SwarmBuildContext) (any, error) {
 	_ = params
 	_ = view
-	// Python: PersonalContextRail(Path.home() / ".jiuwenswarm" / ".personal_context")，
-	// 构造失败 warn 后返回 None（optional rail）。
 	home, err := os.UserHomeDir()
 	if err != nil {
 		logPersonalContextSkip(err)
 		return nil, nil
 	}
-	_ = filepath.Join(home, ".jiuwenswarm", ".personal_context")
-	return nil, nil
+	// Python: PersonalContextRail(Path.home() / ".jiuwenswarm" / ".personal_context")
+	return personalcontextrail.NewPersonalContextRail(filepath.Join(home, ".jiuwenswarm", ".personal_context")), nil
 }
 
 // resolveSkillRetrievalPromptInput 工厂入参解析（Python SkillRetrievalPromptInput.resolve）。

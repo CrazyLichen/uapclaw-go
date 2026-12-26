@@ -30,7 +30,7 @@ type ContextFetchService interface {
 	AbortRun(ctx context.Context, runID string) error
 }
 
-// ContextFetchServiceFactory 缝1 工厂签名（provider → 服务实例）。
+// ContextFetchServiceFactory 工厂签名（provider → 服务实例）。
 // Python: personal_context.py:83 _PROVIDER_TYPES 的 type[ContextFetchService]
 // 构造（config, home=...）等价形态。
 type ContextFetchServiceFactory func(config *PersonalContextFetchServiceConfig, home string) (ContextFetchService, error)
