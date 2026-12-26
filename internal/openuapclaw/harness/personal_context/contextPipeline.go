@@ -175,22 +175,19 @@ type RunPersonalContextAgentOptions struct {
 }
 
 // agentReclusterHooks 将 recluster_context 工具绑定到本 run 的 sandbox 与 embedder。
-// Python: context_pipeline.py:8678 _agent_recluster_hooks（缝2 桩，D-24.3a-2）
+// Python: context_pipeline.py:8678 _agent_recluster_hooks
 func (s *ContextPipelineService) agentReclusterHooks(sandbox string, relocations map[string]string) (AgentReclusterPlanFn, AgentReclusterApplyFn) {
 	contextRoot := filepath.Join(sandbox, "context")
 	sourceRoot := s.sourceMetaRoot
 	maxPages := s.config.MaxPagesPerDirectory
 	maxSubdirectories := s.config.MaxSubdirectoriesPerDirectory
+	embed := s.embedFunc()
 	plan := func(ctx context.Context, scopePaths []string, groupNames []string) (map[string]any, error) {
-		return DefaultAgentReclusterPlanFn(ctx, scopePaths, groupNames)
+		return agentReclusterPlan(ctx, contextRoot, scopePaths, embed, maxPages, maxSubdirectories, groupNames)
 	}
 	apply := func(ctx context.Context, mapping map[string]string, scopePaths []string) (map[string]struct{}, error) {
-		return DefaultAgentReclusterApplyFn(ctx, mapping, scopePaths)
+		return agentReclusterApply(ctx, contextRoot, mapping, scopePaths, sourceRoot, relocations)
 	}
-	_ = contextRoot
-	_ = sourceRoot
-	_ = maxPages
-	_ = maxSubdirectories
 	return plan, apply
 }
 
@@ -1362,32 +1359,6 @@ var balancedSourceLabelPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 // balancedKeywordLetterPattern 关键词须含字母/CJK。
 // Python: context_pipeline.py:6614
 var balancedKeywordLetterPattern = regexp.MustCompile(`[A-Za-z\x{3400}-\x{9fff}]`)
-
-// DefaultAgentReclusterPlanFn 缝2 默认桩：agent_use 未实施。
-// ⤴️ 缝2(agent recluster plan)：Python context_pipeline.py:8689 plan 闭包内调
-// _agent_recluster_plan(:6128)。24.3c 回填 run_personal_context_agent 后删除本桩，
-// 见 spec「已知偏差」D-24.3a-2。
-var DefaultAgentReclusterPlanFn = func(ctx context.Context, scopePaths []string, groupNames []string) (map[string]any, error) {
-	return nil, BuildError(StatusCodeContextProactivePipelineExecutionError,
-		exception.WithMsg("agent_use not implemented: recluster plan unavailable"))
-}
-
-// DefaultAgentReclusterApplyFn 缝2 默认桩：agent_use 未实施。
-// ⤴️ 缝2(agent recluster apply)：Python context_pipeline.py:8702 apply 闭包内调
-// _agent_recluster_apply(:6217)。24.3c 回填后删除本桩，见 spec「已知偏差」D-24.3a-2。
-var DefaultAgentReclusterApplyFn = func(ctx context.Context, mapping map[string]string, scopePaths []string) (map[string]struct{}, error) {
-	return nil, BuildError(StatusCodeContextProactivePipelineExecutionError,
-		exception.WithMsg("agent_use not implemented: recluster apply unavailable"))
-}
-
-// RunPersonalContextAgentFn DeepAgent filesystem 调用函数缝。
-// ⤴️ 缝2(run_personal_context_agent)：Python context_pipeline.py:9086 直调
-// run_personal_context_agent（agent_support.py）。24.3c 回填后删除本缝，
-// 见 spec「已知偏差」D-24.3a-2。
-var RunPersonalContextAgentFn = func(ctx context.Context, opts RunPersonalContextAgentOptions) (string, error) {
-	return "", BuildError(StatusCodeContextProactivePipelineExecutionError,
-		exception.WithMsg("agent_use not implemented: run_personal_context_agent unavailable"))
-}
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 // BaselineContextDirectories 相对路径集合的全部祖先目录。
@@ -16115,9 +16086,12 @@ func (s *ContextPipelineService) filesystemProfileAttempt(ctx context.Context, c
 			reportProgress(percent)
 		}
 		_ = reportAgentTurn
-		// 缝2：agent 调用点（Python :9086 run_personal_context_agent）。
-		output, agentErr := RunPersonalContextAgentFn(ctx, RunPersonalContextAgentOptions{
-			SandboxPath: sandbox,
+		// agent 调用点（Python :9086 run_personal_context_agent）。
+		output, agentErr := runPersonalContextAgent(ctx, RunPersonalContextAgentOptions{
+			ModelClient:  s.config.ModelClient,
+			ModelRequest: s.config.ModelRequest,
+			SandboxPath:  sandbox,
+			Messages:     []llmschema.BaseMessage{message},
 			ValidateResult: func(text string, candidatePath string) []string {
 				return validateFilesystemAgentResult(text, sandbox, processed, contextBaseline,
 					materializedBaseline, hasMaterializedBaseline, inputsBaseline, hasInputsBaseline,

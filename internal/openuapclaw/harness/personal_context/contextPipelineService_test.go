@@ -8,8 +8,6 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-
-	"github.com/uapclaw/uapclaw-go/internal/common/exception"
 )
 
 // newTestService 构造测试 pipeline 服务。
@@ -215,20 +213,6 @@ func TestManagedSourceIDsForProcessed_回落(t *testing.T) {
 	result, err := managedSourceIDsForProcessed(processed, nil, nil)
 	require.NoError(t, err)
 	require.Regexp(t, `^src_[0-9a-f]{32}$`, result["l1"])
-}
-
-// TestSeam2Stubs_错误码 测试缝2 桩错误码为 154004。
-func TestSeam2Stubs_错误码(t *testing.T) {
-	_, planErr := DefaultAgentReclusterPlanFn(context.Background(), nil, nil)
-	require.Error(t, planErr)
-	baseErr, ok := planErr.(*exception.BaseError)
-	require.True(t, ok)
-	require.Equal(t, 154004, baseErr.Code())
-	require.Contains(t, baseErr.Message(), "agent_use not implemented")
-	_, applyErr := DefaultAgentReclusterApplyFn(context.Background(), nil, nil)
-	require.Error(t, applyErr)
-	_, agentErr := RunPersonalContextAgentFn(context.Background(), RunPersonalContextAgentOptions{})
-	require.Error(t, agentErr)
 }
 
 // TestEmbedSemanticTexts_回退 测试无嵌入时回退 nil。
