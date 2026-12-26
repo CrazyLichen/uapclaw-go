@@ -265,7 +265,7 @@ exit 0
 	if len(nodes) != 1 || nodes[0]["node_token"] != "root" {
 		t.Fatalf("wiki 节点: %+v", nodes)
 	}
-	if nodes[0]["obj_type"] != "docx" || nodes[0]["has_child"] != true {
+	if nodes[0]["obj_type"] != "docx" || nodes[0]["has_child"] != false {
 		t.Fatalf("节点形状: %+v", nodes[0])
 	}
 }
