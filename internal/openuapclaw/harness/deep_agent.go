@@ -668,6 +668,9 @@ func (d *DeepAgent) createReactAgent(ctx context.Context) *agents.ReActAgent {
 
 	reactConfig := saconfig.NewReActAgentConfig()
 
+	// 工具批并行开关透传（24.3c _make_agent 传 parallel_tool_calls=False）
+	reactConfig.ParallelToolCalls = cfg.ParallelToolCalls
+
 	// 内层 ReAct 迭代上限：未配置=不限，显式配置优先（与 task loop 无关）
 	// Python: _bind_inner_react_max_iterations() (deep_agent.py L250-263)
 	reactConfig.MaxIterations = cfg.ResolveInnerReactMaxIterations()

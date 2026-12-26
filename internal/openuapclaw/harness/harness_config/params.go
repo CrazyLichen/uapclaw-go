@@ -93,6 +93,9 @@ type CreateDeepAgentParams struct {
 	EnableSkillDiscovery bool
 	// AutoCreateWorkspace 是否自动创建工作空间
 	AutoCreateWorkspace bool
+	// ParallelToolCalls 是否并行执行同一批工具调用；nil 沿用默认 true。
+	// Python: create_deep_agent(parallel_tool_calls=...)（24.3c _make_agent 传 False）
+	ParallelToolCalls *bool
 	// FactoryKwargs 工厂额外参数，对齐 Python: **factory_kwargs 展开合并。
 	// Python 中 factory_kwargs 会展开合并到 create_kwargs，Go 中暂存为 map，
 	// 由 CreateDeepAgent 内部按需展开到对应字段。

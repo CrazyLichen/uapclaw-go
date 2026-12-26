@@ -2,6 +2,7 @@ package compressor
 
 import (
 	"context"
+	"sync/atomic"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -116,6 +117,11 @@ type RoundLevelCompressor struct {
 	truncatedMarker string
 	// compressionMarker 轮级记忆块标记前缀
 	compressionMarker string
+	// addCompressionDisabled 临时禁用 add_messages 触发（触发判断恒 false）。
+	// 替代 Python 运行期 monkey-patch 实例方法 trigger_add_messages 的
+	// 显式开关（偏差 D-24.3c-2）：PersonalContext agent_use 面在模型调用后
+	// 置位、before_model_call / 恢复时解除，保证轮内压缩只走主动路径。
+	addCompressionDisabled atomic.Bool
 }
 
 // RoundLevelCompressorOption RoundLevelCompressor 构造选项函数。
@@ -318,6 +324,11 @@ func (rlc *RoundLevelCompressor) ProcessorType() string { return "RoundLevelComp
 // 触发条件：合并后的上下文 Token 数 > TriggerTotalTokens。
 // Python: RoundLevelCompressor.trigger_add_messages()
 func (rlc *RoundLevelCompressor) TriggerAddMessages(ctx context.Context, mc iface.ModelContext, messagesToAdd []llm_schema.BaseMessage, _ ...iface.Option) (bool, error) {
+	// 临时禁用通道（D-24.3c-2）：禁用期间 add_messages 触发恒 false，
+	// 行为对齐 Python monkey-patch _skip_add_compression。
+	if rlc.addCompressionDisabled.Load() {
+		return false, nil
+	}
 	allMsgs, _ := mc.GetMessages(0, true)
 	allMessages := append(allMsgs, messagesToAdd...)
 	totalTokens := rlc.countContextWindowTokens(nil, allMessages, nil, mc)
@@ -337,6 +348,16 @@ func (rlc *RoundLevelCompressor) TriggerAddMessages(ctx context.Context, mc ifac
 		return true, nil
 	}
 	return false, nil
+}
+
+// SetAddCompressionDisabled 设置 add_messages 触发临时禁用开关（D-24.3c-2）。
+func (rlc *RoundLevelCompressor) SetAddCompressionDisabled(disabled bool) {
+	rlc.addCompressionDisabled.Store(disabled)
+}
+
+// AddCompressionDisabled 返回 add_messages 触发是否被临时禁用。
+func (rlc *RoundLevelCompressor) AddCompressionDisabled() bool {
+	return rlc.addCompressionDisabled.Load()
 }
 
 // OnAddMessages 执行轮级压缩。

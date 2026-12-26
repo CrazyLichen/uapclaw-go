@@ -162,8 +162,10 @@ type pipelineRunKey struct {
 
 // RunPersonalContextAgentOptions agent 调用选项（缝2 载体，字段对齐 :9086 实参）。
 type RunPersonalContextAgentOptions struct {
+	ModelClient *llmschema.ModelClientConfig
+	ModelRequest *llmschema.ModelRequestConfig
 	SandboxPath                   string
-	Messages                      []any
+	Messages                      []llmschema.BaseMessage
 	ValidateResult                func(text string, candidatePath string) []string
 	MaxPagesPerDirectory          int
 	MaxSubdirectoriesPerDirectory int
@@ -179,11 +181,11 @@ func (s *ContextPipelineService) agentReclusterHooks(sandbox string, relocations
 	sourceRoot := s.sourceMetaRoot
 	maxPages := s.config.MaxPagesPerDirectory
 	maxSubdirectories := s.config.MaxSubdirectoriesPerDirectory
-	plan := func(ctx context.Context, scopePaths []string, groupNames []string) (map[string]any, error) {
-		return DefaultAgentReclusterPlanFn(ctx, scopePaths, groupNames)
+	plan := func(_ context.Context, _ []string, _ []string) (map[string]any, error) {
+		return nil, fmt.Errorf("agent_use not implemented")
 	}
-	apply := func(ctx context.Context, mapping map[string]string, scopePaths []string) (map[string]struct{}, error) {
-		return DefaultAgentReclusterApplyFn(ctx, mapping, scopePaths)
+	apply := func(_ context.Context, _ map[string]string, _ []string) (map[string]struct{}, error) {
+		return nil, fmt.Errorf("agent_use not implemented")
 	}
 	_ = contextRoot
 	_ = sourceRoot

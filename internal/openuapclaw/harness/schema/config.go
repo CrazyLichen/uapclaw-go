@@ -246,6 +246,9 @@ type DeepAgentConfig struct {
 	SysOperation sysop.SysOperation `json:"-"`
 	// AutoCreateWorkspace 是否自动创建工作空间
 	AutoCreateWorkspace bool `json:"auto_create_workspace"`
+	// ParallelToolCalls 是否并行执行同一批工具调用；nil 表示未配置，按默认 true 处理。
+	// Python: create_deep_agent(parallel_tool_calls=True) → ReActAgentConfig.parallel_tool_calls
+	ParallelToolCalls *bool `json:"parallel_tool_calls,omitempty"`
 	// CompletionTimeout 单次任务循环迭代完成超时秒数，0 表示使用默认值 600.0
 	CompletionTimeout float64 `json:"completion_timeout,omitempty"`
 	// Language 语言，空表示使用默认值 "cn"

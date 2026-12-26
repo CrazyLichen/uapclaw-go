@@ -1,6 +1,7 @@
 package personal_context
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	toolsbase "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/tools"
@@ -177,7 +178,7 @@ func TestReclusterContextInvoke_参数校验(t *testing.T) {
 	t.Parallel()
 	planCalled := false
 	applyCalled := false
-	plan := func(scope []string, groups []string) (map[string]any, error) {
+	plan := func(_ context.Context, scope []string, groups []string) (map[string]any, error) {
 		planCalled = true
 		return map[string]any{
 			"mapping":       map[string]any{"alpha/page.md": "beta/page.md"},
@@ -185,41 +186,41 @@ func TestReclusterContextInvoke_参数校验(t *testing.T) {
 			"over_capacity": []any{"huge"},
 		}, nil
 	}
-	apply := func(mapping map[string]string, scope []string) (map[string]struct{}, error) {
+	apply := func(_ context.Context, mapping map[string]string, scope []string) (map[string]struct{}, error) {
 		applyCalled = true
 		return map[string]struct{}{"alpha/page.md": {}}, nil
 	}
 
 	// 默认 scope → plan
-	out := reclusterContextInvoke(plan, apply, map[string]any{})
+	out := reclusterContextInvoke(t.Context(), plan, apply, map[string]any{})
 	require.True(t, out.Success)
 	assert.True(t, planCalled)
 	assert.Equal(t, "planned", out.Data["phase"])
 	assert.Contains(t, out.Data["guidance"], "over_capacity_groups")
 
 	// apply
-	out = reclusterContextInvoke(plan, apply, map[string]any{"mapping": map[string]any{"alpha/page.md": "beta/page.md"}})
+	out = reclusterContextInvoke(t.Context(), plan, apply, map[string]any{"mapping": map[string]any{"alpha/page.md": "beta/page.md"}})
 	require.True(t, out.Success)
 	assert.True(t, applyCalled)
 	assert.Equal(t, 1, out.Data["changed_count"])
 
 	// 非法 scope
-	out = reclusterContextInvoke(plan, apply, map[string]any{"scope_paths": "not-a-list"})
+	out = reclusterContextInvoke(t.Context(), plan, apply, map[string]any{"scope_paths": "not-a-list"})
 	assert.False(t, out.Success)
 	// 空 scope list
-	out = reclusterContextInvoke(plan, apply, map[string]any{"scope_paths": []any{}})
+	out = reclusterContextInvoke(t.Context(), plan, apply, map[string]any{"scope_paths": []any{}})
 	assert.False(t, out.Success)
 	// 空串 scope 全被剔除后拒绝
-	out = reclusterContextInvoke(plan, apply, map[string]any{"scope_paths": []any{"  "}})
+	out = reclusterContextInvoke(t.Context(), plan, apply, map[string]any{"scope_paths": []any{"  "}})
 	assert.False(t, out.Success)
 	// 非法 group_names
-	out = reclusterContextInvoke(plan, apply, map[string]any{"group_names": []any{""}})
+	out = reclusterContextInvoke(t.Context(), plan, apply, map[string]any{"group_names": []any{""}})
 	assert.False(t, out.Success)
 	// 空 mapping
-	out = reclusterContextInvoke(plan, apply, map[string]any{"mapping": map[string]any{}})
+	out = reclusterContextInvoke(t.Context(), plan, apply, map[string]any{"mapping": map[string]any{}})
 	assert.False(t, out.Success)
 	// 值非字符串
-	out = reclusterContextInvoke(plan, apply, map[string]any{"mapping": map[string]any{"a": 1}})
+	out = reclusterContextInvoke(t.Context(), plan, apply, map[string]any{"mapping": map[string]any{"a": 1}})
 	assert.False(t, out.Success)
 }
 
@@ -283,8 +284,12 @@ func TestMakePersonalContextFileTools_装配(t *testing.T) {
 	list := MakePersonalContextFileTools(nil, sandbox, nil, nil)
 	assert.Len(t, list, 7) // 无 recluster 时 7 个
 
-	plan := func(scope []string, groups []string) (map[string]any, error) { return map[string]any{}, nil }
-	apply := func(m map[string]string, scope []string) (map[string]struct{}, error) { return nil, nil }
+	plan := func(_ context.Context, scope []string, groups []string) (map[string]any, error) {
+		return map[string]any{}, nil
+	}
+	apply := func(_ context.Context, m map[string]string, scope []string) (map[string]struct{}, error) {
+		return nil, nil
+	}
 	list = MakePersonalContextFileTools(nil, sandbox, plan, apply)
 	assert.Len(t, list, 8)
 

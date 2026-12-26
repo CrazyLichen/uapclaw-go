@@ -87,13 +87,13 @@ var braceExpansionPattern = regexp.MustCompile(`\{([^{}]*)\}`)
 
 // ──────────────────────────── 结构体 ────────────────────────────
 
-// ReclusterPlanFn plan：scope paths → 拟议页面到路径映射。
-// Python: _ReclusterPlan (file_tools.py:711)
-type ReclusterPlanFn func(scopePaths []string, groupNames []string) (map[string]any, error)
-
-// ReclusterApplyFn apply：编辑后的 mapping + scope → 变更路径集合。
-// Python: _ReclusterApply (file_tools.py:712)
-type ReclusterApplyFn func(mapping map[string]string, scopePaths []string) (map[string]struct{}, error)
+// ReclusterPlanFn / ReclusterApplyFn 缝2 闭包类型（与 contextPipeline.go 的
+// AgentReclusterPlanFn/AgentReclusterApplyFn 同一签名；ctx 为 Go 侧并发惯例载体）。
+// Python: _ReclusterPlan / _ReclusterApply (file_tools.py:711-712)
+type (
+	ReclusterPlanFn  = AgentReclusterPlanFn
+	ReclusterApplyFn = AgentReclusterApplyFn
+)
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 
@@ -1077,7 +1077,7 @@ func makeMovePathTool(sandbox string) tool.Tool {
 // Python: _make_recluster_context_tool (file_tools.py:715-840)
 func makeReclusterContextTool(plan ReclusterPlanFn, apply ReclusterApplyFn) tool.Tool {
 	fn := func(ctx context.Context, inputs map[string]any, _ ...tool.ToolOption) (map[string]any, error) {
-		output := reclusterContextInvoke(plan, apply, inputs)
+		output := reclusterContextInvoke(ctx, plan, apply, inputs)
 		return output.ToMap(), nil
 	}
 	description := "Reorganize Context pages and whole directories under selected scope directories. Call without " +
@@ -1125,7 +1125,7 @@ func makeReclusterContextTool(plan ReclusterPlanFn, apply ReclusterApplyFn) tool
 
 // reclusterContextInvoke recluster_context 函数体。
 // Python: recluster_context (file_tools.py:716-791)
-func reclusterContextInvoke(plan ReclusterPlanFn, apply ReclusterApplyFn, inputs map[string]any) toolstoolsbase.ToolOutput {
+func reclusterContextInvoke(ctx context.Context, plan ReclusterPlanFn, apply ReclusterApplyFn, inputs map[string]any) toolstoolsbase.ToolOutput {
 	scopeValue, hasScope := inputs["scope_paths"]
 	var scopePaths []string
 	if !hasScope || scopeValue == nil {
@@ -1170,7 +1170,7 @@ func reclusterContextInvoke(plan ReclusterPlanFn, apply ReclusterApplyFn, inputs
 	}
 	mappingValue, hasMapping := inputs["mapping"]
 	if !hasMapping || mappingValue == nil {
-		result, err := plan(scopePaths, groupNames)
+		result, err := plan(ctx, scopePaths, groupNames)
 		if err != nil {
 			return toolstoolsbase.ToolOutput{Success: false, Error: truncateString(err.Error(), 300)}
 		}
@@ -1232,7 +1232,7 @@ func reclusterContextInvoke(plan ReclusterPlanFn, apply ReclusterApplyFn, inputs
 		}
 		mapping[oldKey] = newString
 	}
-	changed, err := apply(mapping, scopePaths)
+	changed, err := apply(ctx, mapping, scopePaths)
 	if err != nil {
 		return toolstoolsbase.ToolOutput{Success: false, Error: truncateString(err.Error(), 300)}
 	}
