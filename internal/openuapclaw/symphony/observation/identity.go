@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/uapclaw/uapclaw-go/internal/common/pythonsem"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -118,6 +120,32 @@ func StaticEdgePortMappings(edge map[string]any) []map[string]string {
 	return NormalizePortMappings(values)
 }
 
+// EdgeIdentityFromObservation 由观测边构造点边身份（对齐 identity.py:94）。
+// 端点内容哈希取静态索引；缺失时返回 nil（该边不参与归一化）。
+func EdgeIdentityFromObservation(edge EvolutionGraphEdge, staticIndex *StaticGraphIndex) *EdgeIdentity {
+	if staticIndex == nil {
+		return nil
+	}
+	sourceID := NormalizeCapabilityID(edge.SourceID)
+	targetID := NormalizeCapabilityID(edge.TargetID)
+	sourceHash := staticIndex.ContentHashByID[sourceID]
+	targetHash := staticIndex.ContentHashByID[targetID]
+	if sourceHash == "" || targetHash == "" {
+		return nil
+	}
+	relationType := edge.RelationType
+	if relationType == "" {
+		relationType = "can_feed"
+	}
+	return &EdgeIdentity{
+		SourceID:          sourceID,
+		TargetID:          targetID,
+		RelationType:      relationType,
+		SourceContentHash: sourceHash,
+		TargetContentHash: targetHash,
+	}
+}
+
 // BuildStaticGraphIndex 由静态工件 payload 构建身份索引（对齐 identity.py:113）。
 func BuildStaticGraphIndex(revision string, payload map[string]any) *StaticGraphIndex {
 	capabilities := mappingItems(payload["capabilities"])
@@ -198,8 +226,98 @@ func (s *StaticGraphIndex) ValidatesNodes(nodeIDs []string) bool {
 }
 
 // canonicalJSON 产出 Python json.dumps(sort_keys=True, ensure_ascii=False,
-// separators=(",",":")) 等价的规范 JSON 文本。
+// separators=(",",":")) 等价的规范 JSON 文本（浮点走 pythonsem.PyFloatRepr）。
 func canonicalJSON(value any) (string, error) {
+	switch v := value.(type) {
+	case map[string]any:
+		keys := make([]string, 0, len(v))
+		for key := range v {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		var builder strings.Builder
+		builder.WriteByte('{')
+		for i, key := range keys {
+			if i > 0 {
+				builder.WriteByte(',')
+			}
+			encodedKey, err := encodeJSONString(key)
+			if err != nil {
+				return "", err
+			}
+			builder.WriteString(encodedKey)
+			builder.WriteByte(':')
+			encodedValue, err := canonicalJSON(v[key])
+			if err != nil {
+				return "", err
+			}
+			builder.WriteString(encodedValue)
+		}
+		builder.WriteByte('}')
+		return builder.String(), nil
+	case map[string]string:
+		converted := make(map[string]any, len(v))
+		for key, item := range v {
+			converted[key] = item
+		}
+		return canonicalJSON(converted)
+	case []any:
+		var builder strings.Builder
+		builder.WriteByte('[')
+		for i, item := range v {
+			if i > 0 {
+				builder.WriteByte(',')
+			}
+			encoded, err := canonicalJSON(item)
+			if err != nil {
+				return "", err
+			}
+			builder.WriteString(encoded)
+		}
+		builder.WriteByte(']')
+		return builder.String(), nil
+	case []map[string]any:
+		items := make([]any, len(v))
+		for i := range v {
+			items[i] = v[i]
+		}
+		return canonicalJSON(items)
+	case []string:
+		items := make([]any, len(v))
+		for i := range v {
+			items[i] = v[i]
+		}
+		return canonicalJSON(items)
+	case string:
+		return encodeJSONString(v)
+	case float64:
+		return pythonsem.PyFloatRepr(v), nil
+	case float32:
+		return pythonsem.PyFloatRepr(float64(v)), nil
+	case bool:
+		if v {
+			return "true", nil
+		}
+		return "false", nil
+	case nil:
+		return "null", nil
+	case int:
+		return fmt.Sprintf("%d", v), nil
+	case int64:
+		return fmt.Sprintf("%d", v), nil
+	case json.Number:
+		return v.String(), nil
+	default:
+		data, err := json.Marshal(v)
+		if err != nil {
+			return "", err
+		}
+		return string(data), nil
+	}
+}
+
+// encodeJSONString 编码 JSON 字符串（不转义 HTML 字符，保持中文原文）。
+func encodeJSONString(value string) (string, error) {
 	buf := &bytes.Buffer{}
 	encoder := json.NewEncoder(buf)
 	encoder.SetEscapeHTML(false)

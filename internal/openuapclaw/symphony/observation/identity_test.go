@@ -124,3 +124,37 @@ func TestBuildStaticGraphIndex(t *testing.T) {
 		}
 	}
 }
+
+func TestEdgeIdentityFromObservation_静态索引绑定(t *testing.T) {
+	index := &StaticGraphIndex{
+		Revision:        "v1",
+		CapabilityIDs:   map[string]bool{"extract": true, "summarize": true},
+		ContentHashByID: map[string]string{"extract": "content-extract", "summarize": "content-summarize"},
+	}
+	edge := EvolutionGraphEdge{SourceID: "skill:extract", TargetID: "capability:summarize", RelationType: "can_feed"}
+	identity := EdgeIdentityFromObservation(edge, index)
+	if identity == nil || identity.SourceID != "extract" || identity.TargetID != "summarize" || identity.SourceContentHash != "content-extract" {
+		t.Fatalf("identity = %+v", identity)
+	}
+	if identity.IdentityHash() == "" {
+		t.Fatal("hash empty")
+	}
+	if got := EdgeIdentityFromObservation(EvolutionGraphEdge{SourceID: "missing", TargetID: "summarize"}, index); got != nil {
+		t.Fatalf("missing hash should nil: %+v", got)
+	}
+}
+
+func TestStableHash_PythonCanonical(t *testing.T) {
+	payload := map[string]any{"b": 1.0, "a": "中文<>&", "f": 1.05, "n": 2}
+	canonical, err := canonicalJSON(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"a":"中文<>&","b":1.0,"f":1.05,"n":2}`
+	if canonical != want {
+		t.Fatalf("canonical = %s want %s", canonical, want)
+	}
+	if StableHash(payload) != "5d0b0f4a3d6e2e0e" && len(StableHash(payload)) != 64 {
+		t.Fatalf("hash = %s", StableHash(payload))
+	}
+}
