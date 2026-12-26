@@ -53,6 +53,12 @@ var (
 		schema.ReqMethodSkillsEvolutionStatus:       "HandleSkillsEvolutionStatus",
 		schema.ReqMethodSkillsEvolutionGet:          "HandleSkillsEvolutionGet",
 		schema.ReqMethodSkillsEvolutionSave:         "HandleSkillsEvolutionSave",
+		schema.ReqMethodSkillsGraphBuild:            "HandleSkillsGraphBuild",
+		schema.ReqMethodSkillsGraphStatus:           "HandleSkillsGraphStatus",
+		schema.ReqMethodSkillsGraphGet:              "HandleSkillsGraphGet",
+		schema.ReqMethodSkillsGraphCancel:           "HandleSkillsGraphCancel",
+		schema.ReqMethodSkillsExperienceList:        "HandleSkillsExperienceList",
+		schema.ReqMethodSkillsExperienceRequest:     "HandleSkillsExperienceRequest",
 	}
 
 	// pluginRoutes plugins.* 请求方法 → handler 方法名映射
@@ -131,6 +137,12 @@ var (
 		schema.ReqMethodSkillsEvolutionStatus:       (*SkillManager).HandleSkillsEvolutionStatus,
 		schema.ReqMethodSkillsEvolutionGet:          (*SkillManager).HandleSkillsEvolutionGet,
 		schema.ReqMethodSkillsEvolutionSave:         (*SkillManager).HandleSkillsEvolutionSave,
+		schema.ReqMethodSkillsGraphBuild:            (*SkillManager).HandleSkillsGraphBuild,
+		schema.ReqMethodSkillsGraphStatus:           (*SkillManager).HandleSkillsGraphStatus,
+		schema.ReqMethodSkillsGraphGet:              (*SkillManager).HandleSkillsGraphGet,
+		schema.ReqMethodSkillsGraphCancel:           (*SkillManager).HandleSkillsGraphCancel,
+		schema.ReqMethodSkillsExperienceList:        (*SkillManager).HandleSkillsExperienceList,
+		schema.ReqMethodSkillsExperienceRequest:     (*SkillManager).HandleSkillsExperienceRequest,
 	}
 
 	// PluginRoutes plugins.* 请求方法 → handler 函数映射（导出，供 UapClawSwarm 调用）。
