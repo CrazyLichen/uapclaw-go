@@ -38,7 +38,11 @@ type PersonalContext struct {
 	activationTaskErr  error
 	activationStarted  bool
 
-	authorizationTaskDone chan struct{}
+	authorizationLock       sync.Mutex
+	authorizationTask       *authorizationTask
+	authorizationChallenge  map[string]any
+	authorizationError      string
+	authorizationErrorStep  string
 
 	config          *PersonalContextConfig
 	embeddingConfig any
@@ -1354,15 +1358,6 @@ func configsEqual(left *PersonalContextConfig, right *PersonalContextConfig) boo
 		return false
 	}
 	return string(leftJSON) == string(rightJSON)
-}
-
-// cancelAuthorization 取消授权任务（24.3b 前恒 nil → 结构 no-op）。
-// Python: personal_context.py:1744 _cancel_authorization
-func (p *PersonalContext) cancelAuthorization(clearError bool) {
-	// 授权链随挂账①延后 24.3b：authorization_task 恒为 nil，
-	// 循环体不执行，语义与 Python task=None 分支一致；
-	// clearError 时的错误清零逻辑同样延后（24.3b 前恒空）。
-	_ = clearError
 }
 
 // StartCollection 启用采集并启动 Pipeline 与服务调度器。

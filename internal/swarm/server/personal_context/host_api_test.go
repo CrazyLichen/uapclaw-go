@@ -2,6 +2,8 @@ package personalcontext
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -676,9 +678,17 @@ func Test授权族空态(t *testing.T) {
 	if _, err = h.AuthorizeProvider("github", map[string]any{"token": " "}, false); err == nil {
 		t.Errorf("空白 token 应拒")
 	}
+	// D-24.3-4 已回收：表单通过后走真网络验证（httptest 上游重写）+ 凭据落盘 → authorized
+	authUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"login": "octo", "name": "Octo"}`))
+	}))
+	defer authUpstream.Close()
+	originalUserURL := repositoryUserURLs["github"]
+	repositoryUserURLs["github"] = authUpstream.URL + "/user"
+	t.Cleanup(func() { repositoryUserURLs["github"] = originalUserURL })
 	out, err = h.AuthorizeProvider("github", map[string]any{"token": "good"}, false)
-	if err != nil || out["state"] != "not_authorized" {
-		t.Errorf("D-24.3-4：表单通过后应返回未授权空态: %v %v", out, err)
+	if err != nil || out["state"] != "authorized" {
+		t.Errorf("验证通过应 authorized 且落盘: %v %v", out, err)
 	}
 	if _, err = h.AuthorizeProvider("feishu", map[string]any{"token": "x"}, false); err == nil {
 		t.Errorf("feishu 不应接受 credentials")
