@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync/atomic"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/exception"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
@@ -116,6 +117,10 @@ type RoundLevelCompressor struct {
 	truncatedMarker string
 	// compressionMarker 轮级记忆块标记前缀
 	compressionMarker string
+	// triggerAddMessagesDisabled 临时禁用 add_messages 触发压缩开关。
+	// Python: agent_support.py:348-390 通过实例 monkey-patch trigger_add_messages 禁用；
+	// Go 无实例方法覆写，用显式开关等价（偏差 D-24.3c-2）。
+	triggerAddMessagesDisabled atomic.Bool
 }
 
 // RoundLevelCompressorOption RoundLevelCompressor 构造选项函数。
@@ -314,10 +319,25 @@ func WithRoundLevelModel(model *llm.Model) RoundLevelCompressorOption {
 // ProcessorType 返回处理器类型标识。
 func (rlc *RoundLevelCompressor) ProcessorType() string { return "RoundLevelCompressor" }
 
+// SetTriggerAddMessagesDisabled 设置是否临时禁用 add_messages 触发压缩。
+// Python: agent_support.py:348-390 通过实例 monkey-patch trigger_add_messages 禁用；
+// Go 无实例方法覆写，用显式开关等价（偏差 D-24.3c-2）。
+func (rlc *RoundLevelCompressor) SetTriggerAddMessagesDisabled(disabled bool) {
+	rlc.triggerAddMessagesDisabled.Store(disabled)
+}
+
+// TriggerAddMessagesDisabled 返回当前禁用状态。
+func (rlc *RoundLevelCompressor) TriggerAddMessagesDisabled() bool {
+	return rlc.triggerAddMessagesDisabled.Load()
+}
+
 // TriggerAddMessages 判断是否需要介入消息添加。
 // 触发条件：合并后的上下文 Token 数 > TriggerTotalTokens。
 // Python: RoundLevelCompressor.trigger_add_messages()
 func (rlc *RoundLevelCompressor) TriggerAddMessages(ctx context.Context, mc iface.ModelContext, messagesToAdd []llm_schema.BaseMessage, _ ...iface.Option) (bool, error) {
+	if rlc.TriggerAddMessagesDisabled() {
+		return false, nil
+	}
 	allMsgs, _ := mc.GetMessages(0, true)
 	allMessages := append(allMsgs, messagesToAdd...)
 	totalTokens := rlc.countContextWindowTokens(nil, allMessages, nil, mc)

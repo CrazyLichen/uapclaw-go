@@ -186,6 +186,7 @@ func buildDeepAgentConfig(
 	config.VisionModelConfig = params.VisionModelConfig
 	config.AudioModelConfig = params.AudioModelConfig
 	config.EnableReadImageMultimodal = params.EnableReadImageMultimodal
+	config.ParallelToolCalls = params.ParallelToolCalls
 	config.DefaultMode = params.DefaultMode
 	config.EnablePlanMode = params.EnableTaskPlanning
 	config.ModelSelection = params.ModelSelection

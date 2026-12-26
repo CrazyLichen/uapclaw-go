@@ -435,6 +435,7 @@ func (d *DeepAgent) hotReloadModel(ctx context.Context, config *hschema.DeepAgen
 	if config.ContextEngineConfig != nil {
 		newReactConfig.ContextEngineConfig = *config.ContextEngineConfig
 	}
+	newReactConfig.ParallelToolCalls = config.ParallelToolCalls
 
 	if err := d.reactAgent.Configure(ctx, &newReactConfig); err != nil {
 		logger.Error(logComponent).Err(err).Msg("Failed to hot-reconfigure ReActAgent model")
@@ -677,6 +678,7 @@ func (d *DeepAgent) createReactAgent(ctx context.Context) *agents.ReActAgent {
 	if cfg.ContextEngineConfig != nil {
 		reactConfig.ContextEngineConfig = *cfg.ContextEngineConfig
 	}
+	reactConfig.ParallelToolCalls = cfg.ParallelToolCalls
 
 	// 设置工作空间
 	if cfg.Workspace != nil {
