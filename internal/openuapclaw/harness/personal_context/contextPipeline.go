@@ -9292,33 +9292,28 @@ func changedContextPaths(contextRoot string, baseline map[string][2]string) (map
 
 // splitMarkdownDestination 拆目的地与标题后缀。
 // Python: context_pipeline.py:3492 _split_markdown_destination
-func splitMarkdownDestination(rawTarget string) (string, string, bool) {
+func splitMarkdownDestination(rawTarget string) (string, string, bool, bool) {
 	target := strings.TrimSpace(rawTarget)
 	if strings.HasPrefix(target, "<") {
 		match := regexp.MustCompile(`<([^<>]+)>(\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?$`).FindStringSubmatch(target)
 		if match == nil {
-			return "", "", false
+			return "", "", false, false
 		}
-		return match[1], match[2], true
+		return match[1], match[2], true, true
 	}
 	match := regexp.MustCompile(`(\S+)(\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?$`).FindStringSubmatch(target)
 	if match == nil {
-		return "", "", false
+		return "", "", false, false
 	}
-	return match[1], match[2], false
+	return match[1], match[2], false, true
 }
 
 // rewrittenMarkdownDestination 重写链接目的地。
 // Python: context_pipeline.py:3501 _rewritten_markdown_destination
 func rewrittenMarkdownDestination(rawTarget string, contextRoot string, sourceRoot string,
 	oldPageRelative string, newPageRelative string, mapping map[string]string) (string, error) {
-	destination, titleSuffix, wasBracketed := func() (string, string, bool) {
-		if d, t, ok := splitMarkdownDestination(rawTarget); ok {
-			return d, t, ok
-		}
-		return "", "", false
-	}()
-	if destination == "" && !wasBracketed {
+	destination, titleSuffix, wasBracketed, ok := splitMarkdownDestination(rawTarget)
+	if !ok {
 		return rawTarget, nil
 	}
 	plainDestination := regexp.MustCompile("[?#]").Split(destination, 2)[0]
@@ -13712,8 +13707,8 @@ func snapshotContextNodes(root string, relocations map[string]string) (map[strin
 				return match
 			}
 			target := match[sub[destinationGroup*2]:sub[destinationGroup*2+1]]
-			splitDestination, titleSuffix, bracketed := splitMarkdownDestination(target)
-			if splitDestination == "" && titleSuffix == "" {
+			splitDestination, titleSuffix, bracketed, splitOK := splitMarkdownDestination(target)
+			if !splitOK {
 				return match
 			}
 			parsed, parseErr := url.Parse(splitDestination)

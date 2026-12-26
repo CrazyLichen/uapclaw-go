@@ -210,3 +210,19 @@ func TestAgentReclusterTreeTargets_冲突后缀与不自嵌套(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, res["mapping"])
 }
+
+// TestRewriteContextMarkdownLinks_相对链接重写 验证非尖括号相对链接也会按映射重写。
+func TestRewriteContextMarkdownLinks_相对链接重写(t *testing.T) {
+	root := t.TempDir()
+	ctxRoot := filepath.Join(root, "context")
+	sourceRoot := filepath.Join(root, "source-meta")
+	writeReclusterFixture(t, ctxRoot, map[string]string{
+		"description.md":    "# PersonalContext\n\n- [归档](归档/description.md)\n",
+		"归档/description.md": "# 归档\n",
+	})
+	out, err := rewriteContextMarkdownLinks("# PersonalContext\n\n- [归档](归档/description.md)\n",
+		ctxRoot, sourceRoot, "description.md", "description.md",
+		map[string]string{"归档/description.md": "迁移/归档/description.md"})
+	require.NoError(t, err)
+	require.Contains(t, out, "(迁移/归档/description.md)")
+}

@@ -15,7 +15,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/tool"
 	mcptypes "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/tool/mcp/types"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner"
-	resourcesmanager "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner/resources_manager"
 	agentinterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
 	agentschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/schema"
 	sysop "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/sys_operation"
@@ -66,7 +65,7 @@ var (
 //  6. SysOperation 构建 (buildSysOperation)
 //  7. DeepAgentConfig 组装
 //  8. DeepAgent 实例化 (NewDeepAgent + ConfigureDeepConfig)
-//  9. 工具注册 (registerToolInstances + ability_manager.add)
+//  9. 工具注册 (ability_manager.add_ability + ability_manager.add)
 //
 // 10. Rail 注册 (显式 + 默认自动添加)
 //
@@ -159,50 +158,6 @@ func envFlag(name string, defaultVal bool) bool {
 		return defaultVal
 	}
 	return raw == "1" || raw == "true" || raw == "yes" || raw == "on" || raw == "enabled"
-}
-
-// registerToolInstances 将 Tool 实例注册到全局资源管理器，
-// 使 ToolCard 变为可执行。同 ID 已存在时仅追加 tag。
-// Python: _register_tool_instances(tool_instances, tag=tag)
-// 注意：Python 用 Runner.resource_mgr.get_tool(tool.card.id) 返回单个，
-// Go 用 GetTool([]string{toolID}) 返回切片。
-// Python 检查 existing_tool is not tool（同一指针），
-// Go 无法做接口指针比较，改为检查 ID 存在即视为已注册。
-func registerToolInstances(toolInstances []tool.Tool, tag string) error {
-	rm := runner.GetResourceMgr()
-	if rm == nil {
-		return fmt.Errorf("全局资源管理器未初始化")
-	}
-
-	for _, t := range toolInstances {
-		card := t.Card()
-		toolID := card.GetID()
-		if toolID == "" {
-			toolID = card.GetName()
-		}
-
-		// 检查是否已注册
-		existing, err := rm.GetTool([]string{toolID})
-		if err == nil && len(existing) > 0 {
-			// 同 ID 已注册，仅追加 tag
-			_, tagErr := rm.AddResourceTag(toolID, []resourcesmanager.Tag{tag})
-			if tagErr != nil {
-				logger.Warn(logComponent).Str("tool_id", toolID).Err(tagErr).Msg("failed to add resource tag")
-			}
-			continue
-		}
-
-		// 注册新 Tool 实例
-		if addErr := rm.AddTool(t, resourcesmanager.WithTag(resourcesmanager.Tag(tag))); addErr != nil {
-			return fmt.Errorf("注册工具失败: tool_id=%s, err=%w", toolID, addErr)
-		}
-
-		logger.Info(logComponent).
-			Str("tool_id", toolID).
-			Str("tag", tag).
-			Msg("tool instance registered to resource manager")
-	}
-	return nil
 }
 
 // injectGeneralPurposeSubagent 当 addGeneralPurposeAgent=True 时注入通用子 Agent。

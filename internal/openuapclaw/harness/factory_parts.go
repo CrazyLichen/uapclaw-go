@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/tool"
 	agentinterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
 	agentschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/schema"
@@ -118,17 +117,21 @@ func ApplyDeepAgentParts(ctx context.Context, parts *hschema.DeepAgentParts) (*D
 		return nil, fmt.Errorf("配置 DeepAgent 失败: %w", err)
 	}
 
-	// 步骤 9：工具注册
+	// 步骤 9：工具注册（Python: apply_deep_agent_parts，实例走 add_ability）
+	instanceCards := make(map[*tool.ToolCard]struct{}, len(parts.ToolInstances))
 	if len(parts.ToolInstances) > 0 {
-		tag := card.GetID()
-		if tag == "" {
-			tag = card.GetName()
-		}
-		if regErr := registerToolInstances(parts.ToolInstances, tag); regErr != nil {
-			logger.Warn(logComponent).Err(regErr).Msg("failed to register tool instance")
+		for _, t := range parts.ToolInstances {
+			tcard := t.Card()
+			agent.abilityManager.AddAbility(tcard, t)
+			if tcard != nil {
+				instanceCards[tcard] = struct{}{}
+			}
 		}
 	}
 	for _, tc := range parts.ToolCards {
+		if _, isInstanceCard := instanceCards[tc]; isInstanceCard {
+			continue
+		}
 		agent.abilityManager.Add(tc)
 	}
 

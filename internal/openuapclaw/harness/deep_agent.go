@@ -1183,9 +1183,13 @@ var defaultDirectToolNames = []string{
 // NewDeepAgent 创建 DeepAgent 实例。
 // Python: DeepAgent.__init__(card) (line 126)
 func NewDeepAgent(card *agentschema.AgentCard) *DeepAgent {
+	ownerID := ""
+	if card != nil {
+		ownerID = card.GetID()
+	}
 	d := &DeepAgent{
 		card:            card,
-		abilityManager:  ability.NewAbilityManager(runner.GetResourceMgr()),
+		abilityManager:  ability.NewAbilityManagerWithOwner(runner.GetResourceMgr(), ownerID),
 		callbackManager: agentinterfaces.NewAgentCallbackManager(card.ID),
 		attachments:     hprompts.NewManager(),
 	}
@@ -1207,6 +1211,11 @@ func (d *DeepAgent) ConfigureDeepConfig(ctx context.Context, deepCfg *hschema.De
 
 	d.configMu.Lock()
 	d.filterDisabledTools(deepCfg)
+	if deepCfg.Card != nil {
+		if setter, ok := d.abilityManager.(interface{ SetOwnerID(string) }); ok {
+			setter.SetOwnerID(deepCfg.Card.GetID())
+		}
+	}
 
 	if d.deepConfig.Load() == nil {
 		d.initialConfigure(ctx, deepCfg)

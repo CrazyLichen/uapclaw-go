@@ -245,6 +245,13 @@ func NewAbilityManagerWithOwner(resourceMgr *resourcesmanager.ResourceMgr, owner
 	return mgr
 }
 
+// SetOwnerID 设置归属者 id（对齐 Python AbilityManager.set_owner_id）。
+func (am *AbilityManager) SetOwnerID(ownerID string) {
+	am.mu.Lock()
+	am.ownerID = ownerID
+	am.mu.Unlock()
+}
+
 // SetOwnerIDForTest 设置归属者 id（仅测试用）。
 func SetOwnerIDForTest(mgr *AbilityManager, ownerID string) {
 	mgr.ownerID = ownerID

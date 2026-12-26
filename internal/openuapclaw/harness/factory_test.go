@@ -130,25 +130,6 @@ func TestIsDisabledFreeSearchTool_freeSearch禁用时(t *testing.T) {
 	assert.False(t, isDisabledFreeSearchTool(card))
 }
 
-// ──────────────────────────── registerToolInstances 测试 ────────────────────────────
-
-// TestRegisterToolInstances_空输入 nil 输入不报错
-func TestRegisterToolInstances_空输入(t *testing.T) {
-	err := registerToolInstances(nil, "test")
-	assert.NoError(t, err)
-}
-
-// TestRegisterToolInstances_正常注册 正常注册不报错（需要初始化 ResourceMgr）
-func TestRegisterToolInstances_正常注册(t *testing.T) {
-	// 确保 ResourceMgr 已初始化
-	rm := ensureResourceMgr()
-	require.NotNil(t, rm)
-
-	ft := newFakeTool("reg_test_tool")
-	err := registerToolInstances([]tool.Tool{ft}, "test_tag")
-	assert.NoError(t, err)
-}
-
 // ──────────────────────────── injectGeneralPurposeSubagent 测试 ────────────────────────────
 
 // TestInjectGeneralPurposeSubagent_不注入 add=false 时不变
