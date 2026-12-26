@@ -295,6 +295,13 @@ func TestFingerprintService_评估降级(t *testing.T) {
 			t.Fatalf("不应再走 EVALUATION_SUITE_FAILED 占位：%+v", metric)
 		}
 	}
+	// 质量直校验保留 details 数字原始类型（int 不转 float64）
+	if quality3.Metrics[0].Details["checked_fields"] != 7 {
+		t.Fatalf("checked_fields 应保留 int 7，得 %T %v", quality3.Metrics[0].Details["checked_fields"], quality3.Metrics[0].Details["checked_fields"])
+	}
+	if quality3.Metrics[0].Details["window_result_count"] != 1 {
+		t.Fatalf("window_result_count 应为 1，得 %v", quality3.Metrics[0].Details["window_result_count"])
+	}
 	// 描述为空 → 描述质量确定性失败（validate_context 先于 LLM 启用检查）
 	if quality3.Metrics[1].MetricID != "description_quality" ||
 		quality3.Metrics[1].Status != models.MetricStatusFail ||

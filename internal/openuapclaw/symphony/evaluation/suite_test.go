@@ -2,7 +2,6 @@ package evaluation
 
 import (
 	"context"
-	"errors"
 	"sort"
 	"testing"
 	"time"
@@ -419,7 +418,7 @@ func TestEvaluate_窗口时区与边界错误(t *testing.T) {
 	suite := newTestSuite(t, nil, false, 512)
 	fp := testFingerprint()
 	// 窗口内部 awareness 不一致（字符串映射形态）
-	_, err := suite.coerceWindow(map[string]any{
+	_, err := suite.coerceWindowMap(map[string]any{
 		"start": "2026-12-20T00:00:00+00:00",
 		"end":   "2026-12-26T00:00:00",
 	})
@@ -433,7 +432,7 @@ func TestEvaluate_窗口时区与边界错误(t *testing.T) {
 	assert.Contains(t, err.Error(), "window end precedes start")
 
 	// coerce 出的 naive/aware 混合 → validateWindow 报 awareness 不匹配
-	mixed, err := suite.coerceWindow(map[string]any{
+	mixed, err := suite.coerceWindowMap(map[string]any{
 		"start": "2026-12-20T00:00:00+00:00",
 		"end":   "2026-12-26T00:00:00",
 	})
@@ -449,10 +448,10 @@ func TestEvaluate_窗口时区与边界错误(t *testing.T) {
 	assert.Contains(t, err.Error(), "window and event_time timezone awareness must match")
 }
 
-// TestCoerceWindow_映射形态 验证 map 窗口归一与非字符串 label/非法边界
-func TestCoerceWindow_映射形态(t *testing.T) {
+// TestCoerceWindowMap_映射形态 验证 map 窗口归一与非字符串 label/非法边界
+func TestCoerceWindowMap_映射形态(t *testing.T) {
 	suite := newTestSuite(t, nil, false, 512)
-	window, err := suite.coerceWindow(map[string]any{
+	window, err := suite.coerceWindowMap(map[string]any{
 		"start": "2026-12-20T00:00:00+00:00",
 		"label": "L",
 	})
@@ -463,26 +462,31 @@ func TestCoerceWindow_映射形态(t *testing.T) {
 	assert.Nil(t, window.End)
 
 	// 非法 label
-	_, err = suite.coerceWindow(map[string]any{"label": 42})
+	_, err = suite.coerceWindowMap(map[string]any{"label": 42})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "window label must be text")
 	// 非法边界
-	_, err = suite.coerceWindow(map[string]any{"start": 42})
+	_, err = suite.coerceWindowMap(map[string]any{"start": 42})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "invalid evaluation window")
-	// 非法类型
-	_, err = suite.coerceWindow(42)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "invalid evaluation window")
-	// nil / 值 / 指针
+}
+
+// TestCoerceWindow_typed输入 验证 nil/值/指针窗口归一
+func TestCoerceWindow_typed输入(t *testing.T) {
+	suite := newTestSuite(t, nil, false, 512)
 	assert.Nil(t, mustCoerceWindow(t, suite, nil))
 	valueWindow := EvaluationWindow{Label: ptrString("x")}
-	assert.NotNil(t, mustCoerceWindow(t, suite, valueWindow))
-	assert.NotNil(t, mustCoerceWindow(t, suite, &valueWindow))
+	coercedValue := mustCoerceWindow(t, suite, &valueWindow)
+	require.NotNil(t, coercedValue)
+	assert.Equal(t, "x", *coercedValue.Label)
+	pointer := &EvaluationWindow{Label: ptrString("y")}
+	coercedPointer := mustCoerceWindow(t, suite, pointer)
+	require.NotNil(t, coercedPointer)
+	assert.Equal(t, "y", *coercedPointer.Label)
 }
 
 // mustCoerceWindow 测试辅助：转换并断言无错
-func mustCoerceWindow(t *testing.T, suite *EvaluationSuite, window any) *EvaluationWindow {
+func mustCoerceWindow(t *testing.T, suite *EvaluationSuite, window *EvaluationWindow) *EvaluationWindow {
 	t.Helper()
 	coerced, err := suite.coerceWindow(window)
 	require.NoError(t, err)
@@ -741,6 +745,40 @@ func TestAggregate_非法结果(t *testing.T) {
 	assert.Contains(t, err.Error(), "metric results are invalid")
 }
 
+// TestEvaluate_Details数字类型保真 验证直校验保留 int（不经 JSON 往返转 float64）
+func TestEvaluate_Details数字类型保真(t *testing.T) {
+	suite := newTestSuite(t, nil, false, 512)
+	quality, err := suite.Evaluate(context.Background(), testFingerprint(), nil, nil, nil)
+	require.NoError(t, err)
+	byID := map[string]models.MetricResult{}
+	for _, metric := range quality.Metrics {
+		byID[metric.MetricID] = metric
+	}
+	structure := byID["structure_conformance"]
+	assert.Equal(t, 7, structure.Details["checked_fields"])
+	assert.IsType(t, 0, structure.Details["checked_fields"])
+	assert.Equal(t, 1, structure.Details["window_result_count"])
+}
+
+// TestValidateMetricResult_直校验 验证非终止状态带分被拒且保留数字类型
+func TestValidateMetricResult_直校验(t *testing.T) {
+	score := 1.0
+	valid := models.MetricResult{
+		MetricID: "m", CapabilityID: "c", CapabilityType: "skill", Score: &score,
+		Status: models.MetricStatusPass, Reason: "ok", Details: map[string]any{"count": 3},
+	}
+	validated, err := validateMetricResult(valid)
+	require.NoError(t, err)
+	assert.Equal(t, 3, validated.Details["count"])
+	assert.IsType(t, 0, validated.Details["count"])
+
+	invalid := valid
+	invalid.Status = models.MetricStatusNotApplicable
+	_, err = validateMetricResult(invalid)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "must not include a score")
+}
+
 // TestQualityConfidence_阶梯 验证 confidence 4 档
 func TestQualityConfidence_阶梯(t *testing.T) {
 	assert.Equal(t, models.QualityConfidenceNone, qualityConfidence(0))
@@ -750,10 +788,14 @@ func TestQualityConfidence_阶梯(t *testing.T) {
 	assert.Equal(t, models.QualityConfidenceHigh, qualityConfidence(10))
 }
 
-// TestExtensionCacheSignature_异常与空白 验证异常吞掉与空白归一
+// TestExtensionCacheSignature_异常与空白 验证接口签名异常吞掉与空白归一
 func TestExtensionCacheSignature_异常与空白(t *testing.T) {
-	assert.Nil(t, extensionCacheSignature(123))
 	panicking := &scriptEvaluator{BaseEvaluator: scriptBase("p", EvaluationScopeStatic)}
 	assert.Nil(t, extensionCacheSignature(panicking))
-	_ = errors.New("noop")
+	blank := "   "
+	assert.Nil(t, extensionCacheSignature(&scriptEvaluator{BaseEvaluator: scriptBase("q", EvaluationScopeStatic), signature: &blank}))
+	good := " sig "
+	sig := extensionCacheSignature(&scriptEvaluator{BaseEvaluator: scriptBase("r", EvaluationScopeStatic), signature: &good})
+	require.NotNil(t, sig)
+	assert.Equal(t, "sig", *sig)
 }

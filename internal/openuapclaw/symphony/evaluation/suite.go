@@ -115,11 +115,20 @@ func (s *EvaluationSuite) MetricIDs() []string {
 	return append([]string{}, s.evaluatorOrder...)
 }
 
+// cacheSignatureProvider 扩展缓存签名可选接口（对齐 suite.py:690 getattr cache_signature）。
+type cacheSignatureProvider interface {
+	// CacheSignature 扩展稳定缓存签名
+	CacheSignature() string
+}
+
 // CacheSignature 返回安全缓存键；不透明扩展禁用质量复用（对齐 suite.py:139）。
 func (s *EvaluationSuite) CacheSignature() *string {
 	evaluatorSignatures := make([]string, 0, len(s.Evaluators()))
 	for _, evaluator := range s.Evaluators() {
-		signature := extensionCacheSignature(evaluator)
+		var signature *string
+		if provider, ok := evaluator.(cacheSignatureProvider); ok {
+			signature = extensionCacheSignature(provider)
+		}
 		if signature == nil {
 			evaluatorType := reflect.TypeOf(evaluator)
 			for evaluatorType != nil && evaluatorType.Kind() == reflect.Pointer {
@@ -141,7 +150,11 @@ func (s *EvaluationSuite) CacheSignature() *string {
 		if s.llm == nil {
 			return nil
 		}
-		extensionSignature := extensionCacheSignature(s.llm)
+		provider, ok := s.llm.(cacheSignatureProvider)
+		if !ok {
+			return nil
+		}
+		extensionSignature := extensionCacheSignature(provider)
 		if extensionSignature == nil {
 			return nil
 		}
@@ -590,54 +603,53 @@ func suiteValidateCases(cases []models.EvaluationCase) ([]models.EvaluationCase,
 	return validated, nil
 }
 
-// validateMetricResult JSON 往返校验指标结果（对齐 MetricResult.model_validate）
+// validateMetricResult 直接校验指标结果（对齐 MetricResult.model_validate）。
+// 经 models.NewMetricResult 走字段校验与脱敏，保留 Details 内数字原始类型（不经 JSON 往返）。
 func validateMetricResult(result models.MetricResult) (models.MetricResult, error) {
-	data, err := json.Marshal(result)
+	validated, err := models.NewMetricResult(result.MetricID, result.CapabilityID, result.CapabilityType,
+		result.Score, result.Status, result.Reason, result.Details, result.Evidence, result.Failures,
+		result.Suggestions, result.EvaluatedAt)
 	if err != nil {
 		return result, err
 	}
-	var validated models.MetricResult
-	if err := json.Unmarshal(data, &validated); err != nil {
-		return result, err
-	}
-	return validated, nil
+	return *validated, nil
 }
 
 // coerceWindow 窗口形态归一（对齐 suite.py:510 _coerce_window）。
-// Go 公开签名收窄为 *EvaluationWindow；映射形态支持经本函数单测覆盖。
-func (s *EvaluationSuite) coerceWindow(window any) (*EvaluationWindow, error) {
-	switch value := window.(type) {
-	case nil:
+// D-16-9-13：Go 公开签名收窄为 *EvaluationWindow；Python Mapping 窗口形态由
+// coerceWindowMap(map[string]any) 显式承载（不再以 any 泛化入口）。
+func (s *EvaluationSuite) coerceWindow(window *EvaluationWindow) (*EvaluationWindow, error) {
+	if window == nil {
 		return nil, nil
-	case *EvaluationWindow:
-		return value, nil
-	case EvaluationWindow:
-		copied := value
-		return &copied, nil
-	case map[string]any:
-		startTime, startAware, err := coerceWindowDatetime(value["start"])
-		if err != nil {
-			return nil, suiteSchemaError("invalid evaluation window", err)
-		}
-		endTime, endAware, err := coerceWindowDatetime(value["end"])
-		if err != nil {
-			return nil, suiteSchemaError("invalid evaluation window", err)
-		}
-		coerced := &EvaluationWindow{Start: startTime, End: endTime, startAware: startAware, endAware: endAware}
-		if rawLabel, exists := value["label"]; exists && rawLabel != nil {
-			label, ok := rawLabel.(string)
-			if !ok {
-				return nil, suiteSchemaError("window label must be text", nil)
-			}
-			coerced.Label = &label
-		}
-		return coerced, nil
-	default:
-		return nil, suiteSchemaError("invalid evaluation window", nil)
 	}
+	copied := *window
+	return &copied, nil
 }
 
-// coerceWindowDatetime 窗口边界 datetime/ISO 字符串归一（对齐 suite.py:529）
+// coerceWindowMap 映射形态窗口归一（对齐 suite.py:510 Mapping 分支）。
+// 入参为具体 map[string]any，仅按 Python Mapping 值动态类型逐键收窄。
+func (s *EvaluationSuite) coerceWindowMap(raw map[string]any) (*EvaluationWindow, error) {
+	startTime, startAware, err := coerceWindowDatetime(raw["start"])
+	if err != nil {
+		return nil, suiteSchemaError("invalid evaluation window", err)
+	}
+	endTime, endAware, err := coerceWindowDatetime(raw["end"])
+	if err != nil {
+		return nil, suiteSchemaError("invalid evaluation window", err)
+	}
+	coerced := &EvaluationWindow{Start: startTime, End: endTime, startAware: startAware, endAware: endAware}
+	if rawLabel, exists := raw["label"]; exists && rawLabel != nil {
+		label, ok := rawLabel.(string)
+		if !ok {
+			return nil, suiteSchemaError("window label must be text", nil)
+		}
+		coerced.Label = &label
+	}
+	return coerced, nil
+}
+
+// coerceWindowDatetime 窗口边界 datetime/ISO 字符串归一（对齐 suite.py:529）。
+// 值为映射元素动态类型边界（nil/time/string）。
 func coerceWindowDatetime(value any) (*time.Time, *bool, error) {
 	switch v := value.(type) {
 	case nil:
@@ -675,9 +687,7 @@ func validateWindow(window *EvaluationWindow) error {
 	if window == nil {
 		return nil
 	}
-	if window.Label != nil && !isStringValue(*window.Label) {
-		return suiteSchemaError("window label must be text", nil)
-	}
+	// Label 为 *string 静态约束；映射输入的 label 类型校验在 coerceWindowMap 完成
 	if window.Start != nil && window.End != nil {
 		startAware := true
 		if window.startAware != nil {
@@ -870,12 +880,9 @@ func validatedEvaluatorMetricID(evaluator Evaluator) (string, bool) {
 }
 
 // extensionCacheSignature 扩展签名读取（对齐 suite.py:690 _extension_cache_signature）。
-// Go 侧以可选接口承载（Python 属性/零参方法两形态统一为方法）。
-func extensionCacheSignature(extension any) (signature *string) {
-	provider, ok := extension.(interface{ CacheSignature() string })
-	if !ok {
-		return nil
-	}
+// D-16-9-12：Go 侧以 cacheSignatureProvider 接口承载（Python 属性/零参方法两形态统一为方法）；
+// 是否实现可选接口由调用点以接口断言探测（不再传 any）。
+func extensionCacheSignature(provider cacheSignatureProvider) (signature *string) {
 	defer func() {
 		if recover() != nil {
 			signature = nil
@@ -1054,12 +1061,6 @@ func deduplicateSuggestions(items []models.ImprovementSuggestion) []models.Impro
 // formatISOFormat Python datetime.isoformat 近似（带偏移；UTC 输出 +00:00）
 func formatISOFormat(value time.Time) string {
 	return value.Format("2006-01-02T15:04:05.999999-07:00")
-}
-
-// isStringValue 字符串值判定（对齐 validate_window 的 isinstance(str)）
-func isStringValue(value any) bool {
-	_, ok := value.(string)
-	return ok
 }
 
 // suiteConfigError 配置错误（对齐 COMPONENT_SYMPHONY_CONFIG_ERROR）

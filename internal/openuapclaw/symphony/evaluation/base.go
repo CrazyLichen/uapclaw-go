@@ -169,8 +169,7 @@ func (ev *EvaluationContext) Payload() map[string]any {
 	if ev.Case != nil {
 		payload["case"] = objectPayload(ev.Case)
 	}
-	sanitized, _ := sanitizePayload(payload, ev.EvidenceTextLimit).(map[string]any)
-	return sanitized
+	return sanitizeMapPayload(payload, ev.EvidenceTextLimit)
 }
 
 // RedactedEvidenceReference 生成稳定证据引用（不回传调用方自有 ID；对齐 base.py:89）。
@@ -185,7 +184,7 @@ func SanitizeMetricResult(result models.MetricResult, maxLength int) models.Metr
 		item.Reference = sanitizeText(item.Reference, maxLength)
 		item.Description = sanitizeText(item.Description, maxLength)
 		if item.Metadata != nil {
-			item.Metadata, _ = sanitizePayload(item.Metadata, maxLength).(map[string]any)
+			item.Metadata = sanitizeMapPayload(item.Metadata, maxLength)
 		}
 		return item
 	}
@@ -197,7 +196,7 @@ func SanitizeMetricResult(result models.MetricResult, maxLength int) models.Metr
 		}
 		item.Message = sanitizeText(item.Message, maxLength)
 		if item.Details != nil {
-			item.Details, _ = sanitizePayload(item.Details, maxLength).(map[string]any)
+			item.Details = sanitizeMapPayload(item.Details, maxLength)
 		}
 		item.Evidence = sanitizedEvidence
 		failures = append(failures, item)
@@ -206,7 +205,7 @@ func SanitizeMetricResult(result models.MetricResult, maxLength int) models.Metr
 	for _, item := range result.Suggestions {
 		item.Message = sanitizeText(item.Message, maxLength)
 		if item.Metadata != nil {
-			item.Metadata, _ = sanitizePayload(item.Metadata, maxLength).(map[string]any)
+			item.Metadata = sanitizeMapPayload(item.Metadata, maxLength)
 		}
 		suggestions = append(suggestions, item)
 	}
@@ -216,7 +215,7 @@ func SanitizeMetricResult(result models.MetricResult, maxLength int) models.Metr
 	}
 	result.Reason = sanitizeText(result.Reason, maxLength)
 	if result.Details != nil {
-		result.Details, _ = sanitizePayload(result.Details, maxLength).(map[string]any)
+		result.Details = sanitizeMapPayload(result.Details, maxLength)
 	}
 	result.Evidence = evidence
 	result.Failures = failures
@@ -232,7 +231,7 @@ func (b *BaseEvaluator) Result(ev *EvaluationContext, score *float64, status mod
 	if details == nil {
 		details = map[string]any{}
 	}
-	sanitizedDetails, _ := sanitizePayload(details, ev.EvidenceTextLimit).(map[string]any)
+	sanitizedDetails := sanitizeMapPayload(details, ev.EvidenceTextLimit)
 	return &models.MetricResult{
 		MetricID:       b.MetricID(),
 		CapabilityID:   ev.CapabilityID(),
@@ -648,6 +647,18 @@ func sanitizePayload(value any, maxLength int) any {
 	default:
 		return sanitizeText(v, maxLength)
 	}
+}
+
+// sanitizeMapPayload Mapping 顶层脱敏助手（避免断言忽略错误；递归体仍由 sanitizePayload 承载）。
+func sanitizeMapPayload(value map[string]any, maxLength int) map[string]any {
+	if value == nil {
+		return map[string]any{}
+	}
+	sanitized, ok := sanitizePayload(value, maxLength).(map[string]any)
+	if !ok {
+		return map[string]any{}
+	}
+	return sanitized
 }
 
 // pyStr Python str() 近似（用于公共文本与日志形态）。

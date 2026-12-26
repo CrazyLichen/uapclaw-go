@@ -466,20 +466,18 @@ func (s *FingerprintService) evaluateFingerprint(ctx context.Context, fingerprin
 	return quality
 }
 
-// validateSuiteQuality 套件结果校验（对齐 QualityResult.model_validate）
+// validateSuiteQuality 套件结果直接校验（对齐 QualityResult.model_validate）。
+// 经 models.NewQualityResult 校验指标身份与字段，保留 Details 数字原始类型（不经 JSON 往返）。
 func validateSuiteQuality(raw *models.QualityResult) (*models.QualityResult, error) {
 	if raw == nil {
 		return nil, fmt.Errorf("evaluation suite returned nil quality result")
 	}
-	data, err := json.Marshal(raw)
+	validated, err := models.NewQualityResult(raw.CapabilityID, raw.CapabilityType, raw.Score,
+		raw.Metrics, raw.Confidence, raw.SampleCount, raw.EvaluatedAt, raw.Details)
 	if err != nil {
 		return nil, err
 	}
-	var validated models.QualityResult
-	if err := json.Unmarshal(data, &validated); err != nil {
-		return nil, err
-	}
-	return &validated, nil
+	return validated, nil
 }
 
 // validateConfiguration 配置校验（对齐 _validate_configuration）
