@@ -170,8 +170,8 @@ func TestRegisterCallback_优先级(t *testing.T) {
 	}
 }
 
-// TestExecute_错误中断 测试 error 中断后续回调。
-func TestExecute_错误中断(t *testing.T) {
+// TestExecute_错误继续 测试普通 error 不中断后续回调（对齐 Python trigger）。
+func TestExecute_错误继续(t *testing.T) {
 	const agentID = "task4_test_agent_9"
 	m := NewAgentCallbackManager(agentID)
 	defer m.Clear()
@@ -190,14 +190,11 @@ func TestExecute_错误中断(t *testing.T) {
 	m.RegisterCallback(context.Background(), CallbackAfterModelCall, fnErr, cb.WithPriority(10))
 
 	err := m.Execute(context.Background(), CallbackAfterModelCall, nil)
-	if err == nil {
-		t.Fatal("期望返回错误，得到 nil")
+	if err != nil {
+		t.Fatalf("普通 error 不应上抛，得到 %v", err)
 	}
-	if err.Error() != "测试错误" {
-		t.Fatalf("错误信息 = %q, 期望 %q", err.Error(), "测试错误")
-	}
-	if atomic.LoadInt32(&called) != 0 {
-		t.Fatal("error 应中断后续回调，fnAfter 不应被执行")
+	if atomic.LoadInt32(&called) != 1 {
+		t.Fatal("普通 error 后 fnAfter 应继续执行")
 	}
 }
 
