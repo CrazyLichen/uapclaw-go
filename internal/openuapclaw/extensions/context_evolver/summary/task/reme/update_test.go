@@ -714,7 +714,7 @@ func TestGetStringSliceFromMap(t *testing.T) {
 
 // ──────────────────────────── 补充覆盖率测试 ────────────────────────────
 
-// TestFailureExtractionOp_LLM调用失败 测试 LLM 调用失败时跳过该轨迹
+// TestFailureExtractionOp_LLM调用失败 测试 LLM 调用失败时返回错误（对齐 Python 无 try/except）
 func TestFailureExtractionOp_LLM调用失败(t *testing.T) {
 	sc := cecontext.NewServiceContext()
 	llm := &fakeLLMService{err: fmt.Errorf("LLM error")}
@@ -727,11 +727,25 @@ func TestFailureExtractionOp_LLM调用失败(t *testing.T) {
 	rc.Set("user_id", "user1")
 
 	err := op.Execute(context.Background(), rc)
-	require.NoError(t, err)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "generate failure memory failed")
+}
 
-	// LLM 调用失败时跳过，返回空列表
-	memories, _ := cecontext.GetTyped[[]*ceschema.ReMeMemory](rc, "failure_memories")
-	assert.Empty(t, memories)
+// TestSuccessExtractionOp_LLM调用失败 测试 LLM 调用失败时返回错误（对齐 Python 无 try/except）
+func TestSuccessExtractionOp_LLM调用失败(t *testing.T) {
+	sc := cecontext.NewServiceContext()
+	llm := &fakeLLMService{err: fmt.Errorf("LLM error")}
+	sc.RegisterService("llm", llm)
+
+	op := NewSuccessExtractionOp(sc, true)
+	rc := cecontext.NewRuntimeContext()
+	rc.Set("success_trajectories", []string{"good step A"})
+	rc.Set("query", "test query")
+	rc.Set("user_id", "user1")
+
+	err := op.Execute(context.Background(), rc)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "generate success memory failed")
 }
 
 // TestComparativeExtractionOp_LLM调用失败 测试 LLM 调用失败时返回错误

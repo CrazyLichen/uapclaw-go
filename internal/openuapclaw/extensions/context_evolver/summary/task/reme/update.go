@@ -176,9 +176,11 @@ func NewPersistMemoryOp(sc *cecontext.ServiceContext, helper *cepersistence.Memo
 func (op *TrajectoryPreprocessOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) error {
 	trajectories, _ := cecontext.GetTyped[[]string](rc, "trajectories")
 	score, _ := cecontext.GetTyped[[]float64](rc, "score")
-	threshold, _ := cecontext.GetTyped[float64](rc, "threshold")
-	if threshold == 0 {
-		threshold = 1
+	// Python: threshold = context.get("threshold", 1) —— 只在键缺失时取默认值，
+	// 显式传 0 保留（score >= 0 全判成功）。
+	threshold := 1.0
+	if v, ok := cecontext.GetTyped[float64](rc, "threshold"); ok {
+		threshold = v
 	}
 
 	if len(trajectories) == 0 {
@@ -189,12 +191,18 @@ func (op *TrajectoryPreprocessOp) Execute(ctx context.Context, rc *cecontext.Run
 		return nil
 	}
 
+	// 对齐 Python: for trajectory, score in zip(trajectories, scores) ——
+	// 长度不一致时超出部分（未配对评分的轨迹）既不入 success 也不入 failure。
 	var success, failure []string
-	for i, t := range trajectories {
-		if i < len(score) && score[i] >= threshold {
-			success = append(success, t)
+	pairLen := len(trajectories)
+	if len(score) < pairLen {
+		pairLen = len(score)
+	}
+	for i := 0; i < pairLen; i++ {
+		if score[i] >= threshold {
+			success = append(success, trajectories[i])
 		} else {
-			failure = append(failure, t)
+			failure = append(failure, trajectories[i])
 		}
 	}
 
@@ -250,13 +258,14 @@ func (op *SuccessExtractionOp) Execute(ctx context.Context, rc *cecontext.Runtim
 			"Outcome":      "successful",
 		}); err != nil {
 			logger.Error(logComponent).Err(err).Msg("Failed to execute success extraction prompt template")
-			continue
+			return fmt.Errorf("render success extraction prompt failed: %w", err)
 		}
 		userPrompt := buf.String()
 		response, err := llm.Generate(ctx, userPrompt)
 		if err != nil {
-			logger.Warn(logComponent).Err(err).Msg("Failed to generate success memory")
-			continue
+			// 对齐 Python: 无 try/except，LLM 失败直接抛出终止本 Op
+			logger.Error(logComponent).Err(err).Msg("Failed to generate success memory")
+			return fmt.Errorf("generate success memory failed: %w", err)
 		}
 
 		expList := ParseJSONExperienceResponse(response)
@@ -329,13 +338,14 @@ func (op *FailureExtractionOp) Execute(ctx context.Context, rc *cecontext.Runtim
 			"Outcome":      "failed",
 		}); err != nil {
 			logger.Error(logComponent).Err(err).Msg("Failed to execute failure extraction prompt template")
-			continue
+			return fmt.Errorf("render failure extraction prompt failed: %w", err)
 		}
 		userPrompt := buf.String()
 		response, err := llm.Generate(ctx, userPrompt)
 		if err != nil {
-			logger.Warn(logComponent).Err(err).Msg("Failed to generate failure memory")
-			continue
+			// 对齐 Python: 无 try/except，LLM 失败直接抛出终止本 Op
+			logger.Error(logComponent).Err(err).Msg("Failed to generate failure memory")
+			return fmt.Errorf("generate failure memory failed: %w", err)
 		}
 
 		expList := ParseJSONExperienceResponse(response)
@@ -644,24 +654,29 @@ func (op *MemoryDeduplicationOp) Execute(ctx context.Context, rc *cecontext.Runt
 		}
 	}
 
+	// 批量生成待去重记忆的 embedding（对齐 Python: async_embed_batch）。
+	contents := make([]string, len(memories))
+	for i, memory := range memories {
+		contents[i] = memory.WhenToUse + " " + memory.Content
+	}
+	batchEmbeddings, batchErr := embeddingModel.EmbedBatch(ctx, contents)
+	if batchErr != nil {
+		logger.Warn(logComponent).Err(batchErr).Msg("Failed to generate embeddings for deduplication")
+	}
+
 	var uniqueMemories []*ceschema.ReMeMemory
 	var newEmbeddings [][]float64
 	duplicateCount := 0
 
-	for _, memory := range memories {
-		embedContent := memory.WhenToUse + " " + memory.Content
+	for i, memory := range memories {
+		// 对齐 Python: if current_embedding is None → warn + continue（丢弃该条，
+		// 不加入 unique_memories）。保留会绕过相似度比较，盲写重复记忆。
 		var emb []float64
-		var err error
-		if embeddingModel != nil {
-			emb, err = embeddingModel.Embed(ctx, embedContent)
-			if err != nil {
-				logger.Warn(logComponent).Err(err).Msg("Failed to generate embedding for deduplication")
-			}
+		if i < len(batchEmbeddings) {
+			emb = batchEmbeddings[i]
 		}
-
 		if emb == nil {
-			logger.Warn(logComponent).Msg("Embedding is nil, skipping deduplication check")
-			uniqueMemories = append(uniqueMemories, memory)
+			logger.Warn(logComponent).Str("when_to_use", memory.WhenToUse).Msg("Failed to generate embedding for memory, skipping")
 			continue
 		}
 

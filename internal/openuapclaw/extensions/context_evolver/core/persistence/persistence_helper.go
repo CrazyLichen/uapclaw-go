@@ -283,11 +283,13 @@ func (h *MemoryPersistenceHelper) saveJSON(userID, algoName string, nodesDict ma
 	if h.jsonConnector.Exists(path) {
 		loaded, err := h.jsonConnector.LoadFromFile(path)
 		if err != nil {
+			// 对齐 Python: _save_json 无 try/except，load_from_file 抛异常即中断
+			// （json_file_connector.load_from_file 记 error 后 raise）。
+			// 继续写入会用本批数据整文件覆盖，静默丢失该 user+algo 全部历史记忆。
 			logger.Error(logComponent).Str("path", path).Err(err).Msg("failed to load existing JSON")
-			// 不阻断，继续写入（对齐 Python 只记日志不中断的行为）
-		} else {
-			existing = loaded
+			return fmt.Errorf("加载已有 JSON 失败(%s): %w", path, err)
 		}
+		existing = loaded
 	}
 
 	// 合并（upsert 语义），对齐 Python dict.update(nodes_dict)

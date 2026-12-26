@@ -88,6 +88,36 @@ type ReasoningBankMemory struct {
 	Label *bool `json:"label,omitempty"`
 }
 
+// TaskMemory 任务记忆类型。
+// 对齐 Python TaskMemory(BaseMemory)。
+// 任务执行中提炼的可复用经验：when_to_use（何时使用）+ content（内容）
+// + helpful/harmful 反馈计数 + section 分类。
+type TaskMemory struct {
+	BaseMemory // 嵌入基类
+	// WhenToUse 使用条件
+	WhenToUse string `json:"when_to_use"`
+	// Content 记忆内容
+	Content string `json:"content"`
+	// HelpfulCount 有帮助计数
+	HelpfulCount int `json:"helpful_count"`
+	// HarmfulCount 有害计数
+	HarmfulCount int `json:"harmful_count"`
+	// Section 记忆分类，默认 "general"
+	Section string `json:"section"`
+}
+
+// PersonalMemory 个人偏好记忆类型。
+// 对齐 Python PersonalMemory(BaseMemory)。
+type PersonalMemory struct {
+	BaseMemory // 嵌入基类
+	// Target 记忆主题
+	Target string `json:"target"`
+	// Content 记忆内容
+	Content string `json:"content"`
+	// ReflectionSubject 反思主题，可选
+	ReflectionSubject *string `json:"reflection_subject,omitempty"`
+}
+
 // ReMeMemoryMetadata ReMe 记忆的元数据。
 // 对齐 Python ReMeMemoryMetadata(BaseModel)。
 type ReMeMemoryMetadata struct {
@@ -214,24 +244,109 @@ func NewReMeMemoryFromVectorNode(node *coreschema.VectorNode) *ReMeMemory {
 	}
 }
 
+// NewTaskMemoryFromVectorNode 从 VectorNode 还原 TaskMemory。
+// 对齐 Python TaskMemory.from_vector_node(node)。
+func NewTaskMemoryFromVectorNode(node *coreschema.VectorNode) *TaskMemory {
+	metadata := node.Metadata
+	return &TaskMemory{
+		BaseMemory: BaseMemory{
+			WorkspaceID: getStringField(metadata, "workspace_id", "default"),
+		},
+		Content:      getStringField(metadata, "content", ""),
+		WhenToUse:    getStringField(metadata, "when_to_use", ""),
+		HelpfulCount: getIntField(metadata, "helpful_count"),
+		HarmfulCount: getIntField(metadata, "harmful_count"),
+		Section:      getStringField(metadata, "section", "general"),
+	}
+}
+
+// ToVectorNode 实现 MemoryInterface 接口。
+// 对齐 Python TaskMemory.to_vector_node()。
+func (m TaskMemory) ToVectorNode() *coreschema.VectorNode {
+	contentHash := md5Hash(m.Content)
+	nodeID := fmt.Sprintf("task_%s_%s", m.WorkspaceID, contentHash)
+	embeddingContent := fmt.Sprintf("When to use: %s\n\nContent: %s", m.WhenToUse, m.Content)
+	metadata := map[string]any{
+		"type":          "task_memory",
+		"when_to_use":   m.WhenToUse,
+		"content":       m.Content,
+		"workspace_id":  m.WorkspaceID,
+		"helpful_count": m.HelpfulCount,
+		"harmful_count": m.HarmfulCount,
+		"section":       m.Section,
+	}
+	return coreschema.NewVectorNode(nodeID, embeddingContent, nil, metadata)
+}
+
+// GetScore 计算相关性分数。
+// 对齐 Python TaskMemory.get_score(): (helpful_count + 1) / (harmful_count + 1)
+func (m TaskMemory) GetScore() float64 {
+	return float64(m.HelpfulCount+1) / float64(m.HarmfulCount+1)
+}
+
+// NewPersonalMemoryFromVectorNode 从 VectorNode 还原 PersonalMemory。
+// 对齐 Python PersonalMemory.from_vector_node(node)。
+func NewPersonalMemoryFromVectorNode(node *coreschema.VectorNode) *PersonalMemory {
+	metadata := node.Metadata
+	var refl *string
+	if v, ok := metadata["reflection_subject"]; ok && v != nil {
+		if s, ok := v.(string); ok {
+			refl = &s
+		}
+	}
+	return &PersonalMemory{
+		BaseMemory: BaseMemory{
+			WorkspaceID: getStringField(metadata, "workspace_id", "default"),
+		},
+		Content:           getStringField(metadata, "content", ""),
+		Target:            getStringField(metadata, "target", ""),
+		ReflectionSubject: refl,
+	}
+}
+
+// ToVectorNode 实现 MemoryInterface 接口。
+// 对齐 Python PersonalMemory.to_vector_node()。
+func (m PersonalMemory) ToVectorNode() *coreschema.VectorNode {
+	contentHash := md5Hash(m.Content)
+	nodeID := fmt.Sprintf("personal_%s_%s", m.WorkspaceID, contentHash)
+	embeddingContent := fmt.Sprintf("About: %s\n\nContent: %s", m.Target, m.Content)
+	var refl any
+	if m.ReflectionSubject != nil {
+		refl = *m.ReflectionSubject
+	}
+	metadata := map[string]any{
+		"type":               "personal_memory",
+		"target":             m.Target,
+		"content":            m.Content,
+		"workspace_id":       m.WorkspaceID,
+		"reflection_subject": refl,
+	}
+	return coreschema.NewVectorNode(nodeID, embeddingContent, nil, metadata)
+}
+
 // VectorNodeToMemory 按 metadata.type 分发，将 VectorNode 转换为对应的 Memory 类型。
 // 对齐 Python vector_node_to_memory(node) 工厂函数（io_schema.py 中无此函数，
 // 但 memory.py 中有，此处提供统一分发能力）。
 func VectorNodeToMemory(node *coreschema.VectorNode) (MemoryInterface, error) {
-	typeVal, ok := node.Metadata["type"]
-	if !ok {
-		return nil, fmt.Errorf("VectorNodeToMemory: 缺少 metadata.type 字段")
-	}
-	typeStr, ok := typeVal.(string)
-	if !ok {
-		return nil, fmt.Errorf("VectorNodeToMemory: metadata.type 不是字符串: %T", typeVal)
+	typeStr := "task_memory"
+	if typeVal, ok := node.Metadata["type"]; ok {
+		var isStr bool
+		typeStr, isStr = typeVal.(string)
+		if !isStr {
+			return nil, fmt.Errorf("VectorNodeToMemory: metadata.type 不是字符串: %T", typeVal)
+		}
 	}
 
 	switch typeStr {
-	case "ace_memory":
-		return NewACEMemoryFromVectorNode(node), nil
+	case "task_memory":
+		return NewTaskMemoryFromVectorNode(node), nil
+	case "personal_memory":
+		return NewPersonalMemoryFromVectorNode(node), nil
 	case "reasoning_bank_memory":
 		return NewReasoningBankMemoryFromVectorNode(node), nil
+	// Go 侧补充的两种（Python 的 ReMe/ACE 走各自模块反序列化，Go 统一走此分派）
+	case "ace_memory":
+		return NewACEMemoryFromVectorNode(node), nil
 	case "reme_memory":
 		return NewReMeMemoryFromVectorNode(node), nil
 	default:
