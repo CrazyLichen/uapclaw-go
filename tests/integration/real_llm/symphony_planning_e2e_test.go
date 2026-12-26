@@ -119,10 +119,16 @@ func (s *SymphonyPlanningE2ESuite) TestPlanning_BeamRealService() {
 		return nil
 	})
 	s.Require().NoError(planErr)
-	s.NotEmpty(result["recommended_plans"], "beam 应产出计划")
-	if _, ok := result["beam_search"]; !ok {
-		s.Require().Fail("应有 beam_search 快照")
-	}
+	s.Require().Contains(result, "planned_graph", "public plan 应返回 planned_graph（对齐 service.py:302）")
+	plannedGraph, ok := result["planned_graph"].(map[string]any)
+	s.Require().True(ok)
+	graph, ok := plannedGraph["graph"].(map[string]any)
+	s.Require().True(ok)
+	s.Equal("planned_graph", graph["type"])
+	s.Equal(true, graph["directed"])
+	metadata := graph["metadata"].(map[string]any)
+	status := metadata["status"].(string)
+	s.Contains([]string{"ready", "needs_input", "no_plan"}, status)
 	if len(events) == 0 || events[0] != "plan_started" || events[len(events)-1] != "plan_completed" {
 		s.Require().Failf("进度事件序列异常: %s", fmt.Sprint(events))
 	}

@@ -10,10 +10,11 @@ import (
 	"os"
 	"testing"
 
+	"path/filepath"
+
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 
-	artifactstore "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration/artifacts"
 	swarmcommon "github.com/uapclaw/uapclaw-go/internal/swarm/common"
 	swarmsymphony "github.com/uapclaw/uapclaw-go/internal/swarm/runtime/symphony"
 )
@@ -70,19 +71,8 @@ func (s *LLMSmokeSuite) SetupTest() {
 		"evolution": map[string]any{"flow": map[string]any{"enabled": true}},
 	})
 	config.Enabled = true
-	// 16.10 观测门禁：静态图必须先发布（观察服务 currentStaticIndex 要求）
-	store := artifactstore.NewGraphArtifactStore(config.Paths.GraphDir)
-	if _, err := store.Publish(map[string]any{
-		"schema_version":  "1.0",
-		"generated_at":    "2026-08-25T00:00:00+00:00",
-		"source_snapshot": map[string]any{"snapshot_id": "1"},
-		"capabilities":    []any{},
-		"nodes":           []any{},
-		"edges":           []any{},
-		"lookup":          map[string]any{},
-	}, "1"); err != nil {
-		s.T().Fatalf("publish static graph: %v", err)
-	}
+	// 16.10 观测真身要求发布静态图（与 16.8a fake 链夹具同源）。
+	publishFlowStaticFixture(s.T(), filepath.Join(s.root, "graph"))
 	s.svc = swarmsymphony.NewSwarmSymphonyService()
 	s.svc.ConfigProvider = func() (*swarmcommon.SymphonyConfig, error) { return config, nil }
 	// 推送缝直吞（冒烟只验证候选产出，不验证卡片投递）

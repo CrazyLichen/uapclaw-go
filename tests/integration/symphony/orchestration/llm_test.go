@@ -148,11 +148,15 @@ func TestRealModelPlanBeamSmoke(t *testing.T) {
 	if err != nil {
 		t.Fatalf("真模型 beam plan 失败: %v", err)
 	}
-	if _, ok := result["planned_graph"]; !ok {
+	planned, ok := result["planned_graph"].(map[string]any)
+	if !ok {
 		t.Fatal("应有 planned_graph")
 	}
-	decision := result["decision"].(map[string]any)
-	if _, ok := decision["judge_llm_call_count"]; !ok {
-		t.Fatal("decision 应含 judge 计数字段")
+	graph, ok := planned["graph"].(map[string]any)
+	if !ok {
+		t.Fatal("planned_graph 应含 graph")
+	}
+	if graph["type"] != "planned_graph" {
+		t.Fatalf("graph.type = %v, want planned_graph", graph["type"])
 	}
 }
