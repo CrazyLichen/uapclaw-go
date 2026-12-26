@@ -959,8 +959,10 @@ func WithCreateInstanceAgentDefinition(agentDefinition map[string]any) CreateIns
 // AgentManager 会用共享的那本覆盖（SetAgentRuntime）。
 func NewUapClaw() *UapClawSwarm {
 	appCtx, appCancel := context.WithCancel(context.Background())
+	sm := skill.NewSkillManager(workspace.AgentWorkspaceDir())
+	sm.SetSymphonyService(swarmtools.GetSwarmSymphonyService())
 	uc := &UapClawSwarm{
-		skillManager:       skill.NewSkillManager(workspace.AgentWorkspaceDir()),
+		skillManager:       sm,
 		agentConfigService: NewAgentConfigService(workspace.WorkspaceDir()),
 		appCtx:             appCtx,
 		appCancel:          appCancel,
