@@ -488,9 +488,14 @@ func (am *AbilityManager) ReorderTools(orderedNames []string) {
 
 // ListToolInfo 获取 ToolInfo 列表供 LLM function calling 消费。
 // names 非空时只返回指定名称的工具；为空时返回全部。
+//
+// 锁语义：方法体含 MCP 懒加载的注册副作用（写 am.tools，对应 Python
+// list_tool_info 内的 self.add(existing_card)），因此读段持 RLock、写段升级
+// Lock。Go 平台偏差：Python 单线程 asyncio 事件循环无并发写（ability_manager.py
+// 无锁），Go 侧为多 goroutine 安全补锁——持 RLock 写 map 是未定义行为
+// （concurrent map writes），不能整方法套 RLock。
 func (am *AbilityManager) ListToolInfo(ctx context.Context, names []string, mcpServerName ...string) ([]schema.ToolInfoInterface, error) {
 	am.mu.RLock()
-	defer am.mu.RUnlock()
 
 	var toolInfos []schema.ToolInfoInterface
 
@@ -557,8 +562,13 @@ func (am *AbilityManager) ListToolInfo(ctx context.Context, names []string, mcpS
 
 	// 4. MCP 懒加载：遍历 mcpServers，通过 ResourceMgr 获取 MCP 工具信息，
 	//    重命名为 mcp_{serverName}_{toolName}，注册到 am.tools 并追加到结果。
+	//    写段升级写锁：读段已在上方 RUnlock（GetMcpToolInfos 含网络/磁盘 IO，
+	//    也不宜持锁跨调用）。
 	// Python: AbilityManager.list_tool_info() L506-518
-	if am.resourceMgr != nil && len(am.mcpServers) > 0 {
+	am.mu.RUnlock()
+	if am.resourceMgr != nil {
+		am.mu.Lock()
+		defer am.mu.Unlock()
 		for mcpServerName, mcpServer := range am.mcpServers {
 			mcpServerID := mcpServer.ServerID
 			mcpToolInfos, mcpErr := am.resourceMgr.GetMcpToolInfos(ctx, "", mcpServerID)

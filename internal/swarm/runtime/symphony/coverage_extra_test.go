@@ -345,7 +345,9 @@ func TestServiceCandidates段(t *testing.T) {
 		t.Fatalf("list2 = %v", list2)
 	}
 	req2 := svc.RequestExperienceCandidate(context.Background(), "r", 1, "s", "c")
-	if req2["reason"] != "unknown_candidate" {
+	// 16.8a 勘误：真数据源契约对齐 Python service.py:1008 candidate_not_found
+	// （旧桩断言 unknown_candidate 与真相不符）
+	if req2["reason"] != "candidate_not_found" {
 		t.Fatalf("req2 = %v", req2)
 	}
 }

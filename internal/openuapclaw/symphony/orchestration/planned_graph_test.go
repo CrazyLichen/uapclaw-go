@@ -32,13 +32,13 @@ func TestBuildPlannedGraph_结构(t *testing.T) {
 	if metadata["status"] != "ready" || metadata["reason"] != "r" {
 		t.Fatalf("metadata = %v", metadata)
 	}
-	if len(graph["nodes"].(map[string]map[string]any)) != 2 {
+	if len(graph["nodes"].(map[string]any)) != 2 {
 		t.Fatalf("nodes = %v", graph["nodes"])
 	}
-	if len(graph["edges"].([]map[string]any)) != 1 {
+	if len(graph["edges"].([]any)) != 1 {
 		t.Fatalf("edges = %v", graph["edges"])
 	}
-	edge := graph["edges"].([]map[string]any)[0]
+	edge := graph["edges"].([]any)[0].(map[string]any)
 	if edge["relation"] != "can_feed" || edge["source"] != "a" || edge["target"] != "b" {
 		t.Fatalf("edge = %v", edge)
 	}

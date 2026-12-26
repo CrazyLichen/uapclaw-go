@@ -28,6 +28,7 @@ import (
 	pathutil "github.com/uapclaw/uapclaw-go/internal/common/utils/path"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
+	mcptypes "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/tool/mcp/types"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner/resources_manager"
 	mcpconfig "github.com/uapclaw/uapclaw-go/internal/swarm/common"
@@ -140,10 +141,18 @@ func (s *McpConnectorSuite) TestRegisterConnectListRegisterAdapterDisconnectDele
 	adapter.SetSessionChildForTest(live)
 	s.Require().NoError(adapter.RegisterMcpByName(s.T().Context(), name),
 		"按名注册应成功（真实 stdio 连接）")
-	s.Require().True(adapter.RegisteredMcpHasName(name))
+	// Python 语义：簿记落在实际注册的 adapter（register_mcp_by_name 只在
+	// _instance 非 None 的 target 上调 register_mcp_server）——本测试 parent
+	// 无 live 实例，注册与簿记都落在 live 子适配器。
+	s.Require().GreaterOrEqual(live.registered[name], 1, "live 子适配器应完成按名注册")
 	// ResourceMgr 侧真连接落位：server 配置可查（工具物化是懒加载，由
 	// AbilityManager 驱动——全链由 swarm/mcpagent 套件覆盖）
-	serverID := adapter.RegisteredMcpServerIDForTest(name)
+	serverID := ""
+	for id, cfg := range live.RegisteredMcpServersSnapshot() {
+		if cfg.ServerName == name {
+			serverID = id
+		}
+	}
 	s.Require().NotEmpty(serverID, "已注册 server_id 应可查")
 	registeredCfg, cfgErr := runner.GetResourceMgr().GetMcpServerConfig(serverID)
 	s.Require().NoError(cfgErr)
@@ -160,15 +169,40 @@ func (s *McpConnectorSuite) TestRegisterConnectListRegisterAdapterDisconnectDele
 	s.Require().Nil(mcp.GetMcpRecord(name))
 }
 
-// liveFakeChild 带 live 实例语义的子适配器替身：RegisterMcpByName 内执行
-// ResourceMgr.AddMcpServer 真实 stdio 连接。
+// liveFakeChild 带 live 实例语义的子适配器替身：RegisterMcpServerInstance 内
+// 执行 ResourceMgr.AddMcpServer 真实 stdio 连接（register_mcp_by_name 的
+// adapter 级注册步骤经该缝落位）。
 type liveFakeChild struct {
 	testhelpers.FakeAgentAdapter
-	registered map[string]int
+	registered    map[string]int
+	registeredCfg map[string]*mcptypes.McpServerConfig
 }
 
 func newLiveFakeChild(t *testing.T, _ string) *liveFakeChild {
-	return &liveFakeChild{registered: map[string]int{}}
+	return &liveFakeChild{registered: map[string]int{}, registeredCfg: map[string]*mcptypes.McpServerConfig{}}
+}
+
+// RegisterMcpServerInstance adapter 级单实例注册：真实 stdio 连接。
+func (f *liveFakeChild) RegisterMcpServerInstance(ctx context.Context, cfg *mcptypes.McpServerConfig, _ string) error {
+	if cfg == nil {
+		return fmt.Errorf("mcp invalid entry")
+	}
+	if _, err := runner.GetResourceMgr().AddMcpServer(ctx, cfg,
+		resources_manager.WithMcpTag(resources_manager.Tag("agent.mcp"))); err != nil {
+		return err
+	}
+	f.registered[cfg.ServerName]++
+	f.registeredCfg[cfg.ServerID] = cfg
+	return nil
+}
+
+func (f *liveFakeChild) RegisteredMcpServersSnapshot() map[string]*mcptypes.McpServerConfig {
+	return f.registeredCfg
+}
+
+func (f *liveFakeChild) UnregisterMcpServerByID(ctx context.Context, serverID string) error {
+	_, err := runner.GetResourceMgr().RemoveMcpServer(ctx, serverID)
+	return err
 }
 
 func (f *liveFakeChild) RegisterMcpByName(ctx context.Context, name string) error {
@@ -183,12 +217,7 @@ func (f *liveFakeChild) RegisterMcpByName(ctx context.Context, name string) erro
 	if cfg == nil {
 		return fmt.Errorf("mcp '%s' invalid entry", name)
 	}
-	if _, err := runner.GetResourceMgr().AddMcpServer(ctx, cfg,
-		resources_manager.WithMcpTag(resources_manager.Tag("agent.mcp"))); err != nil {
-		return err
-	}
-	f.registered[name]++
-	return nil
+	return f.RegisterMcpServerInstance(ctx, cfg, "agent.mcp")
 }
 
 func (f *liveFakeChild) UnregisterMcpByName(_ context.Context, _ string) error { return nil }

@@ -9,9 +9,8 @@ import (
 // OrderedFailover 顺序故障转移策略。
 // ← strategy/ordered_failover.py:11 OrderedFailoverStrategy
 //
-// Always choose the first deployment in the given (already availability-
-// filtered) order. Availability filtering is owned by the router; state is
-// the single source of truth.（py:13-15 原文）
+// 始终选择给定顺序（已做可用性过滤）中的首个 deployment。可用性
+// 过滤由 router 负责，state 是唯一事实源。（py:13-15 原文）
 type OrderedFailover struct{}
 
 // ──────────────────────────── 导出函数 ────────────────────────────

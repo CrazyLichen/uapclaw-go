@@ -7,9 +7,11 @@ package common
 
 import (
 	"fmt"
+	configutil "github.com/uapclaw/uapclaw-go/internal/common/config"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 )
 
 // ──────────────────────────── 常量 ────────────────────────────
@@ -151,10 +153,13 @@ func EvolutionFlowEnabled(config any) bool {
 // config nil 时 Go 侧经 ConfigProvider 注入——语言层承载见 configProvider）。
 func LoadSymphonyConfig(config map[string]any) (*SymphonyConfig, error) {
 	if config == nil {
+		configProviderMu.Lock()
 		if configProvider == nil {
 			configProvider = defaultConfigProvider
 		}
-		loaded, err := configProvider()
+		loader := configProvider
+		configProviderMu.Unlock()
+		loaded, err := loader()
 		if err != nil {
 			return nil, err
 		}
@@ -239,14 +244,26 @@ func ResolveSymphonyEvolutionEnabledFlag(value any) bool {
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
-// configProvider get_config 注入缝（Python from jiuwenswarm.common.config import get_config
-// 的语言层承载；server 侧装配时注入真身）。
-var configProvider func() (map[string]any, error)
+// configProvider get_config 注入缝（Python from jiuwenswarm.common.config import
+// get_config 的语言层承载）。生产缺省直读 config.yaml（与 legacyConfigMap/
+// swarmLoadConfig 同款惯例——D-16.7-5.2 勘误后语义）；注入缝仅测试面使用
+// （orchestration rail coverage / build chain 套件替换真身）。
+// configProviderMu 保护注入缝的读写（22.10 批竞态防线）：后台构建 goroutine
+// 与热重载/测试装配可能并发访问该全局。
+var (
+	configProvider   func() (map[string]any, error)
+	configProviderMu sync.Mutex
+)
 
-// defaultConfigProvider 默认读取缝（无 config 包依赖时回空配置——
-// Python get_config() or {} 等价）。
+// defaultConfigProvider 默认读取缝（D-16.7-5.2 勘误：原实现恒回空 map，导致
+// symphony 工具集 invoke 期 IsEnabled(nil) 恒 false——Python load_symphony_config
+// (None) 是 get_config() or {} 直读全局配置（symphony_config.py:112-118），非注入。
 func defaultConfigProvider() (map[string]any, error) {
-	return map[string]any{}, nil
+	c, err := configutil.New("", configutil.WithNormalize(configutil.NormalizeConfig))
+	if err != nil {
+		return map[string]any{}, err
+	}
+	return c.Load()
 }
 
 // AgentWorkspaceDirForSymphony 工作区目录（对齐 get_agent_workspace_dir；
@@ -458,15 +475,20 @@ func expandUser(p string) string {
 
 // ConfigProvider 读取当前配置读取缝（测试/装配面取值用）。
 func ConfigProvider() (map[string]any, error) {
-	if configProvider == nil {
+	configProviderMu.Lock()
+	loader := configProvider
+	configProviderMu.Unlock()
+	if loader == nil {
 		return nil, nil
 	}
-	return configProvider()
+	return loader()
 }
 
 // SetSymphonyConfigLoader 注入 config.yaml 读取缝（对齐 load_symphony_config
 // 内部 from jiuwenswarm.common.config import get_config 的语言层承载——
 // server 侧装配时注入真身，未注入时回空配置）。
 func SetSymphonyConfigLoader(loader func() (map[string]any, error)) {
+	configProviderMu.Lock()
+	defer configProviderMu.Unlock()
 	configProvider = loader
 }

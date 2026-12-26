@@ -3,6 +3,7 @@ package adapter
 import (
 	"context"
 
+	ceiface "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/interface"
 	sessioninterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/interfaces"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
@@ -186,4 +187,17 @@ type GatewayDisconnectHandler interface {
 	// AbortOnGatewayDisconnect Gateway 断连时全局中止。
 	// Python: JiuWenClawDeepAdapter.abort_on_gateway_disconnect() (line 3539-3578)
 	AbortOnGatewayDisconnect(ctx context.Context)
+}
+
+// PostCompactUsageSnapshotter 手动压缩后由 agent 侧构造带归属的用量快照。
+// D-8 回收（25.1e spec）：Python build_context_usage_snapshot
+// (react_agent.py:1619) 在 react_agent 内部合成 ctx 构造快照，归属
+// （team_id/agent_id/member_name/agent_path/invocation_id）齐套；adapter 层
+// 无归属解析入口，故以能力探测窄接口调用（同 ContextCompressor 先例，
+// 方向=adapter 调 agent 能力，规则 10.2 不进 DeepAgentInterface）。
+type PostCompactUsageSnapshotter interface {
+	// BuildPostCompactUsageSnapshot 构造手动压缩后的累计用量快照；
+	// modelCtx 为 nil（无上下文）时返回 nil。
+	BuildPostCompactUsageSnapshot(ctx context.Context, session sessioninterfaces.SessionFacade,
+		modelCtx ceiface.ModelContext, requestID string, attribution map[string]any) (map[string]any, error)
 }

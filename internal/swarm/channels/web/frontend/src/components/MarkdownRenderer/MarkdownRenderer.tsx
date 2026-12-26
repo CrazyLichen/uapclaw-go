@@ -1,6 +1,5 @@
 import { createContext, useContext, useMemo, type AnchorHTMLAttributes, type HTMLAttributes, type ImgHTMLAttributes } from 'react';
-import ReactMarkdown from 'react-markdown';
-import remarkBreaks from 'remark-breaks';
+import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import { preprocessKbCitationTags, stripIncompleteCitationTag } from '../../utils/citationMarkdown';
 import type { Element as HastElement } from 'hast';
 import { unescapeLiteralNewlines } from '../../utils/finalContent';
@@ -20,8 +19,6 @@ interface MarkdownRendererProps {
   testId?: string;
   isStreaming?: boolean;
   mermaidCanvasMinHeight?: number;
-  /** 单换行按硬换行渲染（remark-breaks）。默认 false（标准 markdown 软换行折叠）；LLM 自由文本答案（检索测试回答等）开启，避免单 \n 被折叠成空格。 */
-  breaks?: boolean;
   /** 拦截非锚点链接点击。返回 true 表示已处理（阻止默认导航/新开标签）。 */
   onLinkClick?: (href: string, event: React.MouseEvent<HTMLAnchorElement>) => boolean | void;
 }
@@ -104,6 +101,15 @@ function MarkdownImg({ src, alt, ...props }: ImgHTMLAttributes<HTMLImageElement>
   return <img src={kbimgImgSrc(src)} alt={alt} loading="lazy" {...props} />;
 }
 
+// kbimgUrlTransform react-markdown 10 的 defaultUrlTransform 会把非安全协议
+// （kbimg:// 不在白名单）清空为空串，导致 MarkdownImg 拿不到占位、kbimg://
+// 改写永远不执行（裂图且无网络请求）。这里放行 kbimg:// 自定义 scheme，
+// 其余 URL 仍交默认消毒。
+function kbimgUrlTransform(url: string): string {
+  if (url.startsWith('kbimg://')) return url;
+  return defaultUrlTransform(url);
+}
+
 const MARKDOWN_COMPONENTS = {
   a: MarkdownLink,
   img: MarkdownImg,
@@ -111,7 +117,7 @@ const MARKDOWN_COMPONENTS = {
   table: MarkdownTable,
 };
 
-export function MarkdownRenderer({ content, className, testId, isStreaming = false, mermaidCanvasMinHeight, breaks = false, onLinkClick }: MarkdownRendererProps): JSX.Element {
+export function MarkdownRenderer({ content, className, testId, isStreaming = false, mermaidCanvasMinHeight, onLinkClick }: MarkdownRendererProps): JSX.Element {
   // 2026-12-30 B2 批：KB 引用协议（对齐 WeKnora chatMarkdownRenderer.ts:512-513
   // citationSafeText→preserveCitationTags 预处理位）：①流式半截 <kb/> tag 剥离；
   // ②<kb doc chunk_id/> → kb-cite:// markdown 链接（MarkdownLink 渲染徽标）
@@ -129,9 +135,10 @@ export function MarkdownRenderer({ content, className, testId, isStreaming = fal
           <MermaidCanvasMinHeightContext.Provider value={mermaidCanvasMinHeight}>
             <MarkdownLinkClickContext.Provider value={onLinkClick}>
               <ReactMarkdown
-                remarkPlugins={breaks ? [...MARKDOWN_REMARK_PLUGINS, remarkBreaks] : MARKDOWN_REMARK_PLUGINS}
+                remarkPlugins={MARKDOWN_REMARK_PLUGINS}
                 rehypePlugins={includeMathML ? MARKDOWN_REHYPE_PLUGINS : MARKDOWN_REHYPE_HTML_ONLY_PLUGINS}
                 components={MARKDOWN_COMPONENTS}
+                urlTransform={kbimgUrlTransform}
               >
                 {markdown}
               </ReactMarkdown>

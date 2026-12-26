@@ -1,4 +1,6 @@
-package harness
+// Package executionsubject 提供执行主体身份与 ctx 绑定，
+// 包职责与文件目录详见 doc.go。
+package executionsubject
 
 import "context"
 

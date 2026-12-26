@@ -5,6 +5,7 @@ import (
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	cm "github.com/uapclaw/uapclaw-go/internal/swarm/gateway/channel_manager"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/gateway/routing"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 )
 
@@ -17,170 +18,14 @@ type NormAndForwardFunc func(msg *schema.Message) bool
 
 // ──────────────────────────── 全局变量 ────────────────────────────
 
-// ForwardReqMethods 仅转发到 Agent 的 Web method 集合。
-// 这些方法的消息会通过 _on_message_cb 转发到 MessageHandler，
-// 同时本地 handler 也会执行返回 ack 响应。
+// ForwardReqMethods 仅转发到 Agent 的 Web method 集合（本体在 schema 包，
+// channel_manager/web 的 HTTP unary 三层路由共用同一事实源）。
 // Python: _FORWARD_REQ_METHODS
-var ForwardReqMethods = map[string]bool{
-	"initialize":                     true,
-	"session.create":                 true,
-	"session.switch":                 true,
-	"acp.tool_response":              true,
-	"team.delete":                    true,
-	"team.mq.publish":                true,
-	"chat.send":                      true,
-	"chat.interrupt":                 true,
-	"chat.resume":                    true,
-	"chat.user_answer":               true,
-	"history.get":                    true,
-	"browser.start":                  true,
-	"skills.marketplace.list":        true,
-	"skills.list":                    true,
-	"skills.installed":               true,
-	"skills.get":                     true,
-	"skills.toggle":                  true,
-	"skills.install":                 true,
-	"skills.import_local":            true,
-	"skills.import_upload":           true,
-	"skills.marketplace.add":         true,
-	"skills.marketplace.remove":      true,
-	"skills.marketplace.toggle":      true,
-	"skills.uninstall":               true,
-	"skills.skillnet.search":         true,
-	"skills.skillnet.install":        true,
-	"skills.skillnet.install_status": true,
-	"skills.skillnet.evaluate":       true,
-	"skills.clawhub.get_token":       true,
-	"skills.clawhub.set_token":       true,
-	"skills.clawhub.search":          true,
-	"skills.clawhub.download":        true,
-	"skills.teamskillshub.info":      true,
-	"skills.teamskillshub.init":      true,
-	"skills.teamskillshub.validate":  true,
-	"skills.teamskillshub.pack":      true,
-	"skills.teamskillshub.search":    true,
-	"skills.teamskillshub.install":   true,
-	"skills.teamskillshub.publish":   true,
-	"skills.teamskillshub.delete":    true,
-	"skills.evolution.status":        true,
-	"skills.evolution.get":           true,
-	"skills.evolution.save":          true,
-	"plugins.list":                   true,
-	"plugins.install":                true,
-	"plugins.uninstall":              true,
-	"plugins.enable":                 true,
-	"plugins.disable":                true,
-	"plugins.reload":                 true,
-	"extensions.list":                true,
-	"extensions.import":              true,
-	"extensions.delete":              true,
-	"extensions.toggle":              true,
-	// MCP 连接器（Python _FORWARD_REQ_METHODS 的 mcp.* 子集，b-skip-1：
-	// install/uninstall/wait_auth/oauth.start 未移植故不登记）
-	"mcp.list":               true,
-	"mcp.show":               true,
-	"mcp.connect":            true,
-	"mcp.cancel_connect":     true,
-	"mcp.disconnect":         true,
-	"mcp.register_custom":    true,
-	"mcp.delete_custom":      true,
-	"mcp.save_credentials":   true,
-	"team.snapshot":          true,
-	"team.history.get":       true,
-	"agents.list":            true,
-	"agents.get":             true,
-	"agents.create":          true,
-	"agents.update":          true,
-	"agents.delete":          true,
-	"agents.enable":          true,
-	"agents.disable":         true,
-	"agents.tools_list":      true,
-	"schedule.check_config":  true,
-	"schedule.update_config": true,
-	"schedule.create":        true,
-	"schedule.run":           true,
-	"schedule.list":          true,
-	"schedule.status":        true,
-	"schedule.logs":          true,
-	"schedule.cancel":        true,
-	"schedule.delete":        true,
-}
+var ForwardReqMethods = routing.ForwardReqMethods
 
 // ForwardNoLocalHandlerMethods 仅转发、无本地 handler 的方法集合。
-// 这些方法的消息仅通过 _on_message_cb 转发，本地没有对应 handler。
-// 与 ForwardReqMethods 的差集即为"既有转发又有本地 handler"的方法
-// （如 chat.send、chat.interrupt 等）。
 // Python: _FORWARD_NO_LOCAL_HANDLER_METHODS
-var ForwardNoLocalHandlerMethods = map[string]bool{
-	"initialize":                     true,
-	"session.create":                 true,
-	"session.switch":                 true,
-	"acp.tool_response":              true,
-	"team.delete":                    true,
-	"browser.start":                  true,
-	"team.snapshot":                  true,
-	"team.history.get":               true,
-	"team.mq.publish":                true,
-	"skills.marketplace.list":        true,
-	"skills.list":                    true,
-	"skills.installed":               true,
-	"skills.get":                     true,
-	"skills.toggle":                  true,
-	"skills.install":                 true,
-	"skills.import_local":            true,
-	"skills.import_upload":           true,
-	"skills.marketplace.add":         true,
-	"skills.marketplace.remove":      true,
-	"skills.marketplace.toggle":      true,
-	"skills.uninstall":               true,
-	"skills.skillnet.search":         true,
-	"skills.skillnet.install":        true,
-	"skills.skillnet.install_status": true,
-	"skills.skillnet.evaluate":       true,
-	"skills.clawhub.get_token":       true,
-	"skills.clawhub.set_token":       true,
-	"skills.clawhub.search":          true,
-	"skills.clawhub.download":        true,
-	"skills.teamskillshub.info":      true,
-	"skills.teamskillshub.init":      true,
-	"skills.teamskillshub.validate":  true,
-	"skills.teamskillshub.pack":      true,
-	"skills.teamskillshub.search":    true,
-	"skills.teamskillshub.install":   true,
-	"skills.teamskillshub.publish":   true,
-	"skills.teamskillshub.delete":    true,
-	"skills.evolution.status":        true,
-	"skills.evolution.get":           true,
-	"skills.evolution.save":          true,
-	"plugins.list":                   true,
-	"plugins.install":                true,
-	"plugins.uninstall":              true,
-	"plugins.enable":                 true,
-	"plugins.disable":                true,
-	"plugins.reload":                 true,
-	"extensions.list":                true,
-	"extensions.import":              true,
-	"extensions.delete":              true,
-	"extensions.toggle":              true,
-	// MCP 连接器（Python _FORWARD_NO_LOCAL_HANDLER_METHODS 的 mcp.* 子集，
-	// 网关无本地 handler 纯转发；b-skip-1 未移植族不登记）
-	"mcp.list":             true,
-	"mcp.show":             true,
-	"mcp.connect":          true,
-	"mcp.cancel_connect":   true,
-	"mcp.disconnect":       true,
-	"mcp.register_custom":  true,
-	"mcp.delete_custom":    true,
-	"mcp.save_credentials": true,
-	"agents.list":          true,
-	"agents.get":           true,
-	"agents.create":        true,
-	"agents.update":        true,
-	"agents.delete":        true,
-	"agents.enable":        true,
-	"agents.disable":       true,
-	"agents.tools_list":    true,
-}
+var ForwardNoLocalHandlerMethods = routing.ForwardNoLocalHandlerMethods
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 

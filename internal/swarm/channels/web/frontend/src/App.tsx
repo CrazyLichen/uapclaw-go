@@ -217,6 +217,11 @@ import {
   setTrajectoryDiagnosisEnabled,
   useTrajectoryDiagnosisEnabled,
 } from './features/trajectory/diagnosis/diagnosisFeatureConfig';
+import {
+  normalizeTrajectoryUiEnabled,
+  setTrajectoryUiEnabled,
+  useTrajectoryUiEnabled,
+} from './features/trajectory/featureConfig';
 import './App.css';
 import { setComfyuiWorkflowEnabled } from './features/designer/comfyuiFeatureConfig';
 import { setTeamOrganizationUiEnabled } from './features/teamOrganization/featureConfig';
@@ -536,6 +541,7 @@ function AppContent({
   const loadPersonalContextConfig = usePersonalContextStore((s) => s.loadConfig);
   const [serverConfig, setServerConfig] = useState<Record<string, unknown> | null>(null);
   const trajectoryDiagnosisEnabled = useTrajectoryDiagnosisEnabled();
+  const trajectoryUiEnabled = useTrajectoryUiEnabled();
   const [configError, setConfigError] = useState<string | null>(null);
   const [initialDataLoaded, setInitialDataLoaded] = useState(false);
   const [restartModalOpen, setRestartModalOpen] = useState(false);
@@ -922,22 +928,23 @@ function AppContent({
   const requestedChatSurfaceView: ChatSurfaceView = surfaceModeSupported
     ? (chatSurfaceViews[sessionId] ?? 'chat')
     : 'chat';
-  // The standalone chat/trajectory tabs were removed; only the diagnosis entry remains.
+  // D-22.11-1：轨迹 tab Go 侧超前放出（上游仍锁死 trajectory=null）。
+  // 开关关闭时维持原"仅诊断入口"语义；开启后 trajectory 视图可用。
   const chatSurfaceView: ChatSurfaceView = (
-    requestedChatSurfaceView === 'trajectory'
+    (requestedChatSurfaceView === 'trajectory' && !trajectoryUiEnabled)
     || (requestedChatSurfaceView === 'diagnosis' && !diagnosisEntryAvailable)
   )
     ? 'chat'
     : requestedChatSurfaceView;
   const selectChatSurfaceView = useCallback((nextView: ChatSurfaceView) => {
-    if (nextView === 'trajectory') return;
+    if (nextView === 'trajectory' && !trajectoryUiEnabled) return;
     if (nextView === 'diagnosis') setDiagnosisUiRequested(true);
     setChatSurfaceViews((current) => (
       current[sessionId] === nextView
         ? current
         : { ...current, [sessionId]: nextView }
     ));
-  }, [sessionId]);
+  }, [sessionId, trajectoryUiEnabled]);
   // The chat header entry opens the diagnosis view, and leaves it for the chat.
   const toggleDiagnosisView = useCallback(() => {
     selectChatSurfaceView(chatSurfaceView === 'diagnosis' ? 'chat' : 'diagnosis');
@@ -2134,6 +2141,9 @@ function AppContent({
       setRSIFeatureEnabled(normalizeRSIEnabled(config.rsi_enabled));
       setTrajectoryDiagnosisEnabled(
         normalizeTrajectoryDiagnosisEnabled(config.trajectory_ui_diagnosis_enabled),
+      );
+      setTrajectoryUiEnabled(
+        normalizeTrajectoryUiEnabled(config.trajectory_ui_enabled),
       );
       setTeamOrganizationUiEnabled(config.team_organization_ui_enabled);
       setComfyuiWorkflowEnabled(config.comfyui_workflow_enabled);
@@ -4771,11 +4781,28 @@ const showWorkspaceDivider = effectiveTeamAreaExpanded && !showConversationNotFo
                     mode={mode}
                     onViewChange={selectChatSurfaceView}
                     tabListLabel={t('trajectory.tabs.aria')}
-                    trajectory={null}
-                    trajectoryEnabled={false}
+                    trajectory={(
+                      <Suspense
+                        fallback={(
+                          <div className="trajectory-view-loading">
+                            {t('trajectory.loading')}
+                          </div>
+                        )}
+                      >
+                        <LazyTrajectoryAnalysisPage
+                          active={chatSurfaceView === 'trajectory'}
+                          mode={mode}
+                          sessionId={sessionId}
+                          onBack={leaveDiagnosisView}
+                          onComposerPolicyChange={setDiagnosisComposerPolicy}
+                          onComposerFilled={returnToChatAfterFill}
+                        />
+                      </Suspense>
+                    )}
+                    trajectoryEnabled={trajectoryUiEnabled}
                     trajectoryLabel={t('trajectory.tabs.trajectory')}
                     showNavigation={sessionId !== NEW_CONVERSATION_ID}
-                    trajectoryRequested={false}
+                    trajectoryRequested={trajectoryUiEnabled}
                   />
                 </div>
 

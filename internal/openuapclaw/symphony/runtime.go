@@ -3,19 +3,26 @@ package symphony
 // runtime.go 顶层 Symphony runtime 组合器（一比一对齐 openjiuwen/symphony/runtime.py 267 行；
 // 16.6a 批二前置件——build.py/service.py 的构建/状态/plan 委派全部经本组合器）。
 //
-// 偏差 D-16.6a-b2-1：submit_evolution/_build_graph_evolution_input/capture_graph_snapshot
-// 依赖 observation 的 EvolutionGraph/GraphEvolutionInput/GraphSnapshotRef 与
-// flow.SymphonyFlowEngine（⤴️16.8/16.10 未实装）——沿 16.2 观测桩形态以
-// 「未实装」错误承载；构造/orchestration/close/aclose 为真身。
-// 偏差 D-16.6a-2 同族：async aclose → Go 同步 Close。
+// 16.8a 回填：submit_evolution/_build_graph_evolution_input 真身落地；
+// FlowEngine 转正为 *flow.SymphonyFlowEngine；Aclose Flow 排空段回填。
+// 偏差 D-16.8a-1：graph_engine.SubmitObservation 受理降级（16.10 观测真身回收）。
+// 偏差 D-16.6a-2 同族：async aclose → Go 同步 Close/Aclose。
+// 偏差 D-16.8a-2'：EvolutionGraph pydantic 校验 ⤴️16.10——字典形态承载（D-16.6a-b2-1 延续）。
 
 import (
+	"encoding/json"
 	"fmt"
+	"time"
 
+	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	corellm "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/flow"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/interfaces"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration"
 )
+
+// runtimeLogComponent runtime 组件日志
+const runtimeLogComponent = logger.ComponentAgentCore
 
 // ──────────────────────────── 常量 ────────────────────────────
 
@@ -31,8 +38,8 @@ const (
 type SymphonyRuntime struct {
 	// GraphEngine 图引擎门面
 	GraphEngine *orchestration.SymphonyGraphEngine
-	// FlowEngine Flow 引擎（16.8 未实装，恒 nil）
-	FlowEngine any
+	// FlowEngine Flow 引擎（16.8a 转正；装配双门控下注入）
+	FlowEngine *flow.SymphonyFlowEngine
 	// GraphScopeID 图作用域 ID
 	GraphScopeID string
 	// orchestration 保留 engine 前生命周期/规划入口（对齐 runtime.py:69 注释原文）
@@ -75,7 +82,7 @@ func NewSymphonyRuntime(
 	}
 	return &SymphonyRuntime{
 		GraphEngine:   orchestration.NewSymphonyGraphEngine(orchestrationService, false),
-		FlowEngine:    nil, // 16.8 Flow 未实装
+		FlowEngine:    nil,
 		GraphScopeID:  trimmed,
 		orchestration: orchestrationService,
 	}, nil
@@ -84,10 +91,120 @@ func NewSymphonyRuntime(
 // Orchestration 保留的 pre-engine 生命周期/规划入口（对齐 runtime.py:69 self.orchestration）。
 func (r *SymphonyRuntime) Orchestration() *orchestration.OrchestrationService { return r.orchestration }
 
+// EvolutionSubmitResult 一次图观测与可选 flow 投影的结果（对齐 runtime.py:36）。
+type EvolutionSubmitResult struct {
+	// GraphReceipt 观测受理回执（观测中断时为 nil）
+	GraphReceipt *orchestration.ObservationReceipt
+	// NewCandidates flow 投影产出的组合候选
+	NewCandidates []flow.CombinationCandidate
+}
+
 // SubmitEvolution 提交完整执行图并将成功边投影给 Flow（对齐 runtime.py:80；
-// ⤴️16.10 观测模型/16.8 Flow 未实装——沿 16.2 观测桩形态承载）。
-func (r *SymphonyRuntime) SubmitEvolution(plannedGraph, executionGraph map[string]any, sessionID, captureMode string) (*orchestration.ObservationReceipt, error) {
-	return nil, fmt.Errorf("symphony observation service is not implemented yet (deferred to 16.10)")
+// D-16.8a-1：观测段受理降级——SubmitObservation 收下输入返回合成 receipt）。
+func (r *SymphonyRuntime) SubmitEvolution(plannedGraph, executionGraph map[string]any, sessionID, captureMode string) (*EvolutionSubmitResult, error) {
+	input, err := r.buildGraphEvolutionInput(plannedGraph, executionGraph, sessionID, captureMode)
+	if err != nil {
+		return nil, err
+	}
+	receipt, err := r.GraphEngine.SubmitObservation(input)
+	if err != nil {
+		// 对齐 except Exception → warn + EvolutionSubmitResult(None)
+		logger.Warn(runtimeLogComponent).
+			Str("error_type", fmt.Sprintf("%T", err)).
+			Msg("Symphony graph evolution submission failed")
+		return &EvolutionSubmitResult{GraphReceipt: nil}, nil
+	}
+	projected := successfulExecutionGraph(executionGraph)
+	if r.FlowEngine == nil || projected == nil {
+		return &EvolutionSubmitResult{GraphReceipt: receipt}, nil
+	}
+	candidates, err := r.FlowEngine.Submit(projected)
+	if err != nil {
+		logger.Warn(runtimeLogComponent).
+			Str("error_type", fmt.Sprintf("%T", err)).
+			Msg("Symphony flow evolution submission failed")
+		return &EvolutionSubmitResult{GraphReceipt: receipt}, nil
+	}
+	return &EvolutionSubmitResult{GraphReceipt: receipt, NewCandidates: candidates}, nil
+}
+
+// buildGraphEvolutionInput 规范化图对并组装观测输入（对齐 runtime.py:117；
+// ⤴️16.10 EvolutionGraph/GraphEvolutionInput pydantic 校验——字典形态承载）。
+func (r *SymphonyRuntime) buildGraphEvolutionInput(plannedGraph, executionGraph map[string]any, sessionID, captureMode string) (orchestration.GraphEvolutionInput, error) {
+	graph, isMap := executionGraph["graph"].(map[string]any)
+	if !isMap {
+		return orchestration.GraphEvolutionInput{}, fmt.Errorf("execution_graph.graph must be an object")
+	}
+	evidenceID := trimSpaces(pyStrOf(graph["id"]))
+	if evidenceID == "" {
+		return orchestration.GraphEvolutionInput{}, fmt.Errorf("execution_graph.graph.id must be non-empty")
+	}
+	if captureMode != CaptureModeAgent && captureMode != CaptureModeTeam {
+		return orchestration.GraphEvolutionInput{}, fmt.Errorf("capture_mode must be agent or team")
+	}
+	snapshot := snapshotFromPlan(plannedGraph)
+	if snapshot == nil {
+		snapshot = snapshotFromExecution(executionGraph)
+	}
+	if snapshot == nil {
+		return orchestration.GraphEvolutionInput{}, fmt.Errorf("invoke-start graph snapshot is required")
+	}
+	outcome := taskOutcome(executionGraph)
+	qualityFlags := stringListOrEmpty(executionGraph["quality_flags"])
+	truncated := false
+	for _, flag := range qualityFlags {
+		if flag == "truncated_trace" {
+			truncated = true
+			break
+		}
+	}
+	// EvolutionGraph.model_validate(deepcopy(...)) ⤴️16.10——deepcopy 字典承载
+	plannedValue, plannedIsMap := plannedGraph["graph"].(map[string]any)
+	var plannedModel any
+	if plannedIsMap {
+		plannedModel = deepCopyAny(plannedValue)
+	}
+	executionModel := deepCopyAny(graph).(map[string]any)
+	// Host 解析的成员类型归属 Flow 的产物资格检查：保持 graph 观测
+	// 不变，把标注保留在随后传给 Flow 的原始执行 graph 上。
+	rawNodes, _ := executionModel["nodes"].(map[string]any)
+	for _, rawNode := range rawNodes {
+		node, nodeIsMap := rawNode.(map[string]any)
+		if !nodeIsMap {
+			continue
+		}
+		metadata, metaIsMap := node["metadata"].(map[string]any)
+		if !metaIsMap {
+			continue
+		}
+		delete(metadata, "skill_type")
+	}
+	flags := make([]any, 0, len(qualityFlags))
+	for _, flag := range qualityFlags {
+		flags = append(flags, flag)
+	}
+	return orchestration.GraphEvolutionInput{
+		Payload: map[string]any{
+			"evidence_id":    evidenceID,
+			"graph_scope_id": r.GraphScopeID,
+			"observed_at":    time.Now().UTC().Format("2006-01-02T15:04:05.000000-07:00"),
+			"graph_snapshot": deepCopyAny(snapshot),
+			"trace": map[string]any{
+				"trajectory_id": orFirstText(executionGraph["trace_id"], evidenceID),
+				"session_id":    sessionID,
+				"capture_mode":  captureMode,
+				"truncated":     truncated,
+				"quality_flags": flags,
+			},
+			"task": map[string]any{
+				"query":           pyStrOf(executionGraph["query"]),
+				"task_cluster_id": nil,
+				"outcome":         outcome,
+			},
+			"planned_graph":   plannedModel,
+			"execution_graph": executionModel,
+		},
+	}, nil
 }
 
 // CaptureGraphSnapshot 供 Rail invoke-start 注入的公开图谱快照（对齐 runtime.py:166；
@@ -118,20 +235,31 @@ func (r *SymphonyRuntime) Close() error {
 // Aclose 排空图与可选 flow worker（对齐 runtime.py:183；async→同步）。
 func (r *SymphonyRuntime) Aclose() error {
 	if r.FlowEngine != nil {
-		// 16.8 Flow 未实装——排空段随 Flow 落地补齐
-		return fmt.Errorf("symphony flow engine is not implemented yet (deferred to 16.8)")
+		if err := r.FlowEngine.Close(); err != nil {
+			logger.Warn(runtimeLogComponent).
+				Str("error_type", fmt.Sprintf("%T", err)).
+				Msg("Symphony flow runtime close failed")
+		}
 	}
-	return r.GraphEngine.Close()
+	if err := r.GraphEngine.Close(); err != nil {
+		logger.Warn(runtimeLogComponent).
+			Str("error_type", fmt.Sprintf("%T", err)).
+			Msg("Symphony graph runtime close failed")
+		return err
+	}
+	return nil
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
 // snapshotFromPlan 计划图快照解析（对齐 runtime.py:207 _snapshot_from_plan）。
-func snapshotFromPlan(plannedGraph map[string]any) map[string]any {
+// 载形定死 rail 真实类型 map[string]string（D-16.7 normalizedGraphSnapshot
+// 产物；提交通道全进程内，无 JSON 跨进程解码面——偏差 D-16.8a-9 终态收窄）。
+func snapshotFromPlan(plannedGraph map[string]any) map[string]string {
 	if plannedGraph == nil {
 		return nil
 	}
-	value, isMap := plannedGraph["graph_snapshot"].(map[string]any)
+	value, isMap := plannedGraph["graph_snapshot"].(map[string]string)
 	if !isMap {
 		return nil
 	}
@@ -139,8 +267,12 @@ func snapshotFromPlan(plannedGraph map[string]any) map[string]any {
 }
 
 // snapshotFromExecution 执行图快照解析（对齐 runtime.py:215）。
-func snapshotFromExecution(executionGraph map[string]any) map[string]any {
-	value, isMap := executionGraph["graph_snapshot"].(map[string]any)
+// 载形同 snapshotFromPlan（D-16.8a-9：仅认 rail 真实类型，跨进程解码面不存在）。
+func snapshotFromExecution(executionGraph map[string]any) map[string]string {
+	if executionGraph == nil {
+		return nil
+	}
+	value, isMap := executionGraph["graph_snapshot"].(map[string]string)
 	if !isMap {
 		return nil
 	}
@@ -197,11 +329,10 @@ func successfulExecutionGraph(value map[string]any) map[string]any {
 	if len(edges) == 0 {
 		return nil
 	}
-	// 对齐 projected = deepcopy(value)：全顶层键保留后覆写 graph
-	projected := map[string]any{}
-	for key, val := range value {
-		projected[key] = val
-	}
+	// 对齐 projected = deepcopy(value)：全结构深拷贝后覆写 graph 边/节点
+	//（复核偏差修复 D-16.7-4：原浅拷贝顶层键与 Python deepcopy 不等价——
+	// 投影图与原图共享嵌套映射，消费方变更会回写原图）
+	projected := deepCopyAny(value).(map[string]any)
 	projectedGraph := map[string]any{"edges": edges}
 	projectedNodes := map[string]any{}
 	for nodeID, node := range nodes {
@@ -210,13 +341,28 @@ func successfulExecutionGraph(value map[string]any) map[string]any {
 		}
 	}
 	projectedGraph["nodes"] = projectedNodes
-	for key, val := range graph {
-		if _, exists := projectedGraph[key]; !exists {
-			projectedGraph[key] = val
+	if graph, isMap := projected["graph"].(map[string]any); isMap {
+		for key, val := range graph {
+			if _, exists := projectedGraph[key]; !exists {
+				projectedGraph[key] = val
+			}
 		}
 	}
 	projected["graph"] = projectedGraph
 	return projected
+}
+
+// deepCopyAny JSON 往转深拷贝（等价 Python deepcopy 的 JSON 值语义）。
+func deepCopyAny(value any) any {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return value
+	}
+	var decoded any
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		return value
+	}
+	return decoded
 }
 
 // ──────────────────────────── 非导出函数（语言层助手） ────────────────────────────
@@ -261,4 +407,29 @@ func pyStrOf(value any) string {
 		return str
 	}
 	return fmt.Sprintf("%v", value)
+}
+
+// ──────────────────────────── 非导出函数（16.8a 语言层助手） ────────────────────────────
+
+// stringListOrEmpty 字符串列表归一（对齐 tuple(str(item) for item in ...)）。
+func stringListOrEmpty(value any) []string {
+	rawList, isList := value.([]any)
+	if !isList {
+		return []string{}
+	}
+	items := make([]string, 0, len(rawList))
+	for _, item := range rawList {
+		items = append(items, pyStrOf(item))
+	}
+	return items
+}
+
+// orFirstText 首个非空文本（对齐 str(execution_graph.get("trace_id") or evidence_id)）。
+func orFirstText(values ...any) string {
+	for _, value := range values {
+		if text := pyStrOf(value); text != "" {
+			return text
+		}
+	}
+	return ""
 }

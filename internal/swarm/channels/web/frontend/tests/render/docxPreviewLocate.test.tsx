@@ -1,5 +1,7 @@
-// docxPreviewLocate.test.tsx DocxPreview paragraph 锚定位测试：
-// 段落号主锚 → 渲染块高亮 + quote 块级复核；锚落空回落 quote 归一化匹配。
+// docxPreviewLocate.test.tsx DocxPreview docx 块锚定位测试：
+// mapping==='exact' 的 docx 块锚（对齐 WeKnora locateDocx，c8e547a43 契约）→
+// 渲染块高亮 + quote 块级复核；锚 quote 落空回退整块高亮；无锚回落 quote
+// 归一化匹配。
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { DocxPreview } from '../../src/components/ArtifactsPanel/DocxPreview';
@@ -34,11 +36,11 @@ beforeAll(() => {
 });
 
 const LOCATORS = [
-  { type: 'paragraph', paragraph: 2, quote: '第二段落内容' },
+  { type: 'docx', block: 2, mapping: 'exact', quote: '第二段落内容' },
 ];
 
 describe('DocxPreview paragraph 锚定位', () => {
-  it('paragraph 锚命中渲染块并高亮 quote 区域', async () => {
+  it('docx 块锚命中渲染块并高亮 quote 区域', async () => {
     render(<DocxPreview url="/fake.docx" title="t.docx" locateLocators={LOCATORS as never} />);
     await waitFor(() => expect(screen.queryByText('第二段落内容')).toBeTruthy());
     // jsdom 无 CSS Custom Highlight API → 降级 <mark class="source-locate-mark">
@@ -48,15 +50,15 @@ describe('DocxPreview paragraph 锚定位', () => {
     });
   });
 
-  it('paragraph 锚 quote 不在块内时全局复核仍可定位', async () => {
-    // 段落号漂移（块 2 实际是别的段落），quote 全局兜底命中
+  it('docx 块锚 quote 落空时整块高亮兜底（missed→partial 语义）', async () => {
+    // quote 与块内容不符（复核落空），块号锚仍有效 → 至少整块定位
     render(<DocxPreview url="/fake.docx" title="t.docx" locateLocators={[
-      { type: 'paragraph', paragraph: 1, quote: '第三段落内容' },
+      { type: 'docx', block: 1, mapping: 'exact', quote: '与块内容无关的quote' },
     ] as never} />);
-    await waitFor(() => expect(screen.queryByText('第三段落内容')).toBeTruthy());
+    await waitFor(() => expect(screen.queryByText('第一段落内容')).toBeTruthy());
     await waitFor(() => {
       const mark = document.querySelector('mark.source-locate-mark');
-      expect(mark?.textContent).toContain('第三段落内容');
+      expect(mark?.textContent).toContain('第一段落内容');
     });
   });
 

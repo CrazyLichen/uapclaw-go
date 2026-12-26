@@ -74,6 +74,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
 	agentschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/schema"
 	agentcoreharness "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness"
+	execsubject "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/execution_subject"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/evolution"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/skills"
 	harnessprotocol "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness_protocol"
@@ -991,12 +992,12 @@ var (
 // Python =false，Go 以布尔形参由调用方传入（无可选参数机制）。
 // 暂缺：TeamReviewerExecutionSubject（team_agent.py:113-168）随其唯一消费方
 // scheduling/scheduler.py（Go 侧未移植）⤵️ 一并回填，不丢失。
-func TeamMemberExecutionSubject(sessionID, teamName, memberName, displayName string, isLeader bool) agentcoreharness.ExecutionSubject {
+func TeamMemberExecutionSubject(sessionID, teamName, memberName, displayName string, isLeader bool) execsubject.ExecutionSubject {
 	kind := "team_member"
 	if isLeader {
 		kind = "team_leader"
 	}
-	return agentcoreharness.ExecutionSubject{
+	return execsubject.ExecutionSubject{
 		SubjectID:       "team-member:" + sessionID + ":" + teamName + ":" + memberName,
 		DisplayName:     displayName,
 		Kind:            kind,
@@ -1007,7 +1008,7 @@ func TeamMemberExecutionSubject(sessionID, teamName, memberName, displayName str
 
 // ObservabilityExecutionSubject 返回本 Team 成员的稳定轨迹归属主体。
 // Python: TeamAgent.observability_execution_subject (team_agent.py:889-899)
-func (a *TeamAgent) ObservabilityExecutionSubject(sessionID string) agentcoreharness.ExecutionSubject {
+func (a *TeamAgent) ObservabilityExecutionSubject(sessionID string) execsubject.ExecutionSubject {
 	memberName := a.MemberName()
 	if memberName == "" {
 		if a.card != nil {
@@ -1651,6 +1652,15 @@ func (a *TeamAgent) Invoke(ctx context.Context, inputs map[string]any, opts ...i
 	memberName := a.MemberName()
 	logger.Info(logComponent).Str("member_name", memberName).
 		Str("role", string(a.Role())).Msg("TeamAgent Invoke started")
+
+	// 成员轨迹归属绑定（Python: TeamAgent._observability_execution_scope，
+	// team_agent.py:875-887——成员轮入口把 execution_subject 绑进执行上下文，
+	// 成员轮内打开的所有 span 经 rail/ctx 携带 execution_subject.* 归属块，
+	// 轨迹查看器据此把成员的模型/工具记录归入同一条泳道）。ctx 值注入替代
+	// Python ContextVar（execution_subject 叶包，D-22.9-14）。
+	if sessionID := agentteams.GetSessionID(ctx); sessionID != "" {
+		ctx = execsubject.WithExecutionSubject(ctx, a.ObservabilityExecutionSubject(sessionID))
+	}
 
 	// 未配置时直接返回（对齐 Python：未 configure 的 TeamAgent 无法执行 invoke）
 	if a.configurator == nil || a.configurator.Blueprint() == nil {

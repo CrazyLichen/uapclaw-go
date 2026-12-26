@@ -3,6 +3,7 @@ package web
 import (
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/gateway/common/requestidentity"
+	gwroute "github.com/uapclaw/uapclaw-go/internal/swarm/gateway/routing"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 )
 
@@ -108,34 +109,70 @@ func (wc *WebChannel) dispatchWebRequest(
 		handlerParams = requestidentity.MergeRoutingIntoParams(params, metadata, true)
 	}
 
+	// D-22.11-2 修复：对齐 Python dispatch.py 文档语义——「HTTP 以后按路由
+	// 直接调用 handlers，不经过这张表（WS 查表）」。本地 handler 存在即直答，
+	// 不得先交 onMessageCb（会话消息管线）：此前 trajectory.*/diagnosis.* 读面
+	// 一元请求被错送会话管线（DeliverToMessageHandler → forwardLoop 按会话消息
+	// 执行），真链活跃会话 60s 超时 chat.error（22.9 留观② GET /diagnoses 500
+	// 同根）；WS 面查表命中直答故不受影响。
+	// chat.send 保留 handler 先行（注册 res 路由）+ 回调补投递（进会话管线）原序。
 	handlerAlreadyCalled := false
 	if handlerBeforeCallbackMethods[method] && hasHandler {
 		handlerAlreadyCalled = wc.invokeMethodHandler(outbound, handler, method, reqID, handlerParams, sessionID)
 		if !handlerAlreadyCalled {
 			return
 		}
-	}
-
-	handledByCallback := false
-	if wc.onMessageCb != nil {
-		handledByCallback = wc.onMessageCb(userMessage)
-	} else if wc.channelMgr != nil {
-		// fallback: 对齐 Python self.bus.publish_user_messages
-		wc.channelMgr.DeliverToMessageHandler(userMessage)
-	}
-
-	if handledByCallback {
+		// 回调补投递（chat.send 专用语义），无论命中与否本地 handler 已应答。
+		if wc.onMessageCb != nil {
+			_ = wc.onMessageCb(userMessage)
+		} else if wc.channelMgr != nil {
+			wc.channelMgr.DeliverToMessageHandler(userMessage)
+		}
 		return
 	}
-	if handlerAlreadyCalled {
+
+	// Python 三层路由（app_gateway.py:1596 起 _dispatch 分层）：①方法在
+	// forward_methods → 会话消息管线（DeliverToMessageHandler → forwardLoop）；
+	// ②否则本地 handler 直答（dispatch.py「HTTP 按路由直接调用 handlers」）；
+	// ③兜底 METHOD_NOT_FOUND。trajectory.*/diagnosis.*/config.* 等一元读面
+	// 不在 forward 集合 → 直答（D-22.11-2 根因修复）；session.create 等
+	// forward 方法保持管线语义。
+	if gwroute.ForwardReqMethods[method] {
+		if wc.onMessageCb != nil {
+			if wc.onMessageCb(userMessage) {
+				return
+			}
+		} else if wc.channelMgr != nil {
+			// fallback: 对齐 Python self.bus.publish_user_messages
+			wc.channelMgr.DeliverToMessageHandler(userMessage)
+		}
+		if hasHandler {
+			// 回调未短路（false）：落本地 handler 回 ack——对齐既有
+			// 「回调已处理短路 handler」/「未处理落 handler」双用例语义。
+			wc.invokeMethodHandler(outbound, handler, method, reqID, handlerParams, sessionID)
+		} else {
+			outbound.reply(reqID, false, nil, "unknown method: "+method, "METHOD_NOT_FOUND")
+		}
 		return
 	}
 
 	if hasHandler {
 		wc.invokeMethodHandler(outbound, handler, method, reqID, handlerParams, sessionID)
-	} else {
-		outbound.reply(reqID, false, nil, "unknown method: "+method, "METHOD_NOT_FOUND")
+		return
 	}
+
+	// 无 forward 无本地 handler：交会话消息管线（原判断路径兜底）。
+	if wc.onMessageCb != nil {
+		if wc.onMessageCb(userMessage) {
+			return
+		}
+	} else if wc.channelMgr != nil {
+		// fallback: 对齐 Python self.bus.publish_user_messages
+		wc.channelMgr.DeliverToMessageHandler(userMessage)
+		return
+	}
+
+	outbound.reply(reqID, false, nil, "unknown method: "+method, "METHOD_NOT_FOUND")
 }
 
 // deliverHTTPFrames 把 Agent 事件帧投递给绑定会话的 HTTP outbound。

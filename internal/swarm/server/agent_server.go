@@ -3,17 +3,14 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/recommendation"
-	"strings"
-	"sync"
-	"time"
-
+	"fmt"
 	"github.com/uapclaw/uapclaw-go/internal/common/config"
 	hookscfg "github.com/uapclaw/uapclaw-go/internal/common/hooks"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/common/workspace"
 	agentinterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/modalityprobe"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/recommendation"
 	swarmtools "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/tools"
 	cronbridge "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/tools/cron"
 	teamharness "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/team"
@@ -27,7 +24,11 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session/archive"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/transport"
+	"os"
 	"path/filepath"
+	"strings"
+	"sync"
+	"time"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -601,10 +602,12 @@ func (s *AgentServer) startConsumeLoop(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
+			dumpConsumeExit("ctx canceled", ctx)
 			logger.Info(logComponent).Msg("AgentServer consume loop exited (context canceled)")
 			return
 		case data, ok := <-recvCh:
 			if !ok {
+				dumpConsumeExit("sendCh closed", ctx)
 				logger.Info(logComponent).Msg("AgentServer consume loop exited (channel closed)")
 				return
 			}
@@ -626,6 +629,19 @@ func (s *AgentServer) startConsumeLoop(ctx context.Context) {
 			go s.handleMessage(ctx, envelope)
 		}
 	}
+}
+
+// dumpConsumeExit 消费循环退场原因落盘（UAPCLAW_REWARD_DEBUG=1；22.10a 真链排障）。
+func dumpConsumeExit(reason string, ctx context.Context) {
+	if os.Getenv("UAPCLAW_REWARD_DEBUG") == "" {
+		return
+	}
+	errStr := ""
+	if ctx.Err() != nil {
+		errStr = ctx.Err().Error()
+	}
+	_ = os.WriteFile("/tmp/reward_consume_exit.json",
+		[]byte(fmt.Sprintf("%s | ctx_err=%s | ts=%s", reason, errStr, time.Now().Format("15:04:05"))), 0o644)
 }
 
 // beginStreamTask 创建流式请求的子 ctx 并登记任务，返回收尾函数。

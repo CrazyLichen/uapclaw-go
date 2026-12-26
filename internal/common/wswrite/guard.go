@@ -2,9 +2,17 @@ package wswrite
 
 import (
 	"sync"
+	"time"
 
 	"github.com/gorilla/websocket"
 )
+
+// ──────────────────────────── 常量 ────────────────────────────
+
+// writeDeadline 单帧写超时：客户端停止读取（窗口失活/连接半死）时，
+// WS 写会无限阻塞并占住连接写锁——Python websockets 的 await write 断连
+// 即抛异常，gorilla 必须显式 deadline（22.10a 真链排障实证）。
+const writeDeadline = 30 * time.Second
 
 // ──────────────────────────── 结构体 ────────────────────────────
 
@@ -45,6 +53,7 @@ func Write(conn *websocket.Conn, data []byte) error {
 		mu.Lock()
 		defer mu.Unlock()
 	}
+	_ = conn.SetWriteDeadline(time.Now().Add(writeDeadline))
 	return conn.WriteMessage(websocket.TextMessage, data)
 }
 
@@ -55,6 +64,8 @@ func Lock(conn *websocket.Conn, fn func()) {
 		mu.Lock()
 		defer mu.Unlock()
 	}
+	_ = conn.SetWriteDeadline(time.Now().Add(writeDeadline))
+	defer func() { _ = conn.SetWriteDeadline(time.Time{}) }()
 	fn()
 }
 

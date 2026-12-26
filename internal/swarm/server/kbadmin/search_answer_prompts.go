@@ -42,15 +42,20 @@ const wkKBAnswerSystemPrompt = "You are WeKnora, a knowledge-base question-answe
 	"Default response language: {{language}}; follow an explicit request for another language." + "\n"
 
 // kbAnswerFormatMandate 答案格式强制段（Go 侧新增，非 WK/非搬运——
-// LightRAG lightrag/prompt.py rag_response §3/§4 等价移植）：①MUST use
-// Markdown（标题/加粗/列表硬性要求，修「答案无结构」）；②固定参考资料节
-// （### 参考资料 + `- [n] 文档标题`，n 对齐 chunk://N 句柄编号与
-// SearchAnswerRef.Ref 同源）；③节后禁输出（LightRAG "Do not generate
+// 基于LightRAG lightrag/prompt.py rag_response §3/§4 移植并有意增强）：
+// ①MUST use Markdown（2026-12-21 加强：标题必须 `##`/`###` 语法 + 节间必须
+// 空行 + 列表/加粗语法要求——LightRAG 原文只写 "e.g., headings" 不约束语法，
+// 弱模型输出裸标题行 + 单换行连续段，前端 remark 折叠成整段；D-KB-T-8 扩展）；
+// ②固定参考资料节（### 参考资料 + `- [n] 文档标题`，n 对齐 chunk://N 句柄编号
+// 与 SearchAnswerRef.Ref 同源）；③节后禁输出（LightRAG "Do not generate
 // anything after the reference section"）。引用语法本身仍由 ProtocolPrompt
 // 管辖（本段不碰 <ref/> 协议）。
 const kbAnswerFormatMandate = "\n" +
 	"\n## Output format (system-owned)\n" +
-	"- Your answer MUST use Markdown formatting for clarity and structure: organize the response with `## ` section headings, highlight key points in bold, and use bullet points (`- item`) for enumerations.\n" +
+	"- Your answer MUST use Markdown formatting for clarity and structure. Follow these rules exactly:\n" +
+	"  - Every section title MUST be a Markdown heading written with `##` or `###` syntax (for example `## 结论`), never a bare text line.\n" +
+	"  - You MUST leave one blank line between paragraphs and between sections; do not join consecutive lines into one paragraph.\n" +
+	"  - Use bullet points (`- item`) for enumerations and `**bold**` for key conclusions or numbers.\n" +
 	"- Answer in the same language as the user request (default: 中文).\n" +
 	"- NEVER repeat document titles or file names inside the answer body; cite sources only via [n] handles and the 参考资料 section.\n" +
 	"- End the answer with a `### 参考资料` section listing the sources that support the answer. Put each entry on its own line in the form `- [n] 文档标题`, where n matches the number of the source handle you cited for that document. List at most 5 entries and only documents you actually cited.\n" +
@@ -203,12 +208,12 @@ func BuildSearchAnswerContext(hits []SearchHit) string {
 }
 
 // NormalizeSearchAnswer 检索答案确定性归一化（2026-12-26 批）：格式强制段
-// 只是提示词约束，弱模型可能不遵守（实测输出裸文本"参考资料"+"/[1] 标题"
+// 只是提示词约束，弱模型可能不遵守（实测输出裸文本"参考资料"+"[1] 标题"
 // 且正文复述文档名）。本函数在流末尾对完整答案做机械归一化，不依赖模型自觉：
 // ①\r\n 归一 + 首尾去空白；②参考资料节标题（裸/"#"/带冒号）→ `### 参考资料`；
 // ③节内 `[n] xxx`/`n. xxx` 条目 → `- [n] xxx` 列表（已合规行保持原样）。
-// 无参考资料节的答案原样返回（不虚构结构）；正文 markdown 结构交给前端
-// breaks 硬换行渲染，不在此改写正文。
+// 无参考资料节的答案原样返回（不虚构结构）；正文 markdown 结构由前端
+// remark-breaks 硬换行渲染（01221a0d4），不在此改写正文。
 func NormalizeSearchAnswer(answer string) string {
 	normalized := strings.ReplaceAll(answer, "\r\n", "\n")
 	normalized = strings.TrimSpace(normalized)

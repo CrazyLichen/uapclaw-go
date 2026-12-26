@@ -21,6 +21,9 @@ type InvokeOptions struct {
 	MaxTokens *float64
 	// Timeout 超时秒（None→nil）
 	Timeout *float64
+	// Reasoning 推理控制（Python reasoning={"mode": "disabled"} 形态；
+	// D-16.7-3 随 16.7 edge_evaluator 增参——沿 D-16-1-j 显式化约定）
+	Reasoning map[string]any
 }
 
 // SymphonyLLM 文本返回型 LLM 最小边界（对齐 llm.py:18 Protocol）。

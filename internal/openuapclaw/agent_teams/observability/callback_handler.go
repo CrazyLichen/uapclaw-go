@@ -20,6 +20,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/utils"
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	cb "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner/callback"
+	execsubject "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/execution_subject"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -704,6 +705,21 @@ func (h *OtelCallbackHandler) OnAgentInvokeInput(ctx context.Context, data *cb.G
 	if query != "" {
 		agentSpan.SetAttributes(attribute.String(ATAgentInput, RedactPrompt(query, h.config)))
 	}
+	// 成员执行主体归属盖章（Python: rail.py:1210 on_agent_invoke_input——
+	// current_execution_subject() 非空时向 agent span 盖 execution_subject.*
+	// 五属性，轨迹查看器据此主体化成员泳道；subject 由 TeamAgent 成员轮
+	// 入口绑进 ctx，Go 以 ctx 值注入替代 ContextVar，D-22.9-14）。
+	if subject := execsubject.ExecutionSubjectFromCtx(ctx); subject != nil {
+		agentSpan.SetAttributes(attribute.String(UCExecutionSubjectID, subject.SubjectID))
+		agentSpan.SetAttributes(attribute.String(UCExecutionSubjectDisplayName, subject.DisplayName))
+		agentSpan.SetAttributes(attribute.String(UCExecutionSubjectKind, subject.Kind))
+		if subject.ParentSubjectID != "" {
+			agentSpan.SetAttributes(attribute.String(UCExecutionSubjectParentID, subject.ParentSubjectID))
+		}
+		if subject.SessionID != "" {
+			agentSpan.SetAttributes(attribute.String(UCExecutionSubjectSessionID, subject.SessionID))
+		}
+	}
 	// Python: push_agent_span(agent_id, span)
 	spanState.PushAgentSpan(agentID, agentSpan)
 	// 关联属性载体登记（Python 的 _propagate_session_context 从 agent span
@@ -1070,6 +1086,17 @@ func extractUsageMetadata(response any) *llmschema.UsageMetadata {
 	}
 	if u, ok := response.(*llmschema.UsageMetadata); ok {
 		return u
+	}
+	// Python: getattr(response, "usage_metadata", None)——AssistantMessage 与
+	// 流式 AssistantMessageChunk 都携带 usage_metadata 属性。⚠️ 22.9 真链实证：
+	// 此前仅处理 *UsageMetadata 与 usageHolder 接口，两类载体全部落 nil，
+	// 流式 per-chunk 与 LLM_STREAM_COMPLETED 收尾路径的 usage 四键从未发射
+	//（golden 对拍走 data.Usage 直传分支未覆盖此函数，D-22.9-13）。
+	if m, ok := response.(*llmschema.AssistantMessage); ok {
+		return m.UsageMetadata
+	}
+	if c, ok := response.(*llmschema.AssistantMessageChunk); ok {
+		return c.UsageMetadata
 	}
 	// 尝试通过接口提取
 	type usageHolder interface {
@@ -1726,51 +1753,51 @@ func (h *OtelCallbackHandler) structuredMessage(message map[string]any, isOutput
 	}
 
 	// 工具调用（OpenAI 形状把 name/arguments 嵌在 function 下；原生的直接携带）
-	// tool_calls 可能是 []any（JSON 反序列化）或 []map[string]any
-	// （BaseMessageToMap 手动构造，message.go:349）——只认 []any 会静默丢
-	// assistant 消息的 tool_calls（轨迹投影 parts=null → 演化信号无法归属技能）。
-	if rawCalls := messageFieldOf(message, "tool_calls"); rawCalls != nil {
-		var calls []any
-		if typed, ok := rawCalls.([]map[string]any); ok {
-			calls = make([]any, 0, len(typed))
-			for _, call := range typed {
-				calls = append(calls, call)
-			}
-		} else {
-			calls, _ = rawCalls.([]any)
-		}
-		for _, rawCall := range calls {
+	// tool_calls 载体两种形态并存：BaseMessageToMap 产 []map[string]any
+	//（schema/message.go:327），provider 归一路径产 []any——只断言 []any 会
+	// 静默丢掉 assistant 工具调用（2026-12-20 技能演化触发链断裂根因，
+	// 22.8 订阅化后经轨迹回放暴露）。
+	var calls []map[string]any
+	switch rawCalls := messageFieldOf(message, "tool_calls").(type) {
+	case []any:
+		calls = make([]map[string]any, 0, len(rawCalls))
+		for _, rawCall := range rawCalls {
 			call, ok := rawCall.(map[string]any)
 			if !ok {
 				call = map[string]any{}
 			}
-			function, _ := call["function"].(map[string]any)
-			var arguments any
-			if call["arguments"] != nil {
-				arguments = call["arguments"]
-			} else if function != nil {
-				arguments = function["arguments"]
-			}
-			rawArguments := coerceMessageContent(arguments)
-			redactedArguments := redact(rawArguments)
-			part := map[string]any{
-				"type":      "tool_call",
-				"arguments": jsonValueIfUnchanged(rawArguments, redactedArguments),
-			}
-			if toolID, _ := call["id"].(string); toolID != "" {
-				part["id"] = toolID
-			}
-			toolName := ""
-			if name, _ := call["name"].(string); name != "" {
-				toolName = name
-			} else if function != nil {
-				toolName, _ = function["name"].(string)
-			}
-			if toolName != "" {
-				part["name"] = toolName
-			}
-			parts = append(parts, part)
+			calls = append(calls, call)
 		}
+	case []map[string]any:
+		calls = rawCalls
+	}
+	for _, call := range calls {
+		function, _ := call["function"].(map[string]any)
+		var arguments any
+		if call["arguments"] != nil {
+			arguments = call["arguments"]
+		} else if function != nil {
+			arguments = function["arguments"]
+		}
+		rawArguments := coerceMessageContent(arguments)
+		redactedArguments := redact(rawArguments)
+		part := map[string]any{
+			"type":      "tool_call",
+			"arguments": jsonValueIfUnchanged(rawArguments, redactedArguments),
+		}
+		if toolID, _ := call["id"].(string); toolID != "" {
+			part["id"] = toolID
+		}
+		toolName := ""
+		if name, _ := call["name"].(string); name != "" {
+			toolName = name
+		} else if function != nil {
+			toolName, _ = function["name"].(string)
+		}
+		if toolName != "" {
+			part["name"] = toolName
+		}
+		parts = append(parts, part)
 	}
 
 	structured := map[string]any{"role": role, "parts": parts}

@@ -244,6 +244,9 @@ func RegisterTrajectoryHTTPRoutes(r chi.Router, wc *WebChannel) {
 			trajectoryGetRawRecord(w, req, wc, sid,
 				chi.URLParam(req, "trace_id"), chi.URLParam(req, "span_id"))
 		})
+
+		// ─── 诊断 HTTP 代理面（22.9，diagnosis_http.py 同位挂载；同 boundary 同 origin 门）───
+		RegisterDiagnosisHTTPRoutes(rt, wc)
 	})
 }
 
@@ -383,7 +386,16 @@ func trajectoryValidateAccess(req *http.Request, wc *WebChannel, sessionID strin
 	if normalized != sessionID || !commonpkg.IsValidSessionID(normalized) {
 		return trajectoryErrorResponse("invalid session_id", "BAD_REQUEST", 400)
 	}
-	metadataResult := runUnaryInternal(req, wc, "session.get_metadata",
+	// 嵌套 unary 必须用独立 request-id：继承原 X-Request-Id 时，外层 trajectory
+	// RPC 与本校验 RPC 在 agentClient.messageQueues 里同 key 冲突——先到者超时
+	// 后 drainAndRemoveQueue 把 rid 标进 cancelledRequests（只增不减），同一
+	// HTTP 请求的外层 RPC 响应会被 cancelled 分支静默吞，读面恒 60s 超时
+	// （D-22.11-2 实证）。Python 对照：_validate_access 用注入的本地
+	// metadata_loader（trajectory_http.py），本就不发 RPC；Go 的嵌套 RPC 至少
+	// 需 rid 隔离。
+	nestedReq := req.Clone(req.Context())
+	nestedReq.Header.Del("X-Request-Id")
+	metadataResult := runUnaryInternal(nestedReq, wc, "session.get_metadata",
 		map[string]any{"session_id": normalized}, false, false)
 	if metadataResult.status >= 500 {
 		return trajectoryErrorResponse("session lookup failed", "SESSION_LOOKUP_FAILED", 500)

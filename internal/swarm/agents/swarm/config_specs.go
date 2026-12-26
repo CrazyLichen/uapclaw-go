@@ -795,6 +795,15 @@ func teamEvolutionRailParams(configMap map[string]any) map[string]any {
 	}
 }
 
+// symphonyEvolutionRailParams leader Symphony 图演进 rail 的属性 params。
+// Python 无对应物（D-15.24c-4 桩补真身随 16.7 装配缝）：边判决 LLM 与
+// team/member skill evolution 同源（spec 构建期 ResolveModelConfig 烘入）。
+func symphonyEvolutionRailParams(configMap map[string]any) map[string]any {
+	return map[string]any{
+		"evolution_model_config": evolutionModelConfig(configMap),
+	}
+}
+
 // memberEvolutionRailParams 成员技能演进 rail 的属性 params。
 // Python: _member_evolution_rail_params (config_specs.py:581-585)
 func memberEvolutionRailParams(configMap map[string]any) map[string]any {
@@ -864,7 +873,7 @@ func codeBaseRailNames(role string) []string {
 func roleEvolutionRails(configMap map[string]any, role string) []hschema.RailSpec {
 	railList := []hschema.RailSpec{}
 	if role == "leader" && config.SymphonyEvolutionEnabled(configMap) {
-		railList = append(railList, hschema.RailSpec{Type: SymphonyGraphEvolution, Params: map[string]any{}})
+		railList = append(railList, hschema.RailSpec{Type: SymphonyGraphEvolution, Params: symphonyEvolutionRailParams(configMap)})
 	}
 	if !config.SkillEvolutionEnabled(configMap) {
 		return railList

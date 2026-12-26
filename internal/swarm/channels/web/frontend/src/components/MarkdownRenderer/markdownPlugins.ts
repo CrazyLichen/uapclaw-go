@@ -4,6 +4,7 @@ import type { VFile } from 'vfile';
 import rehypeKatex from 'rehype-katex';
 import type { Options as RehypeKatexOptions } from 'rehype-katex';
 import rehypeSlug from 'rehype-slug';
+import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import { remarkLatexDelimiters } from './math/remarkLatexDelimiters';
@@ -75,6 +76,10 @@ export const MARKDOWN_REMARK_PLUGINS: PluggableList = [
   remarkMath,
   remarkLatexDelimiters,
   remarkSourceLinkPunctuation,
+  // 2026-12-21：单换行渲染为 <br>（remark-breaks）。CommonMark 把段内单 \n 视为
+  // 软换行折叠进同一段，检索测试答案模型常以单换行分段（不空行），整段粘成一坨；
+  // 与聊天界面主流渲染行为对齐。
+  remarkBreaks,
 ];
 export const MARKDOWN_REHYPE_PLUGINS: PluggableList = [rehypeSlug, [rehypeKatex, KATEX_OPTIONS]];
 export const MARKDOWN_REHYPE_HTML_ONLY_PLUGINS: PluggableList = [rehypeSlug, [rehypeKatex, KATEX_HTML_ONLY_OPTIONS]];

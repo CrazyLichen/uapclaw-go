@@ -710,6 +710,7 @@ func ProgressBetween(entry map[string]any, start, end int) int {
 // _OrderedProgressDispatcher；asyncio worker → goroutine+channel，D-16.6a-1 同族）。
 type OrderedProgressDispatcher struct {
 	mu       sync.Mutex
+	cbMu     sync.Mutex
 	callback func(map[string]any)
 	queue    chan map[string]any
 	done     chan struct{}
@@ -758,6 +759,8 @@ func (d *OrderedProgressDispatcher) run() {
 			}
 			func() {
 				defer func() { _ = recover() }()
+				d.cbMu.Lock()
+				defer d.cbMu.Unlock()
 				d.callback(event)
 			}()
 		case <-d.done:
@@ -776,6 +779,8 @@ func (d *OrderedProgressDispatcher) Close() {
 			}
 			func() {
 				defer func() { _ = recover() }()
+				d.cbMu.Lock()
+				defer d.cbMu.Unlock()
 				d.callback(event)
 			}()
 			continue

@@ -445,7 +445,7 @@ func convertMessages(messages []map[string]any) []map[string]any {
 					"input": tc.Input,
 				})
 			}
-			// Anthropic requires non-empty content array ← py:332-333
+			// Anthropic 要求 content 数组非空 ← py:332-333
 			if len(blocks) == 0 {
 				blocks = append(blocks, map[string]any{"type": "text", "text": ""})
 			}
