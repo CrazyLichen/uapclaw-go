@@ -50,7 +50,7 @@ type streamTaskEntry struct {
 // Python: jiuwenswarm/server/agent_server.py (AgentWebSocketServer)
 type AgentServer struct {
 	// symphonyService Symphony 应用装配服务（16.6a 批二偏差新-d；
-	// 装配入口 SetSymphonyService——16.11 集成批接线）
+	// 装配入口 SetSymphonyService——16.11a 已接线）
 	symphonyService *swruntimesymphony.SwarmSymphonyService
 	// config 配置实例
 	config *config.Config

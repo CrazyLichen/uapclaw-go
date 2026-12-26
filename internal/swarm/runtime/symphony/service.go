@@ -504,7 +504,7 @@ func (s *SwarmSymphonyService) notifyCandidate(ctx context.Context, candidate *f
 	payload := CandidateQuestion(candidate, requestID)
 	if s.pushTransport == nil {
 		// Python: push 异常→warn 不记守卫（下次 submit 重推）；
-		// Go 传输未注入（16.11 接线前）同形降级
+		// Go 传输未注入（16.11a 已由 AgentServer 绑定，nil 仅测试/未装配形态）同形降级
 		logger.Warn(logger.ComponentAgentCore).Str("request_id", requestID).
 			Msg("Symphony candidate push transport unavailable")
 		return nil

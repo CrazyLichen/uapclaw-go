@@ -46,7 +46,7 @@ func (s *AgentServer) handleSymphonyGraph(ctx context.Context, request *schema.A
 	}, nil
 }
 
-// SetSymphonyService 注入 Symphony 应用装配服务（16.11 集成批接线入口）。
+// SetSymphonyService 注入 Symphony 应用装配服务（16.11a 已接线，并同步进程单例）。
 // 同步进程单例，保证 SkillManager/Toolkit 与本服务共享同一实例。
 func (s *AgentServer) SetSymphonyService(service *swruntimesymphony.SwarmSymphonyService) {
 	s.symphonyService = service
