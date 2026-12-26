@@ -174,9 +174,11 @@ func (s *RssFeedFetchService) Fetch(ctx context.Context, runID string, cursor ma
 	return nil
 }
 
-// CommitRun/AbortRun RSS provider 无临时状态。Python: rss_feed.py 无覆写 → base 空实现
+// CommitRun 提交运行（RSS provider 无临时状态。Python: rss_feed.py 无覆写 → base 空实现）。
 func (s *RssFeedFetchService) CommitRun(ctx context.Context, runID string) error { return nil }
-func (s *RssFeedFetchService) AbortRun(ctx context.Context, runID string) error  { return nil }
+
+// AbortRun 中止运行（无临时状态，直接返回 nil）。
+func (s *RssFeedFetchService) AbortRun(ctx context.Context, runID string) error { return nil }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 

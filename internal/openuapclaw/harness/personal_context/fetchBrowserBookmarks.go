@@ -240,9 +240,11 @@ func (s *BrowserBookmarksFetchService) Fetch(ctx context.Context, runID string, 
 	return nil
 }
 
-// CommitRun/AbortRun 书签 provider 无临时状态。Python: 无覆写 → base 空实现
+// CommitRun 提交运行（书签 provider 无临时状态。Python: 无覆写 → base 空实现）。
 func (s *BrowserBookmarksFetchService) CommitRun(ctx context.Context, runID string) error { return nil }
-func (s *BrowserBookmarksFetchService) AbortRun(ctx context.Context, runID string) error  { return nil }
+
+// AbortRun 中止运行（无临时状态，直接返回 nil）。
+func (s *BrowserBookmarksFetchService) AbortRun(ctx context.Context, runID string) error { return nil }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
