@@ -17,6 +17,8 @@ func TestParseRecipeReference(t *testing.T) {
 		{"id空白strip", "  recipe-b  ", 1, "recipe-b", 1, ""},
 		{"bool版本拒绝", "r", true, "", 0, "invalid_recipe_version"},
 		{"float版本拒绝", "r", 1.5, "", 0, "invalid_recipe_version"},
+		// Go JSON 数字统一 float64：整值 float64 承载 Python int 整数（D-16.11-1）
+		{"float整值版本接受", "recipe-a", float64(2), "recipe-a", 2, ""},
 		{"map版本拒绝", "r", map[string]any{}, "", 0, "invalid_recipe_version"},
 		{"非数字串拒绝", "r", "abc", "", 0, "invalid_recipe_version"},
 		{"version零拒绝", "r", 0, "", 0, "invalid_recipe"},
