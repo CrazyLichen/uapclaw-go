@@ -1183,13 +1183,9 @@ var defaultDirectToolNames = []string{
 // NewDeepAgent 创建 DeepAgent 实例。
 // Python: DeepAgent.__init__(card) (line 126)
 func NewDeepAgent(card *agentschema.AgentCard) *DeepAgent {
-	ownerID := ""
-	if card != nil {
-		ownerID = card.GetID()
-	}
 	d := &DeepAgent{
 		card:            card,
-		abilityManager:  ability.NewAbilityManagerWithOwner(runner.GetResourceMgr(), ownerID),
+		abilityManager:  ability.NewAbilityManager(runner.GetResourceMgr()),
 		callbackManager: agentinterfaces.NewAgentCallbackManager(card.ID),
 		attachments:     hprompts.NewManager(),
 	}

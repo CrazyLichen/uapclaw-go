@@ -3,6 +3,7 @@ package adapter
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -23,6 +24,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/evolution"
 	evolutionreview "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/evolution/review"
 	memrail "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/memory"
+	personalcontextrail "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/personal_contextrail"
 	secrail "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/security"
 	skillrails "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/skills"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/subagent"
@@ -175,6 +177,11 @@ func (d *DeepAdapter) buildAgentRails(config map[string]any, configBase map[stri
 	cp := d.buildContextProcessorRail(d.configCacheSnapshot())
 	d.contextProcessorRail = cp
 	railsList = append(railsList, cp)
+
+	// 步骤 13.5: personalContextRail — 用户会话的 pcs_search 消费面
+	// （禁用态也挂载，运行期开关变化由 rail BeforeInvoke/BeforeModelCall 动态同步）
+	railsList = append(railsList,
+		personalcontextrail.NewPersonalContextRail(filepath.Join(workspace.WorkspaceDir(), ".personal_context")))
 
 	// ─── Go 独有 Rail（Python 中不存在或不同） ───
 

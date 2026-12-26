@@ -2,10 +2,10 @@ package providers
 
 import (
 	coderails "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/code/rails"
-	"os"
 	"path/filepath"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	"github.com/uapclaw/uapclaw-go/internal/common/workspace"
 	atrails "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/rails"
 	agentinterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails"
@@ -257,13 +257,9 @@ func buildHeartbeatRail(params map[string]any, view *buildctx.SwarmBuildContext)
 func buildPersonalContextRail(params map[string]any, view *buildctx.SwarmBuildContext) (any, error) {
 	_ = params
 	_ = view
-	home, err := os.UserHomeDir()
-	if err != nil {
-		logPersonalContextSkip(err)
-		return nil, nil
-	}
-	// Python: PersonalContextRail(Path.home() / ".jiuwenswarm" / ".personal_context")
-	return personalcontextrail.NewPersonalContextRail(filepath.Join(home, ".jiuwenswarm", ".personal_context")), nil
+	// 与 PersonalContextHost 同源：<数据根>/.personal_context（Python 数据根为
+	// ~/.jiuwenswarm，Go 由 WorkspaceDir 决定，测试经 UAPCLAW_DATA_DIR 隔离）。
+	return personalcontextrail.NewPersonalContextRail(filepath.Join(workspace.WorkspaceDir(), ".personal_context")), nil
 }
 
 // resolveSkillRetrievalPromptInput 工厂入参解析（Python SkillRetrievalPromptInput.resolve）。

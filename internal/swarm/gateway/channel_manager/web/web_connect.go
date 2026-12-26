@@ -349,14 +349,15 @@ func (wc *WebChannel) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 		// 一条慢 RPC（如 models.upsert 触发重载链）即阻塞整个连接——表现为界面
 		// 卡死、后台接口无响应。改为每帧一个 goroutine，读循环只负责读帧；
 		// 所有写出统一经 wswrite 串行化，无新增竞态。
-		go wc.dispatchConnMessage(conn, method, reqID, params, sid, query)
+		isStream, _ := data["is_stream"].(bool)
+		go wc.dispatchConnMessage(conn, method, reqID, params, sid, query, isStream)
 	}
 }
 
 // dispatchConnMessage 单帧分发（原读循环内联体，continue 语义改为 return）。
 // Python: _handle_raw_message 的两层分发体（:2180-2231）。
 func (wc *WebChannel) dispatchConnMessage(conn *websocket.Conn, method, reqID string,
-	params map[string]any, sid string, query map[string][]string) {
+	params map[string]any, sid string, query map[string][]string, isStream bool) {
 	wc.methodsMu.RLock()
 	handler, hasHandler := wc.methodHandlers[method]
 	localOnly := wc.localOnlyMethods[method]
@@ -392,10 +393,12 @@ func (wc *WebChannel) dispatchConnMessage(conn *websocket.Conn, method, reqID st
 	handledByCallback := false
 	if wc.onMessageCb != nil {
 		userMessage := BuildUserMessage(reqID, method, params, sid, query)
+		userMessage.IsStream = isStream
 		handledByCallback = wc.onMessageCb(userMessage)
 	} else if wc.channelMgr != nil {
 		// fallback: 对齐 Python self.bus.publish_user_messages
 		userMessage := BuildUserMessage(reqID, method, params, sid, query)
+		userMessage.IsStream = isStream
 		wc.channelMgr.DeliverToMessageHandler(userMessage)
 	}
 
@@ -756,8 +759,9 @@ func isFullPayloadEvent(eventName string) bool {
 		return true
 	}
 
-	// 通配符前缀匹配：team.*, harness.*
-	if strings.HasPrefix(eventName, "team.") || strings.HasPrefix(eventName, "harness.") {
+	// 通配符前缀匹配：team.*, harness.*, personal_context.*
+	if strings.HasPrefix(eventName, "team.") || strings.HasPrefix(eventName, "harness.") ||
+		strings.HasPrefix(eventName, "personal_context.") {
 		return true
 	}
 

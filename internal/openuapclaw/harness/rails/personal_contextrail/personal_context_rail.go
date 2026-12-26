@@ -87,6 +87,9 @@ type pcsSearchTool struct {
 	toolCard *tool.ToolCard
 }
 
+// personalContextRailAssert 编译期校验满足 AgentRail 接口（含新 ctx Init 签名）。
+var _ agentinterfaces.AgentRail = (*PersonalContextRail)(nil)
+
 // ──────────────────────────── 导出函数 ────────────────────────────
 
 // NewPersonalContextRail 构造 rail。
@@ -107,7 +110,7 @@ func NewPersonalContextRail(home string) *PersonalContextRail {
 
 // Init 绑定 agent 管理器并在 Agent use 启用时注册搜索。
 // Python: personal_context.py:174-193 init
-func (r *PersonalContextRail) Init(agent agentinterfaces.BaseAgent) error {
+func (r *PersonalContextRail) Init(_ context.Context, agent agentinterfaces.BaseAgent) error {
 	abilityManager := agent.AbilityManager()
 	if r.abilityManager != abilityManager {
 		r.syncSearchTool(false)
