@@ -540,6 +540,67 @@ func NewGraphSnapshot(graphScopeID, staticRevision, observationRevision, mergedR
 	}, nil
 }
 
+// UnmarshalJSON 解码 EvolutionGraph（directed 缺省 true、节点/边走构造校验）。
+func (g *EvolutionGraph) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		ID       *string                       `json:"id"`
+		Type     string                        `json:"type"`
+		Directed *bool                         `json:"directed"`
+		Nodes    map[string]EvolutionGraphNode `json:"nodes"`
+		Edges    []EvolutionGraphEdge          `json:"edges"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	directed := true
+	if raw.Directed != nil {
+		directed = *raw.Directed
+	}
+	converted, err := NewEvolutionGraph(raw.ID, raw.Type, directed, raw.Nodes, raw.Edges)
+	if err != nil {
+		return err
+	}
+	*g = *converted
+	return nil
+}
+
+// UnmarshalJSON 解码 TaskOutcome（extra=forbid 对齐 contracts.py:112）。
+func (t *TaskOutcome) UnmarshalJSON(data []byte) error {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	for key := range raw {
+		if key != "label" && key != "evidence_strength" && key != "failure_domain" {
+			return fmt.Errorf("Extra inputs are not permitted: %s", key)
+		}
+	}
+	var label TaskOutcomeLabel
+	var strength EvidenceStrength
+	var domain *FailureDomain
+	if value, ok := raw["label"]; ok {
+		if err := json.Unmarshal(value, &label); err != nil {
+			return err
+		}
+	}
+	if value, ok := raw["evidence_strength"]; ok {
+		if err := json.Unmarshal(value, &strength); err != nil {
+			return err
+		}
+	}
+	if value, ok := raw["failure_domain"]; ok {
+		if err := json.Unmarshal(value, &domain); err != nil {
+			return err
+		}
+	}
+	outcome, err := NewTaskOutcome(label, strength, domain)
+	if err != nil {
+		return err
+	}
+	*t = *outcome
+	return nil
+}
+
 // UnmarshalJSON 解码 EvolutionGraphEdge（接受 source/target/relation 别名与 snake_case）。
 func (e *EvolutionGraphEdge) UnmarshalJSON(data []byte) error {
 	var raw map[string]json.RawMessage

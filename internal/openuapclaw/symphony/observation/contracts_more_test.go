@@ -237,3 +237,24 @@ func TestRevisionStore_InvalidJSONErrors(t *testing.T) {
 func ReadSnapshotError(store *RevisionStore, scope string) (*GraphSnapshot, error) {
 	return store.ReadSnapshot(scope, "")
 }
+
+func TestUnmarshalDirectGraphDefaultsAndOutcomeExtra(t *testing.T) {
+	var graph EvolutionGraph
+	if err := json.Unmarshal([]byte(`{"type":"execution_graph","nodes":{"a":{"metadata":{"capability_type":"skill","version":"1"}}},"edges":[]}`), &graph); err != nil {
+		t.Fatal(err)
+	}
+	if !graph.Directed || graph.Nodes["a"].Label != "skill" {
+		t.Fatalf("defaults not applied: %+v", graph)
+	}
+	var explicit EvolutionGraph
+	if err := json.Unmarshal([]byte(`{"type":"execution_graph","directed":false,"nodes":{},"edges":[]}`), &explicit); err != nil || explicit.Directed {
+		t.Fatalf("explicit directed false lost: %+v %v", explicit, err)
+	}
+	var outcome TaskOutcome
+	if err := json.Unmarshal([]byte(`{"label":"partial","evidence_strength":"weak","extra":1}`), &outcome); err == nil || !strings.Contains(err.Error(), "Extra inputs") {
+		t.Fatalf("outcome extra err=%v", err)
+	}
+	if err := json.Unmarshal([]byte(`{"label":"partial","evidence_strength":"weak"}`), &outcome); err != nil {
+		t.Fatal(err)
+	}
+}
