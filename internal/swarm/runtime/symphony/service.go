@@ -165,7 +165,10 @@ func (s *SwarmSymphonyService) graphStatusCacheIsFresh(cacheKey *GraphStatusCach
 }
 
 // invalidateGraphStatusCache 构建改变输入后丢弃缓存（对齐 service.py:307）。
+// 加 statusMu：后台构建 goroutine 与 CancelBuild 并发调用时保护状态缓存族字段。
 func (s *SwarmSymphonyService) invalidateGraphStatusCache() {
+	s.statusMu.Lock()
+	defer s.statusMu.Unlock()
 	s.statusGeneration++
 	s.statusCacheKey = nil
 	s.statusCachePayload = nil
