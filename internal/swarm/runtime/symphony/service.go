@@ -652,7 +652,7 @@ func (s *SwarmSymphonyService) buildGraph(ctx context.Context, force bool, progr
 		return payload
 	default:
 	}
-	result, buildErr := BuildGraphEntry(skillsRoot, graphDir, llmConfig, force, buildLogger.Record, config, nil, true)
+	result, buildErr := BuildGraphEntry(skillsRoot, graphDir, llmConfig, force, buildLogger.Record, config, nil, true, nil)
 	if buildErr != nil {
 		errorText := strings.TrimSpace(buildErr.Error())
 		detail := fmt.Sprintf("Symphony 总谱构建失败: %s", errorText)

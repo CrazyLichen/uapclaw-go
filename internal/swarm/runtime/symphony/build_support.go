@@ -14,6 +14,7 @@ import (
 	"time"
 
 	coresymphony "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/evaluation"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/models"
 	coreorchestration "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/shared/fingerprint"
@@ -396,9 +397,10 @@ func BuildGraphEntry(
 	symphonyConfig *swarmcommon.SymphonyConfig,
 	runtimeFactory *GraphBuildRuntimeFactory,
 	resume bool,
+	evaluationWindow *evaluation.EvaluationWindow,
 ) (*GraphBuildOutcome, error) {
 	builder := NewSymphonyGraphBuilder(runtimeFactory, nil)
-	result, err := builder.Build(skillsRoot, graphDir, llmConfig, force, buildLog, symphonyConfig, resume)
+	result, err := builder.Build(skillsRoot, graphDir, llmConfig, force, buildLog, symphonyConfig, resume, evaluationWindow)
 	builder.ClearActiveCheckpoint()
 	return result, err
 }

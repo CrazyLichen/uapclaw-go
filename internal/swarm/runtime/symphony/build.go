@@ -4,6 +4,7 @@ package symphony
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -13,8 +14,10 @@ import (
 	corellm "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	model_clients "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
 	coresymphony "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/evaluation"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/interfaces"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/models"
+	coreobservation "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/observation"
 	coreorchestration "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/shared/fingerprint"
 	swarmcommon "github.com/uapclaw/uapclaw-go/internal/swarm/common"
@@ -135,7 +138,7 @@ func symphonyObserverAdapterOf(inner func(response any, stage string, operation 
 
 // orchestrationFingerprintService 指纹服务最小消费面（真身 *fingerprint.FingerprintService）。
 type orchestrationFingerprintService interface {
-	Build(ctx context.Context, force bool, traces []models.EvaluationCase, progressCallback func(map[string]any)) (*models.FingerprintArtifact, error)
+	Build(ctx context.Context, force bool, traces []models.EvaluationCase, window *evaluation.EvaluationWindow, progressCallback func(map[string]any)) (*models.FingerprintArtifact, error)
 }
 
 // SymphonyGraphBuilder 构建与刷新离线图谱（对齐 build.py:161）。
@@ -273,6 +276,7 @@ func (b *SymphonyGraphBuilder) Build(
 	buildLog func(stage string, details map[string]any),
 	symphonyConfig *swarmcommon.SymphonyConfig,
 	resume bool,
+	evaluationWindow *evaluation.EvaluationWindow,
 ) (*GraphBuildOutcome, error) {
 	runtimeConfig := symphonyConfig
 	if runtimeConfig == nil {
@@ -332,7 +336,15 @@ func (b *SymphonyGraphBuilder) Build(
 		}
 		RecordBuildLog(buildLog, "fingerprint.extract.start", map[string]any{"current": event["current"], "total": event["total"]})
 	}
-	fingerprintArtifact, buildErr := fingerprintService.Build(context.Background(), force, nil, recordFingerprintProgress)
+	traceStore := coreobservation.NewEvaluationCaseStore(outputDir)
+	traces, traceErr := traceStore.Load()
+	if traceErr != nil {
+		RecordBuildLog(buildLog, "trace.load.failed", map[string]any{"error": fmt.Sprintf("%T", traceErr)})
+		traces = nil
+	} else if len(traces) > 0 {
+		RecordBuildLog(buildLog, "trace.cases.loaded", map[string]any{"count": len(traces)})
+	}
+	fingerprintArtifact, buildErr := fingerprintService.Build(context.Background(), force, traces, evaluationWindow, recordFingerprintProgress)
 	if buildErr != nil {
 		return nil, buildErr
 	}
