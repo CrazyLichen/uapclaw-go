@@ -238,17 +238,6 @@ func TestStoreCurrentVersionOrEmpty(t *testing.T) {
 	}
 }
 
-func TestReprojectObservations_True分支Warn降级(t *testing.T) {
-	root := t.TempDir()
-	config, _ := DefaultOrchestrationConfig()
-	service, _ := NewOrchestrationService(ServiceParams{GraphArtifactRoot: root, Config: config})
-	engine := &SymphonyGraphEngine{orchestrationService: service, dynamicGraphEnabled: true}
-	// D-16-2-b 桩：true 分支 Warn 降级且不传播错误
-	if err := engine.reprojectObservations(context.Background()); err != nil {
-		t.Fatalf("true 分支应降级 nil: %v", err)
-	}
-}
-
 func TestPlannerProgressCallback_事件适配(t *testing.T) {
 	var captured OrchestrationProgress
 	callback := plannerProgressCallback(func(item OrchestrationProgress) any {
@@ -402,22 +391,6 @@ func TestCoordinatorFactories_真身缝透传(t *testing.T) {
 	if intFromAny(float64(3), 0) != 3 || intFromAny(4, 0) != 4 || intFromAny("x", 7) != 7 {
 		t.Fatal("intFromAny 分支")
 	}
-}
-
-func TestGraphEngineFacade_转发透传(t *testing.T) {
-	root := t.TempDir()
-	config, _ := DefaultOrchestrationConfig()
-	service, _ := NewOrchestrationService(ServiceParams{GraphArtifactRoot: root, Config: config})
-	engine := &SymphonyGraphEngine{orchestrationService: service, dynamicGraphEnabled: false}
-	// 五个转发方法的 false 路径（观测桩不触发，错误来自 service 链）
-	if _, err := engine.AddSkills(context.Background(), nil, "req", "rev"); err != nil {
-		if strings.Contains(err.Error(), "observation") {
-			t.Fatalf("false 路径不应触观测: %v", err)
-		}
-	}
-	_, _ = engine.UpdateSkills(context.Background(), nil, "req", "rev")
-	_, _ = engine.DeleteSkills(context.Background(), []string{"x"}, "req", "rev")
-	_, _ = engine.Build(context.Background(), false, nil, nil, nil)
 }
 
 func TestMutationJournalRecord_成功与失败路径(t *testing.T) {

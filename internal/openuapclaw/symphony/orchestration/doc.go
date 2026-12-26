@@ -15,16 +15,14 @@
 //   - config.go：OrchestrationConfig + SymphonyFlowConfig（一比一 config.py）
 //   - model/model.go：invoke_json/model_identity/使用上下文（model.py；因
 //     graph/matcher → orchestration 导入环落为子包，语言层偏差已登记）
-//   - graph_engine.go：SymphonyGraphEngine 门面（观测交互降级桩，⤴️16.10）
 //
-// 注入缝（spec §4，方案 A 拍板）：
-//   - InventoryLoader / MatcherFactory / SnapshotFactory / GraphPayloadBuilder 四函数缝：
-//     ✅ 16.3 已实装（service.go 四真身回调，偏差 D-16-2-d 兑现）
-//   - 观测四方法（SubmitObservation/GetSnapshot/FlushObservations/Close）空桩，
-//     16.10 落观测层后删桩回填（偏差 D-16-2-b）
+// graph_engine.go 已于 16.10 迁回 `internal/openuapclaw/symphony` 包根（对齐 Python
+// symphony/graph_engine.py，回收偏差 D-16-2-h）；本包不再承载图引擎门面。
+// 注入缝：InventoryLoader / MatcherFactory / SnapshotFactory / GraphPayloadBuilder 四函数缝
+// 已随 16.3 实装；观测四方法已于 16.10 由真实 observation 包回填（D-16-2-b 回收）。
 //
 // Python orchestration 目录下编排本体不在本包（一一对文件原则）：
 //   - planning/ ⤴️16.6 编排
 //
-// 对应 Python 代码：openjiuwen/symphony/orchestration/ + openjiuwen/symphony/graph_engine.py
+// 对应 Python 代码：openjiuwen/symphony/orchestration/
 package orchestration

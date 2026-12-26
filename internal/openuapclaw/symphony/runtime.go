@@ -18,6 +18,7 @@ import (
 	corellm "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/flow"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/interfaces"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/observation"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration"
 )
 
@@ -37,7 +38,7 @@ const (
 // SymphonyRuntime 为应用运行时组装显式注入的 Symphony 服务（对齐 runtime.py:43）。
 type SymphonyRuntime struct {
 	// GraphEngine 图引擎门面
-	GraphEngine *orchestration.SymphonyGraphEngine
+	GraphEngine *SymphonyGraphEngine
 	// FlowEngine Flow 引擎（16.8a 转正；装配双门控下注入）
 	FlowEngine *flow.SymphonyFlowEngine
 	// GraphScopeID 图作用域 ID
@@ -81,7 +82,7 @@ func NewSymphonyRuntime(
 		return nil, fmt.Errorf("graph_scope_id must be non-empty")
 	}
 	return &SymphonyRuntime{
-		GraphEngine:   orchestration.NewSymphonyGraphEngine(orchestrationService, false),
+		GraphEngine:   NewSymphonyGraphEngine(orchestrationService),
 		FlowEngine:    nil,
 		GraphScopeID:  trimmed,
 		orchestration: orchestrationService,
@@ -94,13 +95,12 @@ func (r *SymphonyRuntime) Orchestration() *orchestration.OrchestrationService { 
 // EvolutionSubmitResult 一次图观测与可选 flow 投影的结果（对齐 runtime.py:36）。
 type EvolutionSubmitResult struct {
 	// GraphReceipt 观测受理回执（观测中断时为 nil）
-	GraphReceipt *orchestration.ObservationReceipt
+	GraphReceipt *observation.ObservationReceipt
 	// NewCandidates flow 投影产出的组合候选
 	NewCandidates []flow.CombinationCandidate
 }
 
-// SubmitEvolution 提交完整执行图并将成功边投影给 Flow（对齐 runtime.py:80；
-// D-16.8a-1：观测段受理降级——SubmitObservation 收下输入返回合成 receipt）。
+// SubmitEvolution 提交完整执行图并将成功边投影给 Flow（对齐 runtime.py:80）。
 func (r *SymphonyRuntime) SubmitEvolution(plannedGraph, executionGraph map[string]any, sessionID, captureMode string) (*EvolutionSubmitResult, error) {
 	input, err := r.buildGraphEvolutionInput(plannedGraph, executionGraph, sessionID, captureMode)
 	if err != nil {
@@ -128,26 +128,34 @@ func (r *SymphonyRuntime) SubmitEvolution(plannedGraph, executionGraph map[strin
 	return &EvolutionSubmitResult{GraphReceipt: receipt, NewCandidates: candidates}, nil
 }
 
-// buildGraphEvolutionInput 规范化图对并组装观测输入（对齐 runtime.py:117；
-// ⤴️16.10 EvolutionGraph/GraphEvolutionInput pydantic 校验——字典形态承载）。
-func (r *SymphonyRuntime) buildGraphEvolutionInput(plannedGraph, executionGraph map[string]any, sessionID, captureMode string) (orchestration.GraphEvolutionInput, error) {
+// buildGraphEvolutionInput 规范化图对并组装观测输入（对齐 runtime.py:117）。
+func (r *SymphonyRuntime) buildGraphEvolutionInput(plannedGraph, executionGraph map[string]any, sessionID, captureMode string) (*observation.GraphEvolutionInput, error) {
 	graph, isMap := executionGraph["graph"].(map[string]any)
 	if !isMap {
-		return orchestration.GraphEvolutionInput{}, fmt.Errorf("execution_graph.graph must be an object")
+		return nil, fmt.Errorf("execution_graph.graph must be an object")
 	}
 	evidenceID := trimSpaces(pyStrOf(graph["id"]))
 	if evidenceID == "" {
-		return orchestration.GraphEvolutionInput{}, fmt.Errorf("execution_graph.graph.id must be non-empty")
+		return nil, fmt.Errorf("execution_graph.graph.id must be non-empty")
 	}
 	if captureMode != CaptureModeAgent && captureMode != CaptureModeTeam {
-		return orchestration.GraphEvolutionInput{}, fmt.Errorf("capture_mode must be agent or team")
+		return nil, fmt.Errorf("capture_mode must be agent or team")
 	}
-	snapshot := snapshotFromPlan(plannedGraph)
-	if snapshot == nil {
-		snapshot = snapshotFromExecution(executionGraph)
+	rawSnapshot := snapshotFromPlan(plannedGraph)
+	if rawSnapshot == nil {
+		rawSnapshot = snapshotFromExecution(executionGraph)
 	}
-	if snapshot == nil {
-		return orchestration.GraphEvolutionInput{}, fmt.Errorf("invoke-start graph snapshot is required")
+	if rawSnapshot == nil {
+		return nil, fmt.Errorf("invoke-start graph snapshot is required")
+	}
+	merged := rawSnapshot["merged_revision"]
+	var mergedPtr *string
+	if merged != "" {
+		mergedPtr = &merged
+	}
+	snapshotRef, err := observation.NewGraphSnapshotRef(rawSnapshot["static_revision"], rawSnapshot["observation_revision"], mergedPtr)
+	if err != nil {
+		return nil, err
 	}
 	outcome := taskOutcome(executionGraph)
 	qualityFlags := stringListOrEmpty(executionGraph["quality_flags"])
@@ -158,68 +166,67 @@ func (r *SymphonyRuntime) buildGraphEvolutionInput(plannedGraph, executionGraph 
 			break
 		}
 	}
-	// EvolutionGraph.model_validate(deepcopy(...)) ⤴️16.10——deepcopy 字典承载
-	plannedValue, plannedIsMap := plannedGraph["graph"].(map[string]any)
-	var plannedModel any
-	if plannedIsMap {
-		plannedModel = deepCopyAny(plannedValue)
-	}
-	executionModel := deepCopyAny(graph).(map[string]any)
-	// Host 解析的成员类型归属 Flow 的产物资格检查：保持 graph 观测
-	// 不变，把标注保留在随后传给 Flow 的原始执行 graph 上。
-	rawNodes, _ := executionModel["nodes"].(map[string]any)
-	for _, rawNode := range rawNodes {
-		node, nodeIsMap := rawNode.(map[string]any)
-		if !nodeIsMap {
-			continue
+	var plannedModel *observation.EvolutionGraph
+	if plannedGraph != nil {
+		if plannedValue, plannedIsMap := plannedGraph["graph"].(map[string]any); plannedIsMap {
+			plannedModel, err = observation.NewEvolutionGraphFromMap(deepCopyAny(plannedValue).(map[string]any))
+			if err != nil {
+				return nil, err
+			}
 		}
-		metadata, metaIsMap := node["metadata"].(map[string]any)
-		if !metaIsMap {
-			continue
-		}
-		delete(metadata, "skill_type")
 	}
-	flags := make([]any, 0, len(qualityFlags))
-	for _, flag := range qualityFlags {
-		flags = append(flags, flag)
+	executionModel, err := observation.NewEvolutionGraphFromMap(deepCopyAny(graph).(map[string]any))
+	if err != nil {
+		return nil, err
 	}
-	return orchestration.GraphEvolutionInput{
-		Payload: map[string]any{
-			"evidence_id":    evidenceID,
-			"graph_scope_id": r.GraphScopeID,
-			"observed_at":    time.Now().UTC().Format("2006-01-02T15:04:05.000000-07:00"),
-			"graph_snapshot": deepCopyAny(snapshot),
-			"trace": map[string]any{
-				"trajectory_id": orFirstText(executionGraph["trace_id"], evidenceID),
-				"session_id":    sessionID,
-				"capture_mode":  captureMode,
-				"truncated":     truncated,
-				"quality_flags": flags,
-			},
-			"task": map[string]any{
-				"query":           pyStrOf(executionGraph["query"]),
-				"task_cluster_id": nil,
-				"outcome":         outcome,
-			},
-			"planned_graph":   plannedModel,
-			"execution_graph": executionModel,
-		},
-	}, nil
+	// Host 解析的成员类型归属 Flow 的产物资格检查：在观测图构造后移除
+	// skill_type（对齐 runtime.py:143-144）。
+	for nodeID, node := range executionModel.Nodes {
+		delete(node.Metadata, "skill_type")
+		executionModel.Nodes[nodeID] = node
+	}
+	trace, err := observation.NewTraceEvidence(
+		orFirstText(executionGraph["trace_id"], evidenceID),
+		sessionID,
+		captureMode,
+		nil,
+		truncated,
+		qualityFlags,
+		nil,
+		nil,
+	)
+	if err != nil {
+		return nil, err
+	}
+	query := pyStrOf(executionGraph["query"])
+	task := observation.TaskEvidence{
+		Query:         &query,
+		TaskClusterID: nil,
+		Outcome:       *outcome,
+	}
+	return observation.NewGraphEvolutionInput(observation.GraphEvolutionInput{
+		SchemaVersion:  observation.GraphEvolutionInputSchema,
+		EvidenceID:     evidenceID,
+		GraphScopeID:   r.GraphScopeID,
+		ObservedAt:     time.Now().UTC(),
+		GraphSnapshot:  *snapshotRef,
+		Trace:          *trace,
+		Task:           task,
+		PlannedGraph:   plannedModel,
+		ExecutionGraph: *executionModel,
+	})
 }
 
-// CaptureGraphSnapshot 供 Rail invoke-start 注入的公开图谱快照（对齐 runtime.py:166；
-// ⤴️16.10 get_snapshot 实装后启用——当前观测桩恒错，降级承载）。
+// CaptureGraphSnapshot 供 Rail invoke-start 注入的公开图谱快照（对齐 runtime.py:166）。
 func (r *SymphonyRuntime) CaptureGraphSnapshot() (map[string]any, error) {
-	// 对齐 runtime.py:167 graph_engine.get_snapshot(graph_scope_id)——
-	// ⤴️16.10 观测桩恒错，降级承载（GetSnapshot 为公开面）
 	snapshot, err := r.GraphEngine.GetSnapshot(r.GraphScopeID, "")
 	if err != nil {
 		return nil, err
 	}
 	return map[string]any{
 		"static_revision":      snapshot.StaticRevision,
-		"observation_revision": "",
-		"merged_revision":      "",
+		"observation_revision": snapshot.ObservationRevision,
+		"merged_revision":      snapshot.MergedRevision,
 	}, nil
 }
 
@@ -253,43 +260,53 @@ func (r *SymphonyRuntime) Aclose() error {
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
 // snapshotFromPlan 计划图快照解析（对齐 runtime.py:207 _snapshot_from_plan）。
-// 载形定死 rail 真实类型 map[string]string（D-16.7 normalizedGraphSnapshot
-// 产物；提交通道全进程内，无 JSON 跨进程解码面——偏差 D-16.8a-9 终态收窄）。
 func snapshotFromPlan(plannedGraph map[string]any) map[string]string {
 	if plannedGraph == nil {
 		return nil
 	}
-	value, isMap := plannedGraph["graph_snapshot"].(map[string]string)
-	if !isMap {
-		return nil
-	}
-	return value
+	return snapshotMap(plannedGraph["graph_snapshot"])
 }
 
 // snapshotFromExecution 执行图快照解析（对齐 runtime.py:215）。
-// 载形同 snapshotFromPlan（D-16.8a-9：仅认 rail 真实类型，跨进程解码面不存在）。
 func snapshotFromExecution(executionGraph map[string]any) map[string]string {
 	if executionGraph == nil {
 		return nil
 	}
-	value, isMap := executionGraph["graph_snapshot"].(map[string]string)
-	if !isMap {
-		return nil
-	}
-	return value
+	return snapshotMap(executionGraph["graph_snapshot"])
 }
 
-// taskOutcome 任务结果归一（对齐 runtime.py:225 _task_outcome；⚠️ 依赖
-// observation TaskOutcome/TaskOutcomeLabel ⤴️16.10——以字典形态承载字段结构）。
-func taskOutcome(executionGraph map[string]any) map[string]any {
+// snapshotMap 快照键值归一（兼容 rail map[string]string 与 plan dict map[string]any）。
+func snapshotMap(value any) map[string]string {
+	switch typed := value.(type) {
+	case map[string]string:
+		return typed
+	case map[string]any:
+		out := map[string]string{}
+		for key, item := range typed {
+			if text, ok := item.(string); ok {
+				out[key] = text
+			}
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+// taskOutcome 任务结果归一（对齐 runtime.py:225 _task_outcome）。
+func taskOutcome(executionGraph map[string]any) *observation.TaskOutcome {
 	outcome := lowerText(executionGraph["outcome"])
 	if outcome == "success" {
-		return map[string]any{"label": "verified_success", "evidence_strength": "strong"}
+		value, _ := observation.NewTaskOutcome(observation.TaskOutcomeVerifiedSuccess, observation.EvidenceStrengthStrong, nil)
+		return value
 	}
 	if outcome == "failed" {
-		return map[string]any{"label": "verified_failure", "evidence_strength": "strong", "failure_domain": "unknown"}
+		domain := observation.FailureDomainUnknown
+		value, _ := observation.NewTaskOutcome(observation.TaskOutcomeVerifiedFailure, observation.EvidenceStrengthStrong, &domain)
+		return value
 	}
-	return map[string]any{"label": "partial", "evidence_strength": "weak"}
+	value, _ := observation.NewTaskOutcome(observation.TaskOutcomePartial, observation.EvidenceStrengthWeak, nil)
+	return value
 }
 
 // successfulExecutionGraph 投影成功执行图（对齐 runtime.py:244；

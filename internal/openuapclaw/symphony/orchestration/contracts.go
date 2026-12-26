@@ -4,6 +4,9 @@ import "fmt"
 
 // ──────────────────────────── 结构体 ────────────────────────────
 
+// ProgressCallback 进度回调（对齐 graph_engine.py:23；Go 由 orchestration 持有以避免包环）。
+type ProgressCallback func(OrchestrationProgress) any
+
 // GraphArtifactStatus 版本化能力图谱工件的当前状态。
 // 对齐 orchestration/contracts.py:11
 type GraphArtifactStatus struct {

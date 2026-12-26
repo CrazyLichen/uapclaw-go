@@ -27,6 +27,9 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/shared/fingerprint"
 )
 
+// logComponent 编排包日志组件
+const logComponent = logger.ComponentAgentCore
+
 // ──────────────────────────── 结构体 ────────────────────────────
 
 // ServiceParams OrchestrationService 构造参数（对齐 service.py:57 __init__ kwargs 显式化）。
@@ -1203,3 +1206,9 @@ func sourceSnapshotToDict(snapshot *models.SourceSnapshot) map[string]any {
 	}
 	return result
 }
+
+// GraphArtifactRoot 返回图谱工件根目录（对齐 Python graph_artifact_root 属性）。
+func (s *OrchestrationService) GraphArtifactRoot() string { return s.graphArtifactRoot }
+
+// Config 返回编排配置（对齐 Python config 属性只读读取）。
+func (s *OrchestrationService) Config() *OrchestrationConfig { return s.config }
