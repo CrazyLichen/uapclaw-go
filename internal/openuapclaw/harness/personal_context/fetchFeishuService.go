@@ -113,9 +113,11 @@ func (s *FeishuFetchService) Fetch(ctx context.Context, runID string, cursor map
 	return nil
 }
 
-// CommitRun/AbortRun 飞书 provider 无临时状态。Python: feishu.py 无覆写 → base 空实现
+// CommitRun 提交运行（飞书 provider 无临时状态。Python: feishu.py 无覆写 → base 空实现）。
 func (s *FeishuFetchService) CommitRun(ctx context.Context, runID string) error { return nil }
-func (s *FeishuFetchService) AbortRun(ctx context.Context, runID string) error  { return nil }
+
+// AbortRun 中止运行（无临时状态，直接返回 nil）。
+func (s *FeishuFetchService) AbortRun(ctx context.Context, runID string) error { return nil }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 

@@ -2,9 +2,9 @@ package personalcontext
 
 import (
 	"encoding/json"
-	"strings"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"

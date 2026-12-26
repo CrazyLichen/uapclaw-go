@@ -38,11 +38,11 @@ type PersonalContext struct {
 	activationTaskErr  error
 	activationStarted  bool
 
-	authorizationLock       sync.Mutex
-	authorizationTask       *authorizationTask
-	authorizationChallenge  map[string]any
-	authorizationError      string
-	authorizationErrorStep  string
+	authorizationLock      sync.Mutex
+	authorizationTask      *authorizationTask
+	authorizationChallenge map[string]any
+	authorizationError     string
+	authorizationErrorStep string
 
 	config          *PersonalContextConfig
 	embeddingConfig any
@@ -150,16 +150,20 @@ func (p *PersonalContext) submitBatch(serviceID string, runID string, batch *Fet
 	return p.submitPipelineEvent("batch", serviceID, runID, batch, enqueued)
 }
 
-// finishPipelineRun / retainPipelineRun / abortPipelineRun / rollbackPipelineRun 事件提交。
-// Python: personal_context.py:2534-2549
+// finishPipelineRun 提交 finish 事件并等待完成。
+// Python: personal_context.py:2534 _finish_pipeline_run
 func (p *PersonalContext) finishPipelineRun(serviceID string, runID string) error {
 	return p.submitPipelineEvent("finish", serviceID, runID, nil, nil)
 }
 
+// retainPipelineRun 提交 retain 事件并等待完成。
+// Python: personal_context.py:2537 _retain_pipeline_run
 func (p *PersonalContext) retainPipelineRun(serviceID string, runID string) error {
 	return p.submitPipelineEvent("retain", serviceID, runID, nil, nil)
 }
 
+// cancelPipelineRun 取消 pipeline 中对应 run。
+// Python: personal_context.py:2540 _cancel_pipeline_run
 func (p *PersonalContext) cancelPipelineRun(ctx context.Context, serviceID string, runID string) error {
 	pipeline := p.pipelineService
 	if pipeline != nil {
@@ -168,10 +172,14 @@ func (p *PersonalContext) cancelPipelineRun(ctx context.Context, serviceID strin
 	return nil
 }
 
+// abortPipelineRun 提交 abort 事件并等待完成。
+// Python: personal_context.py:2545 _abort_pipeline_run
 func (p *PersonalContext) abortPipelineRun(serviceID string, runID string) error {
 	return p.submitPipelineEvent("abort", serviceID, runID, nil, nil)
 }
 
+// rollbackPipelineRun 提交 rollback 事件并等待完成。
+// Python: personal_context.py:2548 _rollback_pipeline_run
 func (p *PersonalContext) rollbackPipelineRun(serviceID string, runID string) error {
 	return p.submitPipelineEvent("rollback", serviceID, runID, nil, nil)
 }
@@ -1243,12 +1251,14 @@ func utcNow() string {
 	return time.Now().UTC().Format("2006-01-02T15:04:05.000000") + "Z"
 }
 
-// stateError / fileError / fetchError 三类专属错误构造。
-// Python: personal_context.py:99/103/107 _state_error/_file_error/_fetch_error
+// stateError 构造状态非法类专属错误。
+// Python: personal_context.py:99 _state_error
 func stateError(message string) error {
 	return BuildError(StatusCodeContextProactiveStateInvalid, exception.WithMsg(message))
 }
 
+// fileError 构造文件执行类专属错误（有 cause 时挂接原始错误）。
+// Python: personal_context.py:103 _file_error
 func fileError(message string, cause error) error {
 	if cause != nil {
 		return BuildError(StatusCodeContextProactiveFileExecutionError,
@@ -1257,6 +1267,8 @@ func fileError(message string, cause error) error {
 	return BuildError(StatusCodeContextProactiveFileExecutionError, exception.WithMsg(message))
 }
 
+// fetchError 构造抓取执行类专属错误。
+// Python: personal_context.py:107 _fetch_error
 func fetchError(message string) error {
 	return BuildError(StatusCodeContextProactiveFetchExecutionError, exception.WithMsg(message))
 }
@@ -1488,11 +1500,12 @@ func (p *PersonalContext) GetSource(ctx context.Context, sourceID string) (map[s
 	return result, nil
 }
 
-// contextRootPath / sourceMetaRootPath home 内派生路径。
+// contextRootPath home 内 context 派生路径。
 func (p *PersonalContext) contextRootPath() string {
 	return filepath.Join(p.home, "workspace", "context")
 }
 
+// sourceMetaRootPath home 内 source-meta 派生路径。
 func (p *PersonalContext) sourceMetaRootPath() string {
 	return filepath.Join(p.home, "workspace", "source-meta")
 }
@@ -1955,7 +1968,7 @@ func (p *PersonalContext) RunFetch(ctx context.Context, serviceID *string) (map[
 	}, nil
 }
 
-// graphSliceToAny / graphPageToAny / searchResultsToAny 结构化结果转通用映射。
+// graphSliceToAny 图切片转通用映射（经 JSON 往返归一字段）。
 func graphSliceToAny(slice *GraphSlice) map[string]any {
 	if slice == nil {
 		return nil
@@ -1971,6 +1984,7 @@ func graphSliceToAny(slice *GraphSlice) map[string]any {
 	return result
 }
 
+// graphPageToAny 图页转通用映射（经 JSON 往返归一字段）。
 func graphPageToAny(page *GraphPage) map[string]any {
 	if page == nil {
 		return nil
@@ -1986,6 +2000,7 @@ func graphPageToAny(page *GraphPage) map[string]any {
 	return result
 }
 
+// searchResultsToAny 搜索结果集转通用映射（包装 results 字段）。
 func searchResultsToAny(results []SearchResult) map[string]any {
 	encoded, err := json.Marshal(results)
 	if err != nil {
@@ -2177,7 +2192,7 @@ func (p *PersonalContext) StopFetchRun(ctx context.Context, serviceID string) er
 	return nil
 }
 
-// intValue / anyToItemErrors 进度 dict 取值助手。
+// intValue 进度取值转 int（兼容 int/float64 两形态）。
 func intValue(value any) int {
 	if typed, ok := value.(int); ok {
 		return typed
@@ -2188,6 +2203,7 @@ func intValue(value any) int {
 	return 0
 }
 
+// anyToItemErrors 进度取值转条目错误列表（类型不符返回 nil）。
 func anyToItemErrors(value any) []map[string]any {
 	if typed, ok := value.([]map[string]any); ok {
 		return typed

@@ -27,6 +27,7 @@ type httpStatusError struct {
 	err error
 }
 
+// Error 返回底层错误消息（实现 error 接口）。
 func (e *httpStatusError) Error() string { return e.err.Error() }
 
 // RetryReadOptions 一次 provider 读取的重试参数。

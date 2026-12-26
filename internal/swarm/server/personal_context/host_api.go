@@ -1702,8 +1702,7 @@ func (h *PersonalContextHostAPI) DeleteFetchService(serviceID string) *HostError
 	return h.applyLiveUpdateLocked(prepared, prepared, payload, apply, rollback, false, false)
 }
 
-// removeFetchCursorWithCore / restoreFetchCursorWithCore /
-// removeFetchRunHistoryWithCore / restoreFetchRunHistoryWithCore 游标与历史 Core 委托。
+// removeFetchCursorWithCore 移除游标并备份其原始字节（Core 未就绪时返回 nil）。
 func (h *PersonalContextHostAPI) removeFetchCursorWithCore(serviceID string) ([]byte, *HostError) {
 	if h.core == nil {
 		return nil, nil
@@ -1715,6 +1714,7 @@ func (h *PersonalContextHostAPI) removeFetchCursorWithCore(serviceID string) ([]
 	return payload, nil
 }
 
+// restoreFetchCursorWithCore 用备份字节恢复游标（回滚用）。
 func (h *PersonalContextHostAPI) restoreFetchCursorWithCore(serviceID string, payload []byte) *HostError {
 	if h.core == nil {
 		return nil
@@ -1725,6 +1725,7 @@ func (h *PersonalContextHostAPI) restoreFetchCursorWithCore(serviceID string, pa
 	return nil
 }
 
+// removeFetchRunHistoryWithCore 移除运行历史并返回备份记录（回滚用）。
 func (h *PersonalContextHostAPI) removeFetchRunHistoryWithCore(serviceID string) ([]map[string]any, *HostError) {
 	if h.core == nil {
 		return nil, nil
@@ -1736,6 +1737,7 @@ func (h *PersonalContextHostAPI) removeFetchRunHistoryWithCore(serviceID string)
 	return records, nil
 }
 
+// restoreFetchRunHistoryWithCore 用备份记录恢复运行历史（回滚用）。
 func (h *PersonalContextHostAPI) restoreFetchRunHistoryWithCore(serviceID string, records []map[string]any) *HostError {
 	if h.core == nil {
 		return nil

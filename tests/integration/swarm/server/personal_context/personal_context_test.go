@@ -11,12 +11,12 @@ package personalcontext_test
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
-	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
 
