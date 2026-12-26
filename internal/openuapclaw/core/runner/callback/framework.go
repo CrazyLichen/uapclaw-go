@@ -133,17 +133,6 @@ type CustomCallbackFunc func(ctx context.Context, data map[string]any) any
 // ContextCallbackFunc 上下文回调函数类型。
 type ContextCallbackFunc func(ctx context.Context, data *ContextCallEventData) any
 
-// ──────────────────────────── 枚举 ────────────────────────────
-
-type triggerStrategy int
-
-const (
-	// strategyCollect 收集所有返回值，不中断（观测型）
-	strategyCollect triggerStrategy = iota
-	// strategyAbortOnError 遇 error 中断（控制型）
-	strategyAbortOnError
-)
-
 // ──────────────────────────── 常量 ────────────────────────────
 
 const (
@@ -232,7 +221,6 @@ func (fw *CallbackFramework) TriggerLLM(ctx context.Context, data *LLMCallEventD
 	}
 
 	results, _ := triggerCallbacks(fw.llmCallbacks, data.Event, data, ctx, &fw.mu,
-		strategyCollect,
 		func(fn LLMCallbackFunc, ctx context.Context, data *LLMCallEventData) (any, error) {
 			return fn(ctx, data), nil
 		},
@@ -289,7 +277,6 @@ func (fw *CallbackFramework) TriggerTool(ctx context.Context, data *ToolCallEven
 	}
 
 	results, _ := triggerCallbacks(fw.toolCallbacks, data.Event, data, ctx, &fw.mu,
-		strategyCollect,
 		func(fn ToolCallbackFunc, ctx context.Context, data *ToolCallEventData) (any, error) {
 			return fn(ctx, data), nil
 		},
@@ -346,7 +333,6 @@ func (fw *CallbackFramework) TriggerSession(ctx context.Context, data *SessionCa
 	}
 
 	results, _ := triggerCallbacks(fw.sessionCallbacks, data.Event, data, ctx, &fw.mu,
-		strategyCollect,
 		func(fn SessionCallbackFunc, ctx context.Context, data *SessionCallEventData) (any, error) {
 			return fn(ctx, data), nil
 		},
@@ -423,7 +409,6 @@ func (fw *CallbackFramework) TriggerCustom(ctx context.Context, event string, da
 	}
 
 	results, _ := triggerCallbacks(fw.customCallbacks, event, data, ctx, &fw.mu,
-		strategyCollect,
 		func(fn CustomCallbackFunc, ctx context.Context, data map[string]any) (any, error) {
 			return fn(ctx, data), nil
 		},
@@ -487,7 +472,6 @@ func (fw *CallbackFramework) TriggerContext(ctx context.Context, data *ContextCa
 	}
 
 	results, _ := triggerCallbacks(fw.contextCallbacks, data.Event, data, ctx, &fw.mu,
-		strategyCollect,
 		func(fn ContextCallbackFunc, ctx context.Context, data *ContextCallEventData) (any, error) {
 			return fn(ctx, data), nil
 		},
@@ -544,7 +528,6 @@ func (fw *CallbackFramework) TriggerGlobalAgent(ctx context.Context, data *Globa
 	}
 
 	results, _ := triggerCallbacks(fw.globalAgentCallbacks, data.Event, data, ctx, &fw.mu,
-		strategyCollect,
 		func(fn GlobalAgentCallbackFunc, ctx context.Context, data *GlobalAgentEventData) (any, error) {
 			return fn(ctx, data), nil
 		},
@@ -621,7 +604,6 @@ func (fw *CallbackFramework) TriggerPerAgent(ctx context.Context, event string, 
 	}
 
 	_, err := triggerCallbacks(fw.perAgentCallbacks, event, agentCallbackContext, ctx, &fw.mu,
-		strategyAbortOnError,
 		func(fn PerAgentCallbackFunc, ctx context.Context, data any) (any, error) {
 			return nil, fn(ctx, data)
 		},
@@ -843,7 +825,6 @@ func (fw *CallbackFramework) TriggerWorkflow(ctx context.Context, data *Workflow
 	}
 
 	results, _ := triggerCallbacks(fw.workflowCallbacks, data.Event, data, ctx, &fw.mu,
-		strategyCollect,
 		func(fn WorkflowCallbackFunc, ctx context.Context, data *WorkflowEventData) (any, error) {
 			return fn(ctx, data), nil
 		},
@@ -900,7 +881,6 @@ func (fw *CallbackFramework) TriggerAgentTeam(ctx context.Context, data *AgentTe
 	}
 
 	results, _ := triggerCallbacks(fw.agentTeamCallbacks, data.Event, data, ctx, &fw.mu,
-		strategyCollect,
 		func(fn AgentTeamCallbackFunc, ctx context.Context, data *AgentTeamEventData) (any, error) {
 			return fn(ctx, data), nil
 		},
@@ -957,7 +937,6 @@ func (fw *CallbackFramework) TriggerRetrieval(ctx context.Context, data *Retriev
 	}
 
 	results, _ := triggerCallbacks(fw.retrievalCallbacks, data.Event, data, ctx, &fw.mu,
-		strategyCollect,
 		func(fn RetrievalCallbackFunc, ctx context.Context, data *RetrievalEventData) (any, error) {
 			return fn(ctx, data), nil
 		},
@@ -1014,7 +993,6 @@ func (fw *CallbackFramework) TriggerMemory(ctx context.Context, data *MemoryEven
 	}
 
 	results, _ := triggerCallbacks(fw.memoryCallbacks, data.Event, data, ctx, &fw.mu,
-		strategyCollect,
 		func(fn MemoryCallbackFunc, ctx context.Context, data *MemoryEventData) (any, error) {
 			return fn(ctx, data), nil
 		},
@@ -1071,7 +1049,6 @@ func (fw *CallbackFramework) TriggerTaskManager(ctx context.Context, data *TaskM
 	}
 
 	results, _ := triggerCallbacks(fw.taskManagerCallbacks, data.Event, data, ctx, &fw.mu,
-		strategyCollect,
 		func(fn TaskManagerCallbackFunc, ctx context.Context, data *TaskManagerEventData) (any, error) {
 			return fn(ctx, data), nil
 		},
@@ -1279,7 +1256,6 @@ func (fw *CallbackFramework) TriggerWithTimeout(ctx context.Context, event strin
 	defer cancel()
 
 	return triggerCallbacks(fw.customCallbacks, event, data, timeoutCtx, &fw.mu,
-		strategyCollect,
 		func(fn CustomCallbackFunc, ctx context.Context, data map[string]any) (any, error) {
 			return fn(ctx, data), nil
 		},
@@ -1625,7 +1601,6 @@ func triggerCallbacks[F any, E comparable, D any](
 	data D,
 	ctx context.Context,
 	mu *sync.RWMutex,
-	strategy triggerStrategy,
 	execute func(F, context.Context, D) (any, error),
 	fw *CallbackFramework,
 ) ([]any, error) {
@@ -1791,9 +1766,9 @@ func triggerCallbacks[F any, E comparable, D any](
 		}
 
 		if err != nil {
-			if strategy == strategyAbortOnError {
-				return nil, err
-			}
+			// 普通 error 不中断：对齐 Python trigger 的 except Exception 分支
+			// （记日志 + ERROR 钩子后继续下一个回调）。
+			// 需要中止链路的回调必须返回 AbortError（上方 errors.As 分支）。
 			continue
 		}
 

@@ -919,8 +919,10 @@ func TestCallbackFramework_OffAllPerAgent(t *testing.T) {
 	}
 }
 
-// TestCallbackFramework_TriggerPerAgent_错误中断 测试 PerAgent error 中断执行
-func TestCallbackFramework_TriggerPerAgent_错误中断(t *testing.T) {
+// TestCallbackFramework_TriggerPerAgent_错误继续 测试 PerAgent 普通 error 不中断执行。
+// 对齐 Python trigger: 普通异常被 except Exception 吞掉并继续下一个回调；
+// 只有 AbortError 才中断并上抛（见下个用例）。
+func TestCallbackFramework_TriggerPerAgent_错误继续(t *testing.T) {
 	fw := NewCallbackFramework()
 	var callOrder []string
 
@@ -934,11 +936,34 @@ func TestCallbackFramework_TriggerPerAgent_错误中断(t *testing.T) {
 	})
 
 	err := fw.TriggerPerAgent(context.Background(), "agent1_before_model_call", nil)
-	if err == nil || err.Error() != "callback error" {
-		t.Errorf("期望 callback error，实际 %v", err)
+	if err != nil {
+		t.Errorf("普通 error 不应上抛，实际 %v", err)
+	}
+	if len(callOrder) != 2 || callOrder[0] != "first" || callOrder[1] != "second" {
+		t.Errorf("普通 error 后应继续，期望 [first second]，实际 %v", callOrder)
+	}
+}
+
+// TestCallbackFramework_TriggerPerAgent_AbortError中断 测试 AbortError 中断并上抛。
+func TestCallbackFramework_TriggerPerAgent_AbortError中断(t *testing.T) {
+	fw := NewCallbackFramework()
+	var callOrder []string
+
+	fw.OnPerAgent("agent1_before_model_call", func(_ context.Context, _ any) error {
+		callOrder = append(callOrder, "first")
+		return NewAbortError("abort", fmt.Errorf("stop here"))
+	}, WithPriority(10))
+	fw.OnPerAgent("agent1_before_model_call", func(_ context.Context, _ any) error {
+		callOrder = append(callOrder, "second")
+		return nil
+	})
+
+	err := fw.TriggerPerAgent(context.Background(), "agent1_before_model_call", nil)
+	if err == nil || err.Error() != "stop here" {
+		t.Errorf("AbortError.Cause 应上抛，期望 stop here，实际 %v", err)
 	}
 	if len(callOrder) != 1 || callOrder[0] != "first" {
-		t.Errorf("错误后应中断，期望 [first]，实际 %v", callOrder)
+		t.Errorf("AbortError 后应中断，期望 [first]，实际 %v", callOrder)
 	}
 }
 

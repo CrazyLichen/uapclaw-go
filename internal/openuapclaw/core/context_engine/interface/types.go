@@ -107,13 +107,12 @@ type ContextEngine interface {
 	// UpdateModelContext 热切换选中模型与其上下文窗口（不重建上下文）
 	// Python: ContextEngine.update_model_context()
 	UpdateModelContext(modelName string, contextWindowTokens int)
-	// RecoverFromModelContextOverflow 模型报上下文溢出后压缩一次，返回是否值得重试
-	//
-	// streaming 为真且已吐字（streamChunksEmitted > 0）时不允许恢复：
-	// 重试会把已经发给用户的前缀再发一遍。
-	// Python: ContextEngine.recover_from_model_context_overflow()
-	RecoverFromModelContextOverflow(ctx context.Context, sess sessioninterfaces.SessionFacade,
-		contextID string, streaming bool, streamChunksEmitted int) bool
+	// RecoverFromModelException 模型调用异常后尝试恢复（压缩上下文等），返回是否值得重试。
+	// 仅在异常属于上下文溢出时恢复；streaming 为真且已吐字（streamChunksEmitted > 0）
+	// 时拒绝恢复（重试会把已发给用户的前缀再发一遍）。
+	// Python: ContextEngine.recover_from_model_exception() (context_engine.py L415-469)
+	RecoverFromModelException(ctx context.Context, sess sessioninterfaces.SessionFacade,
+		contextID string, exception error, streaming bool, streamChunksEmitted int) bool
 }
 
 // ProcessorSpec 处理器规格，指定类型和配置。

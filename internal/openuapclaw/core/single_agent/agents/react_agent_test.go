@@ -1275,9 +1275,9 @@ func (f *fakeContextEngine) SaveContexts(_ context.Context, _ sessioninterfaces.
 
 func (f *fakeContextEngine) UpdateModelContext(_ string, _ int) {}
 
-// RecoverFromModelContextOverflow 上下文溢出自愈（桩：不支持恢复）。
-func (f *fakeContextEngine) RecoverFromModelContextOverflow(
-	_ context.Context, _ sessioninterfaces.SessionFacade, _ string, _ bool, _ int,
+// RecoverFromModelException 上下文溢出自愈（桩：不支持恢复）。
+func (f *fakeContextEngine) RecoverFromModelException(
+	_ context.Context, _ sessioninterfaces.SessionFacade, _ string, _ error, _ bool, _ int,
 ) bool {
 	return false
 }

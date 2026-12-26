@@ -2,6 +2,7 @@ package rails
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"sync"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
+	cb "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner/callback"
 	sessioninterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/interfaces"
 	sainterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
 	agentschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/schema"
@@ -335,8 +337,9 @@ func TestJiuClawStreamEventRail_BeforeModelCall_Abort(t *testing.T) {
 	cbc.SetExtra(sidKey, "test-sid")
 
 	err := rail.BeforeModelCall(context.Background(), cbc)
-	if err == nil {
-		t.Error("终止时应返回错误")
+	var abortErr *cb.AbortError
+	if !errors.As(err, &abortErr) {
+		t.Fatalf("终止应返回 AbortError（对齐 Python CancelledError 穿透 trigger），实际 %v", err)
 	}
 }
 
@@ -387,8 +390,9 @@ func TestJiuClawStreamEventRail_BeforeToolCall_Abort(t *testing.T) {
 	cbc.SetExtra(sidKey, "test-sid")
 
 	err := rail.BeforeToolCall(context.Background(), cbc)
-	if err == nil {
-		t.Error("终止时应返回错误")
+	var abortErr *cb.AbortError
+	if !errors.As(err, &abortErr) {
+		t.Fatalf("终止应返回 AbortError（对齐 Python CancelledError 穿透 trigger），实际 %v", err)
 	}
 }
 

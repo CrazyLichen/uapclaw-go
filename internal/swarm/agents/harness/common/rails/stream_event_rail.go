@@ -514,8 +514,10 @@ func (r *JiuClawStreamEventRail) BeforeModelCall(ctx context.Context, cbc *saint
 	r.checkpointWait(ctx, sid)
 
 	// 终止检查，对齐 Python: if self._abort_requested.get(sid, False): raise asyncio.CancelledError
+	// Python 的 CancelledError 是 BaseException，绕过 except Exception 直接穿透 trigger；
+	// Go 对应返回 AbortError（framework 的 AbortError 分支无条件中断并上抛）。
 	if r.isAbortRequested(sid) {
-		return fmt.Errorf("agent abort requested")
+		return cb.NewAbortError("Agent abort requested", nil)
 	}
 
 	// llm_call_start 信号（IDE 首卡顿前"思考中"指示），对齐
@@ -644,9 +646,9 @@ func (r *JiuClawStreamEventRail) BeforeToolCall(ctx context.Context, cbc *sainte
 	// 暂停检查点
 	r.checkpointWait(ctx, sid)
 
-	// 终止检查
+	// 终止检查（对齐 Python: raise asyncio.CancelledError("Agent abort requested")）
 	if r.isAbortRequested(sid) {
-		return fmt.Errorf("agent abort requested")
+		return cb.NewAbortError("Agent abort requested", nil)
 	}
 
 	session := cbc.Session()

@@ -729,14 +729,14 @@ func (h *snapshotHistoryStub) LoadState(_ map[string]any) {}
 // OffloadMessages 空实现。
 func (h *snapshotHistoryStub) OffloadMessages(_ string, _ []llmschema.BaseMessage) {}
 
-// SetSessionRef/CreateContext/GetContext/UpdateModelContext/RecoverFromModelContextOverflow 空实现。
+// SetSessionRef/CreateContext/GetContext/UpdateModelContext/RecoverFromModelException 空实现。
 func (h *snapshotHistoryStub) SetSessionRef(_ sessioninterfaces.SessionFacade) {}
 func (h *snapshotHistoryStub) CreateContext(_ context.Context, _ string, _ sessioninterfaces.SessionFacade, _ ...ceinterface.CreateContextOption) (ceinterface.ModelContext, error) {
 	return h, nil
 }
 func (h *snapshotHistoryStub) GetContext(_ string, _ string) ceinterface.ModelContext { return nil }
 func (h *snapshotHistoryStub) UpdateModelContext(_ string, _ int)                     {}
-func (h *snapshotHistoryStub) RecoverFromModelContextOverflow(_ context.Context, _ sessioninterfaces.SessionFacade, _ string, _ bool, _ int) bool {
+func (h *snapshotHistoryStub) RecoverFromModelException(_ context.Context, _ sessioninterfaces.SessionFacade, _ string, _ error, _ bool, _ int) bool {
 	return false
 }
 

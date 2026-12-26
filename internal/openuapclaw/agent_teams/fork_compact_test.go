@@ -76,8 +76,8 @@ func (e *fakeCompactEngine) SaveContexts(_ context.Context, _ sessioninterfaces.
 	return nil, nil
 }
 func (e *fakeCompactEngine) UpdateModelContext(_ string, _ int) {}
-func (e *fakeCompactEngine) RecoverFromModelContextOverflow(_ context.Context, _ sessioninterfaces.SessionFacade,
-	_ string, _ bool, _ int) bool {
+func (e *fakeCompactEngine) RecoverFromModelException(_ context.Context, _ sessioninterfaces.SessionFacade,
+	_ string, _ error, _ bool, _ int) bool {
 	return false
 }
 

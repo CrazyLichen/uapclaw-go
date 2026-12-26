@@ -2,11 +2,17 @@ package worktree
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+
+	cb "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner/callback"
+	coresession "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session"
+	agentinterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/sys_operation/cwd"
 )
 
 // TestWorktreeRail_New 测试创建
@@ -125,4 +131,51 @@ func TestWithCommands(t *testing.T) {
 	r := &AutoSetupRail{}
 	opt(r)
 	assert.Equal(t, []string{"npm install", "npm run build"}, r.commands)
+}
+
+// TestWorktreeRail_BeforeInvoke_CwdState缺失返回AbortError 验证 EV-S-10：
+// 会话已恢复但 ctx 缺 CwdState 时不能静默跳过——记 Error 并返回 AbortError 中断调用。
+func TestWorktreeRail_BeforeInvoke_CwdState缺失返回AbortError(t *testing.T) {
+	rail := NewWorktreeRail()
+	sess := coresession.NewSession(coresession.WithSessionID("wt-rail-sess"))
+	sess.UpdateState(map[string]any{
+		sessionStateKey: map[string]any{
+			"worktree_path":   "/tmp/wt-demo",
+			"worktree_name":   "demo",
+			"worktree_branch": "wt/demo",
+		},
+	})
+	cbc := agentinterfaces.NewAgentCallbackContext(nil, nil, sess)
+
+	err := rail.BeforeInvoke(context.Background(), cbc)
+	if err == nil {
+		t.Fatal("CwdState 缺失时应返回 error")
+	}
+	var abortErr *cb.AbortError
+	if !errors.As(err, &abortErr) {
+		t.Fatalf("CwdState 缺失应返回 AbortError 以中断 invoke，实际 %v", err)
+	}
+}
+
+// TestWorktreeRail_BeforeInvoke_有CwdState正常恢复 验证 CwdState 存在时恢复 CWD 且不报错。
+func TestWorktreeRail_BeforeInvoke_有CwdState正常恢复(t *testing.T) {
+	rail := NewWorktreeRail()
+	sess := coresession.NewSession(coresession.WithSessionID("wt-rail-sess-2"))
+	sess.UpdateState(map[string]any{
+		sessionStateKey: map[string]any{
+			"worktree_path":   "/tmp/wt-demo",
+			"worktree_name":   "demo",
+			"worktree_branch": "wt/demo",
+		},
+	})
+	cwdState := cwd.InitCwd(t.TempDir())
+	ctx := cwd.WithCwdState(context.Background(), cwdState)
+	cbc := agentinterfaces.NewAgentCallbackContext(nil, nil, sess)
+
+	if err := rail.BeforeInvoke(ctx, cbc); err != nil {
+		t.Fatalf("CwdState 存在时不应报错: %v", err)
+	}
+	if got, _ := cwd.GetCwd(ctx); got != "/tmp/wt-demo" {
+		t.Errorf("CWD 应恢复到 worktree_path，实际 %q", got)
+	}
 }

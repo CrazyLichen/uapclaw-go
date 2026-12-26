@@ -527,11 +527,22 @@ func TestVectorNodeToMemory_未知类型(t *testing.T) {
 	}
 }
 
-func TestVectorNodeToMemory_无type字段(t *testing.T) {
-	node := coreschema.NewVectorNode("no_type_001", "content", nil, map[string]any{})
-	_, err := VectorNodeToMemory(node)
-	if err == nil {
-		t.Error("期望返回 error，得到 nil")
+func TestVectorNodeToMemory_无type字段默认TaskMemory(t *testing.T) {
+	// 对齐 Python: memory_type = node.metadata.get("type", "task_memory")
+	node := coreschema.NewVectorNode("no_type_001", "content", nil, map[string]any{
+		"when_to_use": "when testing",
+		"content":     "hello",
+	})
+	mem, err := VectorNodeToMemory(node)
+	if err != nil {
+		t.Fatalf("缺 type 应默认 task_memory，实际 error: %v", err)
+	}
+	tm, ok := mem.(*TaskMemory)
+	if !ok {
+		t.Fatalf("期望 *TaskMemory，实际 %T", mem)
+	}
+	if tm.WhenToUse != "when testing" || tm.Content != "hello" {
+		t.Errorf("字段未正确还原: %+v", tm)
 	}
 }
 

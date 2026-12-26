@@ -321,10 +321,11 @@ func (c *AgentConfigurator) SetupInfra(spec atschema.TeamAgentSpec, ctx atschema
 		}
 	}
 
-	// 9. 工作树管理器（仅非 leader）
+	// 9. 工作树管理器（非 leader 且 worktree 启用）
 	// ⤴️ 9.66a 回填完成：工作树管理器初始化 + 事件镜像回调
 	// 必须在步骤 8（TeamBackend）之后，因为 eventHandler 依赖 c.TeamBackend()
-	if ctx.Role != atschema.TeamRoleLeader {
+	// 对齐 Python: if ctx.role != TeamRole.LEADER and spec.worktree and spec.worktree.enabled
+	if ctx.Role != atschema.TeamRoleLeader && spec.Worktree != nil && spec.Worktree.Enabled {
 		wtMgr := c.CreateWorktreeManager(spec)
 		c.SetWorktreeManager(wtMgr)
 	}
@@ -712,11 +713,12 @@ func (c *AgentConfigurator) CreateWorkspaceManager(spec atschema.TeamAgentSpec, 
 //
 // ⤴️ 9.66a 回填完成：构造 NewWorktreeManager + 事件镜像回调
 func (c *AgentConfigurator) CreateWorktreeManager(spec atschema.TeamAgentSpec) *worktree.WorktreeManager {
+	// 对齐 Python: WorktreeManager(config=spec.worktree, ...) —— 原样透传配置，
+	// 不强行把 Enabled 改 true（调用方条件已保证启用）。
 	cfg := worktree.NewWorktreeConfig()
 	if spec.Worktree != nil {
 		cfg = *spec.Worktree
 	}
-	cfg.Enabled = true
 
 	// 事件镜像回调：harness 层 WorktreeEvent → agent_teams 层 schema.TypedEvent
 	var eventHandler worktree.WorktreeEventHandler
