@@ -222,3 +222,9 @@ tests/integration/symphony/orchestration
 # evaluation 9 评估器/聚合 → models 契约（723 行覆盖内），按二级子系统只落
 # openuapclaw/symphony 一棵树（symphony 自洽域）；覆盖量真实显著，C 类过渡保留
 tests/integration/symphony/evaluation
+
+# symphony 16.10 观测+评估轨迹深测：真 GraphArtifactStore/GraphEngine/GraphObservationService
+# （SQLite 证据日志/不可变 revision/overlay 重投影）+ EvaluationCaseStore + FingerprintService
+# 默认评估套件，按二级子系统只落 openuapclaw/symphony 一棵树（symphony 自洽域）；
+# 覆盖量真实显著，C 类过渡保留
+tests/integration/symphony/observation
