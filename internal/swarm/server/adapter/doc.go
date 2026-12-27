@@ -55,6 +55,7 @@
 //	├── deep_adapter_process_cli.go     # configureProcessCliRun + ProcessCliRunOptions（20.2 R-10）
 //	├── deep_adapter_goal.go            # Goal 控制 RPC 分发（dispatchGoalControl + 记录 payload 组装）
 //	├── deep_adapter_goal_history.go     # Goal 目标历史延迟落库（pendingGoalHistory + flush）
+//	├── deep_adapter_symphony.go     # 16.11b：Symphony 工具/rail/请求模型接线（Deep/Code）
 //	├── deep_adapter_interaction.go      # 交互会话生命周期（StartInteraction + 输出交接 handoff）
 //	├── goal_events.go                   # Goal 事件常量与工具定义（59 行）
 //	├── person_drove_turn.go             # 判定本轮是否由真人用户驱动（personDroveTurn + 终态归因）
