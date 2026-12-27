@@ -16,7 +16,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -237,13 +236,10 @@ func (r *PersonalContextRail) clearSection(cbc *agentinterfaces.AgentCallbackCon
 	writer := r.attachmentManager.BindContext(cbc)
 	if _, err := writer.ClearSection(railSection); err != nil {
 		warnRail("clear attachment section", err)
-		return false2bool()
+		return nil
 	}
 	return nil
 }
-
-// false2bool 占位（clearSection 恒返回 nil，保留 Python bool 返回语义注记）。
-func false2bool() error { return nil }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
@@ -433,8 +429,11 @@ func (r *PersonalContextRail) ownsSearchTool(card *tool.ToolCard) bool {
 		return false
 	}
 	// Python: manager.get(_SEARCH_TOOL_NAME) is self._search_tool.card——
-	// Go Ability 为接口值，按名称等价判定归属
-	return ability.AbilityName() == railSearchToolName
+	// Go AbilityManager.Get 对工具能力返回注册时存入的同一 *tool.ToolCard 指针
+	//（ability_manager.go `am.tools[a.Name] = a`），可做指针同一性比较，避免
+	// 外部同名工具被误判为自己的（T-12）。
+	registered, ok := ability.(*tool.ToolCard)
+	return ok && registered == r.searchTool.card
 }
 
 // syncSearchTool 同步搜索工具注册。Python: :211-247 _sync_search_tool
@@ -522,6 +521,3 @@ func (t *pcsSearchTool) GetCallTimeout(_ map[string]any, defaultTimeout float64)
 func stateError(message string) error {
 	return fmt.Errorf("[154001] %s", message)
 }
-
-// sortRef 排序引用。
-var _ = sort.Strings

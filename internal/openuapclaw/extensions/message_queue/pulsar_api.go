@@ -2,6 +2,7 @@ package message_queue
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/apache/pulsar-client-go/pulsar"
 )
@@ -24,6 +25,8 @@ type pulsarConsumerAPI interface {
 	Receive(ctx context.Context) (pulsarMessageAPI, error)
 	// Ack 确认消息
 	Ack(msg pulsarMessageAPI) error
+	// Nack 否定确认消息（触发重投 / 进 DLQ）
+	Nack(msg pulsarMessageAPI) error
 	// Close 关闭消费者
 	Close()
 }
@@ -94,6 +97,14 @@ func (c *sdkClient) Subscribe(topic string, subscriptionName string) (pulsarCons
 		Topic:            topic,
 		SubscriptionName: subscriptionName,
 		Type:             pulsar.KeyShared,
+		// T-02：失败消息走 Nack 后重投，超过 MaxDeliveries 进死信 topic；
+		// Python 侧未配（两边缺），Go 侧先补。
+		NackRedeliveryDelay: nackRedeliveryDelay,
+		RetryEnable:         true,
+		DLQ: &pulsar.DLQPolicy{
+			MaxDeliveries:   dlqMaxDeliveries,
+			DeadLetterTopic: topic + dlqSuffix,
+		},
 	})
 	if err != nil {
 		return nil, err
@@ -117,13 +128,24 @@ func (c *sdkConsumer) Receive(ctx context.Context) (pulsarMessageAPI, error) {
 func (c *sdkConsumer) Ack(msg pulsarMessageAPI) error {
 	sdkMsg, ok := msg.(*sdkMessage)
 	if !ok {
-		return nil
+		// 类型不符不能静默成功（否则未来换适配器时消息永不 ack、无报错）。
+		return fmt.Errorf("pulsar: cannot ack message of type %T", msg)
 	}
 	return c.consumer.Ack(sdkMsg.msg)
 }
 
 // Close 关闭消费者。
 func (c *sdkConsumer) Close() { c.consumer.Close() }
+
+// Nack 否定确认消息（触发重投 / 进 DLQ，T-02）。
+func (c *sdkConsumer) Nack(msg pulsarMessageAPI) error {
+	sdkMsg, ok := msg.(*sdkMessage)
+	if !ok {
+		return fmt.Errorf("pulsar: cannot nack message of type %T", msg)
+	}
+	c.consumer.Nack(sdkMsg.msg)
+	return nil
+}
 
 // Send 发送消息，partitionKey 写入 ProducerMessage.Key。
 // Python: producer.send(content, partition_key=message.message_id)

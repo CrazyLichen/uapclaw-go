@@ -151,10 +151,6 @@ func (e *SymphonyGraphEngine) Close() error {
 	return e.observationService.Close()
 }
 
-func (e *SymphonyGraphEngine) getSnapshot(graphScopeID, mergedRevision string) (*observation.GraphSnapshot, error) {
-	return e.observationService.GetSnapshot(graphScopeID, mergedRevision)
-}
-
 func (e *SymphonyGraphEngine) reprojectObservations(ctx context.Context) error {
 	_ = ctx
 	if !e.orchestrationService.Config().DynamicGraphEnabled {

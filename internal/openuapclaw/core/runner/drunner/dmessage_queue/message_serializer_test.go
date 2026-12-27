@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/uapclaw/uapclaw-go/internal/common/exception"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner/message_queue"
 )
 
@@ -98,6 +99,24 @@ func TestSerializePayload_深度超限报错(t *testing.T) {
 func TestMessageToMap_非Dmq类型报错(t *testing.T) {
 	_, err := MessageToMap(newPlainQueueMessage())
 	require.Error(t, err)
+	// T-05b：错误参数里不再硬编码空 topic
+	var baseErr *exception.BaseError
+	require.ErrorAs(t, err, &baseErr)
+	if baseErr.Params() != nil {
+		_, hasTopic := baseErr.Params()["topic"]
+		assert.False(t, hasTopic, "不应硬编码空 topic 参数")
+	}
+}
+
+// TestSerializePayload_datetime纳秒精度 测试 time.Time 用 RFC3339Nano（T-04）。
+func TestSerializePayload_datetime纳秒精度(t *testing.T) {
+	ts := time.Date(2026, 1, 2, 3, 4, 5, 123456789, time.UTC)
+	got, err := serializePayload(ts, 1)
+	require.NoError(t, err)
+	m, ok := got.(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "datetime", m["__type__"])
+	assert.Equal(t, "2026-01-02T03:04:05.123456789Z", m["value"])
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────

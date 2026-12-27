@@ -113,6 +113,12 @@ func TestSDKClient_Subscribe(t *testing.T) {
 	assert.Equal(t, "topic.a", client.gotConsumerOptions.Topic)
 	assert.Equal(t, "default", client.gotConsumerOptions.SubscriptionName)
 	assert.Equal(t, pulsar.KeyShared, client.gotConsumerOptions.Type)
+	// T-02：订阅配置带 DLQ / RetryEnable / NackRedeliveryDelay
+	assert.True(t, client.gotConsumerOptions.RetryEnable)
+	require.NotNil(t, client.gotConsumerOptions.DLQ)
+	assert.Equal(t, uint32(dlqMaxDeliveries), client.gotConsumerOptions.DLQ.MaxDeliveries)
+	assert.Equal(t, "topic.a-DLQ", client.gotConsumerOptions.DLQ.DeadLetterTopic)
+	assert.Equal(t, nackRedeliveryDelay, client.gotConsumerOptions.NackRedeliveryDelay)
 }
 
 // TestSDKClient_Subscribe失败 测试订阅失败透传错误。
@@ -165,11 +171,15 @@ func TestSDKConsumer_Ack(t *testing.T) {
 	assert.Same(t, inner, consumer.acked)
 }
 
-// TestSDKConsumer_Ack非sdkMessage 测试窄接口消息类型不符时静默跳过。
+// TestSDKConsumer_Ack非sdkMessage 测试窄接口消息类型不符时返回错误（不静默成功，T-06）。
 func TestSDKConsumer_Ack非sdkMessage(t *testing.T) {
-	c := &sdkConsumer{consumer: &fakeSDKConsumer{}}
+	consumer := &fakeSDKConsumer{}
+	c := &sdkConsumer{consumer: consumer}
 
-	assert.NoError(t, c.Ack(&fakeMessage{}))
+	err := c.Ack(&fakeMessage{})
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "cannot ack message of type")
+	assert.Nil(t, consumer.acked, "类型不符时不应调用底层 Ack")
 }
 
 // TestSDKConsumer_Ack失败 测试确认失败透传错误。

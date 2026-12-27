@@ -401,9 +401,10 @@ func TestConsumeLoop_handler报错不ack(t *testing.T) {
 		t.Fatal("handler 未被调用")
 	}
 
-	// 留出处理窗口，确认没有 ack
+	// 留出处理窗口，确认没有 ack、且走了 Nack（T-02 显式 Nack 触发重投）
 	time.Sleep(100 * time.Millisecond)
 	assert.Equal(t, int64(0), consumer.ackCount.Load())
+	assert.Equal(t, int64(1), consumer.nackCount.Load(), "handler 失败应 Nack")
 }
 
 // TestConsumeLoop_反序列化失败不ack 测试坏消息不确认。
@@ -419,6 +420,7 @@ func TestConsumeLoop_反序列化失败不ack(t *testing.T) {
 	sub.Deactivate()
 
 	assert.Equal(t, int64(0), consumer.ackCount.Load())
+	assert.Equal(t, int64(1), consumer.nackCount.Load(), "反序列化失败应 Nack（T-02）")
 }
 
 // TestConsumeLoop_接收错误继续循环 测试非超时错误不退出循环（对齐 logger.exception 后继续）。
@@ -438,6 +440,38 @@ func TestConsumeLoop_接收错误继续循环(t *testing.T) {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+
+// TestNextReceiveBackoff 测试退避序列 100ms 起、翻倍、封顶 5s，0 走初次（T-03）。
+func TestNextReceiveBackoff(t *testing.T) {
+	assert.Equal(t, 100*time.Millisecond, nextReceiveBackoff(0))
+	assert.Equal(t, 200*time.Millisecond, nextReceiveBackoff(100*time.Millisecond))
+	assert.Equal(t, 400*time.Millisecond, nextReceiveBackoff(200*time.Millisecond))
+	assert.Equal(t, receiveErrorBackoffMax, nextReceiveBackoff(4*time.Second))
+	assert.Equal(t, receiveErrorBackoffMax, nextReceiveBackoff(receiveErrorBackoffMax))
+}
+
+// TestSleepWithBackoff_cancel 测试 ctx 取消时退避提前返回 false（T-03）。
+func TestSleepWithBackoff_cancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	assert.False(t, sleepWithBackoff(ctx, time.Second), "取消后应提前返回 false")
+	// 到期返回 true
+	assert.True(t, sleepWithBackoff(context.Background(), time.Millisecond))
+}
+
+// TestLastStartError 测试 Start 失败记录 lastStartError，成功后清空（T-05d）。
+func TestLastStartError(t *testing.T) {
+	q := NewMessageQueuePulsar(config.NewPulsarConfig("pulsar://localhost:6650"))
+	q.startClient = func(string) (pulsarClientAPI, error) { return nil, assert.AnError }
+
+	q.Start()
+	assert.ErrorIs(t, q.LastStartError(), assert.AnError)
+
+	// 后续成功启动后错误清空
+	q.startClient = func(string) (pulsarClientAPI, error) { return &fakeClient{}, nil }
+	q.Start()
+	assert.NoError(t, q.LastStartError())
+}
 
 // newTestQueue 构造一个注入了 fake client 的队列（跳过 Start 的真实建连）。
 func newTestQueue(client pulsarClientAPI) *MessageQueuePulsar {

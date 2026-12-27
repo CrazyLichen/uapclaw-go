@@ -1,0 +1,907 @@
+package ttse
+
+import (
+	"crypto/sha1"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+
+	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	recall "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/processor/forked/compressor/recall"
+)
+
+// ──────────────────────────── 结构体 ────────────────────────────
+
+// RetrieveRulesResult consult 检索结果（FACT/TIP 两条轨及各自模式）。
+// Python: index.py RetrieveRulesResult dataclass
+type RetrieveRulesResult struct {
+	// Facts 命中的 FACT 记录
+	Facts []map[string]any
+	// Tips 命中的 TIP 记录
+	Tips []map[string]any
+	// FactMode FACT 轨最终模式（dump/bm25/embed/hybrid）
+	FactMode string
+	// TipMode TIP 轨最终模式
+	TipMode string
+}
+
+// bm25Doc 单文档的 BM25 统计（长度与词频）。
+type bm25Doc struct {
+	// DL 文档长度（token 数）
+	DL int `json:"dl"`
+	// TF 词频表
+	TF map[string]int `json:"tf"`
+}
+
+// bm25Posting 倒排项（文档 id + 词频）。
+type bm25Posting struct {
+	// ID 文档 id
+	ID string
+	// Freq 词频
+	Freq int
+}
+
+// bm25Index 增量 Okapi BM25 索引（持久化原始统计，查询时计算 IDF）。
+// Python: index.py _BM25Index
+type bm25Index struct {
+	docCount  int
+	sumDL     float64
+	df        map[string]int
+	docs      map[string]bm25Doc
+	postings  map[string][]bm25Posting
+	k1        float64
+	b         float64
+	tokenizer string
+}
+
+// TTSEIndex 经验库检索索引（BM25 sidecar；Chroma 在 24.5c 追加）。
+// Python: index.py TTSEIndex
+type TTSEIndex struct {
+	// rootDir 索引根目录（bank 所在目录）
+	rootDir string
+	// bm25Dir BM25 sidecar 目录
+	bm25Dir string
+	// chromaDir Chroma 持久化目录（24.5c 使用）
+	chromaDir string
+	// bm25 缓存 key → 索引
+	bm25 map[string]*bm25Index
+	// dirty 待落盘 key 集合
+	dirty map[string]bool
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
+
+const (
+	// tokenizerVersion BM25 分词器版本（版本不匹配重建）。
+	tokenizerVersion = "ttse-bm25-v1"
+	// defaultK1 BM25 默认饱和参数
+	defaultK1 = 1.5
+	// defaultB BM25 默认长度归一参数
+	defaultB = 0.75
+	// defaultRRFK RRF 默认常数
+	defaultRRFK = 60
+	// retrieveModeDump 直接返回候选池
+	retrieveModeDump = "dump"
+	// retrieveModeBM25 仅 BM25
+	retrieveModeBM25 = "bm25"
+	// retrieveModeEmbed 仅向量（24.5c）
+	retrieveModeEmbed = "embed"
+	// retrieveModeHybrid 混合融合（24.5c）
+	retrieveModeHybrid = "hybrid"
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+
+// safeNameRe 类目 key 文件名非法字符替换正则。
+// Python: index.py _SAFE_NAME
+var safeNameRe = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
+
+// modeRank 检索模式强度排序（hybrid > embed > bm25 > dump）。
+var modeRank = map[string]int{
+	retrieveModeHybrid: 3,
+	retrieveModeEmbed:  2,
+	retrieveModeBM25:   1,
+	retrieveModeDump:   0,
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+
+// Mode 返回两轨中较强模式（hybrid>embed>bm25>dump）。
+func (r RetrieveRulesResult) Mode() string {
+	if modeRank[r.FactMode] >= modeRank[r.TipMode] {
+		return r.FactMode
+	}
+	return r.TipMode
+}
+
+// MakeID 计算规则稳定 id：sha1(track + "\0" + norm(text))。
+// Python: index.py:115-118 make_id
+func MakeID(track, text string) string {
+	payload := trackName(track) + "\x00" + normText(text)
+	sum := sha1.Sum([]byte(payload))
+	return hex.EncodeToString(sum[:])
+}
+
+// EnsureID 取记录已有 id 或写入新生成的稳定 id。
+// Python: index.py:120-126 ensure_id
+func EnsureID(record map[string]any, track string) string {
+	if record == nil {
+		return ""
+	}
+	if existing, ok := record["id"].(string); ok && strings.TrimSpace(existing) != "" {
+		return strings.TrimSpace(existing)
+	}
+	id := MakeID(track, getString(record, "text"))
+	record["id"] = id
+	return id
+}
+
+// NewBM25Index 构造空 BM25 索引。
+// Python: index.py:141-154 _BM25Index.__init__
+func NewBM25Index() *bm25Index {
+	return &bm25Index{
+		df:        map[string]int{},
+		docs:      map[string]bm25Doc{},
+		postings:  map[string][]bm25Posting{},
+		k1:        defaultK1,
+		b:         defaultB,
+		tokenizer: tokenizerVersion,
+	}
+}
+
+// AddDocument 新增/替换文档并更新倒排统计。
+// Python: index.py:156-169 _BM25Index.add_document
+func (idx *bm25Index) AddDocument(docID, text string) {
+	if _, exists := idx.docs[docID]; exists {
+		idx.RemoveDocument(docID)
+	}
+	tokens := recall.Tokenize(text)
+	tf := map[string]int{}
+	for _, token := range tokens {
+		tf[token]++
+	}
+	dl := len(tokens)
+	idx.docs[docID] = bm25Doc{DL: dl, TF: tf}
+	idx.docCount++
+	idx.sumDL += float64(dl)
+	for term, freq := range tf {
+		idx.df[term]++
+		idx.postings[term] = append(idx.postings[term], bm25Posting{ID: docID, Freq: freq})
+	}
+}
+
+// RemoveDocument 删除文档并回收倒排统计。
+// Python: index.py:171-189 _BM25Index.remove_document
+func (idx *bm25Index) RemoveDocument(docID string) bool {
+	doc, ok := idx.docs[docID]
+	if !ok {
+		return false
+	}
+	delete(idx.docs, docID)
+	idx.docCount--
+	if idx.docCount < 0 {
+		idx.docCount = 0
+	}
+	idx.sumDL -= float64(doc.DL)
+	if idx.sumDL < 0 {
+		idx.sumDL = 0
+	}
+	for term := range doc.TF {
+		remaining := idx.df[term] - 1
+		if remaining <= 0 {
+			delete(idx.df, term)
+		} else {
+			idx.df[term] = remaining
+		}
+		pairs := idx.postings[term]
+		kept := make([]bm25Posting, 0, len(pairs))
+		for _, pair := range pairs {
+			if pair.ID != docID {
+				kept = append(kept, pair)
+			}
+		}
+		if len(kept) > 0 {
+			idx.postings[term] = kept
+		} else {
+			delete(idx.postings, term)
+		}
+	}
+	return true
+}
+
+// Score 对查询打分，返回 doc_id → 分数（仅 >0）。
+// Python: index.py:191-220 _BM25Index.score
+func (idx *bm25Index) Score(query string) map[string]float64 {
+	scores := map[string]float64{}
+	if idx.docCount <= 0 || idx.sumDL <= 0 {
+		return scores
+	}
+	queryTokens := recall.Tokenize(query)
+	if len(queryTokens) == 0 {
+		return scores
+	}
+	avgDL := idx.sumDL / float64(idx.docCount)
+	if avgDL <= 0 {
+		return scores
+	}
+	seen := map[string]bool{}
+	for _, token := range queryTokens {
+		if seen[token] {
+			continue
+		}
+		seen[token] = true
+		docFreq := idx.df[token]
+		if docFreq <= 0 {
+			continue
+		}
+		numerator := float64(idx.docCount-docFreq) + 0.5
+		idf := math.Log(1.0 + numerator/(float64(docFreq)+0.5))
+		for _, pair := range idx.postings[token] {
+			if pair.Freq <= 0 {
+				continue
+			}
+			doc, exists := idx.docs[pair.ID]
+			if !exists {
+				continue
+			}
+			frequency := float64(pair.Freq)
+			docLength := float64(doc.DL)
+			denominator := frequency + idx.k1*(1.0-idx.b+idx.b*docLength/avgDL)
+			if denominator <= 0 {
+				continue
+			}
+			scores[pair.ID] += idf * frequency * (idx.k1 + 1.0) / denominator
+		}
+	}
+	for id, score := range scores {
+		if score <= 0 {
+			delete(scores, id)
+		}
+	}
+	return scores
+}
+
+// ToJSON 序列化 BM25 索引为 Python 兼容 JSON 形状。
+// Python: index.py:222-236 _BM25Index.to_dict
+func (idx *bm25Index) ToJSON() map[string]any {
+	docs := make(map[string]any, len(idx.docs))
+	for key, value := range idx.docs {
+		tf := make(map[string]int, len(value.TF))
+		for term, freq := range value.TF {
+			tf[term] = freq
+		}
+		docs[key] = map[string]any{"dl": value.DL, "tf": tf}
+	}
+	postings := make(map[string]any, len(idx.postings))
+	for term, pairs := range idx.postings {
+		rows := make([][]any, 0, len(pairs))
+		for _, pair := range pairs {
+			rows = append(rows, []any{pair.ID, pair.Freq})
+		}
+		postings[term] = rows
+	}
+	return map[string]any{
+		"N":         idx.docCount,
+		"sum_dl":    idx.sumDL,
+		"df":        idx.df,
+		"docs":      docs,
+		"postings":  postings,
+		"k1":        idx.k1,
+		"b":         idx.b,
+		"tokenizer": idx.tokenizer,
+	}
+}
+
+// BM25IndexFromJSON 从持久化 JSON 恢复 BM25 索引（版本不匹配返回空索引）。
+// Python: index.py:238-262 _BM25Index.from_dict
+func BM25IndexFromJSON(payload map[string]any) *bm25Index {
+	if payload == nil {
+		return NewBM25Index()
+	}
+	idx := NewBM25Index()
+	if k1, ok := toFloat64(payload["k1"]); ok && k1 != 0 {
+		idx.k1 = k1
+	}
+	if b, ok := toFloat64(payload["b"]); ok && b != 0 {
+		idx.b = b
+	}
+	if n := getInt(payload, "N"); n == 0 {
+		n = getInt(payload, "doc_count")
+		idx.docCount = n
+	} else {
+		idx.docCount = n
+	}
+	if sumDL, ok := toFloat64(payload["sum_dl"]); ok {
+		idx.sumDL = sumDL
+	}
+	if dfMap, ok := payload["df"].(map[string]any); ok {
+		for term, raw := range dfMap {
+			if n, ok := toFloat64(raw); ok {
+				idx.df[term] = int(n)
+			}
+		}
+	}
+	if docsMap, ok := payload["docs"].(map[string]any); ok {
+		for docID, raw := range docsMap {
+			body, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			doc := bm25Doc{DL: getInt(body, "dl"), TF: map[string]int{}}
+			if tfMap, ok := body["tf"].(map[string]any); ok {
+				for term, freq := range tfMap {
+					if n, ok := toFloat64(freq); ok {
+						doc.TF[term] = int(n)
+					}
+				}
+			}
+			idx.docs[docID] = doc
+		}
+	}
+	if postingsMap, ok := payload["postings"].(map[string]any); ok {
+		for term, raw := range postingsMap {
+			rows, ok := raw.([]any)
+			if !ok {
+				continue
+			}
+			pairs := make([]bm25Posting, 0, len(rows))
+			for _, rawPair := range rows {
+				row, ok := rawPair.([]any)
+				if !ok || len(row) < 2 {
+					continue
+				}
+				id := fmt.Sprint(row[0])
+				freq := 0
+				if n, ok := toFloat64(row[1]); ok {
+					freq = int(n)
+				}
+				pairs = append(pairs, bm25Posting{ID: id, Freq: freq})
+			}
+			idx.postings[term] = pairs
+		}
+	}
+	if stored, ok := payload["tokenizer"]; ok && stored != nil && fmt.Sprint(stored) != tokenizerVersion {
+		return NewBM25Index()
+	}
+	idx.tokenizer = tokenizerVersion
+	return idx
+}
+
+// BindTTSEIndex 为 store 构造并绑定检索索引（对齐构造尾自动 bind）。
+// Python: index.py:272-291 TTSEIndex.bind
+func BindTTSEIndex(store *TTSERecordStore) *TTSEIndex {
+	path := ""
+	if store != nil && store.Config() != nil {
+		path = store.Config().StorePath
+	}
+	root := rootDirOf(path)
+	index := NewTTSEIndex(root)
+	if store != nil {
+		store.attachIndex(index)
+		index.Align(store.facts, store.tips, store.RecordCategory)
+	}
+	loggerInfo("index bound", root, fmt.Sprintf("bm25_keys=%d", len(index.bm25)))
+	return index
+}
+
+// NewTTSEIndex 构造指定根目录的索引（BM25 目录 `<root>/bm25`）。
+// Python: index.py:266-278 TTSEIndex.__init__
+func NewTTSEIndex(rootDir string) *TTSEIndex {
+	if rootDir == "" {
+		rootDir = ".ttse"
+	}
+	return &TTSEIndex{
+		rootDir:   rootDir,
+		bm25Dir:   filepath.Join(rootDir, "bm25"),
+		chromaDir: filepath.Join(rootDir, "chroma"),
+		bm25:      map[string]*bm25Index{},
+		dirty:     map[string]bool{},
+	}
+}
+
+// Upsert 记录写入索引（24.5a：仅 BM25；24.5c 追加向量）。
+// Python: index.py:893-897 TTSEIndex.upsert
+func (idx *TTSEIndex) Upsert(record map[string]any, track, category string) {
+	idx.UpsertBM25(record, track, category)
+}
+
+// DeleteRecord 记录从索引移除（24.5a：仅 BM25；24.5c 追加向量）。
+// Python: index.py:899-902 TTSEIndex.delete
+func (idx *TTSEIndex) DeleteRecord(record map[string]any, track, category string) {
+	idx.DeleteBM25(record, track, category)
+}
+
+// UpsertBM25 将记录写入 category/track 与 all/track 两个 BM25 sidecar 并落盘。
+// Python: index.py:474-481 upsert_bm25
+func (idx *TTSEIndex) UpsertBM25(record map[string]any, track, category string) {
+	recordID := EnsureID(record, track)
+	text := getString(record, "text")
+	idx.loadBM25(category, track).AddDocument(recordID, text)
+	idx.loadBM25("", track).AddDocument(recordID, text)
+	idx.dirty[idx.key(category, track)] = true
+	idx.dirty[idx.key("", track)] = true
+	idx.Persist()
+}
+
+// DeleteBM25 从 category/track 与 all/track 两个 BM25 sidecar 删除记录并落盘。
+// Python: index.py:483-491 delete_bm25
+func (idx *TTSEIndex) DeleteBM25(record map[string]any, track, category string) {
+	recordID := EnsureID(record, track)
+	if idx.loadBM25(category, track).RemoveDocument(recordID) {
+		idx.dirty[idx.key(category, track)] = true
+	}
+	if idx.loadBM25("", track).RemoveDocument(recordID) {
+		idx.dirty[idx.key("", track)] = true
+	}
+	idx.Persist()
+}
+
+// Move 规则类目迁移：旧类目键删文档、新类目键加文档（all 键不变）。
+// Python: index.py:904-925 TTSEIndex.move
+func (idx *TTSEIndex) Move(record map[string]any, track, oldCategory, newCategory string) {
+	recordID := EnsureID(record, track)
+	text := getString(record, "text")
+	if idx.loadBM25(oldCategory, track).RemoveDocument(recordID) {
+		idx.dirty[idx.key(oldCategory, track)] = true
+	}
+	idx.loadBM25(newCategory, track).AddDocument(recordID, text)
+	idx.dirty[idx.key(newCategory, track)] = true
+	idx.Persist()
+}
+
+// ScoreBM25 返回指定 scope 下 BM25 分数表。
+// Python: index.py:927-928 score_bm25
+func (idx *TTSEIndex) ScoreBM25(query, track, category string) map[string]float64 {
+	return idx.loadBM25(category, track).Score(query)
+}
+
+// Persist 把 dirty BM25 sidecar 原子写入磁盘。
+// Python: index.py:493-511 persist
+func (idx *TTSEIndex) Persist() {
+	if len(idx.dirty) == 0 {
+		return
+	}
+	if err := os.MkdirAll(idx.bm25Dir, 0o755); err != nil {
+		loggerWarn("bm25 mkdir failed", err, idx.bm25Dir)
+		return
+	}
+	keys := make([]string, 0, len(idx.dirty))
+	for key := range idx.dirty {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	var saved []string
+	for _, key := range keys {
+		index := idx.bm25[key]
+		if index == nil {
+			continue
+		}
+		path := filepath.Join(idx.bm25Dir, key+".json")
+		if err := writeJSONAtomic(path, index.ToJSON()); err != nil {
+			loggerWarn("bm25 save failed", err, path)
+			continue
+		}
+		delete(idx.dirty, key)
+		saved = append(saved, fmt.Sprintf("%s:%d", key, index.docCount))
+	}
+	if len(saved) > 0 {
+		loggerInfo("bm25 persisted", idx.bm25Dir, strings.Join(saved, ","))
+	}
+}
+
+// Align 使磁盘 BM25 sidecar 与当前 bank 对齐（不一致则重建并清理 stale）。
+// Python: index.py:513-558 align
+func (idx *TTSEIndex) Align(facts, tips []map[string]any, categoryOf func(map[string]any) string) {
+	expected := idx.expectedBM25Docs(facts, tips, categoryOf)
+	if idx.bm25MatchesBank(expected) {
+		return
+	}
+	type docItem struct {
+		id   string
+		text string
+	}
+	grouped := map[string][]docItem{}
+	var allFacts, allTips []docItem
+	for _, record := range facts {
+		item := docItem{id: EnsureID(record, "fact"), text: getString(record, "text")}
+		grouped[idx.key(categoryOf(record), "fact")] = append(grouped[idx.key(categoryOf(record), "fact")], item)
+		allFacts = append(allFacts, item)
+	}
+	for _, record := range tips {
+		item := docItem{id: EnsureID(record, "tip"), text: getString(record, "text")}
+		grouped[idx.key(categoryOf(record), "tip")] = append(grouped[idx.key(categoryOf(record), "tip")], item)
+		allTips = append(allTips, item)
+	}
+	idx.bm25 = map[string]*bm25Index{}
+	idx.dirty = map[string]bool{}
+	for key, items := range grouped {
+		index := NewBM25Index()
+		for _, item := range items {
+			index.AddDocument(item.id, item.text)
+		}
+		idx.bm25[key] = index
+		idx.dirty[key] = true
+	}
+	for _, pair := range []struct {
+		track string
+		items []docItem
+	}{{"fact", allFacts}, {"tip", allTips}} {
+		index := NewBM25Index()
+		for _, item := range pair.items {
+			index.AddDocument(item.id, item.text)
+		}
+		key := idx.key("", pair.track)
+		idx.bm25[key] = index
+		idx.dirty[key] = true
+	}
+	idx.Persist()
+	idx.purgeStaleSidecars()
+}
+
+// RankTrack 对单条轨的候选池打分/裁剪。
+// 24.5a 无 embedding：hybrid/embed 降级 BM25/dump（embedRank 恒空）。
+// Python: index.py:930-1072 rank_track
+func (idx *TTSEIndex) RankTrack(
+	records []map[string]any,
+	query string,
+	topK int,
+	rrfK int,
+	category string,
+	track string,
+	retrieveMode string,
+) ([]map[string]any, string) {
+	pool := append([]map[string]any(nil), records...)
+	if len(pool) == 0 {
+		return []map[string]any{}, retrieveModeDump
+	}
+	if len(pool) <= topK {
+		return pool, retrieveModeDump
+	}
+	prefer := NormalizeConsultRetrieveMode(retrieveMode)
+	byID := make(map[string]map[string]any, len(pool))
+	for _, record := range pool {
+		byID[EnsureID(record, track)] = record
+	}
+	bm25Scores := map[string]float64{}
+	for id, score := range idx.ScoreBM25(query, track, category) {
+		if score > 0 {
+			if _, ok := byID[id]; ok {
+				bm25Scores[id] = score
+			}
+		}
+	}
+	bm25Rank := sortedIDsDesc(bm25Scores)
+	// 24.5c 接入 embedding provider 后填充 embedRank/embedScores；24.5a 恒空。
+	var embedRank []string
+
+	if prefer == ConsultRetrieveEmbed {
+		if len(embedRank) > 0 {
+			return pickRecords(byID, embedRank, topK), retrieveModeEmbed
+		}
+		if len(bm25Rank) > 0 {
+			return pickRecords(byID, bm25Rank, topK), retrieveModeBM25
+		}
+		return pickRecords(byID, recordIDs(pool, track), topK), retrieveModeDump
+	}
+	if prefer == ConsultRetrieveBM25 {
+		if len(bm25Rank) > 0 {
+			return pickRecords(byID, bm25Rank, topK), retrieveModeBM25
+		}
+		return pickRecords(byID, recordIDs(pool, track), topK), retrieveModeDump
+	}
+	// hybrid 路径（无 embedding 时等价 BM25/dump）。
+	if len(bm25Rank) > 0 && len(embedRank) > 0 {
+		rrfOrder := rrfOrderOf([][]string{bm25Rank, embedRank}, rrfK)
+		return pickRecords(byID, rrfOrder, topK), retrieveModeHybrid
+	}
+	if len(embedRank) > 0 && len(bm25Rank) == 0 {
+		return pickRecords(byID, embedRank, topK), retrieveModeEmbed
+	}
+	if len(bm25Rank) > 0 {
+		return pickRecords(byID, bm25Rank, topK), retrieveModeBM25
+	}
+	return pickRecords(byID, recordIDs(pool, track), topK), retrieveModeDump
+}
+
+// Retrieve 执行一次 consult 检索（FACT/TIP 独立排序）。
+// category 为空串表示全库；retrieveMode 为空串时读 store 配置。
+// Python: index.py:1074-1146 retrieve
+func (idx *TTSEIndex) Retrieve(
+	store *TTSERecordStore,
+	query string,
+	category string,
+	topK int,
+	rrfK int,
+	retrieveMode string,
+) RetrieveRulesResult {
+	facts, tips := store.ConsultPool(category)
+	cleaned := strings.TrimSpace(query)
+	if cleaned == "" {
+		return RetrieveRulesResult{Facts: facts, Tips: tips, FactMode: retrieveModeDump, TipMode: retrieveModeDump}
+	}
+	prefer := retrieveMode
+	if prefer == "" && store.Config() != nil {
+		prefer = store.Config().ConsultRetrieveMode
+	}
+	prefer = string(NormalizeConsultRetrieveMode(prefer))
+	factHits, factMode := idx.RankTrack(facts, cleaned, topK, rrfK, category, "fact", prefer)
+	tipHits, tipMode := idx.RankTrack(tips, cleaned, topK, rrfK, category, "tip", prefer)
+	loggerInfo("consult retrieve", category, fmt.Sprintf("fact=%s/%d tip=%s/%d", factMode, len(factHits), tipMode, len(tipHits)))
+	return RetrieveRulesResult{Facts: factHits, Tips: tipHits, FactMode: factMode, TipMode: tipMode}
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+
+// loadBM25 读取或加载指定 category/track 的 BM25 索引。
+// Python: index.py:400-417 _load_bm25 / _load_bm25_key
+func (idx *TTSEIndex) loadBM25(category, track string) *bm25Index {
+	return idx.loadBM25Key(idx.key(category, track))
+}
+
+// loadBM25Key 按 key 读取缓存或磁盘 sidecar。
+func (idx *TTSEIndex) loadBM25Key(key string) *bm25Index {
+	if cached, ok := idx.bm25[key]; ok && cached != nil {
+		return cached
+	}
+	path := filepath.Join(idx.bm25Dir, key+".json")
+	var payload map[string]any
+	if raw, err := os.ReadFile(path); err == nil {
+		if err := json.Unmarshal(raw, &payload); err != nil {
+			loggerWarn("bm25 load failed", err, path)
+			payload = nil
+		}
+	}
+	index := BM25IndexFromJSON(payload)
+	idx.bm25[key] = index
+	return index
+}
+
+// knownBM25Keys 返回内存缓存键 + 磁盘已有 sidecar 键集合。
+// Python: index.py:419-427 _known_bm25_keys
+func (idx *TTSEIndex) knownBM25Keys() map[string]bool {
+	keys := make(map[string]bool, len(idx.bm25))
+	for key := range idx.bm25 {
+		keys[key] = true
+	}
+	entries, err := os.ReadDir(idx.bm25Dir)
+	if err != nil {
+		return keys
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if strings.HasSuffix(name, ".json") {
+			keys[strings.TrimSuffix(name, ".json")] = true
+		}
+	}
+	return keys
+}
+
+// expectedBM25Docs 计算每个 key 应有的文档 id 集合。
+// Python: index.py:429-446 _expected_bm25_docs
+func (idx *TTSEIndex) expectedBM25Docs(facts, tips []map[string]any, categoryOf func(map[string]any) string) map[string]map[string]bool {
+	expected := map[string]map[string]bool{}
+	add := func(key, id string) {
+		if expected[key] == nil {
+			expected[key] = map[string]bool{}
+		}
+		expected[key][id] = true
+	}
+	for _, record := range facts {
+		id := EnsureID(record, "fact")
+		category := categoryOf(record)
+		if category == "" {
+			category = OtherCategory
+		}
+		add(idx.key(category, "fact"), id)
+		add(idx.key("", "fact"), id)
+	}
+	for _, record := range tips {
+		id := EnsureID(record, "tip")
+		category := categoryOf(record)
+		if category == "" {
+			category = OtherCategory
+		}
+		add(idx.key(category, "tip"), id)
+		add(idx.key("", "tip"), id)
+	}
+	return expected
+}
+
+// bm25MatchesBank 检查磁盘/缓存 sidecar 是否与 bank 完全一致。
+// Python: index.py:448-457 _bm25_matches_bank
+func (idx *TTSEIndex) bm25MatchesBank(expected map[string]map[string]bool) bool {
+	keys := idx.knownBM25Keys()
+	for key := range expected {
+		keys[key] = true
+	}
+	for key := range keys {
+		index := idx.loadBM25Key(key)
+		if index.tokenizer != tokenizerVersion {
+			return false
+		}
+		if len(index.docs) != len(expected[key]) {
+			return false
+		}
+		for id := range index.docs {
+			if !expected[key][id] {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// purgeStaleSidecars 删除不在当前 bank 中的 BM25 sidecar 文件。
+// Python: index.py:459-472 _purge_stale_sidecars
+func (idx *TTSEIndex) purgeStaleSidecars() {
+	entries, err := os.ReadDir(idx.bm25Dir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		key := strings.TrimSuffix(name, ".json")
+		if _, keep := idx.bm25[key]; keep {
+			continue
+		}
+		path := filepath.Join(idx.bm25Dir, name)
+		if err := os.Remove(path); err != nil {
+			loggerWarn("bm25 sidecar cleanup failed", err, path)
+		}
+	}
+}
+
+// key 生成 BM25 sidecar key（`all_<track>` 或 `<safeCategory>_<track>`）。
+// Python: index.py:397-405 _key
+func (idx *TTSEIndex) key(category, track string) string {
+	trackName := trackName(track)
+	if strings.TrimSpace(category) == "" {
+		return "all_" + trackName
+	}
+	cleaned := safeNameRe.ReplaceAllString(strings.TrimSpace(category), "_")
+	if cleaned == "" {
+		cleaned = OtherCategory
+	}
+	return cleaned + "_" + trackName
+}
+
+// sortedIDsDesc 按分数降序返回 id（同分按 id 升序稳定）。
+func sortedIDsDesc(scores map[string]float64) []string {
+	ids := make([]string, 0, len(scores))
+	for id := range scores {
+		ids = append(ids, id)
+	}
+	sort.SliceStable(ids, func(i, j int) bool {
+		if scores[ids[i]] == scores[ids[j]] {
+			return ids[i] < ids[j]
+		}
+		return scores[ids[i]] > scores[ids[j]]
+	})
+	return ids
+}
+
+// recordIDs 返回候选池记录的 id 顺序（依赖 EnsureID 保证 id 存在）。
+func recordIDs(pool []map[string]any, track string) []string {
+	ids := make([]string, 0, len(pool))
+	for _, record := range pool {
+		ids = append(ids, EnsureID(record, track))
+	}
+	return ids
+}
+
+// pickRecords 按有序 id 取记录并去重截断 topK。
+// Python: index.py:1177-1190 _pick_ids
+func pickRecords(byID map[string]map[string]any, ordered []string, topK int) []map[string]any {
+	out := make([]map[string]any, 0, topK)
+	seen := map[string]bool{}
+	for _, id := range ordered {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		record, ok := byID[id]
+		if !ok {
+			continue
+		}
+		out = append(out, record)
+		if topK > 0 && len(out) >= topK {
+			break
+		}
+	}
+	return out
+}
+
+// rrfOrderOf 等权 RRF 融合排序。
+// Python: index.py:1153-1161 _rrf_scored
+func rrfOrderOf(rankedLists [][]string, k int) []string {
+	if k <= 0 {
+		k = defaultRRFK
+	}
+	scores := map[string]float64{}
+	for _, ranked := range rankedLists {
+		for rank, key := range ranked {
+			scores[key] += 1.0 / float64(k+rank+1)
+		}
+	}
+	ids := make([]string, 0, len(scores))
+	for id := range scores {
+		ids = append(ids, id)
+	}
+	sort.SliceStable(ids, func(i, j int) bool {
+		if scores[ids[i]] == scores[ids[j]] {
+			return ids[i] < ids[j]
+		}
+		return scores[ids[i]] > scores[ids[j]]
+	})
+	return ids
+}
+
+// rootDirOf 从 store_path 推导索引根目录。
+func rootDirOf(storePath string) string {
+	path := strings.TrimSpace(storePath)
+	if path == "" {
+		return ".ttse"
+	}
+	dir := filepath.Dir(path)
+	if dir == "" || dir == "." {
+		return ".ttse"
+	}
+	return dir
+}
+
+// writeJSONAtomic 原子写 JSON（tmp + rename）。
+func writeJSONAtomic(path string, payload any) error {
+	if dir := filepath.Dir(path); dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	tmp := path + ".tmp"
+	file, err := os.Create(tmp)
+	if err != nil {
+		return err
+	}
+	encoder := json.NewEncoder(file)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(payload); err != nil {
+		_ = file.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := file.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+// loggerInfo 索引日志（简化字段对齐 Python 关键可观测字段）。
+func loggerInfo(event, label, detail string) {
+	logger.Info(logComponent).
+		Str("event", event).
+		Str("detail", label).
+		Str("info", detail).
+		Msg("[TTSERail] " + event)
+}
+
+// loggerWarn 索引告警日志。
+func loggerWarn(event string, err error, path string) {
+	logger.Warn(logComponent).
+		Str("event", event).
+		Err(err).
+		Str("path", path).
+		Msg("[TTSERail] " + event)
+}

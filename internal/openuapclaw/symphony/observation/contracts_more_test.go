@@ -162,8 +162,8 @@ func TestServicePureHelpersAdditional(t *testing.T) {
 	ev := testEvidenceInput("e1", "s1", "static-v1")
 	missingMerged := "merged-unknown"
 	ev.GraphSnapshot.MergedRevision = &missingMerged
-	if reason := service.snapshotReferenceReason(&ev); reason != "unknown_merged_revision" {
-		t.Fatalf("reason=%q", reason)
+	if reason, err := service.snapshotReferenceReason(&ev); err != nil || reason != "unknown_merged_revision" {
+		t.Fatalf("reason=%q err=%v", reason, err)
 	}
 	// edgeOutcome branches
 	partial := testEvidenceInput("e2", "s2", "static-v1")
