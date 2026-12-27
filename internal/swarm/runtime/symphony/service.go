@@ -84,7 +84,7 @@ type SwarmSymphonyService struct {
 	// installMu 安装串行锁（对齐 Python _install_lock；与 installReceipts 并发访问统一加锁）
 	installMu sync.Mutex
 	// installReceipts 安装回执
-	installReceipts map[string]map[string]any
+	installReceipts map[string]InstallReceipt
 	// configProvider 配置读取缝（测试注入；nil 走 symphony_config 默认）
 	ConfigProvider func() (*swarmcommon.SymphonyConfig, error)
 }
@@ -93,7 +93,7 @@ type SwarmSymphonyService struct {
 func NewSwarmSymphonyService() *SwarmSymphonyService {
 	return &SwarmSymphonyService{
 		notifiedCandidates: map[string]bool{},
-		installReceipts:    map[string]map[string]any{},
+		installReceipts:    map[string]InstallReceipt{},
 	}
 }
 

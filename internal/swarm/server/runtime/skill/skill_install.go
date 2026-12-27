@@ -53,9 +53,7 @@ func (sm *SkillManager) applySkillpackProjection(payload map[string]any, skillDi
 	if err != nil {
 		return err
 	}
-	for key, value := range skillpack.ProjectSkillpack(definition, status, includeMembers) {
-		payload[key] = value
-	}
+	skillpack.ProjectSkillpack(definition, status, includeMembers).ApplyTo(payload)
 	return nil
 }
 
@@ -100,13 +98,11 @@ func (sm *SkillManager) buildContainerPackMeta(child string, sourceDefault strin
 	members := skillpack.ContainerPackMembers(child, func(memberName string) bool {
 		return GetSkillEnabled(sm.state, memberName)
 	})
-	blocked := make([]map[string]any, 0)
+	blocked := make([]skillpack.BlockedMember, 0)
 	for _, member := range members {
 		if reason, ok := member["blocking_reason"].(string); ok && reason != "" {
-			blocked = append(blocked, map[string]any{
-				"name":   member["name"],
-				"reason": reason,
-			})
+			memberName, _ := member["name"].(string)
+			blocked = append(blocked, skillpack.BlockedMember{Name: memberName, Reason: reason})
 		}
 	}
 	requested := GetSkillEnabled(sm.state, name)
@@ -124,18 +120,19 @@ func (sm *SkillManager) buildContainerPackMeta(child string, sourceDefault strin
 		"is_builtin":        false,
 		"is_builtin_source": false,
 		"has_evolutions":    false,
-		"skill_type":        SkillTypeSkillpack,
-		"member_count":      len(members),
-		"requested_enabled": requested,
-		"blocked_members":   blocked,
-		"config":            map[string]any{"enabled": requested},
+	}
+	projection := skillpack.Projection{
+		SkillType:        SkillTypeSkillpack,
+		MemberCount:      len(members),
+		RequestedEnabled: requested,
+		Enabled:          requested && len(blocked) == 0,
+		Config:           skillpack.ProjectionConfig{Enabled: requested},
+		BlockedMembers:   blocked,
 	}
 	if includeMembers {
-		meta["skillpack"] = map[string]any{
-			"workflow_graph": nil,
-			"members":        members,
-		}
+		projection.Skillpack = &skillpack.ProjectionSkillpack{Members: members}
 	}
+	projection.ApplyTo(meta)
 	return meta
 }
 

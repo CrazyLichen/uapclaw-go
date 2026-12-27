@@ -78,10 +78,8 @@ func (d *DeepAdapter) handleSymphonyExperienceAnswer(ctx context.Context, reques
 		manager = d.skillManager
 	}
 	receipt := service.InstallCandidate(ctx, requestID, recipeID, recipeVersion, packageID, integrity, manager)
-	installed, _ := receipt["installed"].(bool)
-	newlyInstalled, _ := receipt["newly_installed"].(bool)
-	if installed && newlyInstalled {
-		refreshWarnings := make([]string, 0)
+	refreshWarnings := make([]string, 0)
+	if receipt.Installed && receipt.NewlyInstalledValue() {
 		if refreshErr := d.RefreshSkillRails(ctx); refreshErr != nil {
 			refreshWarnings = append(refreshWarnings, "agent_skill_rails")
 			logger.Warn(logComponent).Err(refreshErr).Msg("[JiuWenSwarmDeepAdapter] Agent Skill rail refresh failed")
@@ -95,18 +93,12 @@ func (d *DeepAdapter) handleSymphonyExperienceAnswer(ctx context.Context, reques
 			refreshWarnings = append(refreshWarnings, "static_skill_graph")
 			logger.Warn(logComponent).Str("detail", toStringSymphony(graphResult["detail"])).Msg("[JiuWenSwarmDeepAdapter] Skill Graph refresh failed")
 		}
-		if len(refreshWarnings) > 0 {
-			copied := make(map[string]any, len(receipt)+1)
-			for key, value := range receipt {
-				copied[key] = value
-			}
-			copied["refresh_warnings"] = refreshWarnings
-			receipt = copied
-		}
 	}
-	result := map[string]any{"accepted": true, "resolved": true}
-	for key, value := range receipt {
-		result[key] = value
+	result := receipt.ToMap()
+	result["accepted"] = true
+	result["resolved"] = true
+	if len(refreshWarnings) > 0 {
+		result["refresh_warnings"] = refreshWarnings
 	}
 	return result
 }

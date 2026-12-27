@@ -30,6 +30,159 @@ type codedInstallError interface {
 	ErrorCode() string
 }
 
+// InstalledSkill 已安装技能摘要（回执 skill 字段）
+type InstalledSkill struct {
+	// Name 技能名称
+	Name string `json:"name"`
+	// Description 描述
+	Description string `json:"description"`
+	// Version 当前版本（可为 nil）
+	Version *string `json:"version"`
+	// SkillType 技能类型
+	SkillType string `json:"skill_type"`
+	// Source 来源
+	Source string `json:"source"`
+	// WorkspacePath 工作区目录
+	WorkspacePath string `json:"workspace_path"`
+}
+
+// InstallReceipt 安装回执（对应 Python install_receipts/<request_id>.json）
+type InstallReceipt struct {
+	// Installed 是否安装成功
+	Installed bool `json:"installed"`
+	// NewlyInstalled 是否本次新安装
+	NewlyInstalled bool `json:"newly_installed"`
+	// Replayed 是否幂等重放
+	Replayed bool `json:"replayed"`
+	// RecipeID 配方标识
+	RecipeID string `json:"recipe_id"`
+	// RecipeVersion 配方版本
+	RecipeVersion int `json:"recipe_version"`
+	// PackageID 能力包标识
+	PackageID string `json:"package_id"`
+	// Integrity 包完整性值
+	Integrity string `json:"integrity"`
+	// RequestID 体验请求标识
+	RequestID string `json:"request_id"`
+	// Skill 安装结果摘要（失败时可为 nil）
+	Skill *InstalledSkill `json:"skill"`
+}
+
+// InstallCandidateResult 候选安装结果（替代 map[string]any，JSON 形状与 Python dict 兼容）
+type InstallCandidateResult struct {
+	// Installed 是否安装成功
+	Installed bool `json:"installed"`
+	// NewlyInstalled 是否本次新安装（nil 表示响应不携带该字段）
+	NewlyInstalled *bool `json:"newly_installed,omitempty"`
+	// Replayed 是否幂等重放（nil 表示响应不携带该字段）
+	Replayed *bool `json:"replayed,omitempty"`
+	// Reason 失败/跳过原因
+	Reason string `json:"reason,omitempty"`
+	// Detail 失败详情
+	Detail string `json:"detail,omitempty"`
+	// Details 校验失败明细（非 nil 时即使空切片也输出）
+	Details []string `json:"details,omitempty"`
+	// RecipeID 配方标识
+	RecipeID string `json:"recipe_id,omitempty"`
+	// RecipeVersion 配方版本
+	RecipeVersion int `json:"recipe_version,omitempty"`
+	// PackageID 能力包标识
+	PackageID string `json:"package_id,omitempty"`
+	// Integrity 包完整性值
+	Integrity string `json:"integrity,omitempty"`
+	// RequestID 体验请求标识
+	RequestID string `json:"request_id,omitempty"`
+	// Skill 安装结果摘要
+	Skill *InstalledSkill `json:"skill,omitempty"`
+}
+
+// NewlyInstalledValue 返回 newly_installed 布尔值（缺省 false）
+func (r InstallCandidateResult) NewlyInstalledValue() bool {
+	return r.NewlyInstalled != nil && *r.NewlyInstalled
+}
+
+// ReplayedValue 返回 replayed 布尔值（缺省 false）
+func (r InstallCandidateResult) ReplayedValue() bool {
+	return r.Replayed != nil && *r.Replayed
+}
+
+// ToMap 转为 RPC 兼容的 map（按 Python dict 字段存在性输出）
+func (r InstallCandidateResult) ToMap() map[string]any {
+	out := map[string]any{"installed": r.Installed}
+	if r.NewlyInstalled != nil {
+		out["newly_installed"] = *r.NewlyInstalled
+	}
+	if r.Replayed != nil {
+		out["replayed"] = *r.Replayed
+	}
+	if r.Reason != "" {
+		out["reason"] = r.Reason
+	}
+	if r.Detail != "" {
+		out["detail"] = r.Detail
+	}
+	if r.Details != nil {
+		out["details"] = r.Details
+	}
+	if r.RecipeID != "" {
+		out["recipe_id"] = r.RecipeID
+	}
+	if r.RecipeVersion != 0 {
+		out["recipe_version"] = r.RecipeVersion
+	}
+	if r.PackageID != "" {
+		out["package_id"] = r.PackageID
+	}
+	if r.Integrity != "" {
+		out["integrity"] = r.Integrity
+	}
+	if r.RequestID != "" {
+		out["request_id"] = r.RequestID
+	}
+	if r.Skill != nil {
+		out["skill"] = r.Skill.ToMap()
+	}
+	return out
+}
+
+// MarshalJSON 按兼容字段集合序列化结果
+func (r InstallCandidateResult) MarshalJSON() ([]byte, error) {
+	return json.Marshal(r.ToMap())
+}
+
+// ToMap 转为兼容 map
+func (s InstalledSkill) ToMap() map[string]any {
+	var version any = nil
+	if s.Version != nil {
+		version = *s.Version
+	}
+	return map[string]any{
+		"name":           s.Name,
+		"description":    s.Description,
+		"version":        version,
+		"skill_type":     s.SkillType,
+		"source":         s.Source,
+		"workspace_path": s.WorkspacePath,
+	}
+}
+
+// toResult 将持久化回执转为候选安装结果
+func (r InstallReceipt) toResult() InstallCandidateResult {
+	newly := r.NewlyInstalled
+	replayed := r.Replayed
+	return InstallCandidateResult{
+		Installed:      r.Installed,
+		NewlyInstalled: &newly,
+		Replayed:       &replayed,
+		RecipeID:       r.RecipeID,
+		RecipeVersion:  r.RecipeVersion,
+		PackageID:      r.PackageID,
+		Integrity:      r.Integrity,
+		RequestID:      r.RequestID,
+		Skill:          r.Skill,
+	}
+}
+
 // ──────────────────────────── 导出函数 ────────────────────────────
 
 // InstallCandidate 评审并安装一个 Symphony 经验候选为 SkillPack（对齐 service.py:1027 install_candidate）。
@@ -41,100 +194,102 @@ func (s *SwarmSymphonyService) InstallCandidate(
 	packageID string,
 	integrity string,
 	skillManager SkillInstallManager,
-) map[string]any {
+) InstallCandidateResult {
 	_ = ctx
 	expectedRequestID := ExperienceRequestID(recipeID, recipeVersion)
 	if requestID != expectedRequestID {
-		return map[string]any{"installed": false, "reason": "invalid_request_id"}
+		return InstallCandidateResult{Installed: false, Reason: "invalid_request_id"}
 	}
 	config, err := s.LoadServiceConfig()
 	if err != nil {
-		return map[string]any{"installed": false, "reason": "flow_disabled", "detail": err.Error()}
+		return InstallCandidateResult{Installed: false, Reason: "flow_disabled", Detail: err.Error()}
 	}
 	if !config.Enabled || !swarmcommon.EvolutionFlowEnabled(config) {
-		return map[string]any{"installed": false, "reason": "flow_disabled"}
+		return InstallCandidateResult{Installed: false, Reason: "flow_disabled"}
 	}
 
 	s.installMu.Lock()
 	defer s.installMu.Unlock()
 
-	if previous, ok := s.installReceipts[requestID]; ok && previous != nil {
-		if installed, _ := previous["installed"].(bool); installed {
+	if previous, ok := s.installReceipts[requestID]; ok {
+		if previous.Installed {
 			runtime, runtimeErr := s.runtimeFor(config, nil)
 			if runtimeErr == nil && runtime != nil && runtime.FlowEngine != nil {
 				acknowledgeCandidate(runtime.FlowEngine, recipeID, recipeVersion)
 			}
-			replay := copyReceiptMap(previous)
-			replay["newly_installed"] = false
-			replay["replayed"] = true
-			return replay
+			replay := previous
+			replay.NewlyInstalled = false
+			replay.Replayed = true
+			return replay.toResult()
 		}
 	}
 	delete(s.installReceipts, requestID)
 	runtime, runtimeErr := s.runtimeFor(config, nil)
 	if runtimeErr != nil || runtime == nil {
-		return map[string]any{"installed": false, "reason": "flow_disabled"}
+		return InstallCandidateResult{Installed: false, Reason: "flow_disabled"}
 	}
 	flowEngine := runtime.FlowEngine
 	if flowEngine == nil {
-		return map[string]any{"installed": false, "reason": "flow_disabled"}
+		return InstallCandidateResult{Installed: false, Reason: "flow_disabled"}
 	}
 	flowRoot, errRoot := resolveFlowRoot(flowEngine)
 	if errRoot != nil {
-		return map[string]any{"installed": false, "reason": "flow_disabled"}
+		return InstallCandidateResult{Installed: false, Reason: "flow_disabled"}
 	}
 	if persisted := readInstallReceipt(flowRoot, requestID); persisted != nil {
-		if installed, _ := persisted["installed"].(bool); installed {
-			s.installReceipts[requestID] = copyReceiptMap(persisted)
+		if persisted.Installed {
+			s.installReceipts[requestID] = *persisted
 			acknowledgeCandidate(flowEngine, recipeID, recipeVersion)
-			replay := copyReceiptMap(persisted)
-			replay["newly_installed"] = false
-			replay["replayed"] = true
-			return replay
+			replay := *persisted
+			replay.NewlyInstalled = false
+			replay.Replayed = true
+			return replay.toResult()
 		}
 	}
 	preparation := flowEngine.ReviewAndPrepareInstall(recipeID, recipeVersion, flow.TargetKindSkill)
 	if preparation == nil {
-		return map[string]any{
-			"installed": false, "newly_installed": false, "replayed": false,
-			"reason": "rejected", "details": []string{},
-			"recipe_id": recipeID, "recipe_version": recipeVersion, "request_id": requestID,
+		newly, replayed := false, false
+		return InstallCandidateResult{
+			Installed: false, NewlyInstalled: &newly, Replayed: &replayed,
+			Reason: "rejected", Details: []string{},
+			RecipeID: recipeID, RecipeVersion: recipeVersion, RequestID: requestID,
 		}
 	}
 	pkg := preparation.Package
 	actualPackageID := mapStringValue(pkg, "package_id")
 	actualIntegrity := mapStringValue(pkg, "integrity")
 	if preparation.Verdict != flow.VerdictApproved {
-		return map[string]any{
-			"installed": false, "newly_installed": false, "replayed": false,
-			"reason": preparation.Verdict, "details": preparation.Reasons,
-			"recipe_id": recipeID, "recipe_version": recipeVersion, "request_id": requestID,
+		newly, replayed := false, false
+		return InstallCandidateResult{
+			Installed: false, NewlyInstalled: &newly, Replayed: &replayed,
+			Reason: preparation.Verdict, Details: preparation.Reasons,
+			RecipeID: recipeID, RecipeVersion: recipeVersion, RequestID: requestID,
 		}
 	}
 	if strings.TrimSpace(packageID) != "" && strings.TrimSpace(packageID) != actualPackageID {
-		return map[string]any{"installed": false, "reason": "package_id_mismatch"}
+		return InstallCandidateResult{Installed: false, Reason: "package_id_mismatch"}
 	}
 	if strings.TrimSpace(integrity) != "" && strings.TrimSpace(integrity) != actualIntegrity {
-		return map[string]any{"installed": false, "reason": "integrity_mismatch"}
+		return InstallCandidateResult{Installed: false, Reason: "integrity_mismatch"}
 	}
 	packager := &flow.CapabilityPackager{}
 	if !packager.VerifyPackageIntegrity(pkg) {
-		return map[string]any{"installed": false, "reason": "invalid_integrity"}
+		return InstallCandidateResult{Installed: false, Reason: "invalid_integrity"}
 	}
 	if strings.TrimSpace(preparation.ArtifactDir) == "" {
-		return map[string]any{"installed": false, "reason": "missing_artifact"}
+		return InstallCandidateResult{Installed: false, Reason: "missing_artifact"}
 	}
 	artifactAbs, errAbs := filepath.Abs(preparation.ArtifactDir)
 	if errAbs != nil {
-		return map[string]any{"installed": false, "reason": "invalid_artifact"}
+		return InstallCandidateResult{Installed: false, Reason: "invalid_artifact"}
 	}
 	expectedArtifactDir, errExpected := filepath.Abs(filepath.Join(flowRoot, "packages", actualPackageID, flow.TargetKindSkill))
 	if errExpected != nil || filepath.Clean(artifactAbs) != filepath.Clean(expectedArtifactDir) {
-		return map[string]any{"installed": false, "reason": "invalid_artifact"}
+		return InstallCandidateResult{Installed: false, Reason: "invalid_artifact"}
 	}
 	info, errStat := os.Lstat(artifactAbs)
 	if errStat != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return map[string]any{"installed": false, "reason": "invalid_artifact"}
+		return InstallCandidateResult{Installed: false, Reason: "invalid_artifact"}
 	}
 
 	var installed map[string]any
@@ -143,7 +298,7 @@ func (s *SwarmSymphonyService) InstallCandidate(
 		if recoverErr != nil {
 			mapped := mapInstallError(recoverErr)
 			if mapped != nil {
-				return mapped
+				return *mapped
 			}
 		}
 		if recovered != nil {
@@ -152,15 +307,15 @@ func (s *SwarmSymphonyService) InstallCandidate(
 	}
 	if installed == nil {
 		if skillManager == nil {
-			return map[string]any{"installed": false, "reason": "install_failed"}
+			return InstallCandidateResult{Installed: false, Reason: "install_failed"}
 		}
 		result, installErr := skillManager.InstallSymphonySkillArtifact(artifactAbs, flowRoot, actualPackageID, actualIntegrity)
 		if installErr != nil {
 			if mapped := mapInstallError(installErr); mapped != nil {
-				return mapped
+				return *mapped
 			}
 			logger.Warn(logger.ComponentAgentCore).Err(installErr).Msg("Symphony Skill install failed")
-			return map[string]any{"installed": false, "reason": "install_failed"}
+			return InstallCandidateResult{Installed: false, Reason: "install_failed"}
 		}
 		installed = result
 	}
@@ -170,25 +325,25 @@ func (s *SwarmSymphonyService) InstallCandidate(
 			success = value
 		}
 	}
-	receipt := map[string]any{
-		"installed":       success,
-		"newly_installed": success,
-		"replayed":        false,
-		"recipe_id":       recipeID,
-		"recipe_version":  recipeVersion,
-		"package_id":      actualPackageID,
-		"integrity":       actualIntegrity,
-		"request_id":      requestID,
-		"skill":           installedSkill(installed),
+	receipt := InstallReceipt{
+		Installed:      success,
+		NewlyInstalled: success,
+		Replayed:       false,
+		RecipeID:       recipeID,
+		RecipeVersion:  recipeVersion,
+		PackageID:      actualPackageID,
+		Integrity:      actualIntegrity,
+		RequestID:      requestID,
+		Skill:          installedSkillFromMap(installed),
 	}
 	if success {
 		if saveErr := saveInstallReceipt(flowRoot, receipt); saveErr != nil {
 			logger.Warn(logger.ComponentAgentCore).Err(saveErr).Msg("Symphony install receipt save failed")
 		}
-		s.installReceipts[requestID] = copyReceiptMap(receipt)
+		s.installReceipts[requestID] = receipt
 		acknowledgeCandidate(flowEngine, recipeID, recipeVersion)
 	}
-	return receipt
+	return receipt.toResult()
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
@@ -215,31 +370,41 @@ func installReceiptPath(flowRoot string, requestID string) string {
 	return filepath.Join(flowRoot, "install_receipts", requestID+".json")
 }
 
-func readInstallReceipt(flowRoot string, requestID string) map[string]any {
+func readInstallReceipt(flowRoot string, requestID string) *InstallReceipt {
 	path := installReceiptPath(flowRoot, requestID)
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil
 	}
-	var raw any
-	if err := json.Unmarshal(data, &raw); err != nil {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil || raw == nil {
 		return nil
 	}
-	payload, ok := raw.(map[string]any)
-	if !ok {
+	requestRaw, hasRequest := raw["request_id"]
+	if !hasRequest {
 		return nil
 	}
-	if value, ok := payload["request_id"].(string); !ok || value != requestID {
+	var requestValue string
+	if json.Unmarshal(requestRaw, &requestValue) != nil || requestValue != requestID {
 		return nil
 	}
-	if _, ok := payload["installed"].(bool); !ok {
+	installedRaw, hasInstalled := raw["installed"]
+	if !hasInstalled {
 		return nil
 	}
-	return payload
+	var installedValue bool
+	if json.Unmarshal(installedRaw, &installedValue) != nil {
+		return nil
+	}
+	var receipt InstallReceipt
+	if json.Unmarshal(data, &receipt) != nil {
+		return nil
+	}
+	return &receipt
 }
 
-func saveInstallReceipt(flowRoot string, receipt map[string]any) error {
-	requestID := mapStringValue(receipt, "request_id")
+func saveInstallReceipt(flowRoot string, receipt InstallReceipt) error {
+	requestID := receipt.RequestID
 	if requestID == "" {
 		return fmt.Errorf("install receipt missing request_id")
 	}
@@ -281,15 +446,15 @@ func saveInstallReceipt(flowRoot string, receipt map[string]any) error {
 	return nil
 }
 
-func mapInstallError(err error) map[string]any {
+func mapInstallError(err error) *InstallCandidateResult {
 	var coded codedInstallError
 	if errors.As(err, &coded) {
 		code := coded.ErrorCode()
 		if code == "SKILL_INVALID_METADATA" || code == "SKILL_INVALID_PACKAGE" {
-			return map[string]any{
-				"installed": false,
-				"reason":    "not_installable",
-				"details":   []string{coded.Error()},
+			return &InstallCandidateResult{
+				Installed: false,
+				Reason:    "not_installable",
+				Details:   []string{coded.Error()},
 			}
 		}
 	}
@@ -297,13 +462,13 @@ func mapInstallError(err error) map[string]any {
 	if errors.As(err, &codedGeneric) {
 		code := codedGeneric.ErrorCode()
 		if code == "SKILL_INVALID_METADATA" || code == "SKILL_INVALID_PACKAGE" {
-			return map[string]any{
-				"installed": false,
-				"reason":    "not_installable",
-				"details":   []string{err.Error()},
+			return &InstallCandidateResult{
+				Installed: false,
+				Reason:    "not_installable",
+				Details:   []string{err.Error()},
 			}
 		}
-		return map[string]any{"installed": false, "reason": "install_failed"}
+		return &InstallCandidateResult{Installed: false, Reason: "install_failed"}
 	}
 	return nil
 }
@@ -320,17 +485,6 @@ func acknowledgeCandidate(flowEngine *flow.SymphonyFlowEngine, recipeID string, 
 	}
 }
 
-func copyReceiptMap(source map[string]any) map[string]any {
-	if source == nil {
-		return map[string]any{}
-	}
-	copied := make(map[string]any, len(source))
-	for key, value := range source {
-		copied[key] = value
-	}
-	return copied
-}
-
 func mapStringValue(values map[string]any, key string) string {
 	if values == nil {
 		return ""
@@ -341,9 +495,29 @@ func mapStringValue(values map[string]any, key string) string {
 	return ""
 }
 
-func installedSkill(installed map[string]any) any {
+func installedSkillFromMap(installed map[string]any) *InstalledSkill {
 	if installed == nil {
 		return nil
 	}
-	return installed["skill"]
+	raw, ok := installed["skill"].(map[string]any)
+	if !ok || raw == nil {
+		return nil
+	}
+	name, _ := raw["name"].(string)
+	description, _ := raw["description"].(string)
+	skillType, _ := raw["skill_type"].(string)
+	source, _ := raw["source"].(string)
+	workspacePath, _ := raw["workspace_path"].(string)
+	var version *string
+	if text, ok := raw["version"].(string); ok {
+		version = &text
+	}
+	return &InstalledSkill{
+		Name:          name,
+		Description:   description,
+		Version:       version,
+		SkillType:     skillType,
+		Source:        source,
+		WorkspacePath: workspacePath,
+	}
 }

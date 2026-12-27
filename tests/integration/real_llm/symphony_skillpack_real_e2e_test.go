@@ -298,6 +298,39 @@ symphony:
 	s.Require().Len(packEdges, 2)
 	s.Equal("contains", mapStringMap(packEdges[0])["type"])
 
+	// 拒绝/defer 分支：不安装、不落回执
+	deferReqID := swarmsymphony.ExperienceRequestID("recipe_e2e_defer", 1)
+	deferRes := s.callWSAnswer(conn, "chat.user_answer", map[string]any{
+		"request_id": deferReqID,
+		"evolution_meta": map[string]any{
+			"recipe_id":      "recipe_e2e_defer",
+			"recipe_version": 1,
+		},
+		"answers": []any{map[string]any{"selected_options": []any{"暂不创建"}}},
+	}, 60*time.Second)
+	deferPayload := mapStringMap(deferRes["payload"])
+	s.Require().Equal(true, deferPayload["accepted"], "defer payload=%v", deferPayload)
+	s.Require().Equal(true, deferPayload["resolved"], "defer payload=%v", deferPayload)
+	s.Require().Equal(true, deferPayload["deferred"], "defer payload=%v", deferPayload)
+	s.Require().Equal(false, deferPayload["installed"], "defer payload=%v", deferPayload)
+	_, deferReceiptErr := os.Stat(filepath.Join(flowDir, "install_receipts", deferReqID+".json"))
+	s.Require().True(os.IsNotExist(deferReceiptErr), "defer 不应生成安装回执")
+
+	// client_path_rejected 参数保护：客户端不得传 artifact 路径
+	badPathReqID := swarmsymphony.ExperienceRequestID("recipe_e2e_bad_path", 1)
+	badPathRes := s.callWSAnswer(conn, "chat.user_answer", map[string]any{
+		"request_id": badPathReqID,
+		"evolution_meta": map[string]any{
+			"recipe_id":      "recipe_e2e_bad_path",
+			"recipe_version": 1,
+		},
+		"answers":       []any{map[string]any{"selected_options": []any{"安装"}}},
+		"artifact_path": "/tmp/evil",
+	}, 60*time.Second)
+	badPathPayload := mapStringMap(badPathRes["payload"])
+	s.Require().Equal(false, badPathPayload["accepted"], "client path payload=%v", badPathPayload)
+	s.Require().Equal("client_path_rejected", badPathPayload["reason"], "client path payload=%v", badPathPayload)
+
 	// 重复应答幂等
 	replay := s.callWSAnswer(conn, "chat.user_answer", map[string]any{
 		"request_id": reqID,

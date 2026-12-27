@@ -1,8 +1,10 @@
 package skillpack
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -65,11 +67,11 @@ func TestLoadSkillpack_ValidAndStatus(t *testing.T) {
 		t.Fatalf("bad status: %+v", status)
 	}
 	p := ProjectSkillpack(def, status, false)
-	if p["skill_type"] != "skillpack" || p["member_count"] != 2 {
+	if p.SkillType != "skillpack" || p.MemberCount != 2 || p.Skillpack != nil {
 		t.Fatalf("bad projection: %+v", p)
 	}
 	full := ProjectSkillpack(def, status, true)
-	if full["skillpack"] == nil {
+	if full.Skillpack == nil {
 		t.Fatal("include_members 应返回 skillpack 字段")
 	}
 	section := ReadSkillpackSection(filepath.Join(root, "demo-pack"), "Execution Process")
@@ -552,5 +554,65 @@ func TestScanAndParseHelpers(t *testing.T) {
 		if isWindowsAbsPath(value) {
 			t.Fatalf("不应识别为 Windows 绝对路径: %q", value)
 		}
+	}
+}
+
+// TestProjectSkillpack_JSON兼容 验证结构体序列化字段与 Python dict 契约一致。
+func TestProjectSkillpack_JSON兼容(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "demo-pack", "SKILL.md"), validPackMd)
+	for _, name := range []string{"skill-a", "skill-b"} {
+		writeFile(t, filepath.Join(root, name, "SKILL.md"), "---\nname: "+name+"\ndescription: d\n---\n")
+	}
+	def, err := LoadSkillpack(filepath.Join(root, "demo-pack"), "demo-pack")
+	if err != nil {
+		t.Fatal(err)
+	}
+	status := ComputeSkillpackStatus(def, root, func(name string) bool { return name != "skill-b" })
+	full := ProjectSkillpack(def, status, true)
+	data, err := json.Marshal(full)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatal(err)
+	}
+	legacy := map[string]any{
+		"skill_type":        "skillpack",
+		"member_count":      float64(2),
+		"requested_enabled": true,
+		"enabled":           false,
+		"config":            map[string]any{"enabled": true},
+		"blocked_members": []any{
+			map[string]any{"name": "skill-b", "reason": "disabled"},
+		},
+		"skillpack": map[string]any{
+			"workflow_graph": def.WorkflowGraph,
+			"members":        status.Members,
+		},
+	}
+	legacyData, err := json.Marshal(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want map[string]any
+	if err := json.Unmarshal(legacyData, &want); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("projection JSON mismatch:\n got=%v\nwant=%v", got, want)
+	}
+	// include_members=false 不得序列化 skillpack 字段
+	data, err = json.Marshal(ProjectSkillpack(def, status, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = map[string]any{}
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := got["skillpack"]; exists {
+		t.Fatalf("include_members=false 不应含 skillpack: %v", got)
 	}
 }

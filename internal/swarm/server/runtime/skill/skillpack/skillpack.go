@@ -109,6 +109,77 @@ type Status struct {
 	BlockedMembers []map[string]any
 }
 
+// BlockedMember 阻塞成员摘要（skills.pack / skillpack projection 使用）
+type BlockedMember struct {
+	// Name 成员名称
+	Name string `json:"name"`
+	// Reason 阻塞原因（disabled/missing/invalid/uninstalled）
+	Reason string `json:"reason"`
+}
+
+// ProjectionConfig 技能包投影配置段
+type ProjectionConfig struct {
+	// Enabled 用户启停意愿
+	Enabled bool `json:"enabled"`
+}
+
+// ProjectionSkillpack 技能包详情投影（include_members=true 时返回）
+type ProjectionSkillpack struct {
+	// WorkflowGraph 可选展示用工作流图
+	WorkflowGraph map[string]any `json:"workflow_graph"`
+	// Members 有序成员摘要
+	Members []map[string]any `json:"members"`
+}
+
+// Projection skills.list / skills.get 的 SkillPack 附加响应字段
+type Projection struct {
+	// SkillType 固定 skillpack
+	SkillType string `json:"skill_type"`
+	// MemberCount 成员数量
+	MemberCount int `json:"member_count"`
+	// RequestedEnabled 用户启停意愿
+	RequestedEnabled bool `json:"requested_enabled"`
+	// Enabled 实际可用状态
+	Enabled bool `json:"enabled"`
+	// Config 配置段
+	Config ProjectionConfig `json:"config"`
+	// BlockedMembers 阻塞成员列表
+	BlockedMembers []BlockedMember `json:"blocked_members"`
+	// Skillpack include_members=true 时的成员与工作流图
+	Skillpack *ProjectionSkillpack `json:"skillpack,omitempty"`
+}
+
+// ApplyTo 将投影字段写入 RPC 响应载荷（保持与 Python dict 字段兼容）
+func (p Projection) ApplyTo(payload map[string]any) {
+	if payload == nil {
+		return
+	}
+	blocked := make([]map[string]any, 0, len(p.BlockedMembers))
+	for _, item := range p.BlockedMembers {
+		blocked = append(blocked, map[string]any{"name": item.Name, "reason": item.Reason})
+	}
+	payload["skill_type"] = p.SkillType
+	payload["member_count"] = p.MemberCount
+	payload["requested_enabled"] = p.RequestedEnabled
+	payload["enabled"] = p.Enabled
+	payload["config"] = map[string]any{"enabled": p.Config.Enabled}
+	payload["blocked_members"] = blocked
+	if p.Skillpack != nil {
+		members := make([]map[string]any, 0, len(p.Skillpack.Members))
+		for _, item := range p.Skillpack.Members {
+			copied := make(map[string]any, len(item))
+			for key, value := range item {
+				copied[key] = value
+			}
+			members = append(members, copied)
+		}
+		payload["skillpack"] = map[string]any{
+			"workflow_graph": p.Skillpack.WorkflowGraph,
+			"members":        members,
+		}
+	}
+}
+
 // Service 协调 SkillPack 状态、响应投影与操作检查
 type Service struct {
 	// SkillsDir skills 根目录
@@ -151,9 +222,7 @@ func (s *Service) ApplyProjection(payload map[string]any, skillDir string, inclu
 	if err != nil {
 		return err
 	}
-	for key, value := range ProjectSkillpack(definition, status, includeMembers) {
-		payload[key] = value
-	}
+	ProjectSkillpack(definition, status, includeMembers).ApplyTo(payload)
 	return nil
 }
 
@@ -361,22 +430,20 @@ func ComputeSkillpackStatus(definition Definition, skillsDir string, enabledFor 
 }
 
 // ProjectSkillpack 构造 skills.list / skills.get 的附加响应字段
-func ProjectSkillpack(definition Definition, status Status, includeMembers bool) map[string]any {
-	blocked := make([]map[string]any, 0, len(status.BlockedMembers))
+func ProjectSkillpack(definition Definition, status Status, includeMembers bool) Projection {
+	blocked := make([]BlockedMember, 0, len(status.BlockedMembers))
 	for _, item := range status.BlockedMembers {
-		copied := make(map[string]any, len(item))
-		for key, value := range item {
-			copied[key] = value
-		}
-		blocked = append(blocked, copied)
+		name, _ := item["name"].(string)
+		reason, _ := item["reason"].(string)
+		blocked = append(blocked, BlockedMember{Name: name, Reason: reason})
 	}
-	projection := map[string]any{
-		"skill_type":        SkillPackSkillType,
-		"member_count":      len(definition.Members),
-		"requested_enabled": status.RequestedEnabled,
-		"enabled":           status.Enabled,
-		"config":            map[string]any{"enabled": status.RequestedEnabled},
-		"blocked_members":   blocked,
+	projection := Projection{
+		SkillType:        SkillPackSkillType,
+		MemberCount:      len(definition.Members),
+		RequestedEnabled: status.RequestedEnabled,
+		Enabled:          status.Enabled,
+		Config:           ProjectionConfig{Enabled: status.RequestedEnabled},
+		BlockedMembers:   blocked,
 	}
 	if includeMembers {
 		members := make([]map[string]any, 0, len(status.Members))
@@ -387,9 +454,9 @@ func ProjectSkillpack(definition Definition, status Status, includeMembers bool)
 			}
 			members = append(members, copied)
 		}
-		projection["skillpack"] = map[string]any{
-			"workflow_graph": definition.WorkflowGraph,
-			"members":        members,
+		projection.Skillpack = &ProjectionSkillpack{
+			WorkflowGraph: definition.WorkflowGraph,
+			Members:       members,
 		}
 	}
 	return projection
