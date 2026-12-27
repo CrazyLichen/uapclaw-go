@@ -278,6 +278,32 @@ func TestDecodeStrict_可解析编码(t *testing.T) {
 	}
 }
 
+// TestDecodeOutput_cp932与cp1252 回归（M-09）：Windows ACP 叫法 "cp932"/"cp1252"
+// 在 x/text ianaindex 的 MIME/IANA 表里查不到，必须显式映射，否则日文/西欧 Windows
+// 子进程输出整行原样返回（乱码）。
+func TestDecodeOutput_cp932与cp1252(t *testing.T) {
+	// cp932(ShiftJIS) "あ" = 0x82 0xA0
+	if got := decodeOutput([]byte{0x82, 0xA0}, "cp932"); got != "あ" {
+		t.Fatalf("cp932 解码 = %q, want あ", got)
+	}
+	// cp1252 "é" = 0xE9
+	if got := decodeOutput([]byte{0xE9}, "cp1252"); got != "é" {
+		t.Fatalf("cp1252 解码 = %q, want é", got)
+	}
+}
+
+// TestDecodeOutput_非法字节替换 回归（M-09）：解码失败时不能整行原样返回
+// （会把非法 UTF-8 带进下游）。应把非法字节替换为 U+FFFD（Python errors="replace"）。
+func TestDecodeOutput_非法字节替换(t *testing.T) {
+	got := decodeOutput([]byte{0x61, 0xFF, 0x62}, "gbk")
+	if !strings.Contains(got, "\uFFFD") {
+		t.Fatalf("非法字节应替换为 U+FFFD，实际 %q", got)
+	}
+	if !strings.HasPrefix(got, "a") || !strings.HasSuffix(got, "b") {
+		t.Fatalf("合法字节应保留，实际 %q", got)
+	}
+}
+
 // TestStream_超时无输出 无输出子进程超时后下发超时错误事件并关闭流。
 func TestStream_超时无输出(t *testing.T) {
 	handler := NewAsyncProcessHandler(helperCommand(helperModeHang), defaultChunkSize, "", 1)

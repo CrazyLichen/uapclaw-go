@@ -198,35 +198,55 @@ func (f *LocalFsOperation) ReadFileStream(ctx context.Context, path string, opts
 
 	go func() {
 		defer close(ch)
+
+		// text 模式：按行产出（对齐 Python _read_text_content 的 async for line in f），
+		// chunk_size 只用于 bytes 模式（Python: chunk_size 是 bytes mode 的 buffer size，
+		// fs_operation.py:306/322）。
+		// 曾用「按字节切块 + rune 边界回退」，chunkSize ≤ 3 且块首为 3 字节汉字时
+		// end 会退到 offset（空块、offset 不动）→ 死循环；数据首字节为续字节时
+		// end < offset → 负索引 panic（M-10）。按行从根上消除该段逻辑。
+		if o.Mode != "bytes" {
+			data := decodeOutput(content, o.Encoding)
+			index := 0
+			for len(data) > 0 {
+				nl := strings.IndexByte(data, '\n')
+				var line string
+				if nl < 0 {
+					line = data
+					data = ""
+				} else {
+					line = data[:nl+1]
+					data = data[nl+1:]
+				}
+				ch <- result.ReadFileStreamResult{
+					BaseResult: result.BaseResult{Code: 0, Message: "success"},
+					Data: &result.ReadFileChunkData{
+						Path:         resolvedPath,
+						ChunkContent: line,
+						Mode:         o.Mode,
+						ChunkSize:    len(line),
+						ChunkIndex:   index,
+						IsLastChunk:  len(data) == 0,
+					},
+				}
+				index++
+			}
+			return
+		}
+
+		// bytes 模式：按 chunkSize 切块（保持原始字节）
 		chunkSize := o.ChunkSize
 		if chunkSize <= 0 {
 			chunkSize = sysop.DefaultReadStreamChunkSize
 		}
-
-		// text 模式按 encoding 解码（Python: byte_buffer.decode(encoding)），
-		// bytes 模式保持原始字节。
 		data := string(content)
-		if o.Mode != "bytes" {
-			data = decodeOutput(content, o.Encoding)
-		}
 		index := 0
-		// 循环变量 offset 直接跳到上块终点 end：text 模式 end 会因 rune
-		// 边界回退，若仍按 chunkSize 步进会在块间重复/丢字节
-		for offset := 0; offset < len(data); {
+		for offset := 0; offset < len(data); offset += chunkSize {
 			end := offset + chunkSize
 			if end > len(data) {
 				end = len(data)
 			}
-			// text 模式回退到 rune 边界，避免多字节字符被从中间切断
-			//（Python 逐字符解码天然不截断，Go 按字节切块必须补齐该语义）
-			if o.Mode != "bytes" {
-				for end < len(data) && (data[end]&0xC0) == 0x80 {
-					end--
-				}
-			}
 			chunk := data[offset:end]
-			isLast := end >= len(data)
-
 			ch <- result.ReadFileStreamResult{
 				BaseResult: result.BaseResult{Code: 0, Message: "success"},
 				Data: &result.ReadFileChunkData{
@@ -235,11 +255,10 @@ func (f *LocalFsOperation) ReadFileStream(ctx context.Context, path string, opts
 					Mode:         o.Mode,
 					ChunkSize:    len(chunk),
 					ChunkIndex:   index,
-					IsLastChunk:  isLast,
+					IsLastChunk:  end >= len(data),
 				},
 			}
 			index++
-			offset = end
 		}
 	}()
 

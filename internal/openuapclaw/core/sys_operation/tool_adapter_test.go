@@ -458,3 +458,67 @@ func TestDispatchOperationMethod_空Op(t *testing.T) {
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "不可用")
 }
+
+// TestReadFileOptions_透传全部参数 回归（M-11）：Schema 声明的 7 个参数
+// （path/mode/head/tail/line_range/encoding/chunk_size）必须全部透传，
+// 曾只透传 mode，其余 5 个被静默丢弃。
+func TestReadFileOptions_透传全部参数(t *testing.T) {
+	opts := readFileOptions(map[string]any{
+		"path":       "a.txt",
+		"mode":       "text",
+		"encoding":   "gbk",
+		"head":       float64(50),
+		"tail":       float64(10),
+		"chunk_size": float64(4096),
+		"line_range": []any{float64(2), float64(8)},
+	})
+	o := NewFsOptions(opts...)
+	assert.Equal(t, "text", o.Mode)
+	assert.Equal(t, "gbk", o.Encoding)
+	assert.Equal(t, 50, o.Head)
+	assert.Equal(t, 10, o.Tail)
+	assert.Equal(t, 4096, o.ChunkSize)
+	assert.Equal(t, 2, o.LineRange[0])
+	assert.Equal(t, 8, o.LineRange[1])
+}
+
+// TestReadFileOptions_缺省参数 未传的字段不应被设置。
+func TestReadFileOptions_缺省参数(t *testing.T) {
+	opts := readFileOptions(map[string]any{"path": "a.txt"})
+	o := NewFsOptions(opts...)
+	assert.Equal(t, "text", o.Mode)
+	assert.Equal(t, "utf-8", o.Encoding)
+	assert.Equal(t, 0, o.Head)
+	assert.Equal(t, 0, o.Tail)
+	assert.Equal(t, 0, o.ChunkSize)
+	assert.Equal(t, [2]int{0, 0}, o.LineRange)
+}
+
+// recordingFsOperation 记录 ReadFile 收到的选项，用于断言参数透传链路。
+type recordingFsOperation struct {
+	mockFsOperation
+	lastOpts []FsOption
+}
+
+func (m *recordingFsOperation) ReadFile(_ context.Context, _ string, opts ...FsOption) (*result.ReadFileResult, error) {
+	m.lastOpts = opts
+	return &result.ReadFileResult{BaseResult: result.BaseResult{Code: 0, Message: "ok"}}, nil
+}
+
+// TestDispatchFsMethod_read_file透传encoding 回归（M-11）：经工具分发层调 read_file
+// 时，encoding/head/tail/line_range/chunk_size 必须落到 FsOption（此前只传 mode）。
+func TestDispatchFsMethod_read_file透传encoding(t *testing.T) {
+	fsOp := &recordingFsOperation{}
+	_, err := dispatchFsMethod(fsOp, context.Background(), "read_file", map[string]any{
+		"path":     "a.txt",
+		"mode":     "text",
+		"encoding": "gbk",
+		"head":     float64(20),
+	})
+	require.NoError(t, err)
+
+	o := NewFsOptions(fsOp.lastOpts...)
+	assert.Equal(t, "text", o.Mode)
+	assert.Equal(t, "gbk", o.Encoding)
+	assert.Equal(t, 20, o.Head)
+}

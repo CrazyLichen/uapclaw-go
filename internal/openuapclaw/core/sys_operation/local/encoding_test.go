@@ -286,3 +286,40 @@ func TestFsReadFileStream_GBK不截断字符(t *testing.T) {
 		}
 	}
 }
+
+// TestFsReadFileStream_文本模式按行 回归（M-10）：
+// text 模式应按行产出，chunk_size 只作用于 bytes 模式（对齐 Python fs_operation.py:306/322）。
+// 曾按字节切块 + rune 边界回退：chunkSize ≤ 3 且块首为 3 字节汉字时 end 退到 offset
+// → 空块 + offset 不动 → 死循环（本用例用 chunkSize=1 复现）。
+func TestFsReadFileStream_文本模式按行(t *testing.T) {
+	fsOp := NewLocalFsOperation(nil).(*LocalFsOperation)
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "lines.txt")
+	if err := os.WriteFile(path, []byte("中文中文\nline2\n"), 0o644); err != nil {
+		t.Fatalf("写测试文件失败: %v", err)
+	}
+
+	// chunkSize=1 是死循环触发条件（旧实现）；按行后它被忽略
+	ch, err := fsOp.ReadFileStream(ctx, path,
+		sysop.WithFsMode("text"), sysop.WithFsEncoding("utf-8"), sysop.WithFsChunkSize(1))
+	if err != nil {
+		t.Fatalf("ReadFileStream 失败: %v", err)
+	}
+
+	var lines []string
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for c := range ch {
+			lines = append(lines, c.Data.ChunkContent)
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("text 模式流式读取未在 5 秒内结束（疑似死循环）")
+	}
+	if len(lines) != 2 || lines[0] != "中文中文\n" || lines[1] != "line2\n" {
+		t.Fatalf("按行产出不符合预期: %q", lines)
+	}
+}
