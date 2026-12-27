@@ -38,6 +38,8 @@ type fakeConsumer struct {
 	receiveErr error
 	// ackCount Ack 调用次数（消费 goroutine 写、测试 goroutine 读，须原子）
 	ackCount atomic.Int64
+	// nackCount Nack 调用次数（消费 goroutine 写、测试 goroutine 读，须原子）
+	nackCount atomic.Int64
 	// closed Close 调用次数
 	closed int
 }
@@ -111,6 +113,12 @@ func (c *fakeConsumer) Receive(ctx context.Context) (pulsarMessageAPI, error) {
 // Ack 实现 pulsarConsumerAPI。
 func (c *fakeConsumer) Ack(msg pulsarMessageAPI) error {
 	c.ackCount.Add(1)
+	return nil
+}
+
+// Nack 实现 pulsarConsumerAPI。
+func (c *fakeConsumer) Nack(msg pulsarMessageAPI) error {
+	c.nackCount.Add(1)
 	return nil
 }
 

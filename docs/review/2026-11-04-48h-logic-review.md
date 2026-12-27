@@ -555,21 +555,21 @@
 
 M-01 ~ M-17 已按模块提交（`46f4468bb` / `8430173ef` / `88b2dd818` / `e088e08f3` / `f572a49b8` / `eebcd1a55`）；
 M-08 定案「归档不修（纯 Go 链路无数组 payload）」、M-14 为流程项无代码。
-M-18（StreamController.cancelRound 并发）为既有问题，未在本轮处理。
+M-18（StreamController.cancelRound 并发）：**复核不成立（2026-12-30）**——当前 `stream_controller.go` 已无 `cancelRound`/`roundDone` 字段（结构体字段表无此二项、`cooperativeAbortTimeout` 常量亦无引用），`CooperativeCancel` 已改为直接 `harness.Abort(ctx, false)`，不再做「2s 超时后强制 cancelRound」两阶段；问题随重构消失，无需再修。
 
 ### 8.3 T 类逐条结论（26 项）
 
 | 编号 | 状态 | 结论 |
 |---|---|---|
 | T-01 | ✅ 已修 | 集成用例迁入 `tests/integration/extensions/message_queue/`（suite 化），CI `integration-test` job 加 `services: apachepulsar/pulsar:3.3.2` + `PULSAR_URL` +「等待 Pulsar 就绪」轮询步骤；`.integration-scope-exempt` B 类登记；删 internal 旧文件（`5470d74ef`） |
-| T-02 | 已定 A，待修 | consumer 配 `AckTimeout`/`RetryEnable`/DLQ + 新增 `Nack`；handler 失败/反序列化失败走 Nack（现为只 continue） |
-| T-03 | 已定 A，待修 | 非超时 Receive 错误加指数退避 100ms→5s（成功复位），退避期间监听 ctx.Done/active |
-| T-04 | 已定 A'，待修 | `time.Time` 改 `Format(time.RFC3339Nano)`；结构体分支维持原样并登记偏差 |
-| T-05 | 已定，待修（4 子项全修） | a 透传 BaseError 补 topic；b `message_serializer.go:69` 删空 topic 参数；c「closing producers」日志前移；d `Start()` 失败加结构化 Error 事件 + `LastStartError()` |
-| T-06 | 已定 A，待修 | `sdkConsumer.Ack` 类型不符返回 error（不再返回 nil 静默成功）；同步改 `TestSDKConsumer_Ack非sdkMessage` 断言 error |
+| T-02 | ✅ 已修 | consumer 配 `NackRedeliveryDelay`/`RetryEnable`/`DLQ`（`DeadLetterTopic=<topic>-DLQ`、`MaxDeliveries=5`）+ `pulsarConsumerAPI` 增 `Nack`、`sdkConsumer.Nack` 实现；handler 失败/反序列化失败/MessageToMap 失败走 `nack`（`pulsar.go` consumeLoop / `nack` 助手） |
+| T-03 | ✅ 已修 | 非超时 Receive 错误加指数退避 `nextReceiveBackoff`（100ms→5s 封顶，成功 Receive 后 `errBackoff=0` 复位）+ `sleepWithBackoff` 监听 ctx.Done；`consumeLoop` 循环接入 |
+| T-04 | ✅ 已修 | `time.Time` 改 `Format(time.RFC3339Nano)`（`message_serializer.go:141`）；结构体分支维持原样（已登记偏差） |
+| T-05 | ✅ 已修（4 子项） | a `Produce` 透传 BaseError 时补齐 `params["topic"]`；b `MessageToMap` default 分支删 `WithParam("topic","")`；c「closing producers」日志前移到关闭前；d `Start()` 失败记 `lastStartError` + 新增 `LastStartError()` |
+| T-06 | ✅ 已修 | `sdkConsumer.Ack` 类型不符返回 error（`cannot ack message of type %T`，不再返回 nil）；`TestSDKConsumer_Ack非sdkMessage` 断言 error 且不调底层 Ack |
 | T-07 | 📝 已确认已修 | `KeywordMinScore=0.1`（`config.go:41`/`manager_impl.go:437-447` 独立阈值），随 S-01 批修 |
-| T-08 | 已定 A，待修 | `SearchOpts.MinScore *float64` / `MaxResults *int`（nil=用默认，显式 0=Python 语义 `"key" in opts`）；4 个调用点同步改 |
-| T-09 | 已定 A1，待修 | 删旧 chunks 前先 `SELECT rowid FROM chunks WHERE path=?` 再按 rowid 删 FTS（实测 `WHERE path=?` 在 contentless 表上删不掉，sqlite 3.45 复现）；错误不再 `_ =` 吞掉。已确认 Python 同样有此问题（`_index_file` 同款）、靠查询侧 `rowid IN (...)` 兜底（Go `:1736` 同）；A1 为 Go 侧先修 |
+| T-08 | ✅ 已修 | `SearchOpts.MinScore *float64` / `MaxResults *int`（nil=用默认，显式 0=Python 语义 `"key" in opts`）；`types.go` 已落 |
+| T-09 | ✅ 已修 | indexFile 旧索引清理改：先 `SELECT rowid FROM chunks WHERE path=?` → 按 rowid 删 FTS → 再 `DELETE FROM chunks WHERE path=?`，错误不再 `_ =` 吞掉（T-09 A1）；新增回归测试 `TestIndexFile_FTS按rowid删旧行`（旧代码下 FTS 23 vs chunks 1 失败） |
 | T-10 | 📝 结案 | 见 8.4：memory 侧 gse 已随 E-04 删除、无残留；bleve 侧维持全局单例 |
 | T-11 | ⏭️ 待续 | 尚未讨论 |
 | T-12 | ⏭️ 待续 | 尚未讨论 |

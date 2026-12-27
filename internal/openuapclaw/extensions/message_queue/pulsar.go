@@ -56,6 +56,9 @@ type MessageQueuePulsar struct {
 	// sendWG 在途 Send 计数：Stop 在关闭 client 前等待它们结束，
 	// 避免关闭期把在途发送断掉造成假失败（Python executor.shutdown(wait=True) 语义）。
 	sendWG sync.WaitGroup
+	// lastStartError 最近一次 Start 建客户端失败的 error（T-05d）；
+	// 受 mu 保护。Start 无返回值（接口约束），调用方用它感知启动失败。
+	lastStartError error
 }
 
 // PulsarSubscription Pulsar topic 订阅。
@@ -95,6 +98,21 @@ const logComponent = logger.ComponentAgentCore
 // receiveTimeout 单次 Receive 的超时时间。
 // Python: consumer.receive(timeout_millis=1000)
 const receiveTimeout = time.Second
+
+// dlqMaxDeliveries 失败消息最大投递次数，超过后进死信队列（T-02）。
+const dlqMaxDeliveries = 5
+
+// dlqSuffix 死信 topic 后缀（约定式 <topic>-DLQ）。
+const dlqSuffix = "-DLQ"
+
+// nackRedeliveryDelay Nack 后重投延迟（T-02）。
+const nackRedeliveryDelay = time.Second
+
+// receiveErrorBackoffMin 非超时 Receive 错误的初始退避（T-03）。
+const receiveErrorBackoffMin = 100 * time.Millisecond
+
+// receiveErrorBackoffMax 非超时 Receive 错误的最大退避（T-03）。
+const receiveErrorBackoffMax = 5 * time.Second
 
 // deactivateWaitTimeout Deactivate 等待消费 goroutine 退出的上限。
 // 超过后记 Warn 并返回（goroutine 留在后台），避免 handler 卡死时
@@ -146,6 +164,10 @@ func (q *MessageQueuePulsar) Start() {
 
 	client, err := q.startClient(q.url)
 	if err != nil {
+		// T-05d：Start 无返回值，记录最近一次启动错误供调用方感知。
+		q.mu.Lock()
+		q.lastStartError = err
+		q.mu.Unlock()
 		logger.Error(logComponent).
 			Str("event_type", "mq_pulsar_start_failed").
 			Str("url", q.url).
@@ -163,12 +185,21 @@ func (q *MessageQueuePulsar) Start() {
 	}
 	q.client = client
 	q.running = true
+	q.lastStartError = nil
 	q.mu.Unlock()
 
 	logger.Info(logComponent).
 		Str("event_type", "mq_pulsar_started").
 		Str("url", q.url).
 		Msg("pulsar message queue started")
+}
+
+// LastStartError 返回最近一次 Start 建客户端失败的 error（T-05d）。
+// Start 无返回值（接口约束），调用方用它感知启动失败；成功后又清空。
+func (q *MessageQueuePulsar) LastStartError() error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.lastStartError
 }
 
 // Stop 停止消息队列，关闭全部订阅与 producer。
@@ -212,6 +243,10 @@ func (q *MessageQueuePulsar) Stop(ctx context.Context) error {
 
 	q.mu.Lock()
 	producerCount := q.producerOrder.Len()
+	logger.Info(logComponent).
+		Str("event_type", "mq_pulsar_closing_producers").
+		Int("producer_count", producerCount).
+		Msg("closing producers")
 	for elem := q.producerOrder.Front(); elem != nil; elem = elem.Next() {
 		elem.Value.(*producerEntry).producer.Close()
 	}
@@ -220,11 +255,6 @@ func (q *MessageQueuePulsar) Stop(ctx context.Context) error {
 	client := q.client
 	q.client = nil
 	q.mu.Unlock()
-
-	logger.Info(logComponent).
-		Str("event_type", "mq_pulsar_closing_producers").
-		Int("producer_count", producerCount).
-		Msg("closing producers")
 
 	if client != nil {
 		client.Close()
@@ -332,7 +362,14 @@ func (q *MessageQueuePulsar) Unsubscribe(ctx context.Context, topic string) erro
 // Python 用 try/except 包住全部步骤（含 _validate_running），统一转成生产错误。
 func (q *MessageQueuePulsar) Produce(ctx context.Context, topic string, msg message_queue.QueueMessageBase) error {
 	if err := q.produceMessage(ctx, topic, msg); err != nil {
-		if _, ok := err.(*exception.BaseError); ok {
+		if baseErr, ok := err.(*exception.BaseError); ok {
+			// 透传 BaseError 时补 topic（T-05a）：生产错误日志依赖 params["topic"]
+			// 定位消息去向；内层错误（如序列化失败）可能没带 topic。
+			if params := baseErr.Params(); params != nil {
+				if _, has := params["topic"]; !has {
+					params["topic"] = topic
+				}
+			}
 			return err
 		}
 		return exception.BuildError(
@@ -432,11 +469,39 @@ func newPulsarSubscription(topic string, consumer pulsarConsumerAPI) *PulsarSubs
 	}
 }
 
+// nextReceiveBackoff 计算下一次 Receive 错误退避（T-03）：100ms 起步，
+// 每轮翻倍封顶 5s。当前值为 0 表示首次错误。
+func nextReceiveBackoff(current time.Duration) time.Duration {
+	if current <= 0 {
+		return receiveErrorBackoffMin
+	}
+	next := current * 2
+	if next > receiveErrorBackoffMax {
+		return receiveErrorBackoffMax
+	}
+	return next
+}
+
+// sleepWithBackoff 按退避时长等待；ctx 取消时提前返回 false。
+func sleepWithBackoff(ctx context.Context, d time.Duration) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
 // consumeLoop 消费循环主逻辑。
 // Python: PulsarSubscription._consume_loop() L64-83
 func (s *PulsarSubscription) consumeLoop(ctx context.Context) {
 	defer close(s.done)
 
+	// T-03：非超时 Receive 错误（如 ConsumerClosed）加指数退避，避免热循环
+	// 100% CPU 日志风暴；成功 Receive 后复位。
+	var errBackoff time.Duration
 	for s.active.Load() {
 		recvCtx, cancel := context.WithTimeout(ctx, receiveTimeout)
 		msg, err := s.consumer.Receive(recvCtx)
@@ -455,8 +520,13 @@ func (s *PulsarSubscription) consumeLoop(ctx context.Context) {
 				Str("topic", s.topic).
 				Err(err).
 				Msg("pulsar receive failed")
+			errBackoff = nextReceiveBackoff(errBackoff)
+			if !sleepWithBackoff(ctx, errBackoff) || !s.active.Load() {
+				return
+			}
 			continue
 		}
+		errBackoff = 0
 
 		decoded, err := dmessage_queue.DeserializeMessage(msg.Payload())
 		if err != nil {
@@ -465,6 +535,7 @@ func (s *PulsarSubscription) consumeLoop(ctx context.Context) {
 				Str("topic", s.topic).
 				Err(err).
 				Msg("pulsar message deserialize failed")
+			s.nack(msg)
 			continue
 		}
 
@@ -475,6 +546,7 @@ func (s *PulsarSubscription) consumeLoop(ctx context.Context) {
 				Str("topic", s.topic).
 				Err(err).
 				Msg("pulsar message to map failed")
+			s.nack(msg)
 			continue
 		}
 
@@ -492,7 +564,8 @@ func (s *PulsarSubscription) consumeLoop(ctx context.Context) {
 				Str("topic", s.topic).
 				Err(err).
 				Msg("pulsar message handler failed")
-			// 对齐 Python 异常路径：不 acknowledge，触发重投
+			// 对齐 Python 异常路径：不 acknowledge；T-02 起显式 Nack 触发重投/DLQ。
+			s.nack(msg)
 			continue
 		}
 
@@ -503,6 +576,18 @@ func (s *PulsarSubscription) consumeLoop(ctx context.Context) {
 				Err(err).
 				Msg("pulsar message ack failed")
 		}
+	}
+}
+
+// nack 否定确认消息（触发重投 / 进 DLQ，T-02）。
+// Nack 失败仅记录错误，不阻塞消费循环。
+func (s *PulsarSubscription) nack(msg pulsarMessageAPI) {
+	if err := s.consumer.Nack(msg); err != nil {
+		logger.Error(logComponent).
+			Str("event_type", "mq_pulsar_nack_error").
+			Str("topic", s.topic).
+			Err(err).
+			Msg("pulsar message nack failed")
 	}
 }
 

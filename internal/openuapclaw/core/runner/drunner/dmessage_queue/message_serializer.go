@@ -66,7 +66,6 @@ func MessageToMap(msg message_queue.QueueMessageBase) (map[string]any, error) {
 	default:
 		return nil, exception.BuildError(
 			exception.StatusMessageQueueTopicMessageProductionError,
-			exception.WithParam("topic", ""),
 			exception.WithParam("message", msg),
 			exception.WithParam("reason", "unsupported message type for pulsar wire"),
 		)
@@ -138,7 +137,7 @@ func serializePayload(v any, depth int) (any, error) {
 	case time.Time:
 		return map[string]any{
 			"__type__": "datetime",
-			"value":    val.Format(time.RFC3339),
+			"value":    val.Format(time.RFC3339Nano),
 		}, nil
 	case map[string]any:
 		out := make(map[string]any, len(val))

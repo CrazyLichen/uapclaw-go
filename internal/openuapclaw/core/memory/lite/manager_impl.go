@@ -1296,10 +1296,38 @@ func (m *memoryIndexManager) indexFile(ctx context.Context, entry *FileEntry, so
 	chunkOverlap := int(m.settings.Chunking.Overlap)
 	chunks := ChunkMarkdown(content, chunkTokens, chunkOverlap)
 
-	// 清除旧索引
-	_, _ = tx.Exec("DELETE FROM chunks WHERE path = ?", entry.Path)
+	// 清除旧索引（T-09 A1）：contentless FTS 表不存列值，按 path 过滤删不掉
+	// 行，须先 SELECT rowid 再按 rowid 删（实测 sqlite 3.45）。错误不再吞掉。
 	if m.ftsAvailable {
-		_, _ = tx.Exec(fmt.Sprintf("DELETE FROM %s WHERE path = ?", ftsTable), entry.Path)
+		ftsRows, ftsErr := tx.Query("SELECT rowid FROM chunks WHERE path = ?", entry.Path)
+		if ftsErr != nil {
+			_ = tx.Rollback()
+			return ftsErr
+		}
+		var ftsRowIDs []int64
+		for ftsRows.Next() {
+			var rowid int64
+			if scanErr := ftsRows.Scan(&rowid); scanErr != nil {
+				_ = ftsRows.Close()
+				_ = tx.Rollback()
+				return scanErr
+			}
+			ftsRowIDs = append(ftsRowIDs, rowid)
+		}
+		if closeErr := ftsRows.Close(); closeErr != nil {
+			_ = tx.Rollback()
+			return closeErr
+		}
+		for _, rowid := range ftsRowIDs {
+			if _, delErr := tx.Exec(fmt.Sprintf("DELETE FROM %s WHERE rowid = ?", ftsTable), rowid); delErr != nil {
+				_ = tx.Rollback()
+				return delErr
+			}
+		}
+	}
+	if _, err := tx.Exec("DELETE FROM chunks WHERE path = ?", entry.Path); err != nil {
+		_ = tx.Rollback()
+		return err
 	}
 
 	for _, chunk := range chunks {
