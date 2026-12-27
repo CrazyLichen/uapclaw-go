@@ -85,7 +85,7 @@ func (o *SkillExperienceOptimizer) GenerateRecords(ctx context.Context, evoCtx *
 	}
 
 	// 准备提示词素材：对话片段、信号 JSON、已有记录摘要和技能内容。
-	conversationSnippet := buildConversationSnippet(evoCtx.Messages, 30, 300, o.language)
+	conversationSnippet := BuildConversationSnippet(evoCtx.Messages, 30, 300, o.language)
 	signalsJSON, _ := json.Marshal(signalValuesToDicts(evoCtx.Signals))
 	descSummary := buildExistingSummary(evoCtx.ExistingDescRecords, "description")
 	bodySummary := buildExistingSummary(evoCtx.ExistingBodyRecords, "body")
@@ -110,7 +110,7 @@ func (o *SkillExperienceOptimizer) GenerateRecords(ctx context.Context, evoCtx *
 	retryPrompt := formatTemplate(SkillExperienceGeneratePrompt[o.language],
 		"skill_content", summarizeSkillContentWithMax(evoCtx.SkillContent, 2500),
 		"signals_json", string(signalValuesToJSONCompact(evoCtx.Signals)),
-		"conversation_snippet", strings.TrimSpace(buildConversationSnippet(evoCtx.Messages, 10, 100, o.language)),
+		"conversation_snippet", strings.TrimSpace(BuildConversationSnippet(evoCtx.Messages, 10, 100, o.language)),
 		"existing_desc_summary", orDefault(limitSummaryLines(descSummary, 2), defaultExistingSummary),
 		"existing_body_summary", orDefault(limitSummaryLines(bodySummary, 2), defaultExistingSummary),
 		"user_query", truncateOrDefault(evoCtx.UserQuery, 500, o.language, "无", "None"),
@@ -428,89 +428,6 @@ func (o *SkillExperienceOptimizer) generateDraftsWithRetries(ctx context.Context
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
-// buildConversationSnippet 构建紧凑对话片段用于 LLM 提示词上下文。
-// Python: _build_conversation_snippet(messages, max_messages, content_preview_chars, language)
-func buildConversationSnippet(messages []map[string]any, maxMessages int, contentPreviewChars int, language string) string {
-	if len(messages) == 0 {
-		return ""
-	}
-
-	recent := messages
-	if len(messages) > maxMessages {
-		recent = messages[len(messages)-maxMessages:]
-	}
-
-	var lines []string
-	for i, msg := range recent {
-		role := getStrFromMap(msg, "role", "unknown")
-		text := extractTextFromMessage(msg)
-		if strings.TrimSpace(text) == "" {
-			if language == "cn" {
-				text = "(无文本)"
-			} else {
-				text = "(No text)"
-			}
-		}
-
-		budget := contentPreviewChars
-		if i >= len(recent)-5 {
-			budget = contentPreviewChars * 2
-		}
-
-		if len(text) > budget {
-			origLen := len(text)
-			text = text[:budget]
-			if language == "cn" {
-				text += fmt.Sprintf("\n... [已截断，原始长度 %d 字符]", origLen)
-			} else {
-				text += fmt.Sprintf("\n... [truncated, original %d chars]", origLen)
-			}
-		}
-
-		// Python: tool_calls handling
-		toolCalls, hasToolCalls := msg["tool_calls"]
-		if role == "assistant" && hasToolCalls {
-			var names []string
-			if tcList, ok := toolCalls.([]any); ok {
-				for _, tc := range tcList {
-					if tcDict, ok := tc.(map[string]any); ok {
-						names = append(names, getStrFromMap(tcDict, "name", ""))
-					}
-				}
-			}
-			prefix := fmt.Sprintf("[assistant] (tool_calls: %s)\n  ", strings.Join(names, ", "))
-			lines = append(lines, prefix+text)
-		} else {
-			lines = append(lines, fmt.Sprintf("[%s] %s", role, text))
-		}
-	}
-	return strings.Join(lines, "\n")
-}
-
-// extractTextFromMessage 从消息中提取文本内容。
-// Python: _extract_text(message)
-func extractTextFromMessage(msg map[string]any) string {
-	content := msg["content"]
-	if content == nil {
-		return ""
-	}
-	if s, ok := content.(string); ok {
-		return s
-	}
-	if list, ok := content.([]any); ok {
-		var parts []string
-		for _, block := range list {
-			if dict, ok := block.(map[string]any); ok {
-				parts = append(parts, getStrFromMap(dict, "text", ""))
-			} else if s, ok := block.(string); ok {
-				parts = append(parts, s)
-			}
-		}
-		return strings.Join(parts, "\n")
-	}
-	return fmt.Sprintf("%v", content)
-}
 
 // summarizeSkillContent 将大型 SKILL.md 内容压缩为 LLM 提示词可用的摘要。
 // Python: _summarize_skill_content(raw, max_chars)
