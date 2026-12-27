@@ -91,6 +91,10 @@ type ContextEvolveRail struct {
 	closeMu sync.Mutex
 	// closeScheduled close drain 是否已调度
 	closeScheduled bool
+	// stateMu 保护 invokeStates（跨 DeepAgent/task loop/ReAct 多 cbc 层共享同 invoke 读状态）
+	stateMu sync.Mutex
+	// invokeStates sessionID -> 该会话当前 invoke 读侧状态
+	invokeStates map[string]*contextEvolveInvokeState
 }
 
 // ContextEvolveRailOption 构造选项函数。
@@ -507,9 +511,19 @@ func (r *ContextEvolveRail) BeforeModelCall(_ context.Context, cbc *agentinterfa
 // OnBeforeInvoke EvolutionExtension：开始一次新的 invoke 读侧状态。
 // Python: ContextEvolveRail._on_before_invoke
 func (r *ContextEvolveRail) OnBeforeInvoke(_ context.Context, cbc *agentinterfaces.AgentCallbackContext) error {
-	if cbc != nil {
-		cbc.SetExtra(r.invokeStateKey, &contextEvolveInvokeState{})
+	if cbc == nil {
+		return nil
 	}
+	if sid := sessionIDOf(cbc); sid != "" {
+		r.stateMu.Lock()
+		if r.invokeStates == nil {
+			r.invokeStates = map[string]*contextEvolveInvokeState{}
+		}
+		r.invokeStates[sid] = &contextEvolveInvokeState{}
+		r.stateMu.Unlock()
+		return nil
+	}
+	cbc.SetExtra(r.invokeStateKey, &contextEvolveInvokeState{})
 	return nil
 }
 
@@ -661,20 +675,42 @@ func (r *ContextEvolveRail) RunEvolution(ctx context.Context, traj *trajectory.T
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
-// invokeState 读取/创建当前 cbc 对应的读侧状态。
-// Python: context_evolve_rail.py _invoke_state（ContextVar -> cbc.extra）
+// invokeState 读取/创建当前 invoke 对应的读侧状态。
+// Python: context_evolve_rail.py _invoke_state（ContextVar -> Go 以 SessionID 跨
+// DeepAgent外包cbc/task loop cbCtx/ReAct cbc 三层共享；无 session 时回落 cbc.extra）
 func (r *ContextEvolveRail) invokeState(cbc *agentinterfaces.AgentCallbackContext) *contextEvolveInvokeState {
-	if cbc != nil {
-		if raw, ok := cbc.GetExtra(r.invokeStateKey); ok {
-			if state, ok := raw.(*contextEvolveInvokeState); ok && state != nil {
-				return state
-			}
+	if cbc == nil {
+		return &contextEvolveInvokeState{}
+	}
+	if sid := sessionIDOf(cbc); sid != "" {
+		r.stateMu.Lock()
+		defer r.stateMu.Unlock()
+		if r.invokeStates == nil {
+			r.invokeStates = map[string]*contextEvolveInvokeState{}
 		}
-		state := &contextEvolveInvokeState{}
-		cbc.SetExtra(r.invokeStateKey, state)
+		state := r.invokeStates[sid]
+		if state == nil {
+			state = &contextEvolveInvokeState{}
+			r.invokeStates[sid] = state
+		}
 		return state
 	}
-	return &contextEvolveInvokeState{}
+	if raw, ok := cbc.GetExtra(r.invokeStateKey); ok {
+		if state, ok := raw.(*contextEvolveInvokeState); ok && state != nil {
+			return state
+		}
+	}
+	state := &contextEvolveInvokeState{}
+	cbc.SetExtra(r.invokeStateKey, state)
+	return state
+}
+
+// sessionIDOf 取回调上下文绑定的会话标识（无 session 返回空串）。
+func sessionIDOf(cbc *agentinterfaces.AgentCallbackContext) string {
+	if cbc == nil || cbc.Session() == nil {
+		return ""
+	}
+	return cbc.Session().GetSessionID()
 }
 
 // builderFromContext 取系统提示词构建器：agent.SystemPromptBuilder() → init 保存引用。
