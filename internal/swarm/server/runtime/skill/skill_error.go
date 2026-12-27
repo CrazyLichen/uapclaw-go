@@ -1,7 +1,5 @@
 package skill
 
-import "fmt"
-
 // ──────────────────────────── 常量 ────────────────────────────
 
 const (
@@ -51,5 +49,5 @@ func NewRPCError(code string, message string) *RPCError {
 }
 
 func skillRPCError(code string, message string) error {
-	return NewRPCError(code, fmt.Sprintf("%s", message))
+	return NewRPCError(code, message)
 }

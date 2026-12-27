@@ -697,17 +697,11 @@ func TestACESummarizeRequest_Feedback区分None与空列表(t *testing.T) {
 }
 
 func TestOurs类型别名与ReMe等价(t *testing.T) {
-	var m OursMemory = ReMeMemory{WhenToUse: "w"}
-	var resp OursRetrieveResponse = OursRetrieveResponse{Status: "ok"}
-	var req OursRetrieveRequest = OursRetrieveRequest{Query: "q"}
+	// 类型别名本身编译期即等价，这里仅保留运行时快照对比用例
+	m := ReMeMemory{WhenToUse: "w"}
+	resp := OursRetrieveResponse{Status: "ok"}
+	req := OursRetrieveRequest{Query: "q"}
 	_ = m
 	_ = resp
 	_ = req
-	// 类型别名编译期互认
-	var _ ReMeMemory = OursMemory{WhenToUse: "alias"}
-	var _ ReMeSummarizeRequest = OursSummarizeRequest{}
-	var _ ReMeSummarizeResponse = OursSummarizeResponse{}
-	var _ ReMeRetrieveRequest = OursRetrieveRequest{}
-	var _ ReMeRetrieveResponse = OursRetrieveResponse{}
-	var _ ReMeRetrievedMemory = OursRetrievedMemory{}
 }

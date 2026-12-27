@@ -31,12 +31,14 @@ func SetFileDownloadInfoBuilder(builder FileDownloadInfoBuilder) {
 
 // ──────────────────────────── SkillPack 投影/容器辅助 ────────────────────────────
 
+// skillpackService 按当前技能目录与启用状态构造 SkillPack 服务实例。
 func (sm *SkillManager) skillpackService() *skillpack.Service {
 	return skillpack.NewService(sm.skillsDir, func(name string) bool {
 		return GetSkillEnabled(sm.state, name)
 	}, sm.resolveLocalSkillDir)
 }
 
+// skillpackDefinitionStatus 读取技能包定义并计算其启用状态。
 func (sm *SkillManager) skillpackDefinitionStatus(skillDir string, expectedName string) (skillpack.Definition, skillpack.Status, error) {
 	definition, err := skillpack.LoadSkillpack(skillDir, expectedName)
 	if err != nil {
@@ -48,6 +50,7 @@ func (sm *SkillManager) skillpackDefinitionStatus(skillDir string, expectedName 
 	return definition, status, nil
 }
 
+// applySkillpackProjection 将技能包投影字段写入结果负载。
 func (sm *SkillManager) applySkillpackProjection(payload map[string]any, skillDir string, includeMembers bool, expectedName string) error {
 	definition, status, err := sm.skillpackDefinitionStatus(skillDir, expectedName)
 	if err != nil {
@@ -57,10 +60,12 @@ func (sm *SkillManager) applySkillpackProjection(payload map[string]any, skillDi
 	return nil
 }
 
+// skillpackImpacts 查询技能包影响范围。
 func (sm *SkillManager) skillpackImpacts(names []string) []map[string]any {
 	return sm.skillpackService().Impacts(names)
 }
 
+// ensureSkillpackOperationSupported 校验技能包是否支持指定操作，不支持时报错。
 func (sm *SkillManager) ensureSkillpackOperationSupported(name string, operation string) error {
 	dir := sm.resolveLocalSkillDir(name)
 	if skillpack.IsSkillpack(dir) {
@@ -69,12 +74,14 @@ func (sm *SkillManager) ensureSkillpackOperationSupported(name string, operation
 	return nil
 }
 
+// unavailableSkillpacks 列出当前不可用的技能包。
 func (sm *SkillManager) unavailableSkillpacks() []string {
 	return skillpack.UnavailableSkillpacks(sm.skillsDir, func(name string) bool {
 		return GetSkillEnabled(sm.state, name)
 	})
 }
 
+// applyArchiveVersionAndType 归档元数据补充版本号与技能类型。
 func (sm *SkillManager) applyArchiveVersionAndType(meta map[string]any, skillDir string) {
 	if meta == nil {
 		return
@@ -93,6 +100,7 @@ func (sm *SkillManager) applyArchiveVersionAndType(meta map[string]any, skillDir
 	meta["skill_type"] = DetectSkillType(skillDir)
 }
 
+// buildContainerPackMeta 汇总容器型技能包的成员与阻塞信息。
 func (sm *SkillManager) buildContainerPackMeta(child string, sourceDefault string, includeMembers bool) map[string]any {
 	name := filepath.Base(child)
 	members := skillpack.ContainerPackMembers(child, func(memberName string) bool {
@@ -136,6 +144,7 @@ func (sm *SkillManager) buildContainerPackMeta(child string, sourceDefault strin
 	return meta
 }
 
+// scanOneSkillDir 扫描单个技能目录，返回其元数据。
 func (sm *SkillManager) scanOneSkillDir(child, sourceDefault string) map[string]any {
 	md := sm.tryFindSkillFile(child)
 	if md == "" {
@@ -317,6 +326,7 @@ func (sm *SkillManager) HandleSkillsVersionsList(ctx context.Context, params map
 
 // ──────────────────────────── 成员备份/恢复 ────────────────────────────
 
+// locatePackForMember 按成员名查找其所属技能包。
 func (sm *SkillManager) locatePackForMember(memberName string, memberDir string) string {
 	entries, err := os.ReadDir(sm.skillsDir)
 	if err != nil {
@@ -353,6 +363,7 @@ func (sm *SkillManager) locatePackForMember(memberName string, memberDir string)
 	return ""
 }
 
+// captureContainerMemberBackup 备份容器成员现有技能内容。
 func (sm *SkillManager) captureContainerMemberBackup(memberName string, memberDir string) string {
 	packDir := sm.locatePackForMember(memberName, memberDir)
 	if packDir == "" {
@@ -433,6 +444,7 @@ func (sm *SkillManager) HandleSkillsPackMemberInstall(ctx context.Context, param
 
 // ──────────────────────────── 导入/安装安全与恢复 ────────────────────────────
 
+// assertSkillPackageSafe 校验技能包内容安全（路径不越界等）。
 func (sm *SkillManager) assertSkillPackageSafe(skillDir string, sourceTrusted bool, allowSkillpack bool) (map[string]any, error) {
 	if dirExists(filepath.Join(skillDir, ArchiveDirname)) {
 		return nil, NewRPCError(ErrCodeReservedPath, "Skill 包不得包含根级 .archive/")
@@ -471,6 +483,7 @@ func (sm *SkillManager) assertSkillPackageSafe(skillDir string, sourceTrusted bo
 
 const SkillPackKindName = skillpack.SkillPackKind
 
+// installImportedSkillDir 将导入的技能目录安装到当前技能目录。
 func (sm *SkillManager) installImportedSkillDir(src string, force bool, origin string, sourceTrusted bool, conflictCode string, allowSkillpack bool) (map[string]any, error) {
 	meta, err := sm.assertSkillPackageSafe(src, sourceTrusted, allowSkillpack)
 	if err != nil {
@@ -695,6 +708,7 @@ func (sm *SkillManager) RecoverSymphonySkillInstall(artifactDir string, packageI
 	}, nil
 }
 
+// resolveDisplaySourceForImport 推导导入技能的展示来源。
 func (sm *SkillManager) resolveDisplaySourceForImport(skillName string) string {
 	for _, localSkill := range anySliceToMapSlice(sm.state["local_skills"]) {
 		if toString(localSkill["name"]) == skillName {
@@ -709,6 +723,7 @@ func (sm *SkillManager) resolveDisplaySourceForImport(skillName string) string {
 	return "local"
 }
 
+// copyWorkspaceBusinessToVersion 将工作区中的业务文件复制到版本目录。
 func (sm *SkillManager) copyWorkspaceBusinessToVersion(skillDir string, contentRoot string) {
 	parent := filepath.Dir(contentRoot)
 	if err := os.MkdirAll(parent, 0o755); err != nil {
@@ -737,6 +752,7 @@ func (sm *SkillManager) copyWorkspaceBusinessToVersion(skillDir string, contentR
 	_ = os.RemoveAll(backup)
 }
 
+// copySkillTree 递归复制技能目录树。
 func copySkillTree(src string, dst string, excludeArchive bool) error {
 	info, err := os.Stat(src)
 	if err != nil {
@@ -791,6 +807,7 @@ func copySkillTree(src string, dst string, excludeArchive bool) error {
 	})
 }
 
+// writeTeamSkillsHubFirstCopy 团队技能首次复制到共享目录。
 func (sm *SkillManager) writeTeamSkillsHubFirstCopy(skillDir string, dest string, assetID string, productVersion string) error {
 	if err := os.RemoveAll(dest); err != nil {
 		return err
@@ -811,10 +828,12 @@ func (sm *SkillManager) writeTeamSkillsHubFirstCopy(skillDir string, dest string
 	return WriteSkillhubFirstInstallIndex(dest, productVersion, assetID, storageID, checksum)
 }
 
+// nowRFC3339 返回当前时间的 RFC3339 字符串。
 func nowRFC3339() string {
 	return time.Now().UTC().Format(time.RFC3339)
 }
 
+// sortedUniqueStrings 去重并排序字符串切片。
 func sortedUniqueStrings(items []string) []string {
 	seen := map[string]bool{}
 	out := make([]string, 0, len(items))
@@ -829,6 +848,7 @@ func sortedUniqueStrings(items []string) []string {
 	return out
 }
 
+// skillpackEnableBlockedDetail 生成技能包被禁用时的说明文本。
 func (sm *SkillManager) skillpackEnableBlockedDetail(skillDir string, isStandard bool, expectedName string) string {
 	blocked := make([]map[string]any, 0)
 	if isStandard {
@@ -872,6 +892,7 @@ func (sm *SkillManager) skillpackEnableBlockedDetail(skillDir string, isStandard
 	return fmt.Sprintf("技能包包含未安装的技能%s，请先在「包含技能」中安装，或重新下载完整技能包后再启用", suffix)
 }
 
+// buildSkillGetPayload 组装技能详情返回负载。
 func (sm *SkillManager) buildSkillGetPayload(skillDir string, requestName string, requestedVersion *string) (map[string]any, error) {
 	readRoot := skillDir
 	responseVersion := any(nil)
@@ -948,6 +969,7 @@ func (sm *SkillManager) buildSkillGetPayload(skillDir string, requestName string
 	return meta, nil
 }
 
+// removeSkillConfig 从配置中移除指定技能条目。
 func (sm *SkillManager) removeSkillConfig(skillName string) {
 	if skillName == "" {
 		return

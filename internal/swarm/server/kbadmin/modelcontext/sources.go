@@ -41,6 +41,7 @@ type sourceRegistry struct {
 	webs   *handleTable[webMeta]
 }
 
+// newSourceRegistry 创建来源注册表，可指定是否启用引用。
 func newSourceRegistry(citationsEnabled ...bool) *sourceRegistry {
 	enabled := true
 	if len(citationsEnabled) > 0 {
@@ -55,6 +56,7 @@ func newSourceRegistry(citationsEnabled ...bool) *sourceRegistry {
 	}
 }
 
+// Count 返回已注册来源数量。
 func (r *sourceRegistry) Count() int {
 	if r == nil {
 		return 0
@@ -64,6 +66,7 @@ func (r *sourceRegistry) Count() int {
 
 // knownHandle 实现句柄形态注册输入的共用守卫：模型回显的句柄只有在已存在
 // 时才原样返回，绝不作为新的持久身份被接受。
+// knownHandle 在句柄表中查找并返回已知句柄。
 func knownHandle[M any](table *handleTable[M], id string) string {
 	handle := canonicalSourceHandle(id)
 	if table.has(handle) {
@@ -72,10 +75,12 @@ func knownHandle[M any](table *handleTable[M], id string) string {
 	return ""
 }
 
+// RegisterChunk 注册知识块引用并返回其句柄。
 func (r *sourceRegistry) RegisterChunk(ref ChunkReference) string {
 	return r.registerChunk(ref, true)
 }
 
+// registerChunk 注册知识块引用，可选标记为证据。
 func (r *sourceRegistry) registerChunk(ref ChunkReference, evidence bool) string {
 	if r == nil {
 		return ""
@@ -94,6 +99,7 @@ func (r *sourceRegistry) registerChunk(ref ChunkReference, evidence bool) string
 	return handle
 }
 
+// mergeChunkReference 将来源信息合并进目标块引用。
 func mergeChunkReference(dst *ChunkReference, src ChunkReference) {
 	if dst.KnowledgeID == "" {
 		dst.KnowledgeID = src.KnowledgeID
@@ -112,6 +118,7 @@ func mergeChunkReference(dst *ChunkReference, src ChunkReference) {
 	}
 }
 
+// RegisterDocument 注册文档并返回其句柄。
 func (r *sourceRegistry) RegisterDocument(id string) string {
 	id = strings.TrimSpace(id)
 	if r == nil || id == "" {
@@ -123,6 +130,7 @@ func (r *sourceRegistry) RegisterDocument(id string) string {
 	return r.docs.register(id, id, struct{}{}, nil)
 }
 
+// RegisterKnowledgeBase 注册知识库并返回其句柄。
 func (r *sourceRegistry) RegisterKnowledgeBase(id string) string {
 	id = strings.TrimSpace(id)
 	if r == nil || id == "" {
@@ -134,10 +142,12 @@ func (r *sourceRegistry) RegisterKnowledgeBase(id string) string {
 	return r.kbs.register(id, id, struct{}{}, nil)
 }
 
+// RegisterWeb 注册网页来源并返回其句柄。
 func (r *sourceRegistry) RegisterWeb(rawURL, title string) string {
 	return r.registerWeb(rawURL, title, true)
 }
 
+// registerWeb 注册网页来源，可选标记为证据。
 func (r *sourceRegistry) registerWeb(rawURL, title string, evidence bool) string {
 	rawURL = strings.TrimSpace(rawURL)
 	if r == nil || rawURL == "" {
@@ -159,6 +169,7 @@ func (r *sourceRegistry) registerWeb(rawURL, title string, evidence bool) string
 	return handle
 }
 
+// canonicalWebURL 规范化网页 URL。
 func canonicalWebURL(raw string) string {
 	parsed, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
@@ -168,6 +179,7 @@ func canonicalWebURL(raw string) string {
 	return parsed.String()
 }
 
+// RegisterSearchResults 批量注册搜索结果。
 func (r *sourceRegistry) RegisterSearchResults(results []*SearchResult) {
 	for _, result := range results {
 		if result == nil {
@@ -186,6 +198,7 @@ func (r *sourceRegistry) RegisterSearchResults(results []*SearchResult) {
 	}
 }
 
+// firstNonEmpty 返回第一个非空字符串。
 func firstNonEmpty(values ...string) string {
 	for _, value := range values {
 		if strings.TrimSpace(value) != "" {
@@ -195,6 +208,7 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
+// ChunkHandle 返回指定知识块的句柄。
 func (r *sourceRegistry) ChunkHandle(id string) string {
 	handle, _ := r.chunks.handleForKey(id)
 	return handle
@@ -215,6 +229,7 @@ type toolArgumentPolicy func(toolName, key string) bool
 // 唯一 key→源空间分派。由 sourceKeySpaces 驱动——与门禁句柄解码的是
 // 同一张表，因此识别的键集合（及 web 引用的 http/https 守卫）
 // 在注册与解码之间不会漂移。
+// registerSourceIDByKey 按键注册来源 ID 并返回句柄。
 func (r *sourceRegistry) registerSourceIDByKey(key, value string, evidence bool) {
 	value = strings.TrimSpace(value)
 	if _, id, ok := parseDurableURI(value); ok {
@@ -248,6 +263,7 @@ func (r *sourceRegistry) registerSourceIDByKey(key, value string, evidence bool)
 	}
 }
 
+// handleForDurable 为持久化 ID 生成稳定句柄。
 func (r *sourceRegistry) handleForDurable(real string) string {
 	if handle, ok := r.chunks.handleForKey(real); ok {
 		return handle

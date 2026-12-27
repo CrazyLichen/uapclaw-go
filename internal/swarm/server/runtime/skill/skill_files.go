@@ -300,7 +300,7 @@ func hardLinkCount(filePath string) uint64 {
 		return 0
 	}
 	value := reflect.ValueOf(sys)
-	if value.Kind() == reflect.Ptr {
+	if value.Kind() == reflect.Pointer {
 		if value.IsNil() {
 			return 0
 		}

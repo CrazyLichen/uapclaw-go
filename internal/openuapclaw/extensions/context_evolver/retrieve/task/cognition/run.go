@@ -384,7 +384,7 @@ func (o *RewriteMemoryOp) Execute(_ context.Context, rc *cecontext.RuntimeContex
 	i := 1
 	for _, cog := range selected {
 		for _, exp := range cog.Experience {
-			catalog.WriteString(fmt.Sprintf("- [%d]: %s\n", i, exp))
+			fmt.Fprintf(&catalog, "- [%d]: %s\n", i, exp)
 			i++
 		}
 		items = append(items, ceschema.CognitionRetrievedMemory{
@@ -407,9 +407,7 @@ func stripJSON(response string) string {
 	} else if strings.HasPrefix(text, "```") {
 		text = text[3:]
 	}
-	if strings.HasSuffix(text, "```") {
-		text = text[:len(text)-3]
-	}
+	text = strings.TrimSuffix(text, "```")
 	return strings.TrimSpace(text)
 }
 

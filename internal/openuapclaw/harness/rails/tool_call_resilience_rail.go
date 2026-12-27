@@ -299,10 +299,7 @@ func isNonRetryableToolException(exc error) bool {
 		return true
 	}
 	var syntaxErr *json.SyntaxError
-	if errors.As(exc, &syntaxErr) {
-		return true
-	}
-	return false
+	return errors.As(exc, &syntaxErr)
 }
 
 // isRetryableToolErrorType 类型层面的可重试快速路径。

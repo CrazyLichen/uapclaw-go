@@ -50,15 +50,30 @@ type workflowTracerSession struct {
 	workflowID string
 }
 
+// Tracer 返回底层会话的追踪器。
 func (t *workflowTracerSession) Tracer() *tracer.Tracer { return t.ws.Tracer() }
-func (t *workflowTracerSession) ExecutableID() string   { return t.workflowID }
-func (t *workflowTracerSession) ParentID() string       { return "" }
-func (t *workflowTracerSession) WorkflowID() string     { return t.workflowID }
-func (t *workflowTracerSession) NodeID() string         { return t.workflowID }
-func (t *workflowTracerSession) NodeType() string       { return "workflow" }
+
+// ExecutableID 返回当前工作流 ID。
+func (t *workflowTracerSession) ExecutableID() string { return t.workflowID }
+
+// ParentID 父级 ID，工作流层为空。
+func (t *workflowTracerSession) ParentID() string { return "" }
+
+// WorkflowID 返回工作流 ID。
+func (t *workflowTracerSession) WorkflowID() string { return t.workflowID }
+
+// NodeID 返回节点 ID，与工作流 ID 相同。
+func (t *workflowTracerSession) NodeID() string { return t.workflowID }
+
+// NodeType 返回节点类型，固定为 workflow。
+func (t *workflowTracerSession) NodeType() string { return "workflow" }
+
+// State 返回底层会话状态。
 func (t *workflowTracerSession) State() state.SessionState {
 	return t.ws.State()
 }
+
+// Config 返回底层会话配置。
 func (t *workflowTracerSession) Config() config.SessionConfig {
 	return t.ws.Config()
 }
@@ -66,6 +81,7 @@ func (t *workflowTracerSession) Config() config.SessionConfig {
 // actorSessionAdapter stream_actor.ActorSession 适配器（门面 → 流调度会话面）。
 type actorSessionAdapter struct{ ws *session.WorkflowSession }
 
+// GetEnvFloat 读取浮点型环境配置，未配置或类型不符时返回 false。
 func (a *actorSessionAdapter) GetEnvFloat(key string) (float64, bool) {
 	if a.ws == nil || a.ws.Config() == nil {
 		return 0, false
@@ -77,6 +93,7 @@ func (a *actorSessionAdapter) GetEnvFloat(key string) (float64, bool) {
 	return 0, false
 }
 
+// GetWorkflowStateValue 读取工作流状态中的指定键值。
 func (a *actorSessionAdapter) GetWorkflowStateValue(key string) any {
 	if a.ws == nil || a.ws.State() == nil {
 		return nil
@@ -87,6 +104,7 @@ func (a *actorSessionAdapter) GetWorkflowStateValue(key string) any {
 	return nil
 }
 
+// UpdateAndCommitWorkflowState 更新并提交工作流状态。
 func (a *actorSessionAdapter) UpdateAndCommitWorkflowState(data map[string]any) {
 	if a.ws == nil || a.ws.State() == nil {
 		return
@@ -748,6 +766,7 @@ func workflowSessionOf(p sessioninterfaces.InnerSession) *session.WorkflowSessio
 	return nil
 }
 
+// loggerDebug 输出调试日志。
 func loggerDebug(msg string, card *WorkflowCard, fields map[string]any) {
 	l := logger.Debug(logComponent).Str("workflow_id", card.ID).Str("workflow_name", card.Name)
 	for k, v := range fields {
@@ -756,11 +775,13 @@ func loggerDebug(msg string, card *WorkflowCard, fields map[string]any) {
 	l.Msg(msg)
 }
 
+// loggerWarn 输出警告日志。
 func loggerWarn(msg string, card *WorkflowCard) {
 	logger.Warn(logComponent).Str("workflow_id", card.ID).Str("workflow_name", card.Name).
 		Str("event_type", "WORKFLOW_EXECUTE_ERROR").Msg(msg)
 }
 
+// loggerErrorFields 输出带结构化字段的错误日志。
 func loggerErrorFields(msg string, card *WorkflowCard, fields map[string]any, err error) {
 	l := logger.Error(logComponent).Err(err).Str("workflow_id", card.ID).Str("workflow_name", card.Name).
 		Str("event_type", "WORKFLOW_EXECUTE_ERROR")
@@ -770,6 +791,7 @@ func loggerErrorFields(msg string, card *WorkflowCard, fields map[string]any, er
 	l.Msg(msg)
 }
 
+// loggerErrorTimeout 输出超时错误日志。
 func loggerErrorTimeout(card *WorkflowCard, timeout time.Duration) {
 	logger.Error(logComponent).Str("workflow_id", card.ID).Str("workflow_name", card.Name).
 		Str("event_type", "WORKFLOW_EXECUTE_ERROR").
@@ -777,16 +799,19 @@ func loggerErrorTimeout(card *WorkflowCard, timeout time.Duration) {
 		Msgf("Workflow execution timeout %v s", timeout.Seconds())
 }
 
+// loggerErrorCancelled 输出取消错误日志。
 func loggerErrorCancelled(card *WorkflowCard) {
 	logger.Error(logComponent).Str("workflow_id", card.ID).Str("workflow_name", card.Name).
 		Str("event_type", "WORKFLOW_EXECUTE_ERROR").Msg("Workflow execution cancelled")
 }
 
+// loggerErrorRecursion 输出递归超限错误日志。
 func loggerErrorRecursion(card *WorkflowCard, err error) {
 	logger.Error(logComponent).Err(err).Str("workflow_id", card.ID).Str("workflow_name", card.Name).
 		Str("event_type", "WORKFLOW_EXECUTE_ERROR").Msg("Workflow execution recursion limit reached")
 }
 
+// loggerDebugChunk 输出分块调试日志。
 func loggerDebugChunk(idx int, card *WorkflowCard) {
 	logger.Debug(logComponent).Str("workflow_id", card.ID).Str("workflow_name", card.Name).
 		Int("chunk_idx", idx).Str("event_type", "WORKFLOW_OUTPUT_CHUNK").
@@ -801,6 +826,7 @@ func sessConfig(sess sessioninterfaces.SessionFacade) config.SessionConfig {
 	return nil
 }
 
+// kwBool 读取关键字参数中的布尔值。
 func kwBool(kwargs map[string]any, key string) bool {
 	if kwargs == nil {
 		return false
@@ -811,6 +837,7 @@ func kwBool(kwargs map[string]any, key string) bool {
 	return false
 }
 
+// taskDone 判断任务是否已完成。
 func taskDone(task *utils.BackgroundTask) bool {
 	select {
 	case <-task.Done():
@@ -820,10 +847,12 @@ func taskDone(task *utils.BackgroundTask) bool {
 	}
 }
 
+// taskDoneChannel 返回任务完成信号通道。
 func taskDoneChannel(task *utils.BackgroundTask) <-chan struct{} {
 	return task.Done()
 }
 
+// isEmptyMap 判断 map 是否为空。
 func isEmptyMap(v any) bool {
 	if m, ok := v.(map[string]any); ok {
 		return len(m) == 0
@@ -831,6 +860,7 @@ func isEmptyMap(v any) bool {
 	return false
 }
 
+// transformWorkflowOutput 转换工作流输出格式。
 func transformWorkflowOutput(ctx context.Context, fw *callback.CallbackFramework,
 	event callback.WorkflowEventType, out *workflowbase.WorkflowOutput) *workflowbase.WorkflowOutput {
 	if out == nil {
@@ -844,10 +874,12 @@ func transformWorkflowOutput(ctx context.Context, fw *callback.CallbackFramework
 	return out
 }
 
+// triggerEvent 触发工作流事件。
 func triggerEvent(ctx context.Context, event callback.WorkflowEventType, data map[string]any) {
 	_ = callback.Trigger(ctx, string(event), data)
 }
 
+// envDuration 解析环境变量中的时长配置。
 func envDuration(cfg config.SessionConfig, key string) time.Duration {
 	if cfg == nil {
 		return 0
@@ -874,6 +906,7 @@ func sessTraceID(sess sessioninterfaces.SessionFacade) string {
 	return ""
 }
 
+// sessInner 提取会话内部的 inner 对象。
 func sessInner(sess sessioninterfaces.SessionFacade) sessioninterfaces.InnerSession {
 	if p, ok := sess.(interface {
 		InnerNodeSession() sessioninterfaces.InnerSession
@@ -905,10 +938,12 @@ func logWorkflowStart(op string, card *WorkflowCard, inputs any) {
 	loggerDebug(op+" start", card, map[string]any{"inputs": fmt.Sprintf("%v", inputs)})
 }
 
+// logWorkflowEnd 记录工作流结束日志。
 func logWorkflowEnd(op string, card *WorkflowCard, sessionID string) {
 	loggerDebug(op+" end", card, map[string]any{"session_id": sessionID})
 }
 
+// logWorkflowError 记录工作流错误日志。
 func logWorkflowError(op string, card *WorkflowCard, err error, sessionID string) {
 	loggerErrorFields(op+" failed", card, map[string]any{"session_id": sessionID}, err)
 }
