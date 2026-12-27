@@ -252,12 +252,13 @@ func (t *VerifyTaskTool) Stream(_ context.Context, _ map[string]any, _ ...tool.T
 // Python: tools/team_tools.py L94-155
 const (
 	// LeaderOnlyToolsStr 仅 Leader 可用的工具名（逗号分隔）
-	LeaderOnlyToolsStr = "build_team,clean_team,spawn_teammate,spawn_human_agent,shutdown_member,approve_plan,approve_tool,create_task,update_task,list_members"
+	// list_checkpoints 属 LEADER_ONLY_TOOLS（tool_permissions.py:11-49）。
+	LeaderOnlyToolsStr = "build_team,clean_team,spawn_teammate,spawn_human_agent,shutdown_member,approve_plan,approve_tool,create_task,update_task,list_members,list_checkpoints"
 	// MemberOnlyToolsStr 仅 Teammate 可用的工具名（逗号分隔）
 	MemberOnlyToolsStr = "claim_task,submit_plan"
 	// SharedToolsStr Leader 和 Teammate 共用的工具名（逗号分隔）
-	// Python: SHARED_TOOLS = {"view_task", "send_message", "workspace_meta"}
-	SharedToolsStr = "view_task,send_message,workspace_meta"
+	// Python: SHARED_TOOLS = {"view_task", "send_message", "workspace_meta", "checkpoint", ...}
+	SharedToolsStr = "view_task,send_message,workspace_meta,checkpoint"
 	// HumanAgentToolsStr Human-Agent 可用的工具名（逗号分隔）
 	HumanAgentToolsStr = "view_task,member_complete_task,send_message"
 )

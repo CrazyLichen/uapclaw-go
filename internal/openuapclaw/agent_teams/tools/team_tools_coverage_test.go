@@ -239,6 +239,33 @@ func TestCopySet(t *testing.T) {
 	}
 }
 
+// TestCreateTeamTools_Fork工具权限集 验证 enable_fork 门控与 25.5 工具面：
+// checkpoint 属 SharedTools（leader/成员均可见），list_checkpoints 属
+// LeaderOnlyTools（仅 leader 可见）；fork 关闭时两者都从工具面剔除。
+// Python: tool_permissions.py SHARED_TOOLS/LEADER_ONLY_TOOLS + tool_factory.py:461-467
+func TestCreateTeamTools_Fork工具权限集(t *testing.T) {
+	forkOn := newTestTeamBackendWithOptions(WithForkEnabled(true))
+	forkOff := newTestTeamBackend()
+
+	leaderTools := CreateTeamTools(forkOn, TeamToolOptions{
+		Role: "leader", TeammateMode: "build_mode", Lifecycle: "ephemeral", Language: "cn",
+	}, nil, nil)
+	require.True(t, hasTool(leaderTools, "checkpoint"), "leader 应可见 checkpoint，实际 %v", namesOf(leaderTools))
+	require.True(t, hasTool(leaderTools, "list_checkpoints"), "leader 应可见 list_checkpoints，实际 %v", namesOf(leaderTools))
+
+	memberTools := CreateTeamTools(forkOn, TeamToolOptions{
+		Role: "", TeammateMode: "build_mode", Lifecycle: "ephemeral", Language: "cn",
+	}, nil, nil)
+	require.True(t, hasTool(memberTools, "checkpoint"), "成员应可见 checkpoint，实际 %v", namesOf(memberTools))
+	require.False(t, hasTool(memberTools, "list_checkpoints"), "成员不应可见 list_checkpoints，实际 %v", namesOf(memberTools))
+
+	offLeaderTools := CreateTeamTools(forkOff, TeamToolOptions{
+		Role: "leader", TeammateMode: "build_mode", Lifecycle: "ephemeral", Language: "cn",
+	}, nil, nil)
+	require.False(t, hasTool(offLeaderTools, "checkpoint"), "fork 关闭时不应暴露 checkpoint")
+	require.False(t, hasTool(offLeaderTools, "list_checkpoints"), "fork 关闭时不应暴露 list_checkpoints")
+}
+
 // TestTeamTools_StreamNotSupported 验证所有工具显式拒绝流式调用。
 func TestTeamTools_StreamNotSupported(t *testing.T) {
 	backend := newTestTeamBackend()
