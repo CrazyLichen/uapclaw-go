@@ -4,6 +4,7 @@ package symphony
 // 缓存/digest 段——归属按 Python 文件段落以注释标注）。
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -390,6 +391,7 @@ func GraphStatus(
 // BuildGraphEntry 模块级入口（对齐 build.py:580 build_graph；workers del 语义照搬；
 // CancelledError→cancel_active_checkpoint 由调用方 ctx 取消链承担）。
 func BuildGraphEntry(
+	ctx context.Context,
 	skillsRoot, graphDir string,
 	llmConfig *LLMConfig,
 	force bool,
@@ -400,7 +402,7 @@ func BuildGraphEntry(
 	evaluationWindow *evaluation.EvaluationWindow,
 ) (*GraphBuildOutcome, error) {
 	builder := NewSymphonyGraphBuilder(runtimeFactory, nil)
-	result, err := builder.Build(skillsRoot, graphDir, llmConfig, force, buildLog, symphonyConfig, resume, evaluationWindow)
+	result, err := builder.Build(ctx, skillsRoot, graphDir, llmConfig, force, buildLog, symphonyConfig, resume, evaluationWindow)
 	builder.ClearActiveCheckpoint()
 	return result, err
 }

@@ -36,6 +36,8 @@
 //	├── session_message_execute.go # ExecuteInternalSessionMessage：mailbox 记录的目标会话执行回调（25.6）
 //	├── session_message_execute_test.go # 执行回调守卫测试
 //	├── handle_proactive.go   # 主动推荐 RPC handler（注入引擎 + 未初始化守卫）
+//	├── symphony_graph_ws.go    # 16.11a：symphony.graph_status/graph WS handler 与 SetSymphonyService 注入
+//	├── symphony_lifecycle.go   # 16.11a：推送传输适配、Flow 恢复启动与 Symphony 关闭
 //	├── handle_recommendation.go # 推荐面板 RPC（prompt_suggestion_get/event）+ 建议就绪推送
 //	├── proactive_host.go     # proactiveHost：MainAgentHost 适配器（依赖倒置给 recommendation）
 //	├── adapter/               # Agent 适配器（Code/Deep/Factory）

@@ -50,7 +50,7 @@ type streamTaskEntry struct {
 // Python: jiuwenswarm/server/agent_server.py (AgentWebSocketServer)
 type AgentServer struct {
 	// symphonyService Symphony 应用装配服务（16.6a 批二偏差新-d；
-	// 装配入口 SetSymphonyService——16.11 集成批接线）
+	// 装配入口 SetSymphonyService——16.11a 已接线）
 	symphonyService *swruntimesymphony.SwarmSymphonyService
 	// config 配置实例
 	config *config.Config
@@ -171,6 +171,8 @@ func NewAgentServer(cfg *config.Config, transport transport.AgentTransport) *Age
 	server.agentRuntime = swruntime.NewAgentRuntime(swruntime.AgentRuntimeDeps{
 		Manager:        agentManager,
 		PlanController: server.planController,
+		// 无状态 RPC 兜底 agent（对齐 Python _get_stateless_agent 的 JiuWenSwarm() 构造）
+		NewStatelessAgent: func() swruntime.ChatAgentPort { return runtime.NewUapClaw() },
 		ResetPlanSession: func(sessionID string) {
 			server.planController.ResetSession(sessionID)
 		},
@@ -328,6 +330,9 @@ func (s *AgentServer) Start(ctx context.Context) error {
 	// 装配失败只告警不阻断启动（Python 侧 signals.degraded 后继续）。
 	s.initProactiveEngine(ctx)
 
+	// 16.11a：绑定 Symphony 候选推送传输并异步启动 Flow 候选恢复。
+	s.wireSymphonyRuntime()
+
 	ctx, s.cancel = context.WithCancel(ctx)
 	go s.run(ctx)
 
@@ -433,6 +438,9 @@ func (s *AgentServer) Stop() error {
 
 	// 7. 等待主循环退出
 	<-s.stopCh
+
+	// 16.11a：关闭 Symphony 应用服务（与启动恢复对称）。
+	s.closeSymphonyService()
 
 	logger.Info(logComponent).Msg("AgentServer stopped")
 	return nil

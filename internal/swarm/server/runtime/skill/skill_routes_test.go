@@ -44,6 +44,12 @@ func TestSkillRouteHandler_核心方法(t *testing.T) {
 		{schema.ReqMethodSkillsEvolutionStatus, "HandleSkillsEvolutionStatus"},
 		{schema.ReqMethodSkillsEvolutionGet, "HandleSkillsEvolutionGet"},
 		{schema.ReqMethodSkillsEvolutionSave, "HandleSkillsEvolutionSave"},
+		{schema.ReqMethodSkillsGraphBuild, "HandleSkillsGraphBuild"},
+		{schema.ReqMethodSkillsGraphStatus, "HandleSkillsGraphStatus"},
+		{schema.ReqMethodSkillsGraphGet, "HandleSkillsGraphGet"},
+		{schema.ReqMethodSkillsGraphCancel, "HandleSkillsGraphCancel"},
+		{schema.ReqMethodSkillsExperienceList, "HandleSkillsExperienceList"},
+		{schema.ReqMethodSkillsExperienceRequest, "HandleSkillsExperienceRequest"},
 	}
 	for _, tt := range tests {
 		handler, ok := SkillRouteHandler(tt.method)
@@ -58,8 +64,8 @@ func TestSkillRouteHandler_核心方法(t *testing.T) {
 
 // TestSkillRouteCount_30 验证 skills.* 路由总数为 30
 func TestSkillRouteCount_31(t *testing.T) {
-	if count := SkillRouteCount(); count != 36 {
-		t.Errorf("SkillRouteCount() = %d, want 36（skills.retrieval 五 handler 随批三注册）", count)
+	if count := SkillRouteCount(); count != 42 {
+		t.Errorf("SkillRouteCount() = %d, want 42（16.11a 六方法注册）", count)
 	}
 }
 

@@ -81,6 +81,32 @@ var chatTurnRequestMethods = map[string]struct{}{
 	"chat.answer": {},
 }
 
+// statelessMethodPrefixes 无状态 RPC 方法前缀（跳过 prepare_chat_turn/adapter 准备）。
+// Python: service.py:4307 _is_stateless_method_request
+var statelessMethodPrefixes = []string{
+	"skills.",
+	"skilldev.",
+	"plugins.",
+	"symphony.",
+	"agent_groups.",
+	"agent_templates.",
+	"plugin_packages.",
+}
+
+// isStatelessMethodRequest 是否为无状态 RPC 请求（对齐 Python _is_stateless_method_request）。
+func isStatelessMethodRequest(req *schema.AgentRequest) bool {
+	if req == nil || req.ReqMethod == "" {
+		return false
+	}
+	method := string(req.ReqMethod)
+	for _, prefix := range statelessMethodPrefixes {
+		if strings.HasPrefix(method, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 // planEntrySources 显式进入计划模式的来源集合。
 var planEntrySources = map[string]struct{}{
 	PlanEntrySourceSlashCommand: {},

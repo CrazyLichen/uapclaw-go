@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	swarmcommon "github.com/uapclaw/uapclaw-go/internal/swarm/common"
 )
@@ -68,12 +69,28 @@ func TestBuildGraph全链_真链(t *testing.T) {
 }
 
 func TestRefreshGraph双启_运行中载荷(t *testing.T) {
-	svc, _, _, _ := buildChainFixture(t)
+	svc, _, graphDir, _ := buildChainFixture(t)
 	first := svc.StartRefreshGraph(context.Background(), true)
 	if first["build_status"] != "running" {
 		t.Fatalf("first = %v", first)
 	}
 	svc.CancelBuild(context.Background())
+	// 等待后台构建落盘终态并释放 activeBuildID，避免 TempDir 清理与后台写日志竞态。
+	// 并行跑全部包时机器可能高负载，期限放宽到 30s，失败输出当前状态便于定位。
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		svc.buildGuard.Lock()
+		active := svc.activeBuildID
+		svc.buildGuard.Unlock()
+		status, _ := BuildProgress(ReadBuildLog(graphDir, 80))["status"].(string)
+		terminal := status == "success" || status == "error" || status == "cancelled"
+		if active == "" && terminal {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("后台构建未在期限内完成，无法安全清理 TempDir（activeBuildID=%q status=%q）",
+		svc.activeBuildID, BuildProgress(ReadBuildLog(graphDir, 80))["status"])
 }
 
 func TestPlan全链_委派(t *testing.T) {

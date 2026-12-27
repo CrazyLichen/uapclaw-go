@@ -25,6 +25,7 @@ import (
 	otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
 	pathutil "github.com/uapclaw/uapclaw-go/internal/common/utils/path"
 	"github.com/uapclaw/uapclaw-go/internal/common/workspace"
+	swruntimesymphony "github.com/uapclaw/uapclaw-go/internal/swarm/runtime/symphony"
 	mcpstate "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/mcp"
 	"gopkg.in/yaml.v3"
 )
@@ -53,6 +54,9 @@ type SkillManager struct {
 	skillnetInstallJobs map[string]map[string]any
 	// skillnetInstallCompleteHook 安装成功落盘后回调
 	skillnetInstallCompleteHook func(ctx context.Context) error
+	// symphonyService 进程级 Symphony 应用服务（16.11a；对齐 Python
+	// skill_manager.py 按需 get_swarm_symphony_service 进程单例消费）
+	symphonyService *swruntimesymphony.SwarmSymphonyService
 }
 
 // ──────────────────────────── 常量 ────────────────────────────
@@ -149,6 +153,11 @@ func NewSkillManager(workspaceDir string) *SkillManager {
 // Python: SkillManager.set_skillnet_install_complete_hook(hook)
 func (sm *SkillManager) SetSkillnetInstallCompleteHook(hook func(ctx context.Context) error) {
 	sm.skillnetInstallCompleteHook = hook
+}
+
+// SetSymphonyService 注入进程级 Symphony 服务（16.11a 装配缝）。
+func (sm *SkillManager) SetSymphonyService(service *swruntimesymphony.SwarmSymphonyService) {
+	sm.symphonyService = service
 }
 
 // HasPendingSkillnetInstall 检查是否有 pending 的 SkillNet 安装任务。
@@ -489,6 +498,86 @@ func (sm *SkillManager) HandleSkillsEvolutionSave(ctx context.Context, params ma
 		"entry_count": len(normalizedEntries),
 		"updated_at":  evoFile["updated_at"],
 	}, nil
+}
+
+// HandleSkillsGraphBuild 触发技能图谱后台构建（Python: handle_skills_graph_build）。
+func (sm *SkillManager) HandleSkillsGraphBuild(ctx context.Context, params map[string]any) (map[string]any, error) {
+	if sm.symphonyService == nil {
+		return map[string]any{"success": false, "detail": "Symphony service is not initialized"}, nil
+	}
+	rawForce := params["force"]
+	force := false
+	if text, ok := rawForce.(string); ok {
+		switch strings.ToLower(strings.TrimSpace(text)) {
+		case "1", "true", "yes", "on":
+			force = true
+		}
+	} else {
+		force = toBool(rawForce)
+	}
+	return sm.symphonyService.StartRefreshGraph(ctx, force), nil
+}
+
+// HandleSkillsGraphStatus 查询技能图谱构建状态（Python: handle_skills_graph_status）。
+func (sm *SkillManager) HandleSkillsGraphStatus(ctx context.Context, params map[string]any) (map[string]any, error) {
+	_ = params
+	if sm.symphonyService == nil {
+		return map[string]any{"success": false, "detail": "Symphony service is not initialized"}, nil
+	}
+	return sm.symphonyService.GraphStatus(ctx)
+}
+
+// HandleSkillsGraphGet 读取公开技能图谱载荷（Python: handle_skills_graph_get）。
+func (sm *SkillManager) HandleSkillsGraphGet(ctx context.Context, params map[string]any) (map[string]any, error) {
+	_ = params
+	if sm.symphonyService == nil {
+		return map[string]any{"success": false, "detail": "Symphony service is not initialized"}, nil
+	}
+	return sm.symphonyService.Graph(ctx), nil
+}
+
+// HandleSkillsGraphCancel 取消在途技能图谱构建（Python: handle_skills_graph_cancel）。
+func (sm *SkillManager) HandleSkillsGraphCancel(ctx context.Context, params map[string]any) (map[string]any, error) {
+	_ = params
+	if sm.symphonyService == nil {
+		return map[string]any{"success": false, "detail": "Symphony service is not initialized"}, nil
+	}
+	return sm.symphonyService.CancelBuild(ctx), nil
+}
+
+// HandleSkillsExperienceList 列出留存经验候选（Python: handle_skills_experience_list）。
+func (sm *SkillManager) HandleSkillsExperienceList(ctx context.Context, params map[string]any) (map[string]any, error) {
+	_ = params
+	if sm.symphonyService == nil {
+		return map[string]any{"success": false, "detail": "Symphony service is not initialized"}, nil
+	}
+	return sm.symphonyService.ListExperienceCandidates(ctx), nil
+}
+
+// HandleSkillsExperienceRequest 重开指定候选审批卡（Python: handle_skills_experience_request）。
+func (sm *SkillManager) HandleSkillsExperienceRequest(ctx context.Context, params map[string]any) (map[string]any, error) {
+	if sm.symphonyService == nil {
+		return map[string]any{"success": false, "detail": "Symphony service is not initialized"}, nil
+	}
+	allowed := map[string]bool{
+		"recipe_id": true, "recipe_version": true, "_session_id": true, "_channel_id": true,
+	}
+	for key := range params {
+		if !allowed[key] {
+			return map[string]any{"success": false, "reason": "invalid_parameters"}, nil
+		}
+	}
+	recipeID, recipeVersion, err := swruntimesymphony.ParseRecipeReference(params["recipe_id"], params["recipe_version"])
+	if err != nil {
+		return map[string]any{"success": false, "reason": err.Error()}, nil
+	}
+	return sm.symphonyService.RequestExperienceCandidate(
+		ctx,
+		recipeID,
+		recipeVersion,
+		toString(params["_session_id"]),
+		toString(params["_channel_id"]),
+	), nil
 }
 
 // HandleSkillsMarketplaceList 列出已配置的 marketplace 源

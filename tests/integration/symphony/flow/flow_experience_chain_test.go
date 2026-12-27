@@ -73,19 +73,8 @@ func (s *FlowChainSuite) SetupTest() {
 		"evolution": map[string]any{"flow": map[string]any{"enabled": true}},
 	})
 	config.Enabled = true
-	// 16.10 观测门禁：静态图必须先发布（观察服务 currentStaticIndex 要求）
-	store := artifactstore.NewGraphArtifactStore(config.Paths.GraphDir)
-	if _, err := store.Publish(map[string]any{
-		"schema_version":  "1.0",
-		"generated_at":    "2026-08-25T00:00:00+00:00",
-		"source_snapshot": map[string]any{"snapshot_id": "1"},
-		"capabilities":    []any{},
-		"nodes":           []any{},
-		"edges":           []any{},
-		"lookup":          map[string]any{},
-	}, "1"); err != nil {
-		s.T().Fatalf("publish static graph: %v", err)
-	}
+	// 16.10 起观测真身要求先发布静态图（原 16.8a stub 不校验）；seed 匹配 skill:docx/qr 的静态工件。
+	publishFlowStaticFixture(s.T(), filepath.Join(s.root, "graph"))
 	s.svc = swarmsymphony.NewSwarmSymphonyService()
 	s.svc.ConfigProvider = func() (*swarmcommon.SymphonyConfig, error) { return config, nil }
 	// 推送缝：捕获审批卡（宿主缝 mock，边界允许）——transport 收 server_push 信封
@@ -210,4 +199,32 @@ func (s *FlowChainSuite) TestFake全链_defer重推() {
 	resp := s.svc.RequestExperienceCandidate(context.Background(), recipeID, 1, "s2", "c2")
 	assert.Equal(s.T(), false, resp["success"])
 	assert.Equal(s.T(), "candidate_not_found", resp["reason"])
+}
+
+// publishFlowStaticFixture 发布 16.8a flow 夹具引用的静态图（版本 1，节点 skill:docx / skill:qr）。
+func publishFlowStaticFixture(t *testing.T, graphDir string) {
+	t.Helper()
+	payload := map[string]any{
+		"schema_version":  "1.0",
+		"generated_at":    "2026-08-25T00:00:00+00:00",
+		"source_snapshot": map[string]any{"snapshot_id": "1"},
+		"capabilities": []any{
+			map[string]any{"capability_id": "docx", "capability_type": "skill", "name": "docx", "inputs": []any{}, "outputs": []any{}},
+			map[string]any{"capability_id": "qr", "capability_type": "skill", "name": "qr", "inputs": []any{}, "outputs": []any{}},
+		},
+		"nodes": []any{
+			map[string]any{"id": "skill:docx", "type": "skill"},
+			map[string]any{"id": "skill:qr", "type": "skill"},
+		},
+		"edges": []any{
+			map[string]any{"source": "skill:docx", "target": "skill:qr", "type": "can_feed", "confidence": 0.8},
+		},
+		"lookup":                map[string]any{},
+		"capability_hashes":     map[string]any{"skill:docx": "content-docx", "skill:qr": "content-qr"},
+		"graph_identity_hashes": map[string]any{"skill:docx": "graph-docx", "skill:qr": "graph-qr"},
+		"build_protocol_hash":   "protocol-v1",
+	}
+	if _, err := artifactstore.NewGraphArtifactStore(graphDir).Publish(payload, "1"); err != nil {
+		t.Fatalf("publish flow static graph: %v", err)
+	}
 }

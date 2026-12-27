@@ -4,7 +4,10 @@ package symphony
 // experience.py:61-73；_build_graph_evolution_rail 不落——16.7 装配真身
 // 已覆盖（D-16.7-5 形态），偏差 D-16.8a-5）。
 
-import "strings"
+import (
+	"math"
+	"strings"
+)
 
 // ParseRecipeReference 归一候选 recipe 引用（对齐 experience.py:61
 // _parse_recipe_reference：保留 Host 错误原因——invalid_recipe_version/
@@ -16,6 +19,14 @@ func ParseRecipeReference(recipeID, rawVersion any) (string, int, error) {
 		return "", 0, errInvalidRecipeVersion()
 	case int:
 		return parseRecipeVersion(id, v)
+	case float64:
+		// Go encoding/json 统一把 JSON 数字解为 float64（Python 为 int/float 区分；
+		// JSON 整数字面量在 Go 到达此处为整值 float64——整值接受、非整值拒绝，
+		// 对应 Python int 接受 / float 拒绝；登记偏差 D-16.11-1）。
+		if math.IsNaN(v) || math.IsInf(v, 0) || v != math.Trunc(v) {
+			return "", 0, errInvalidRecipeVersion()
+		}
+		return parseRecipeVersion(id, int(v))
 	case string:
 		version, ok := pyIntOf(v)
 		if !ok {

@@ -494,6 +494,18 @@ const (
 	ReqMethodSkillsEvolutionGet ReqMethod = "skills.evolution.get"
 	// ReqMethodSkillsEvolutionSave 保存技能进化
 	ReqMethodSkillsEvolutionSave ReqMethod = "skills.evolution.save"
+	// ReqMethodSkillsGraphBuild 触发技能图谱后台构建
+	ReqMethodSkillsGraphBuild ReqMethod = "skills.graph.build"
+	// ReqMethodSkillsGraphStatus 查询技能图谱构建状态
+	ReqMethodSkillsGraphStatus ReqMethod = "skills.graph.status"
+	// ReqMethodSkillsGraphGet 读取公开技能图谱载荷
+	ReqMethodSkillsGraphGet ReqMethod = "skills.graph.get"
+	// ReqMethodSkillsGraphCancel 取消在途技能图谱构建
+	ReqMethodSkillsGraphCancel ReqMethod = "skills.graph.cancel"
+	// ReqMethodSkillsExperienceList 列出留存的 Symphony 经验候选
+	ReqMethodSkillsExperienceList ReqMethod = "skills.experience.list"
+	// ReqMethodSkillsExperienceRequest 重开指定经验候选的审批卡
+	ReqMethodSkillsExperienceRequest ReqMethod = "skills.experience.request"
 
 	// ─── 插件 ───
 
@@ -992,6 +1004,15 @@ func AllReqMethods() []ReqMethod {
 		ReqMethodSkillsEvolutionStatus,
 		ReqMethodSkillsEvolutionGet,
 		ReqMethodSkillsEvolutionSave,
+		ReqMethodSkillsGraphBuild,
+		ReqMethodSkillsGraphStatus,
+		ReqMethodSkillsGraphGet,
+		ReqMethodSkillsGraphCancel,
+		ReqMethodSkillsExperienceList,
+		ReqMethodSkillsExperienceRequest,
+		// Symphony 控制面（16.6a 新-d 常量漏登记 AllReqMethods，16.11a 接线批补登）
+		ReqMethodSymphonyGraphStatus,
+		ReqMethodSymphonyGraph,
 		// 插件
 		ReqMethodPluginsList,
 		ReqMethodPluginsInstall,
