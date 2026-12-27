@@ -736,6 +736,12 @@ func (m *SessionManager) SubmitTaskStream(
 	fn func(context.Context) (<-chan *schema.AgentResponseChunk, error),
 ) <-chan *schema.AgentResponseChunk {
 	out := make(chan *schema.AgentResponseChunk, 64)
+	// outMu 保护 out 的发送与关闭：调用方 ctx 取消时 waitForTask 会提前
+	// 关流，而 processor 侧任务可能仍在 select 发送（此前并发 send/close
+	// 触发 data race / panic）。关流与发送互斥后，关闭后任务看到 closed
+	// 直接退出，不再触碰已关闭通道。
+	var outMu sync.Mutex
+	outClosed := false
 	m.EnsureSessionProcessor(ctx, sessionID)
 	m.mu.Lock()
 	priority := m.nextPriorityLocked(sessionID)
@@ -747,9 +753,16 @@ func (m *SessionManager) SubmitTaskStream(
 				return nil, streamErr
 			}
 			for chunk := range stream {
+				outMu.Lock()
+				if outClosed {
+					outMu.Unlock()
+					return nil, taskCtx.Err()
+				}
 				select {
 				case out <- chunk:
+					outMu.Unlock()
 				case <-taskCtx.Done():
+					outMu.Unlock()
 					return nil, taskCtx.Err()
 				}
 			}
@@ -764,8 +777,13 @@ func (m *SessionManager) SubmitTaskStream(
 	}
 	m.mu.Unlock()
 	go func() {
-		defer close(out)
 		m.waitForTask(ctx, task)
+		outMu.Lock()
+		if !outClosed {
+			outClosed = true
+			close(out)
+		}
+		outMu.Unlock()
 	}()
 	return out
 }

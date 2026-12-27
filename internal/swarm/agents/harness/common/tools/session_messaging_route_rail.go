@@ -220,15 +220,20 @@ func routeFromCBC(cbc *agentinterfaces.AgentCallbackContext) *SessionMessagingRo
 	}
 	// run.context.extra[EXTRA_KEY]：run_context 由请求入口经 extra["run_context"] 载运
 	if runRaw, ok := cbc.GetExtra("run_context"); ok {
-		runMap, isMap := runRaw.(map[string]any)
-		if !isMap {
-			return nil
-		}
-		contextMap, _ := runMap["context"].(map[string]any)
-		extra, _ := contextMap["extra"].(map[string]any)
-		if extra != nil {
-			if raw, ok := extra[SessionMessagingRouteExtraKey].(map[string]any); ok {
-				return routeFromWire(raw)
+		switch typed := runRaw.(type) {
+		case *agentinterfaces.RunContext:
+			if typed != nil {
+				if raw, ok := typed.Extra[SessionMessagingRouteExtraKey].(map[string]any); ok {
+					return routeFromWire(raw)
+				}
+			}
+		case map[string]any:
+			contextMap, _ := typed["context"].(map[string]any)
+			extra, _ := contextMap["extra"].(map[string]any)
+			if extra != nil {
+				if raw, ok := extra[SessionMessagingRouteExtraKey].(map[string]any); ok {
+					return routeFromWire(raw)
+				}
 			}
 		}
 	}

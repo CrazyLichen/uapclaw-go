@@ -119,6 +119,8 @@ type DeepAdapter struct {
 	// sessionInputGuard 补充输入守卫（SessionInputGuard 全状态机；惰性创建，
 	// owner=本适配器 instance——deliver 链 require_open_input 消费）。
 	sessionInputGuard *SessionInputGuard
+	// sessionInputBoundaryGuard 输入边界守卫（priority=1000，剔除失败发布）。
+	sessionInputBoundaryGuard *SessionInputBoundaryGuard
 	// interactionOutputHandoff 上一次输出的排空屏障（宿主自持，不碰 Core 私有字段）。
 	// Python: interface_deep.py:16029 _interaction_output_handoff
 	interactionOutputHandoff *outputHandoff
@@ -1078,6 +1080,11 @@ func (d *DeepAdapter) CreateInstance(ctx context.Context, configMap map[string]a
 		return fmt.Errorf("CreateDeepAgent 失败: %w", createErr)
 	}
 	d.instance = agent
+	// 补充输入两守卫随 Rails 构造期注入（AddRail 追加会被 bridge 丢弃）：
+	// 此处把 guard 绑定到真实 owner 实例，deliver 链 require_open_input 消费。
+	if d.sessionInputGuard != nil {
+		d.sessionInputGuard.BindOwner(agent, d)
+	}
 
 	// 对齐 Python: setattr(self._instance, "_jiuwenswarm_project_dir", ...)
 	d.instance.SetUapswarmProjectDir(d.uapswarmProjectDir)
@@ -4427,6 +4434,12 @@ func (d *DeepAdapter) getCurrentAgentRails(config map[string]any, configBase map
 	}
 	if d.permissionRail != nil {
 		railsList = append(railsList, d.permissionRail)
+	}
+	if d.sessionInputGuard != nil {
+		railsList = append(railsList, d.sessionInputGuard)
+	}
+	if d.sessionInputBoundaryGuard != nil {
+		railsList = append(railsList, d.sessionInputBoundaryGuard)
 	}
 
 	logger.Info(logComponent).Int("rails_count", len(railsList)).Msg("getCurrentAgentRails completed")

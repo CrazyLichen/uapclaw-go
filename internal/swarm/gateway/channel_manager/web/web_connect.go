@@ -740,6 +740,9 @@ func isFullPayloadEvent(eventName string) bool {
 		"chat.evolution_status":  true,
 		"chat.symphony_status":   true,
 		"chat.error":             true,
+		// 25.6 补充输入：前端需读 payload.input_boundary/input_delivery 区分
+		// 活跃轮插话（stream）与空闲分流（chat）
+		"runtime.accepted": true,
 
 		"heartbeat.relay":           true,
 		"context.usage":             true,

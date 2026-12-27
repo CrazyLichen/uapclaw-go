@@ -1985,7 +1985,13 @@ func (uc *UapClawSwarm) runViaExecutionCoordinator(ctx context.Context,
 		var runErr error
 		if isTeam {
 			runErr = runtime.RunTeamStream(ctx, sessionID, request.RequestID, kind,
-				func(opCtx context.Context, _ swsession.TeamExecutionContext) (<-chan *schema.AgentResponseChunk, error) {
+				func(opCtx context.Context, teamCtx swsession.TeamExecutionContext) (<-chan *schema.AgentResponseChunk, error) {
+					// 团队代次同步给 TeamManager（pause/stop 的 generation-aware 守卫
+					// 依赖它；否则 SetSessionGeneration 缺失导致 PauseSessionRuntime
+					// 代次不匹配直接返回 false，暂停收尾链失效）
+					if mgr := team.GetTeamManager(request.ChannelID); mgr != nil {
+						mgr.SetSessionGeneration(sessionID, teamCtx.Session.Generation)
+					}
 					return operation(opCtx)
 				},
 				swsession.StreamOptions{Details: details, ChannelID: request.ChannelID},

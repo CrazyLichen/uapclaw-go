@@ -292,3 +292,26 @@ func cbcExtraOf(cbc *agentinterfaces.AgentCallbackContext) map[string]any {
 	}
 	return out
 }
+
+// TestSessionMessagingRouteRail_RouteFromCBC_TypedRunContext 类型化 RunContext.extra 回退读取。
+// 生产请求经 normalizeInputs 还原 *interfaces.RunContext（Extra 承载路由）；old map 形状只覆盖裸上下文。
+func TestSessionMessagingRouteRail_RouteFromCBC_TypedRunContext(t *testing.T) {
+	r := newTestRail(&fakeRouteService{})
+	runCtx := &agentinterfaces.RunContext{Extra: map[string]any{
+		SessionMessagingRouteExtraKey: map[string]any{
+			"session_id": "sess-C", "request_id": "req-3", "hop_count": 3,
+		},
+	}}
+	cbc := newRouteCBC(t, "session_read", "tc-6", map[string]any{"run_context": runCtx})
+	if err := r.BeforeToolCall(context.Background(), cbc); err != nil {
+		t.Fatalf("BeforeToolCall 返回错误: %v", err)
+	}
+	raw, ok := cbc.GetExtra(sessionMessagingRouteTokenExtraKey)
+	if !ok {
+		t.Fatal("类型化 RunContext 路径未绑定路由")
+	}
+	wire := raw.(map[string]any)
+	if wire["session_id"] != "sess-C" || wire["hop_count"] != 3 {
+		t.Fatalf("类型化 RunContext 路由内容不符: %v", wire)
+	}
+}

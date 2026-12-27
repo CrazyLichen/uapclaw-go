@@ -478,6 +478,11 @@ func (d *DeepAdapter) updateToolsForMode(ctx context.Context, config *runtimeCon
 	}
 	toolkit := swarmtools.NewMultiSessionToolkit(config.SessionID, channel, config.RequestID, subAgentConfig)
 	for _, msTool := range toolkit.GetTools() {
+		// 25.6：session_list 已由产品会话消息工具族（SessionMessagingToolkit）接管
+		// （上游新版 _update_tools_for_mode 只保留 legacy session_new/session_cancel）。
+		if msTool.Card().Name == "session_list" {
+			continue
+		}
 		// Python L2960 裸调 add_tool（重复静默失败）——err 忽略
 		_ = runner.GetResourceMgr().AddTool(msTool)
 		abilityMgr.Add(msTool.Card())

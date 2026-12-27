@@ -296,6 +296,16 @@ func (d *DeepAdapter) buildAgentRails(config map[string]any, configBase map[stri
 		}
 	}()
 
+	// 补充输入两守卫：必须进构造期 railsList（后置 AddRail 会被回调 bridge 丢弃）
+	if d.sessionInputGuard == nil {
+		d.sessionInputGuard = NewSessionInputGuard(nil, d)
+	}
+	railsList = append(railsList, d.sessionInputGuard)
+	if d.sessionInputBoundaryGuard == nil {
+		d.sessionInputBoundaryGuard = NewSessionInputBoundaryGuard(sessionInputLedger)
+	}
+	railsList = append(railsList, d.sessionInputBoundaryGuard)
+
 	logger.Info(logComponent).
 		Str("mode", mode).
 		Int("rails_count", len(railsList)).

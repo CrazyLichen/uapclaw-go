@@ -295,6 +295,13 @@ func (d *DeepAdapter) newSessionScopedAdapter(sessionID string) (AgentAdapter, e
 			setter.SetSkillManager(d.skillManager)
 		}
 	}
+	// 25.6 会话消息工具依赖：子适配器独占会话级请求执行，必须继承父的
+	// mailbox 服务 provider，否则 ensureSessionMessageToolsRegistered 判不可用。
+	if d.sessionMessageServiceProvider != nil {
+		if setter, ok := child.(interface{ SetSessionMessageServiceProvider(func() any) }); ok {
+			setter.SetSessionMessageServiceProvider(d.sessionMessageServiceProvider)
+		}
+	}
 
 	logger.Info(logComponent).
 		Str("session_id", sessionID).

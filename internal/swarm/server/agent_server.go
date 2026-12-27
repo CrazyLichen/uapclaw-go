@@ -273,6 +273,10 @@ func (s *AgentServer) Start(ctx context.Context) error {
 	// preparation.register("archive", start_recovery)——重启后恢复未完成 finalizer）
 	go s.archiveService.StartRecovery(context.Background())
 
+	// 跨会话消息邮箱装配（Python agent_ws_server.py:1412-1433
+	// _install_session_message_service；25.6 批一遗漏了 Start 期安装接线）
+	s.InstallSessionMessageService(ctx)
+
 	// 30.10 修复：系统库启动期幂等预建（对齐 31.5 拍板 3/12「app 启动装配期
 	// 幂等创建 sys-diagnosis-business/history」；31.10 拍板 6 触发权迁诊断域装配后
 	// 仅首个诊断请求才懒触发，工单首问前系统库可能未就绪且 kb.* 集成断言 stale）。
@@ -418,6 +422,10 @@ func (s *AgentServer) Stop() error {
 	// self._archive_service.close()——等在途 finalizer 收尾）
 	if s.archiveService != nil {
 		s.archiveService.Close()
+	}
+	// 3b-1. 停止跨会话消息邮箱投递协程
+	if s.sessionMessageService != nil {
+		s.sessionMessageService.Stop(context.Background())
 	}
 
 	// 4. 取消所有 team 流式任务（对齐 Python agent_ws_server.py L737）
