@@ -483,3 +483,8 @@ func (f *fakeTaskMemoryService) Summarize(_ context.Context, _ string, _ string,
 func (m fakeMemoryItem) FormatMemoryString() string {
 	return m.text
 }
+
+// MemoryFields 实现 ceschema.MemoryItem.MemoryFields。
+func (m fakeMemoryItem) MemoryFields() ceschema.MemoryFields {
+	return ceschema.MemoryFields{Content: m.text}
+}

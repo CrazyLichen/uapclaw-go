@@ -31,6 +31,12 @@ tests/integration/swarm/processcli
 # adapter 每轮解析），断言证据=假 OpenAI SSE 端点收到的请求 model 字段。
 tests/integration/swarm/webprocesse2e
 
+# 真跨进程 + 真 WS + 真文件系统：uapclaw 二进制构建 + `uapclaw app` 真实进程 +
+# gorilla/websocket 连 /ws + 真实 LLM；黑盒 E2E 不 import internal 包，断言证据=
+# 磁盘 Metis 快照 JSON（items/recent_queries）与服务端日志检索路径，进程/网络/
+# 文件系统边界即集成边界。仅 OPENUAPCLAW_TEST_REAL_SERVICE=1 且 LLM_API_KEY 非空运行。
+tests/integration/swarm/server/context_evolve
+
 # GitHub 远程技能：被测边界为外部 GitHub API（Trees/Contents），跨度天然为
 # agentcore/single_agent 单子系统；用例由 RUN_GITHUB_TEST=1 守卫，CI 注入令牌与 tree ref
 tests/integration/external/github
