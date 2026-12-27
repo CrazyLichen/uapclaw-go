@@ -1,0 +1,320 @@
+//go:build integration
+
+package context_evolve_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
+	"github.com/stretchr/testify/suite"
+
+	isuite "github.com/uapclaw/uapclaw-go/tests/integration/suite"
+)
+
+// RealServiceContextEvolveSuite 24.4 Metis 真实服务 WS 端到端套件。
+// 复用 personal_context 真服务用例的编译/启动/WS 驱动方式。
+type RealServiceContextEvolveSuite struct {
+	isuite.BaseIntegrationSuite
+	binPath  string
+	dataDir  string
+	wsPort   int
+	stopApp  func() *exec.Cmd
+	diagPath string
+	conn     *websocket.Conn
+	frames   []map[string]any
+	metisDir string
+}
+
+func TestRealServiceContextEvolveSuite(t *testing.T) {
+	suite.Run(t, new(RealServiceContextEvolveSuite))
+}
+
+func (s *RealServiceContextEvolveSuite) SetupSuite() {
+	s.BaseIntegrationSuite.SetupSuite()
+}
+
+func (s *RealServiceContextEvolveSuite) TearDownSuite() {
+	s.stopAndClose()
+	s.BaseIntegrationSuite.TearDownSuite()
+}
+
+func (s *RealServiceContextEvolveSuite) stopAndClose() {
+	if s.conn != nil {
+		_ = s.conn.Close()
+		s.conn = nil
+	}
+	if s.stopApp != nil {
+		if cmd := s.stopApp(); cmd != nil && cmd.Process != nil {
+			_ = cmd.Process.Kill()
+			_, _ = cmd.Process.Wait()
+		}
+		s.stopApp = nil
+	}
+	s.frames = nil
+}
+
+func (s *RealServiceContextEvolveSuite) buildUapclaw() {
+	if bin := os.Getenv("UAPCLAW_E2E_BIN"); bin != "" {
+		s.binPath = bin
+		return
+	}
+	build := func(ldflags string) error {
+		cmd := exec.Command("go", "build", "-o", s.binPath, "./cmd/uapclaw/")
+		cmd.Dir = s.repoRoot()
+		if ldflags != "" {
+			cmd.Env = append(os.Environ(),
+				"CGO_ENABLED=1",
+				"CGO_LDFLAGS_ALLOW=.*",
+				"CGO_LDFLAGS="+ldflags,
+			)
+		}
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			s.T().Logf("go build 失败（ldflags=%q）: %v\n%s", ldflags, err, out)
+		}
+		return err
+	}
+	if err := build(""); err != nil {
+		s.Require().NoError(build("-lfreetype -lz -ljbig2dec -lopenjp2 -lgumbo -ljpeg -lharfbuzz -lmujs -lm"),
+			"构建 uapclaw 失败（裸构建与补库重试均失败）")
+	}
+}
+
+func (s *RealServiceContextEvolveSuite) repoRoot() string {
+	out, err := exec.Command("go", "env", "GOMOD").Output()
+	s.Require().NoError(err, "定位仓库根失败")
+	return filepath.Dir(strings.TrimSpace(string(out)))
+}
+
+func (s *RealServiceContextEvolveSuite) writeConfigWithEnvPlaceholders() {
+	persistDir := filepath.ToSlash(s.metisDir)
+	configYaml := fmt.Sprintf(`models:
+  defaults:
+    - model_id: "mdl_real"
+      name: "real-model"
+      model_client_config:
+        client_id: "metis-real-llm-model"
+        client_provider: "OpenAI"
+        model_name: "${LLM_MODEL_NAME:-deepseek-v4.1-flash}"
+        api_key: "${LLM_API_KEY}"
+        api_base: "${LLM_API_BASE:-https://ark.cn-beijing.volces.com/api/coding/v3}"
+        timeout: 180
+        max_retries: 2
+        verify_ssl: true
+      model_config_obj:
+        model: "${LLM_MODEL_NAME:-deepseek-v4.1-flash}"
+      is_default: true
+react:
+  evolution:
+    metis:
+      enabled: true
+      persist_dir: %q
+      threshold: 3
+      inject_memories: true
+      auto_evolve: true
+      user_id: "metis_real_e2e"
+      async_evolution: true
+`, persistDir)
+	cfgDir := filepath.Join(s.dataDir, "config")
+	s.Require().NoError(os.MkdirAll(cfgDir, 0o755))
+	s.Require().NoError(os.WriteFile(filepath.Join(cfgDir, "config.yaml"), []byte(configYaml), 0o600))
+}
+
+func (s *RealServiceContextEvolveSuite) startAppProcess() {
+	s.wsPort = freePort(s.T())
+	cmd := exec.Command(s.binPath, "app",
+		"--host", "127.0.0.1",
+		"--port", fmt.Sprintf("%d", s.wsPort),
+		"--no-browser")
+	cmd.Dir = s.repoRoot()
+	cmd.Env = append(os.Environ(),
+		"UAPCLAW_DATA_DIR="+s.dataDir,
+		"UAPCLAW_CONFIG_YAML="+filepath.Join(s.dataDir, "config", "config.yaml"),
+		"UAPCLAW_NO_BROWSER=1",
+	)
+	s.diagPath = filepath.Join(s.T().TempDir(), "uapclaw-app-stderr.log")
+	diag, _ := os.Create(s.diagPath)
+	if diag != nil {
+		cmd.Stdout = diag
+		cmd.Stderr = diag
+	}
+	s.Require().NoError(cmd.Start(), "拉起 uapclaw app 失败")
+	s.T().Logf("uapclaw app pid=%d port=%d diag=%s", cmd.Process.Pid, s.wsPort, s.diagPath)
+	s.stopApp = func() *exec.Cmd { return cmd }
+	deadline := time.Now().Add(60 * time.Second)
+	for time.Now().Before(deadline) {
+		conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", s.wsPort), time.Second)
+		if err == nil {
+			_ = conn.Close()
+			return
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	s.T().Fatalf("uapclaw app 60s 内未监听端口 %d（日志 %s）", s.wsPort, s.diagPath)
+}
+
+func (s *RealServiceContextEvolveSuite) dialWS() {
+	wsURL := fmt.Sprintf("ws://127.0.0.1:%d/ws", s.wsPort)
+	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	s.Require().NoError(err, "WS 连接失败")
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+		_, data, readErr := conn.ReadMessage()
+		if readErr != nil {
+			break
+		}
+		if strings.Contains(string(data), "connection.ack") {
+			s.conn = conn
+			return
+		}
+	}
+	s.T().Fatal("15s 内未收到 connection.ack")
+}
+
+func (s *RealServiceContextEvolveSuite) sendReq(reqID, method, sessionID string, params map[string]any) {
+	if params == nil {
+		params = map[string]any{}
+	}
+	params["session_id"] = sessionID
+	frame := map[string]any{"type": "req", "id": reqID, "method": method, "params": params}
+	data, err := json.Marshal(frame)
+	s.Require().NoError(err)
+	s.Require().NoError(s.conn.WriteMessage(websocket.TextMessage, data))
+}
+
+func (s *RealServiceContextEvolveSuite) readFrame(wait time.Duration) map[string]any {
+	_ = s.conn.SetReadDeadline(time.Now().Add(wait))
+	_, data, err := s.conn.ReadMessage()
+	s.Require().NoError(err, "读 WS 帧失败")
+	var frame map[string]any
+	s.Require().NoError(json.Unmarshal(data, &frame))
+	s.frames = append(s.frames, frame)
+	return frame
+}
+
+func (s *RealServiceContextEvolveSuite) awaitRes(reqID string, wait time.Duration) map[string]any {
+	deadline := time.Now().Add(wait)
+	for time.Now().Before(deadline) {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			break
+		}
+		frame := s.readFrame(remaining)
+		if frame["type"] == "res" && frame["id"] == reqID {
+			return frame
+		}
+	}
+	s.T().Fatalf("等待 req %s 的 res 帧超时（已收 %d 帧）", reqID, len(s.frames))
+	return nil
+}
+
+func (s *RealServiceContextEvolveSuite) call(method, sessionID string, params map[string]any) map[string]any {
+	s.T().Helper()
+	reqID := fmt.Sprintf("req-%s-%d", strings.ReplaceAll(method, ".", "_"), len(s.frames))
+	s.sendReq(reqID, method, sessionID, params)
+	res := s.awaitRes(reqID, 60*time.Second)
+	s.Require().Equal(true, res["ok"], "%s 应成功: %v", method, res)
+	payload, _ := res["payload"].(map[string]any)
+	return payload
+}
+
+func (s *RealServiceContextEvolveSuite) waitIdle(sessionID string, timeout time.Duration) {
+	deadline := time.Now().Add(timeout)
+	idleStreak := 0
+	for time.Now().Before(deadline) && idleStreak < 2 {
+		meta := s.call("session.get_metadata", sessionID, nil)
+		if proc, _ := meta["is_processing"].(bool); !proc {
+			idleStreak++
+		} else {
+			idleStreak = 0
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+}
+
+func (s *RealServiceContextEvolveSuite) sendChat(sessionID, query string) {
+	s.T().Helper()
+	reqID := fmt.Sprintf("chat-%d", len(s.frames))
+	s.sendReq(reqID, "chat.send", sessionID, map[string]any{"query": query})
+	res := s.awaitRes(reqID, 180*time.Second)
+	s.Require().Equal(true, res["ok"], "chat.send 应受理: %v", res)
+	s.waitIdle(sessionID, 180*time.Second)
+}
+
+func (s *RealServiceContextEvolveSuite) readDiagLog() string {
+	raw, err := os.ReadFile(s.diagPath)
+	if err != nil {
+		return ""
+	}
+	return string(raw)
+}
+
+func freePort(t *testing.T) int {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("取空闲端口失败: %v", err)
+	}
+	port := l.Addr().(*net.TCPAddr).Port
+	_ = l.Close()
+	return port
+}
+
+func (s *RealServiceContextEvolveSuite) TestRealLLM_RunMetisRail() {
+	if os.Getenv("OPENUAPCLAW_TEST_REAL_SERVICE") != "1" {
+		s.T().Skip("OPENUAPCLAW_TEST_REAL_SERVICE 未设置，跳过真 LLM 真实服务 E2E")
+	}
+	if strings.TrimSpace(os.Getenv("LLM_API_KEY")) == "" {
+		s.T().Skip("LLM_API_KEY 未设置，跳过真 LLM 真实服务 E2E")
+	}
+	s.stopAndClose()
+	s.dataDir = s.T().TempDir()
+	s.metisDir = s.T().TempDir()
+	s.binPath = filepath.Join(s.T().TempDir(), "uapclaw")
+	s.buildUapclaw()
+	s.writeConfigWithEnvPlaceholders()
+	s.startAppProcess()
+	s.dialWS()
+	sessionID := "sess_metis_real_llm"
+
+	query1 := "Reply with the single word alpha."
+	s.sendChat(sessionID, query1)
+
+	snapshotPath := filepath.Join(s.metisDir, "metis_real_e2e.json")
+	deadline := time.Now().Add(90 * time.Second)
+	var snapshot map[string]any
+	for time.Now().Before(deadline) {
+		raw, err := os.ReadFile(snapshotPath)
+		if err == nil && json.Unmarshal(raw, &snapshot) == nil {
+			break
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	s.Require().NotNil(snapshot, "Metis 快照 90s 内应落盘: %s", snapshotPath)
+	s.Equal(float64(2), snapshot["version"])
+	recent, _ := snapshot["recent_queries"].([]any)
+	s.NotEmpty(recent, "recent_queries 应包含首轮 query")
+	s.IsType([]any{}, snapshot["tips"])
+	s.IsType([]any{}, snapshot["tools"])
+
+	query2 := "Reply with the single word beta."
+	s.sendChat(sessionID, query2)
+
+	logText := s.readDiagLog()
+	logDeadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(logDeadline) && !strings.Contains(logText, "[MetisQueryService]") {
+		time.Sleep(300 * time.Millisecond)
+		logText = s.readDiagLog()
+	}
+	s.Contains(logText, "[MetisQueryService]", "第二轮应走出 Metis 检索路径")
+	s.Contains(logText, "scope=metis_real_e2e")
+}
