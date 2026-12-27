@@ -53,10 +53,10 @@ func TestTerminalStatusOf(t *testing.T) {
 // Python: interface.py:273-279 _session_message_owns_completion
 func TestSessionMessageOwnsCompletion(t *testing.T) {
 	assert.True(t, sessionMessageOwnsCompletion(map[string]any{
-		"_jiuwenswarm_cross_session": map[string]any{"target": "s2"},
+		"_uapclawswarm_cross_session": map[string]any{"target": "s2"},
 	}))
 	assert.False(t, sessionMessageOwnsCompletion(map[string]any{
-		"_jiuwenswarm_cross_session": "s2",
+		"_uapclawswarm_cross_session": "s2",
 	}))
 	assert.False(t, sessionMessageOwnsCompletion(map[string]any{}))
 }

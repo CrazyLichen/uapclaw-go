@@ -28,7 +28,9 @@ func PyText(v any) string {
 	if s, ok := v.(string); ok {
 		return s
 	}
-	if b, err := json.Marshal(v); err == nil {
+	// 用 MarshalNoEscape（SetEscapeHTML(false)）：json.Marshal 会把 < > & 转成
+	// \u003c 等，工具卡片/历史里读 HTML、diff、代码片段时全是转义串（M-17）。
+	if b, err := MarshalNoEscape(v); err == nil {
 		return string(b)
 	}
 	return fmt.Sprint(v)

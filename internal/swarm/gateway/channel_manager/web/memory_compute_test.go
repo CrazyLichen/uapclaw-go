@@ -148,3 +148,20 @@ func TestMemoryCompute_真实WS返回四字段(t *testing.T) {
 	require.GreaterOrEqual(t, usedPercent, 0.0)
 	require.LessOrEqual(t, usedPercent, 100.0)
 }
+
+// TestDefaultCollectMemory_可用量与使用率自洽 回归（M-15）：
+// available_mb 必须与 used_percent 同口径（= Total - Used，随 used_percent 扣缓存），
+// 不是内核 MemAvailable。否则同一帧里「占用 24%」与 available_mb 隐含的「已用 28%」矛盾。
+func TestDefaultCollectMemory_可用量与使用率自洽(t *testing.T) {
+	origVM := systemVirtualMemory
+	defer func() { systemVirtualMemory = origVM }()
+	systemVirtualMemory = func() (*mem.VirtualMemoryStat, error) {
+		return &mem.VirtualMemoryStat{Total: 1000, Used: 250, Available: 200, UsedPercent: 25}, nil
+	}
+
+	_, total, available, usedPercent, err := defaultCollectMemory()
+	require.NoError(t, err)
+	require.Equal(t, uint64(1000), total)
+	require.Equal(t, uint64(750), available, "available 应为 Total-Used（非 MemAvailable=200）")
+	require.InDelta(t, 25.0, usedPercent, 0.001)
+}

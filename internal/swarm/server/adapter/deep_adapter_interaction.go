@@ -375,6 +375,26 @@ func (d *DeepAdapter) drainInteractionStream(
 	return out
 }
 
+// commitRoundState 在本轮输出关闭后持久化交互循环 Session 状态。
+// Python: interface_deep.py:16201-16232 _commit_round_state
+//
+// Python 侧只有 SessionTurnTracker.sync 在派发前提交过一次；DeepAgent 循环
+// 轮末不 commit，重启/空闲淘汰后重建 adapter 会恢复派发前的旧状态（例如
+// 本轮已回答的中断仍在、或挂起中断丢失）。因此持有本轮输出租约的请求在
+// 输出流关闭后显式 commit。
+func (d *DeepAdapter) commitRoundState(sessionID string) {
+	sess := d.interactionSession()
+	if sess == nil {
+		return
+	}
+	if err := sess.Commit(context.Background()); err != nil {
+		logger.Warn(logComponent).
+			Err(err).
+			Str("session_id", sessionID).
+			Msg("commitRoundState: session commit failed")
+	}
+}
+
 // resolveInputDispatchMode 解析输入分发模式。
 // Python: interface_deep.py:15940-15960 _resolve_input_dispatch_mode
 func resolveInputDispatchMode(params json.RawMessage) hschema.InputDispatchMode {

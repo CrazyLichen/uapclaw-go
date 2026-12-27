@@ -430,9 +430,11 @@ func (r *AgentRuntime) StreamInteractionAnswer(
 ) error {
 	params := parseRequestParams(req)
 	// Python :2055-2077：resume 答案 + CONTROL_INPUT → 控制车道
-	// deliver_control_stream（不占工作车道，不 submit）；其余走普通流。
+	// deliver_control_stream（不占工作车道，不 submit）；陈旧 ask_user 答案
+	// 改走普通流（Python :2068 and not self._defer_stale_ask_user_to_chat）。
 	if IsInterruptResumeRequest(params) {
-		if k := r.SessionWorkKindOf(req); k != nil && *k == sessionpkg.SessionWorkKindControlInput {
+		if k := r.SessionWorkKindOf(req); k != nil && *k == sessionpkg.SessionWorkKindControlInput &&
+			!r.DeferStaleAskUserToChat(req) {
 			return r.streamControlInputAnswer(ctx, req, params, onEvent)
 		}
 	}
@@ -527,6 +529,71 @@ func (r *AgentRuntime) controlIDsOf(req *schema.AgentRequest, params map[string]
 		return nil
 	}
 	return []string{id}
+}
+
+// isStaleAskUserAnswer 是否为无对应执行的陈旧 ask_user 答案。
+// Python: service.py:3618-3626 _is_stale_ask_user_answer
+func isStaleAskUserAnswer(params map[string]any) bool {
+	if params == nil {
+		return false
+	}
+	source, _ := params["source"].(string)
+	if strings.TrimSpace(source) != "ask_user_interrupt" {
+		return false
+	}
+	switch answers := params["answers"].(type) {
+	case []any:
+		return len(answers) > 0
+	case []string:
+		return len(answers) > 0
+	default:
+		return false
+	}
+}
+
+// hasControlTarget 任意控制标识命中可恢复的活跃执行。
+// Python: service.py:4095-4099 _has_control_target
+func (r *AgentRuntime) hasControlTarget(sessionID string, controlIDs []string) bool {
+	if r == nil || r.coordinator == nil {
+		return false
+	}
+	for _, controlID := range controlIDs {
+		if r.coordinator.HasControlTarget(sessionID, controlID) {
+			return true
+		}
+	}
+	return false
+}
+
+// DeferStaleAskUserToChat 无执行等待该控制输入且会话无活跃工作时，把陈旧
+// ask_user 答案降级走普通聊天路径（冷启动恢复中断）。
+// Python: service.py:3628-3653 _defer_stale_ask_user_to_chat
+func (r *AgentRuntime) DeferStaleAskUserToChat(request *schema.AgentRequest) bool {
+	if request == nil {
+		return false
+	}
+	params := parseRequestParams(request)
+	if !isStaleAskUserAnswer(params) {
+		return false
+	}
+	sessionID := sessionIDOr(request, "default")
+	if r.hasControlTarget(sessionID, r.controlIDsOf(request, params)) {
+		return false
+	}
+	if r == nil || r.coordinator == nil {
+		return true
+	}
+	snapshot := r.coordinator.SnapshotSession(sessionID)
+	if snapshot == nil {
+		return true
+	}
+	for _, execution := range snapshot.Executions {
+		if execution.State == sessionpkg.SessionExecutionStateRunning ||
+			execution.State == sessionpkg.SessionExecutionStateWaitingForControl {
+			return false
+		}
+	}
+	return true
 }
 
 // ──────────────────────────── 执行辅助 ────────────────────────────
@@ -2613,6 +2680,24 @@ func (r *AgentRuntime) RunTeamStream(ctx context.Context, sessionID, requestID s
 // Python: service.py session_work_kind。
 func (r *AgentRuntime) SessionWorkKindOf(request *schema.AgentRequest) *sessionpkg.SessionWorkKind {
 	return SessionWorkKind(request, false)
+}
+
+// EffectiveSessionWorkKindOf 会话执行种类 + 陈旧 ask_user 降级判定。
+// Python: service.py:1726/:2254（work_kind == CONTROL_INPUT 且 defer → CHAT_*）。
+// Go 门面层在 coordinator 分流前调用本方法（门面 → Runtime 的调用面）。
+func (r *AgentRuntime) EffectiveSessionWorkKindOf(request *schema.AgentRequest) *sessionpkg.SessionWorkKind {
+	kind := SessionWorkKind(request, false)
+	if kind == nil || *kind != sessionpkg.SessionWorkKindControlInput {
+		return kind
+	}
+	if !r.DeferStaleAskUserToChat(request) {
+		return kind
+	}
+	demoted := sessionpkg.SessionWorkKindChatUnary
+	if request != nil && request.IsStream {
+		demoted = sessionpkg.SessionWorkKindChatStream
+	}
+	return &demoted
 }
 
 // TeamDetailsOf 团队 Details 四键构造公开转发。

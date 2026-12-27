@@ -634,11 +634,17 @@ func (a *ReActAgent) callLLMStream(
 		}
 	}
 
-	// 取消判定：流可能因 ctx 取消而正常关闭（客户端只关通道、不回错误），
+	// 取消/超时判定：流可能因 ctx 取消或 deadline 而正常关闭（客户端只关通道、不回错误），
 	// 此时若继续返回累积消息，半截回答会被当成最终答复。
-	// 对齐 Python：取消发生在 await 点时抛 CancelledError，不会产出 answer。
-	if utils.Canceled(ctx) {
-		return nil, ctx.Err()
+	// 对齐 Python：取消发生在 await 点时抛 CancelledError，超时抛 TimeoutError，
+	// 两者都不会产出 answer（TimeoutError 走 except Exception → 上报错误）。
+	//
+	// 守卫必须用 ctx.Err() != nil 而不是 utils.Canceled(ctx)：后者只认
+	// context.Canceled（Canceled 语义刻意不含超时），会漏掉 DeadlineExceeded
+	// （S-08：流中途超时被当成正常结束）。返回的 ctx.Err() 在超时场景会被
+	// shouldReportStreamError 正常上报（它按 Canceled 区分取消与错误）。
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 
 	// 从累积 chunk 转换为最终 AssistantMessage（对齐 Python L791-802）

@@ -201,19 +201,21 @@ func (s *LocalShellOperation) ExecuteCmd(ctx context.Context, command string, op
 	// 创建进程处理器
 	handler := NewAsyncProcessHandler(cmd, defaultChunkSize, encoding, timeout)
 
-	// Shell 进程注册，对齐 Python _track_shell_process
-	// 注意：Invoke 内部会 Start 进程，Start 后 handler.cmd.Process 才可用
+	// 启动进程（Start 与 Wait 分离，M-12）：登记必须在进程运行期间完成，
+	// 否则取消/KillProcess 打不到正在跑的命令。
 	// Python: proc = await _create_subprocess → track → try: invoke → finally: untrack
-
-	// 执行
-	invokeData, err := handler.Invoke(ctx)
-
-	// Shell 进程注销，对齐 Python _untrack_shell_process（finally 语义）
-	// Invoke 后 handler.cmd.Process 可用，立即 track 并 defer untrack
+	if err := handler.Start(); err != nil {
+		return createErrResult(fmt.Sprintf("unexpected error: %s", err),
+			&result.ExecuteCmdData{Command: command, Cwd: actualCwd}), nil
+	}
+	// 立即登记（进程已在跑），defer 保证任何返回路径都注销
 	if handler.cmd.Process != nil {
 		sid := trackShellProcess(ctx, handler.cmd.Process)
 		defer untrackShellProcess(sid, handler.cmd.Process)
 	}
+
+	// 等待进程结束
+	invokeData, err := handler.Wait(ctx)
 	if err != nil {
 		return createErrResult(fmt.Sprintf("unexpected error: %s", err),
 			&result.ExecuteCmdData{Command: command, Cwd: actualCwd}), nil

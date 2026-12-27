@@ -403,7 +403,8 @@ func (h *TeamHarness) InitCwdForRound(ctx context.Context) context.Context {
 // 其余回填点：
 //   - _remount_dynamic_tools：随 native 重建由 EnsureInitialized 按 spec 自动重挂（25.1d 已覆盖）
 //   - background_task_controller：⤵️ 25.12（随 swarmflow 控制面）
-//   - kv_cache 会话生命周期钩子：⤵️ 25.6
+//   - kv_cache 会话生命周期钩子：⤵️ 10.3.31f（KVCacheRuntimeProtocol release_kvc）
+//     / 25.12（configure 调用方 team_worker_backend/avatar_session_backend）
 func (h *TeamHarness) Start(ctx context.Context, teamSession any) error {
 	// 步骤 1：native 缺失或已终止则重建（对齐上游 start 首步）
 	if h.native == nil {

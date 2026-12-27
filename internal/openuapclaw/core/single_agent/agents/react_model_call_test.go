@@ -57,6 +57,30 @@ func TestCallLLMStream_CanceledMidStream(t *testing.T) {
 	}
 }
 
+// TestCallLLMStream_DeadlineMidStream 超时（不只是取消）出现在流中途时，也必须返回 error，
+// 不能把半截内容当最终答复。
+// 回归（S-08）：守卫曾只判 utils.Canceled(ctx)（仅认 context.Canceled），
+// deadline 触发时流会“干净关闭”且守卫为假 → 半截 answer 被当成正常结果返回。
+func TestCallLLMStream_DeadlineMidStream(t *testing.T) {
+	a := &ReActAgent{}
+	ctx, cancel := context.WithTimeout(context.Background(), 1*time.Nanosecond)
+	defer cancel()
+	// 等 deadline 真正生效
+	<-ctx.Done()
+
+	model := newFakeLLMModel(t, &fakeStreamClient{chunks: []*llmschema.AssistantMessageChunk{
+		llmschema.NewAssistantMessageChunk("半截"),
+	}})
+
+	msg, err := a.callLLMStream(ctx, nil, model, "mock-model", nil, nil, nil, nil)
+	if err == nil {
+		t.Fatalf("deadline 触发后应返回 error，实际返回消息: %+v", msg)
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("应返回 DeadlineExceeded，实际 %v", err)
+	}
+}
+
 // TestCallLLMStream_NotCanceledReturnsMessage 未取消时正常返回累积消息（反向用例）。
 func TestCallLLMStream_NotCanceledReturnsMessage(t *testing.T) {
 	a := &ReActAgent{}

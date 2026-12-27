@@ -1,6 +1,8 @@
 package lite
 
 import (
+	"context"
+
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/embedding"
 	sysop "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/sys_operation"
@@ -72,7 +74,10 @@ func (b *LiteMemoryToolContextBase) WithNodeName(name string) *LiteMemoryToolCon
 }
 
 // EnsureManager 懒加载 manager。对齐 Python LiteMemoryToolContextBase.ensure_manager
-func (b *LiteMemoryToolContextBase) EnsureManager() bool {
+//
+// ctx 透传给 GetMemoryIndexManager：首次全量索引要读文件，沙箱根取自 ctx 的 CwdState；
+// 传 nil/Background 会让沙箱下的读文件全部被拒（索引恒空，即 S-03 的复发路径）。
+func (b *LiteMemoryToolContextBase) EnsureManager(ctx context.Context) bool {
 	if b.Manager != nil {
 		// 检查 manager 是否已关闭
 		if closed, ok := b.Manager.(interface{ IsClosed() bool }); ok && closed.IsClosed() {
@@ -94,6 +99,7 @@ func (b *LiteMemoryToolContextBase) EnsureManager() bool {
 		EmbeddingConfig: b.EmbeddingConfig,
 		SysOperation:    b.SysOperation,
 		NodeName:        b.NodeName,
+		Ctx:             ctx,
 	}
 	mgr, err := GetMemoryIndexManager(params)
 	if err != nil {

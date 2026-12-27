@@ -165,7 +165,7 @@ func (a *runtimeSessionMessageAdmission) IsSessionMessageActive(sessionID string
 	return a.runtime.SessionMessageActive(sessionID)
 }
 
-// IsHeartbeatActive 心跳活跃探针（⤴️25.6 批二 HeartbeatJobService 注入后接真值）。
+// IsHeartbeatActive 心跳活跃探针（HeartbeatJobService 真值 ⤴️15.20）。
 func (a *runtimeSessionMessageAdmission) IsHeartbeatActive(string) bool { return false }
 
 // IsSessionMessageBlocked 会话阻止探针。

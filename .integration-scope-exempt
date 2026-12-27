@@ -55,6 +55,11 @@ tests/integration/external/gaussdb
 # 保留以待补充真实服务测试（勿再新增纯 Skip 空壳）
 tests/integration/external/mcp
 
+# 需要真实 Pulsar broker（PULSAR_URL）：无服务时 Skip；CI integration-test job
+# 以 services 起 apachepulsar/pulsar standalone 并注入 PULSAR_URL（T-01）。
+# 边界=真实消息协议/网络层；覆盖跨 openuapclaw/core + openuapclaw/extensions 两个子系统
+tests/integration/extensions/message_queue
+
 # ── C. 单模块深度测试（过渡豁免）────────────────────────────
 
 # mock LLM 基础设施：mock_client + ClientRegistry 注册链路自测，

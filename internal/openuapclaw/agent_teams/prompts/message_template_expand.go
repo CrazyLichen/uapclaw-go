@@ -1,8 +1,9 @@
 // 本文件是 message_template.py（560 行）两阶段渲染引擎的 25.2a 收回部分：
 // parse_meta / build_meta / expand_message / _resolve_namespaces / _substitute /
 // task_links / revision_getters，以及 completion_summary / upstream_brief /
-// subtask_brief 等任务简报渲染器。25.0c 时曾登记 ⤵️25.6，因 25.2 调度 handoff
-// 链（信箱行 content 为空、投递时按当前任务行渲染，F_63）成为硬前置而提前。
+// subtask_brief 等任务简报渲染器。25.2 调度 handoff 链（信箱行 content 为空、
+// 投递时按当前任务行渲染，F_63）成为硬前置，已随 25.2a 提前落地（原 ⤵️25.6
+// 挂账已回收）。
 //
 // 占位符契约（message_template.py 模块 docstring）：
 //   - 单一语法 {{ns.field}}，单遍 re.sub 解析——替换值**永不重扫**，LLM 撰写的

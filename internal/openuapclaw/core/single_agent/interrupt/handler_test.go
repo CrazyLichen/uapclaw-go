@@ -960,3 +960,116 @@ func TestLoad_旧数据派生interruptID(t *testing.T) {
 	assert.Equal(t, "intr_tc1", loaded.InterruptRequests["tc1"].GetInterruptID())
 	assert.Equal(t, "intr_kept", loaded.InterruptRequests["tc2"].GetInterruptID())
 }
+
+// TestLoad_checkpointMap重建 验证 checkpoint 往返把 ToolInterruptionState
+// 降级为 map 后，Load 能按字段重建条目与 InterruptRequester 具体类型。
+func TestLoad_checkpointMap重建(t *testing.T) {
+	agent := &fakeInterruptAgent{}
+	h := NewToolInterruptHandler(agent)
+	sess := session.NewSession()
+
+	orig := &saschema.ToolInterruptionState{
+		BaseInterruptionState: saschema.BaseInterruptionState{
+			AIMessage:     llmschema.NewAssistantMessage("中断前消息"),
+			Iteration:     3,
+			OriginalQuery: "原始问题",
+		},
+		InterruptedTools: map[string]*saschema.ToolInterruptEntry{
+			"outer_tool": {
+				ToolCall:   &llmschema.ToolCall{ID: "tc1", Name: "ask_user"},
+				IsSubAgent: true,
+				CarriedAnswers: map[string]map[string]*saschema.InterruptAnswer{
+					"inner_keep": {
+						"owner_a": {
+							Owner: "owner_a",
+							Kind:  "ask_user",
+							Value: "保留答案",
+							Request: &saschema.ToolCallInterruptRequest{
+								Request:    &saschema.InterruptRequest{Message: "早前提问"},
+								ToolName:   "ask_user",
+								ToolCallID: "inner_keep",
+							},
+							Carried: true,
+						},
+					},
+				},
+				InterruptRequests: map[string]saschema.InterruptRequester{
+					"inner_tool": &saschema.ToolCallInterruptRequest{
+						Request:    &saschema.InterruptRequest{Message: "工具确认", InterruptID: "intr_tool"},
+						ToolName:   "ask_user",
+						ToolCallID: "tc1",
+						ToolArgs:   `{"question":"问题"}`,
+						Index:      2,
+					},
+					"inner_client": &saschema.ClientToolRequest{
+						InterruptRequest: saschema.InterruptRequest{Message: "客户端执行", InterruptID: "intr_client"},
+						ToolName:         "browser",
+						Arguments:        map[string]any{"url": "https://example.com"},
+						ClientRequest:    map[string]any{"action": "open"},
+					},
+					"inner_plain": &saschema.InterruptRequest{
+						Message:     "普通请求",
+						InterruptID: "intr_plain",
+					},
+				},
+			},
+		},
+	}
+	// 模拟 checkpoint JSON 往返：结构体 → 通用 map。
+	blob, err := json.Marshal(orig)
+	require.NoError(t, err)
+	var plain map[string]any
+	require.NoError(t, json.Unmarshal(blob, &plain))
+	sess.UpdateState(map[string]any{h.key: plain})
+
+	got := h.Load(sess)
+	require.NotNil(t, got)
+	assert.Equal(t, 3, got.Iteration)
+	assert.Equal(t, "原始问题", got.OriginalQuery)
+	require.NotNil(t, got.AIMessage)
+	entry := got.InterruptedTools["outer_tool"]
+	require.NotNil(t, entry)
+	assert.True(t, entry.IsSubAgent)
+	assert.Equal(t, "tc1", entry.ToolCall.ID)
+	carried := entry.CarriedAnswers["inner_keep"]["owner_a"]
+	require.NotNil(t, carried)
+	assert.Equal(t, "保留答案", carried.Value)
+	assert.True(t, carried.Carried)
+	carriedReq, ok := carried.Request.(*saschema.ToolCallInterruptRequest)
+	require.True(t, ok)
+	assert.Equal(t, "ask_user", carriedReq.ToolName)
+	require.Len(t, entry.InterruptRequests, 3)
+
+	toolReq, ok := entry.InterruptRequests["inner_tool"].(*saschema.ToolCallInterruptRequest)
+	require.True(t, ok)
+	assert.Equal(t, "ask_user", toolReq.ToolName)
+	assert.Equal(t, "tc1", toolReq.ToolCallID)
+	assert.Equal(t, `{"question":"问题"}`, toolReq.ToolArgs)
+	assert.Equal(t, 2, toolReq.Index)
+	// 平铺 MarshalJSON 的 base 字段同样还原
+	assert.Equal(t, "工具确认", toolReq.GetMessage())
+	assert.Equal(t, "intr_tool", toolReq.GetInterruptID())
+
+	clientReq, ok := entry.InterruptRequests["inner_client"].(*saschema.ClientToolRequest)
+	require.True(t, ok)
+	assert.Equal(t, "browser", clientReq.ToolName)
+	assert.Equal(t, "https://example.com", clientReq.Arguments["url"])
+	assert.Equal(t, "open", clientReq.ClientRequest["action"])
+	assert.Equal(t, "intr_client", clientReq.GetInterruptID())
+
+	plainReq, ok := entry.InterruptRequests["inner_plain"].(*saschema.InterruptRequest)
+	require.True(t, ok)
+	assert.Equal(t, "普通请求", plainReq.Message)
+}
+
+// TestRebuildInterruptRequester_空与非法输入 验证边界输入返回 nil 不 panic。
+func TestRebuildInterruptRequester_空与非法输入(t *testing.T) {
+	assert.Nil(t, rebuildInterruptRequester(nil))
+	assert.Nil(t, rebuildInterruptRequester(json.RawMessage("null")))
+	assert.Nil(t, rebuildInterruptRequester(json.RawMessage("{bad")))
+	// 不可 JSON 序列化的值使 Marshal 失败 → nil
+	assert.Nil(t, rebuildToolInterruptionState(func() {}))
+	// 空 CarriedAnswers 保持 nil
+	assert.Nil(t, rebuildCarriedAnswers(nil))
+	assert.Nil(t, rebuildCarriedAnswers(map[string]map[string]rawCarriedAnswer{}))
+}

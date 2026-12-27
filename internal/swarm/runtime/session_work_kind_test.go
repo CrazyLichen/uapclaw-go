@@ -375,7 +375,7 @@ func TestTeamWaiterKindOf(t *testing.T) {
 		t.Fatalf("control must be NONE, got %s", got)
 	}
 	// 跨会话消息 → NONE
-	if got := TeamWaiterKindOf(mk(`{"mode":"team","_jiuwenswarm_cross_session":{"content":"hi"}}`), sessionpkg.SessionWorkKindTeamRequest, background); got != sessionpkg.TeamWaiterKindNone {
+	if got := TeamWaiterKindOf(mk(`{"mode":"team","_uapclawswarm_cross_session":{"content":"hi"}}`), sessionpkg.SessionWorkKindTeamRequest, background); got != sessionpkg.TeamWaiterKindNone {
 		t.Fatalf("session message must be NONE, got %s", got)
 	}
 	// attach-only → PERSISTENT

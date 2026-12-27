@@ -108,6 +108,9 @@ type AgentRuntimeHandle interface {
 		opts swsession.StreamSessionInputOptions, emit func(*schema.AgentResponseChunk) bool) error
 	// SessionWorkKindOf 会话执行种类判定（nil=非会话执行型，走原队列路径）
 	SessionWorkKindOf(request *schema.AgentRequest) *swsession.SessionWorkKind
+	// EffectiveSessionWorkKindOf 会话执行种类 + 陈旧 ask_user 答案降级
+	// Python: service.py:1726/:2254（CONTROL_INPUT 且无活跃工作 → CHAT_*）
+	EffectiveSessionWorkKindOf(request *schema.AgentRequest) *swsession.SessionWorkKind
 	// TeamDetailsOf 团队 Details 四键构造（仅 team kind 调用）
 	TeamDetailsOf(request *schema.AgentRequest, kind swsession.SessionWorkKind) *swsession.TeamExecutionDetails
 	// InteractionIDsOfChunk 流元素交互标识提取（ask_user 挂起标记）

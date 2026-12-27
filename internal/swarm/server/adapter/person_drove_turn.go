@@ -13,7 +13,7 @@ import (
 const (
 	// sessionMessageInternalKey 跨会话内部消息的载荷键。
 	// Python: gateway/common/session_message.py:7 SESSION_MESSAGE_INTERNAL_KEY
-	sessionMessageInternalKey = "_jiuwenswarm_cross_session"
+	sessionMessageInternalKey = "_uapclawswarm_cross_session"
 	// reqMethodCommandGoal goal 控制指令的请求方法。
 	// Python: ReqMethod.COMMAND_GOAL
 	reqMethodCommandGoal = "command.goal"

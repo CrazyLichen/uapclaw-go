@@ -128,8 +128,10 @@ func TestCreateContext_处理器创建失败保留旧实例(t *testing.T) {
 	}
 }
 
-// TestCreateContext_刷新覆盖池内全部会话 配置落地应作用于池内所有上下文，而不只是触发请求的那个。
-func TestCreateContext_刷新覆盖池内全部会话(t *testing.T) {
+// TestCreateContext_每会话自更新 回归（M-01）：
+// 配置落地只作用于「触发 CreateContext 的那个上下文」（自己的轮次入口），
+// 不在别的会话的轮次里写它的字段（原实现遍历全池刷新，与并发会话构成竞争）。
+func TestCreateContext_每会话自更新(t *testing.T) {
 	registerRefreshProcessor(t, "refresh_proc_multi")
 
 	engine := NewContextEngine(refreshTestConfig("model-a", map[string]int{"model-a": 800}))
@@ -146,13 +148,20 @@ func TestCreateContext_刷新覆盖池内全部会话(t *testing.T) {
 
 	newConfig := refreshTestConfig("model-b", map[string]int{"model-b": 600})
 	concrete.ApplyRuntimeConfig(newConfig, specs)
+	// 只有 sess1 经过了自己的轮次入口 → 只有它被刷新
 	createRefreshContext(t, engine, sess1, specs)
 
 	if got := mc1.ContextMaxTokens(); got != 600 {
 		t.Errorf("sess_multi_1 窗口应刷新为 600，实际 %d", got)
 	}
+	if got := mc2.ContextMaxTokens(); got != 800 {
+		t.Errorf("sess_multi_2 尚未到自己轮次入口，窗口应保持 800，实际 %d", got)
+	}
+
+	// sess2 到自己的轮次入口后才刷新
+	createRefreshContext(t, engine, sess2, specs)
 	if got := mc2.ContextMaxTokens(); got != 600 {
-		t.Errorf("sess_multi_2 窗口也应刷新为 600，实际 %d", got)
+		t.Errorf("sess_multi_2 轮次入口后窗口应刷新为 600，实际 %d", got)
 	}
 }
 

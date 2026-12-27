@@ -619,9 +619,9 @@ func annotateEvolveSlashResult(query string, result map[string]any) map[string]a
 // （旧 rail-dependent handler 迁移用；生产路径见 handleSlashCommand）。
 func runEvolveSlashForTest(d *DeepAdapter, query string) map[string]any {
 	skillsDir := ""
-	if d.skillEvolutionRail != nil && d.skillEvolutionRail.EvolutionStore() != nil &&
-		len(d.skillEvolutionRail.EvolutionStore().BaseDirs()) > 0 {
-		skillsDir = d.skillEvolutionRail.EvolutionStore().BaseDirs()[0]
+	if rail := d.skillEvolutionRailSnapshot(); rail != nil && rail.EvolutionStore() != nil &&
+		len(rail.EvolutionStore().BaseDirs()) > 0 {
+		skillsDir = rail.EvolutionStore().BaseDirs()[0]
 	}
 	return HandleEvolutionSlashCommand(context.Background(), query, EvolutionSlashContext{
 		Mode:             "agent.work.plan",

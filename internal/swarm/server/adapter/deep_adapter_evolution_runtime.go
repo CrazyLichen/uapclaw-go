@@ -80,7 +80,7 @@ func (d *DeepAdapter) ensureActiveEvolutionRailsRegistered(ctx context.Context) 
 	evolutionAutoSave := evolutionAutoSaveFrom(d.configBaseSnapshot(), d.configCacheSnapshot())
 
 	// Python: 4. 语言变更 → 先卸载旧 rail 栈
-	if d.skillEvolutionRail != nil && d.skillEvolutionRail.ReviewLanguage() != resolvedLanguage {
+	if rail := d.skillEvolutionRailSnapshot(); rail != nil && rail.ReviewLanguage() != resolvedLanguage {
 		d.unconfigureActiveEvolutionRails(ctx)
 	}
 
@@ -128,8 +128,8 @@ func (d *DeepAdapter) ensureActiveEvolutionRailsRegistered(ctx context.Context) 
 	d.refreshActiveEvolutionRailRefs()
 
 	// Python: 8. rail.auto_save = evolution_auto_save
-	if d.skillEvolutionRail != nil {
-		d.skillEvolutionRail.SetAutoSave(evolutionAutoSave)
+	if rail := d.skillEvolutionRailSnapshot(); rail != nil {
+		rail.SetAutoSave(evolutionAutoSave)
 	}
 	logger.Info(logComponent).
 		Str("model", modelName).
@@ -153,9 +153,12 @@ func (d *DeepAdapter) unconfigureActiveEvolutionRails(ctx context.Context) {
 	// Python: 2. unconfigure_skill_evolution(self._instance, team=False)
 	teamFalse := false
 	_ = coreevolution.UnconfigureSkillEvolution(&deepAgentEvolutionConfigurable{agent: d.instance}, &teamFalse)
+	// M-02：先取消在途演进 watcher（对齐 Python：关闭演进栈时 task.cancel()），
+	// 再清空 rail 引用 —— 避免 watcher 在 rail 置 nil 后继续读它。
+	d.cancelAllEvolutionWatchers()
 	// Python: 4. 清空缓存引用
-	d.skillEvolutionRail = nil
-	d.evolutionInterruptRail = nil
+	d.setSkillEvolutionRail(nil)
+	d.setEvolutionInterruptRail(nil)
 }
 
 // refreshActiveEvolutionRailRefs 在 agent-core runtime configure 后刷新缓存 rail 引用。
@@ -178,19 +181,19 @@ func (d *DeepAdapter) refreshActiveEvolutionRailRefs() {
 
 	// Python: 2. SkillEvolutionRail（Go 类型精确匹配，等价于 Python 的双 isinstance 判别）
 	skillRails := d.instance.FindRailsByType(reflect.TypeOf(&coreevolution.SkillEvolutionRail{}))
-	d.skillEvolutionRail = nil
+	d.setSkillEvolutionRail(nil)
 	if len(skillRails) > 0 {
 		if rail, ok := skillRails[0].(*coreevolution.SkillEvolutionRail); ok {
-			d.skillEvolutionRail = rail
+			d.setSkillEvolutionRail(rail)
 		}
 	}
 
 	// Python: 3. EvolutionInterruptRail
 	interruptRails := d.instance.FindRailsByType(reflect.TypeOf(&coreevolution.EvolutionInterruptRail{}))
-	d.evolutionInterruptRail = nil
+	d.setEvolutionInterruptRail(nil)
 	if len(interruptRails) > 0 {
 		if rail, ok := interruptRails[0].(*coreevolution.EvolutionInterruptRail); ok {
-			d.evolutionInterruptRail = rail
+			d.setEvolutionInterruptRail(rail)
 		}
 	}
 
@@ -215,7 +218,8 @@ func (d *DeepAdapter) refreshActiveEvolutionRailRefs() {
 //	Python: 4. self._refresh_active_evolution_rail_refs()
 func (d *DeepAdapter) syncActiveEvolutionReviewAgentAfterReload(ctx context.Context) {
 	// Python: 1.
-	if d.instance == nil || d.skillEvolutionRail == nil {
+	rail := d.skillEvolutionRailSnapshot()
+	if d.instance == nil || rail == nil {
 		return
 	}
 	// Python: 2.
@@ -223,7 +227,7 @@ func (d *DeepAdapter) syncActiveEvolutionReviewAgentAfterReload(ctx context.Cont
 		return
 	}
 	// Python: 3. rail._register_evolution_review_agent(instance)
-	d.skillEvolutionRail.EnsureEvolutionReviewAgent(d.instance)
+	rail.EnsureEvolutionReviewAgent(d.instance)
 	// Python: 4.
 	d.refreshActiveEvolutionRailRefs()
 }
