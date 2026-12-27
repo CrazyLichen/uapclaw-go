@@ -433,27 +433,37 @@ func TestNewLLMWrapperWithMockClient(t *testing.T) {
 	assert.Equal(t, "gpt-3.5-turbo", wrapper.modelName)
 }
 
-// TestTaskMemoryService_GetPlaybook_非ACE 验证非 ACE 算法返回空。
+// TestTaskMemoryService_GetPlaybook_非ACE 验证 Playbook 查询不按算法过滤（对齐 Python get_all）。
 func TestTaskMemoryService_GetPlaybook_非ACE(t *testing.T) {
 	svc, _, err := newTestTaskMemoryService(WithSummaryAlgo("ReMe"))
 	require.NoError(t, err)
 
-	nodes, err := svc.GetPlaybook(context.Background(), "user1")
+	result, err := svc.GetPlaybook(context.Background(), "user1")
 	require.NoError(t, err)
-	assert.Nil(t, nodes)
+	require.NotNil(t, result)
+	assert.Equal(t, "user1", result.UserID)
+	assert.Equal(t, 0, result.MemoryCount)
+	assert.Empty(t, result.Memories)
 }
 
-// TestTaskMemoryService_ClearPlaybook_非ACE 验证非 ACE 算法返回 nil。
+// TestTaskMemoryService_ClearPlaybook_非ACE 验证清空不按算法过滤（对齐 Python clear）。
 func TestTaskMemoryService_ClearPlaybook_非ACE(t *testing.T) {
 	svc, vs, err := newTestTaskMemoryService(WithSummaryAlgo("ReMe"))
 	require.NoError(t, err)
+	vs.Upsert(context.Background(), schema.NewVectorNode(
+		"reme_user1_1", "content", []float64{0.1},
+		map[string]any{"workspace_id": "user1", "type": "reme_memory"},
+	))
 
-	err = svc.ClearPlaybook(context.Background(), "user1")
+	result, err := svc.ClearPlaybook(context.Background(), "user1")
 	require.NoError(t, err)
-	assert.Equal(t, 0, vs.count) // 不应清除
+	require.NotNil(t, result)
+	assert.Equal(t, "success", result.Status)
+	assert.Contains(t, result.Message, "user1")
+	assert.Equal(t, 0, vs.count)
 }
 
-// TestTaskMemoryService_GetPlaybook_ACE 验证 ACE 算法返回 playbook。
+// TestTaskMemoryService_GetPlaybook_ACE 验证 ACE 算法返回 playbook 字典结构。
 func TestTaskMemoryService_GetPlaybook_ACE(t *testing.T) {
 	vs := vector_store.NewMemoryVectorStore()
 	vs.LoadNode("ace_user1_test1", schema.NewVectorNode(
@@ -466,9 +476,31 @@ func TestTaskMemoryService_GetPlaybook_ACE(t *testing.T) {
 		summaryAlgorithm: "ACE",
 	}
 
-	nodes, err := svc.GetPlaybook(context.Background(), "user1")
+	result, err := svc.GetPlaybook(context.Background(), "user1")
 	require.NoError(t, err)
-	assert.NotEmpty(t, nodes)
+	require.NotNil(t, result)
+	assert.Equal(t, "user1", result.UserID)
+	assert.Equal(t, 1, result.MemoryCount)
+	require.Len(t, result.Memories, 1)
+	assert.Equal(t, "ace_user1_test1", result.Memories[0]["id"])
+	assert.Equal(t, "content", result.Memories[0]["content"])
+	assert.Equal(t, "ace_memory", result.Memories[0]["type"])
+	assert.Equal(t, "user1", result.Memories[0]["workspace_id"])
+}
+
+// TestTaskMemoryService_GetPlaybook_元数据覆盖idcontent 验证 Python 合并顺序 metadata 覆盖 id/content。
+func TestTaskMemoryService_GetPlaybook_元数据覆盖idcontent(t *testing.T) {
+	vs := vector_store.NewMemoryVectorStore()
+	vs.LoadNode("node1", schema.NewVectorNode(
+		"node1", "raw", []float64{0.1},
+		map[string]any{"workspace_id": "u", "id": "meta-id", "content": "meta-content"},
+	))
+	svc := &TaskMemoryService{vectorStore: vs, summaryAlgorithm: "ACE"}
+	result, err := svc.GetPlaybook(context.Background(), "u")
+	require.NoError(t, err)
+	require.Len(t, result.Memories, 1)
+	assert.Equal(t, "meta-id", result.Memories[0]["id"])
+	assert.Equal(t, "meta-content", result.Memories[0]["content"])
 }
 
 // TestTaskMemoryService_ClearPlaybook_ACE 验证 ACE 算法清除 playbook。
@@ -484,9 +516,25 @@ func TestTaskMemoryService_ClearPlaybook_ACE(t *testing.T) {
 		summaryAlgorithm: "ACE",
 	}
 
-	err := svc.ClearPlaybook(context.Background(), "user1")
+	result, err := svc.ClearPlaybook(context.Background(), "user1")
 	require.NoError(t, err)
+	require.NotNil(t, result)
+	assert.Equal(t, "success", result.Status)
+	assert.Equal(t, "Cleared playbook for user user1", result.Message)
 	assert.Equal(t, 0, vs.Count())
+}
+
+// TestTaskMemoryService_Playbook_空vectorStore报错 验证 vectorStore 为 nil 时的错误码。
+func TestTaskMemoryService_Playbook_空vectorStore报错(t *testing.T) {
+	svc := &TaskMemoryService{}
+	_, err := svc.GetPlaybook(context.Background(), "u")
+	require.Error(t, err)
+	var baseErr *exception.BaseError
+	assert.ErrorAs(t, err, &baseErr)
+
+	_, err = svc.ClearPlaybook(context.Background(), "u")
+	require.Error(t, err)
+	assert.ErrorAs(t, err, &baseErr)
 }
 
 // TestFormatMemoryItems_空切片 验证空输入返回空字符串。

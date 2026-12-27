@@ -55,6 +55,24 @@ type SummarizeResult struct {
 	Algorithm string
 }
 
+// PlaybookResult 获取 Playbook 结果。对齐 Python get_playbook 返回字典。
+type PlaybookResult struct {
+	// UserID 用户标识
+	UserID string `json:"user_id"`
+	// MemoryCount 记忆数量
+	MemoryCount int `json:"memory_count"`
+	// Memories 记忆列表（id/content 与节点 metadata 合并）
+	Memories []map[string]any `json:"memories"`
+}
+
+// ClearPlaybookResult 清除 Playbook 结果。对齐 Python clear_playbook 返回字典。
+type ClearPlaybookResult struct {
+	// Status 操作状态
+	Status string `json:"status"`
+	// Message 状态消息
+	Message string `json:"message"`
+}
+
 // AddMemoryResult 添加记忆结果。
 type AddMemoryResult struct {
 	// Status 操作状态
@@ -626,35 +644,59 @@ func (s *TaskMemoryService) VectorStore() cecontext.VectorStoreService {
 }
 
 // GetPlaybook 获取用户的 Playbook 记忆。对齐 Python TaskMemoryService.get_playbook(user_id)。
-// 仅 ACE 算法有 Playbook 概念，其他算法返回空。
-func (s *TaskMemoryService) GetPlaybook(ctx context.Context, userID string) ([]*schema.VectorNode, error) {
-	if s.summaryAlgorithm != "ACE" {
-		return nil, nil
+// 返回 user_id/memory_count/memories，memories 条目为 {"id","content",**metadata}。
+func (s *TaskMemoryService) GetPlaybook(ctx context.Context, userID string) (*PlaybookResult, error) {
+	if s.vectorStore == nil {
+		err := exception.NewBaseError(
+			exception.StatusToolchainEvolvingMemoryFetchExecutionError,
+			exception.WithMsg("vector store is nil"),
+		)
+		logger.Error(logComponent).Err(err).Str("user_id", userID).Msg("Get playbook failed")
+		return nil, err
 	}
-	// 使用 vectorStore.GetAll 获取所有 ACE 记忆
-	if getAller, ok := s.vectorStore.(interface {
-		GetAll(map[string]any) []*schema.VectorNode
-	}); ok {
-		filter := map[string]any{
-			"workspace_id": userID,
-			"type":         "ace_memory",
+	// 对齐 Python: vector_store.get_all(metadata_filter={"workspace_id": user_id})
+	allVectors := s.vectorStore.GetAll(map[string]any{"workspace_id": userID})
+	memories := make([]map[string]any, 0, len(allVectors))
+	for _, node := range allVectors {
+		if node == nil {
+			continue
 		}
-		return getAller.GetAll(filter), nil
+		// 对齐 Python: {"id": node.id, "content": node.content, **node.metadata}
+		// metadata 覆盖同名 id/content 键。
+		data := map[string]any{
+			"id":      node.ID,
+			"content": node.Content,
+		}
+		for k, v := range node.Metadata {
+			data[k] = v
+		}
+		memories = append(memories, data)
 	}
-	return nil, nil
+	return &PlaybookResult{
+		UserID:      userID,
+		MemoryCount: len(memories),
+		Memories:    memories,
+	}, nil
 }
 
 // ClearPlaybook 清除用户的 Playbook 记忆。对齐 Python TaskMemoryService.clear_playbook(user_id)。
-// 仅 ACE 算法有 Playbook 概念，其他算法返回 nil。
-func (s *TaskMemoryService) ClearPlaybook(ctx context.Context, userID string) error {
-	if s.summaryAlgorithm != "ACE" {
-		return nil
+// Python 当前实现直接清空整个 vector_store，不做 user_id 过滤。
+func (s *TaskMemoryService) ClearPlaybook(ctx context.Context, userID string) (*ClearPlaybookResult, error) {
+	// 对齐 Python: logger.warning("Clearing playbook for user=%s", user_id)
+	logger.Warn(logComponent).Str("user_id", userID).Msg("Clearing playbook")
+	if s.vectorStore == nil {
+		err := exception.NewBaseError(
+			exception.StatusToolchainEvolvingMemoryClearExecutionError,
+			exception.WithMsg("vector store is nil"),
+		)
+		logger.Error(logComponent).Err(err).Str("user_id", userID).Msg("Clear playbook failed")
+		return nil, err
 	}
-	// 清除 vectorStore 中所有 ACE 记忆
-	if clearer, ok := s.vectorStore.(interface{ Clear() }); ok {
-		clearer.Clear()
-	}
-	return nil
+	s.vectorStore.Clear()
+	return &ClearPlaybookResult{
+		Status:  "success",
+		Message: fmt.Sprintf("Cleared playbook for user %s", userID),
+	}, nil
 }
 
 // NormalizeAlgoName 规范化算法名称。对齐 Python normalize_algo_name。

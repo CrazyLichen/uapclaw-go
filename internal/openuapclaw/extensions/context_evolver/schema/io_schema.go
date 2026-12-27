@@ -513,7 +513,8 @@ func (m CognitionRetrievedMemory) MemoryFields() MemoryFields {
 // FormatMemoryString 格式化 Cognition 检索条目。
 // Python: RetrieveResponse memory_string 构建口径
 func (m CognitionRetrievedMemory) FormatMemoryString() string {
-	return fmt.Sprintf("Query: %s\nDescription: %s\nExperience: %s", m.Query, m.Description, strings.Join(m.Experience, "; "))
+	return fmt.Sprintf("Query: %s\nDescription: %s\nExperience: %s",
+		m.Query, m.Description, joinNonEmptyExperience(m.Experience))
 }
 
 // joinNonEmptyExperience 拼接非空 experience 条目（对齐 Python "; ".join(e for e in experience if e)）。
