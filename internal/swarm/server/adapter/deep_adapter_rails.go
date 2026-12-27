@@ -229,6 +229,13 @@ func (d *DeepAdapter) buildAgentRails(config map[string]any, configBase map[stri
 		railsList = append(railsList, ca)
 	}
 
+	// metisContextEvolveRail — 24.4 ContextEvolution + Metis opt-in 装配缝（默认关闭）
+	// Go 侧测试/显式启用配置 react.evolution.metis.enabled；关闭时与上游默认行为一致（不挂载）。
+	if metisRail := d.buildMetisContextEvolveRail(configBase); metisRail != nil {
+		d.metisContextEvolveRail = metisRail
+		railsList = append(railsList, metisRail)
+	}
+
 	// ─── 不在冷启动时挂载的 Rail（由 UpdateAgentRails / updateRailsForMode 按需注册） ───
 
 	// skillEvolutionRail / skillCreateRail — 冷启动既不构建也不注册。
@@ -279,6 +286,47 @@ func (d *DeepAdapter) buildAgentRails(config map[string]any, configBase map[stri
 		Msg("buildAgentRails completed")
 
 	return railsList
+}
+
+// buildMetisContextEvolveRail 根据 react.evolution.metis 配置构建 Metis rail。
+// Go 侧 opt-in 装配缝（spec D-24.4-7）：默认关闭；启用时注入当前默认模型。
+func (d *DeepAdapter) buildMetisContextEvolveRail(configBase map[string]any) *evolution.MetisContextEvolveRail {
+	settings := config.MetisEvolutionConfig(configBase)
+	if !settings.Enabled {
+		return nil
+	}
+	model := d.modelSnapshot()
+	if model == nil {
+		logger.Warn(logComponent).Msg("buildMetisContextEvolveRail: model is nil, skipping")
+		return nil
+	}
+	modelName := d.defaultModelNameSnapshot()
+	if modelName == "" {
+		modelName = "gpt-4"
+	}
+	persistDir := settings.PersistDir
+	rail, err := evolution.NewMetisContextEvolveRail(evolution.MetisContextEvolveRailOptions{
+		LLM:                     model,
+		Model:                   modelName,
+		TrajectorySpanProcessor: demandSpanProcessorOf(),
+		UserID:                  settings.UserID,
+		PersistDir:              &persistDir,
+		Threshold:               settings.Threshold,
+		InjectMemories:          evolution.MetisBoolPtr(settings.InjectMemories),
+		AutoEvolve:              evolution.MetisBoolPtr(settings.AutoEvolve),
+		AsyncEvolution:          evolution.MetisBoolPtr(settings.AsyncEvolution),
+		EvolutionTrigger:        evolution.TriggerAfterInvoke,
+	})
+	if err != nil {
+		logger.Warn(logComponent).Err(err).Str("user_id", settings.UserID).Msg("buildMetisContextEvolveRail failed, skipping")
+		return nil
+	}
+	logger.Info(logComponent).
+		Str("model", modelName).
+		Str("user_id", settings.UserID).
+		Str("persist_dir", persistDir).
+		Msg("MetisContextEvolveRail created")
+	return rail
 }
 
 // buildHeartbeatRail 构建心跳护栏。

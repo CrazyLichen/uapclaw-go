@@ -239,6 +239,8 @@ type DeepAdapter struct {
 	contextAssembleMode string
 	// contextProcessorRail 上下文处理护栏
 	contextProcessorRail sainterfaces.AgentRail
+	// metisContextEvolveRail Metis 任务记忆 rail（react.evolution.metis opt-in，默认关闭）
+	metisContextEvolveRail *evolution.MetisContextEvolveRail
 	// runtimePromptRail 运行时提示词护栏
 	// ✅ 已回填：RuntimePromptRail（对齐 Python: _runtime_prompt_rail: RuntimePromptRail | None）
 	runtimePromptRail *commrails.RuntimePromptRail
