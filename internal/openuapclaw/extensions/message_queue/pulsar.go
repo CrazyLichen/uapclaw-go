@@ -96,6 +96,11 @@ const logComponent = logger.ComponentAgentCore
 // Python: consumer.receive(timeout_millis=1000)
 const receiveTimeout = time.Second
 
+// deactivateWaitTimeout Deactivate 等待消费 goroutine 退出的上限。
+// 超过后记 Warn 并返回（goroutine 留在后台），避免 handler 卡死时
+// Unsubscribe/Stop 永久阻塞。对齐 Python deactivate 的 asyncio.wait_for 语义。
+const deactivateWaitTimeout = 5 * time.Second
+
 // ──────────────────────────── 全局变量 ────────────────────────────
 
 // errQueueNotRunning 消息队列未运行
@@ -284,6 +289,9 @@ func (q *MessageQueuePulsar) isRunning() bool {
 // Unsubscribe 取消 topic 订阅。
 // Python: MessageQueuePulsar.unsubscribe(topic) L141-145
 // 不存在的 topic 返回 nil（对齐 Python pop(topic, None) 后空判）。
+//
+// ctx 语义：Deactivate 内部同步等消费 goroutine 退出（上限 deactivateWaitTimeout），
+// 这里用 ctx 兜一层 —— 调用方给 Stop 的期限到了就立即返回，不再等满 5 秒。
 func (q *MessageQueuePulsar) Unsubscribe(ctx context.Context, topic string) error {
 	q.mu.Lock()
 	sub, ok := q.subs[topic]
@@ -296,7 +304,22 @@ func (q *MessageQueuePulsar) Unsubscribe(ctx context.Context, topic string) erro
 		return nil
 	}
 
-	sub.Deactivate()
+	// Deactivate 是同步阻塞的（接口无 ctx），放到协程里等，受调用方 ctx 约束。
+	done := make(chan struct{})
+	go func() {
+		sub.Deactivate()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		logger.Warn(logComponent).
+			Str("event_type", "mq_pulsar_unsubscribe_timeout").
+			Str("topic", topic).
+			Err(ctx.Err()).
+			Msg("unsubscribe context expired, abandoning wait")
+	}
+
 	logger.Info(logComponent).
 		Str("event_type", "mq_pulsar_unsubscribed").
 		Str("topic", topic).
@@ -356,12 +379,15 @@ func (s *PulsarSubscription) Activate() {
 // Deactivate 停用订阅，同步等待消费 goroutine 退出（幂等）。
 // Python: PulsarSubscription.deactivate() L41-59
 // Go 接口无 ctx/error 返回（偏差 D3），改为同步阻塞，最长等待一个 receive 超时周期。
+//
+// 关键：必须无条件关闭 consumer。订阅可能从未 Activate（active=false），
+// 但 Subscribe 已经建了 consumer —— 若此时直接 return，SDK 层 consumer 永不关闭
+// （Python 靠 pulsar 客户端的 close 连带回收，Go 的窄接口只关连接池，兜不住）。
+// 另外 <-done 不能无限等：handler 可能卡在不可取消的外部 IO，等不见底就让
+// Unsubscribe/Stop 永久阻塞（Python 用 asyncio.wait_for 超时后继续）。
 func (s *PulsarSubscription) Deactivate() {
 	s.stateMu.Lock()
-	if !s.active.Load() {
-		s.stateMu.Unlock()
-		return
-	}
+	wasActive := s.active.Load()
 	s.active.Store(false)
 	cancel := s.cancel
 	done := s.done
@@ -370,10 +396,20 @@ func (s *PulsarSubscription) Deactivate() {
 	if cancel != nil {
 		cancel()
 	}
-	// 关闭消费者以解除阻塞中的 Receive
+	// 关闭消费者以解除阻塞中的 Receive（无论是否曾激活）
 	s.consumer.Close()
-	if done != nil {
-		<-done
+
+	// 只有激活过才有消费 goroutine；未激活时 done 永不关闭，不能等。
+	if wasActive && done != nil {
+		select {
+		case <-done:
+		case <-time.After(deactivateWaitTimeout):
+			logger.Warn(logComponent).
+				Str("event_type", "mq_pulsar_deactivate_timeout").
+				Str("topic", s.topic).
+				Float64("timeout_sec", deactivateWaitTimeout.Seconds()).
+				Msg("timed out waiting for consume goroutine to exit, abandoning wait")
+		}
 	}
 
 	logger.Info(logComponent).
@@ -472,7 +508,12 @@ func (s *PulsarSubscription) consumeLoop(ctx context.Context) {
 
 // callHandler 调用已注册的处理器；未注册时返回 nil。
 // Python: if self._handler: await self._handler(payload)
-func (s *PulsarSubscription) callHandler(ctx context.Context, payload map[string]any) error {
+//
+// handler 是外部注入的业务回调，panic 会直接终止整个进程（Go goroutine panic
+// 没有边界，不是丢一条消息）。此处逐条 recover：命中记 Error（带 message_id
+// 与 panic 值）并返回错误，调用方据此走「不 ack」分支（消息重投），然后继续
+// 消费下一条 —— 对齐 Python 的 except Exception 包住 handler 调用。
+func (s *PulsarSubscription) callHandler(ctx context.Context, payload map[string]any) (err error) {
 	s.handlerMu.RLock()
 	handler := s.handler
 	s.handlerMu.RUnlock()
@@ -480,7 +521,18 @@ func (s *PulsarSubscription) callHandler(ctx context.Context, payload map[string
 	if handler == nil {
 		return nil
 	}
-	_, err := handler(ctx, payload)
+	defer func() {
+		if r := recover(); r != nil {
+			logger.Error(logComponent).
+				Str("event_type", "mq_pulsar_handler_panic").
+				Str("topic", s.topic).
+				Str("message_id", fmt.Sprint(payload["message_id"])).
+				Str("panic", fmt.Sprint(r)).
+				Msg("pulsar message handler panicked")
+			err = fmt.Errorf("handler panic: %v", r)
+		}
+	}()
+	_, err = handler(ctx, payload)
 	return err
 }
 
