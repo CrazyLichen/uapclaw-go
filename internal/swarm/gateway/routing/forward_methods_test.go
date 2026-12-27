@@ -23,3 +23,21 @@ func TestForwardTables_SymphonyControlPlane(t *testing.T) {
 		}
 	}
 }
+
+// TestForwardTables_16_11cSkills 16.11c 四方法必须两张表都登记。
+func TestForwardTables_16_11cSkills(t *testing.T) {
+	methods := []string{
+		"skills.pack_member.install",
+		"skills.files.list",
+		"skills.files.get",
+		"skills.versions.list",
+	}
+	for _, method := range methods {
+		if !ForwardReqMethods[method] {
+			t.Errorf("ForwardReqMethods 缺少 %q", method)
+		}
+		if !ForwardNoLocalHandlerMethods[method] {
+			t.Errorf("ForwardNoLocalHandlerMethods 缺少 %q", method)
+		}
+	}
+}

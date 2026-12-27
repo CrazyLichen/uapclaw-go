@@ -25,6 +25,7 @@
 //	├── video_gen_timing.go       # 轮询/盯单时序测试注入缝（Python 无对应，仅测试装配层使用）
 //	├── image_gen.go              # generate_image + invokeModelImageGeneration + ApplyImageGenModelConfigFromYAML
 //	├── web_file_download.go      # WebFileDownloadManager——HMAC 下载令牌+三级密钥（10.6.24b）
+//	├── skill_download_hook.go    # skill→tools 文件下载信息构造器注入（16.11c，避免包循环）
 //	├── send_file.go              # SendFileToolkit——chat.file 事件+双注入（10.6.24b）
 //	├── acp_output_tools.go       # AcpOutputManager+六 ACP 输出工具（10.6.24d）
 //	├── command_execution_context.go # 请求级命令执行归属绑定（sys operation 绑定）

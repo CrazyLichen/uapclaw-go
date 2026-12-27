@@ -59,6 +59,10 @@ var (
 		schema.ReqMethodSkillsGraphCancel:           "HandleSkillsGraphCancel",
 		schema.ReqMethodSkillsExperienceList:        "HandleSkillsExperienceList",
 		schema.ReqMethodSkillsExperienceRequest:     "HandleSkillsExperienceRequest",
+		schema.ReqMethodSkillsPackMemberInstall:     "HandleSkillsPackMemberInstall",
+		schema.ReqMethodSkillsFilesList:             "HandleSkillsFilesList",
+		schema.ReqMethodSkillsFilesGet:              "HandleSkillsFilesGet",
+		schema.ReqMethodSkillsVersionsList:          "HandleSkillsVersionsList",
 	}
 
 	// pluginRoutes plugins.* 请求方法 → handler 方法名映射
@@ -143,6 +147,10 @@ var (
 		schema.ReqMethodSkillsGraphCancel:           (*SkillManager).HandleSkillsGraphCancel,
 		schema.ReqMethodSkillsExperienceList:        (*SkillManager).HandleSkillsExperienceList,
 		schema.ReqMethodSkillsExperienceRequest:     (*SkillManager).HandleSkillsExperienceRequest,
+		schema.ReqMethodSkillsPackMemberInstall:     (*SkillManager).HandleSkillsPackMemberInstall,
+		schema.ReqMethodSkillsFilesList:             (*SkillManager).HandleSkillsFilesList,
+		schema.ReqMethodSkillsFilesGet:              (*SkillManager).HandleSkillsFilesGet,
+		schema.ReqMethodSkillsVersionsList:          (*SkillManager).HandleSkillsVersionsList,
 	}
 
 	// PluginRoutes plugins.* 请求方法 → handler 函数映射（导出，供 UapClawSwarm 调用）。

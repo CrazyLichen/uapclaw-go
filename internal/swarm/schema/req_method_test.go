@@ -15,8 +15,8 @@ import (
 // 领域十七 B2 +18：rsi.* 十八方法补登记（E2A→AgentRequest 转换曾报「不合法的 ReqMethod 值」）// 2026-12-12 自定义 MCP 连接器批 +8：mcp.* 八方法（Python MCP_* 自定义子集）→ 334；2026-12-21 22.9 批 +6：diagnosis.* 六方法 → 340）；2026-12-26 16.11a +8：skills.graph/experience 六方法 + Go-only symphony.graph_status/graph 补登记 → 348
 func TestAllReqMethods(t *testing.T) {
 	methods := AllReqMethods()
-	if len(methods) != 348 {
-		t.Fatalf("AllReqMethods() 返回 %d 个方法，want 348", len(methods))
+	if len(methods) != 352 {
+		t.Fatalf("AllReqMethods() 返回 %d 个方法，want 352", len(methods))
 	}
 
 	// 验证无重复
@@ -272,6 +272,10 @@ func TestReqMethod常量值与Python对齐(t *testing.T) {
 		{ReqMethodSkillsGraphCancel, "skills.graph.cancel"},
 		{ReqMethodSkillsExperienceList, "skills.experience.list"},
 		{ReqMethodSkillsExperienceRequest, "skills.experience.request"},
+		{ReqMethodSkillsPackMemberInstall, "skills.pack_member.install"},
+		{ReqMethodSkillsFilesList, "skills.files.list"},
+		{ReqMethodSkillsFilesGet, "skills.files.get"},
+		{ReqMethodSkillsVersionsList, "skills.versions.list"},
 		{ReqMethodPluginsList, "plugins.list"},
 		{ReqMethodPluginsInstall, "plugins.install"},
 		{ReqMethodPluginsUninstall, "plugins.uninstall"},
@@ -348,8 +352,8 @@ func TestReqMethod常量值与Python对齐(t *testing.T) {
 	}
 	// 验证测试覆盖全部 171 个常量（151 + lifecycle 7 + session.get_metadata 2
 	// + skills.retrieval 五 handler 5 + 16.11a 六方法 6）
-	if len(tests) != 171 {
-		t.Errorf("Python 对齐测试覆盖 %d 个常量，want 171", len(tests))
+	if len(tests) != 175 {
+		t.Errorf("Python 对齐测试覆盖 %d 个常量，want 175", len(tests))
 	}
 }
 
@@ -470,6 +474,21 @@ func TestKBFileMethods_有效注册(t *testing.T) {
 		}
 		if !IsValid(string(m)) {
 			t.Errorf("方法 %s 未进 AllReqMethods 白名单", m)
+		}
+	}
+}
+
+// TestParseReqMethod_1611c技能方法 验证 16.11c 四方法可解析。
+func TestParseReqMethod_1611c技能方法(t *testing.T) {
+	for _, want := range []ReqMethod{
+		ReqMethodSkillsPackMemberInstall,
+		ReqMethodSkillsFilesList,
+		ReqMethodSkillsFilesGet,
+		ReqMethodSkillsVersionsList,
+	} {
+		got, err := ParseReqMethod(string(want))
+		if err != nil || got != want {
+			t.Fatalf("ParseReqMethod(%q) = %q, %v", string(want), got, err)
 		}
 	}
 }

@@ -962,7 +962,7 @@ func TestHandleSkillsImportLocal_有SKILLMD(t *testing.T) {
 	// 创建源目录
 	srcDir := filepath.Join(tmpDir, "src-skill")
 	os.MkdirAll(srcDir, 0o755)
-	os.WriteFile(filepath.Join(srcDir, "SKILL.md"), []byte("---\nname: my-skill\n---\n"), 0o644)
+	os.WriteFile(filepath.Join(srcDir, "SKILL.md"), []byte("---\nname: my-skill\ndescription: my skill\n---\n"), 0o644)
 
 	result, err := sm.HandleSkillsImportLocal(context.Background(), map[string]any{
 		"path": srcDir,
@@ -1961,7 +1961,7 @@ func TestHandleSkillsImportLocal_强制覆盖(t *testing.T) {
 	// 创建源目录
 	srcDir := filepath.Join(tmpDir, "src-skill")
 	os.MkdirAll(srcDir, 0o755)
-	os.WriteFile(filepath.Join(srcDir, "SKILL.md"), []byte("---\nname: force-skill\n---\n"), 0o644)
+	os.WriteFile(filepath.Join(srcDir, "SKILL.md"), []byte("---\nname: force-skill\ndescription: force skill\n---\n"), 0o644)
 
 	// 第一次导入
 	sm.HandleSkillsImportLocal(context.Background(), map[string]any{
@@ -3325,6 +3325,7 @@ func TestHandleSkillsTeamSkillsHubInstall_正常(t *testing.T) {
 			"success": true,
 			"data": map[string]any{
 				"asset_id":        "test-asset",
+				"version":         "1.0.0",
 				"download_url":    downloadServer.URL + "/file.zip",
 				"checksum_sha256": "",
 			},
@@ -4099,11 +4100,11 @@ func TestScanLocalSkills_嵌套目录(t *testing.T) {
 	for _, s := range skills {
 		names[toString(s["name"])] = true
 	}
-	if !names["nested-skill"] {
-		t.Errorf("嵌套技能应被扫描到，实际: %v", names)
+	if !names["ia"] {
+		t.Errorf("容器型技能包目录应被扫描到, 实际: %v", names)
 	}
-	if names["hidden-skill"] {
-		t.Error("下划线目录内的技能应被跳过")
+	if names["nested-skill"] || names["hidden-skill"] {
+		t.Errorf("Python 顶层扫描不应把嵌套成员/下划线目录列成独立技能: %v", names)
 	}
 
 	// skills.get 详情也应可查（findSkillInDir 递归）

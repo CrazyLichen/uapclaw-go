@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -27,6 +28,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/workspace"
 	swruntimesymphony "github.com/uapclaw/uapclaw-go/internal/swarm/runtime/symphony"
 	mcpstate "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/mcp"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/skill/skillpack"
 	"gopkg.in/yaml.v3"
 )
 
@@ -239,18 +241,25 @@ func (sm *SkillManager) HandleSkillsInstalled(ctx context.Context, params map[st
 // HandleSkillsGet 获取单个 skill 详情
 // Python: SkillManager.handle_skills_get(params)
 func (sm *SkillManager) HandleSkillsGet(ctx context.Context, params map[string]any) (map[string]any, error) {
-	name := toString(params["name"])
+	name := strings.TrimSpace(toString(params["name"]))
 	if name == "" {
 		return nil, fmt.Errorf("缺少参数: name")
+	}
+	var requestedVersion *string
+	if versionValue, hasVersion := params["version"]; hasVersion && versionValue != nil {
+		versionText := toString(versionValue)
+		trimmed := strings.TrimSpace(versionText)
+		if trimmed == "" {
+			return nil, fmt.Errorf("version 为空时请传 null")
+		}
+		requestedVersion = &trimmed
 	}
 
 	sm.mu.RLock()
 	defer sm.mu.RUnlock()
 
-	// 在本地 skills 目录中查找
-	meta, err := sm.findSkillInDir(sm.skillsDir, name, "")
-	if err == nil {
-		return meta, nil
+	if skillDir := sm.resolveLocalSkillDir(name); skillDir != "" {
+		return sm.buildSkillGetPayload(skillDir, name, requestedVersion)
 	}
 
 	// 在 marketplace 目录中查找
@@ -261,14 +270,14 @@ func (sm *SkillManager) HandleSkillsGet(ctx context.Context, params map[string]a
 				continue
 			}
 			repoDir := filepath.Join(sm.marketplaceDir, repoEntry.Name())
-			meta, err = sm.findSkillInDir(repoDir, name, repoEntry.Name())
+			meta, err := sm.findSkillInDir(repoDir, name, repoEntry.Name())
 			if err == nil {
 				return meta, nil
 			}
 		}
 	}
 
-	return nil, fmt.Errorf("未找到 skill: %s", name)
+	return nil, NewRPCError(ErrCodeNotFound, fmt.Sprintf("未找到 skill: %s", name))
 }
 
 // SkillsDir 返回技能目录路径
@@ -296,18 +305,55 @@ func (sm *SkillManager) HandleSkillsToggle(ctx context.Context, params map[strin
 		return map[string]any{"success": false, "detail": err.Error()}, nil
 	}
 
+	if toBool(params["dry_run"]) {
+		parents := skillpack.ReferencingSkillpacks(sm.skillsDir, safeName)
+		if parents == nil {
+			parents = []string{}
+		}
+		return map[string]any{
+			"success":           true,
+			"name":              safeName,
+			"enabled":           enabled,
+			"parent_skillpacks": parents,
+		}, nil
+	}
+
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
 
+	skillDir := sm.resolveLocalSkillDir(safeName)
+	isPack := skillpack.IsSkillpack(skillDir)
+	affected := skillpack.ReferencingSkillpacks(sm.skillsDir, safeName)
+	if isPack && skillDir != "" {
+		if _, errLoad := skillpack.LoadSkillpack(skillDir, safeName); errLoad != nil {
+			return nil, NewRPCError(ErrCodeInvalidMetadata, errLoad.Error())
+		}
+	}
+	if enabled && skillDir != "" {
+		if detail := sm.skillpackEnableBlockedDetail(skillDir, isPack, safeName); detail != "" {
+			return map[string]any{"success": false, "detail": detail}, nil
+		}
+	}
 	sm.SetSkillEnabled(safeName, enabled)
-
-	return map[string]any{
+	result := map[string]any{
 		"success": true,
 		"name":    safeName,
 		"enabled": enabled,
 		"config":  map[string]any{"enabled": enabled},
 		"detail":  "配置已更新；下次 reload / rebuild / 新会话后执行面生效。",
-	}, nil
+	}
+	if isPack && skillDir != "" {
+		if errProject := sm.applySkillpackProjection(result, skillDir, false, safeName); errProject != nil {
+			return nil, NewRPCError(ErrCodeInvalidMetadata, errProject.Error())
+		}
+	}
+	if len(affected) > 0 {
+		logger.Info(logComponent).
+			Str("member", safeName).
+			Str("affected", fmt.Sprintf("%v", sm.skillpackImpacts(affected))).
+			Msg("[SkillPack] member state changed")
+	}
+	return result, nil
 }
 
 // HandleSkillsEvolutionStatus 检查某个 skill 是否存在 evolutions.json
@@ -322,6 +368,9 @@ func (sm *SkillManager) HandleSkillsEvolutionStatus(ctx context.Context, params 
 	if err != nil {
 		logRejectedName("skills.evolution.status", "skill", name, err)
 		return nil, fmt.Errorf("%s", err.Error())
+	}
+	if guardErr := sm.ensureSkillpackOperationSupported(safeName, "skills.evolution.status"); guardErr != nil {
+		return nil, guardErr
 	}
 
 	sm.mu.RLock()
@@ -344,6 +393,9 @@ func (sm *SkillManager) HandleSkillsEvolutionGet(ctx context.Context, params map
 	if err != nil {
 		logRejectedName("skills.evolution.get", "skill", name, err)
 		return nil, fmt.Errorf("%s", err.Error())
+	}
+	if guardErr := sm.ensureSkillpackOperationSupported(safeName, "skills.evolution.get"); guardErr != nil {
+		return nil, guardErr
 	}
 
 	sm.mu.RLock()
@@ -414,6 +466,9 @@ func (sm *SkillManager) HandleSkillsEvolutionSave(ctx context.Context, params ma
 	if err != nil {
 		logRejectedName("skills.evolution.save", "skill", name, err)
 		return nil, fmt.Errorf("%s", err.Error())
+	}
+	if guardErr := sm.ensureSkillpackOperationSupported(safeName, "skills.evolution.save"); guardErr != nil {
+		return nil, guardErr
 	}
 
 	// 加锁后确认这个 skill 存在，再动文件
@@ -811,13 +866,16 @@ func (sm *SkillManager) HandleSkillsUninstall(ctx context.Context, params map[st
 		safeName = resolved
 	}
 
-	dest, err := safeChildPath(sm.skillsDir, safeName, "skill")
-	if err != nil {
-		return map[string]any{"success": false, "detail": err.Error()}, nil
+	dest := sm.resolveLocalSkillDir(safeName)
+	if dest == "" {
+		if candidate, errCandidate := safeChildPath(sm.skillsDir, safeName, "skill"); errCandidate == nil && dirExists(candidate) {
+			dest = candidate
+		}
 	}
-	if !dirExists(dest) {
+	if dest == "" || !dirExists(dest) {
 		return map[string]any{"success": false, "detail": fmt.Sprintf("未找到技能: %s", safeName)}, nil
 	}
+	affectedSkillpacks := skillpack.ReferencingSkillpacks(sm.skillsDir, safeName)
 
 	// 内置技能保护（对齐 Python SkillManager.handle_skills_uninstall 的 is_builtin_skill 检查，
 	// skill_manager.py:9599-9616）：isBuiltinSkill 内部已做 resolve() 后同一物理路径判定，
@@ -829,6 +887,7 @@ func (sm *SkillManager) HandleSkillsUninstall(ctx context.Context, params map[st
 		}
 	}
 
+	memberBackup := sm.captureContainerMemberBackup(safeName, dest)
 	if err := safeRmtree(dest); err != nil {
 		return map[string]any{"success": false, "detail": fmt.Sprintf("卸载失败: %s", err)}, nil
 	}
@@ -836,9 +895,16 @@ func (sm *SkillManager) HandleSkillsUninstall(ctx context.Context, params map[st
 	// 按原始 name 删除记录：state 里的键就是安装时写入的 name（可能是含 / 的脏值）
 	sm.removeInstalledPlugin(name)
 	sm.removeLocalSkill(name)
+	sm.removeSkillConfig(name)
 	sm.refreshAgentDataIndexes()
+	if len(affectedSkillpacks) > 0 {
+		logger.Info(logComponent).
+			Str("member", safeName).
+			Str("affected", fmt.Sprintf("%v", sm.skillpackImpacts(affectedSkillpacks))).
+			Msg("[SkillPack] member uninstalled")
+	}
 
-	return map[string]any{"success": true, "name": name}, nil
+	return map[string]any{"success": true, "name": name, "restorable": memberBackup != ""}, nil
 }
 
 // HandleSkillsImportLocal 导入本地技能
@@ -925,6 +991,14 @@ func (sm *SkillManager) HandleSkillsImportLocal(ctx context.Context, params map[
 	mdPath := sm.tryFindSkillFile(absPath)
 	if mdPath == "" {
 		return map[string]any{"success": false, "detail": "目录中未找到 SKILL.md"}, nil
+	}
+	if _, errAssert := sm.assertSkillPackageSafe(absPath, false, false); errAssert != nil {
+		result := map[string]any{"success": false, "detail": errAssert.Error()}
+		var rpcErr *RPCError
+		if errors.As(errAssert, &rpcErr) {
+			result["code"] = rpcErr.Code
+		}
+		return result, nil
 	}
 
 	meta := sm.parseSkillMD(mdPath)
@@ -1945,6 +2019,17 @@ func (sm *SkillManager) HandleSkillsTeamSkillsHubInstall(ctx context.Context, pa
 	if skillName == "" {
 		skillName = assetID
 	}
+	productVersion := strings.TrimSpace(toString(data["version"]))
+	if productVersion == "" {
+		productVersion = strings.TrimSpace(toString(meta["version"]))
+	}
+	if productVersion == "" {
+		return map[string]any{
+			"success":    false,
+			"detail":     "marketplace 未返回可用版本号",
+			"detail_key": "skills.teamskillshub.errors.installFailed",
+		}, nil
+	}
 
 	// 安装到目标目录
 	var finalDest string
@@ -1960,8 +2045,7 @@ func (sm *SkillManager) HandleSkillsTeamSkillsHubInstall(ctx context.Context, pa
 	if dirExists(finalDest) {
 		_ = safeRmtree(finalDest)
 	}
-	skillSrcDir := skillDir
-	if err := copyDir(skillSrcDir, finalDest); err != nil {
+	if err := sm.writeTeamSkillsHubFirstCopy(skillDir, finalDest, assetID, productVersion); err != nil {
 		return installFailedResult("安装失败: " + err.Error()), nil
 	}
 
@@ -1977,8 +2061,8 @@ func (sm *SkillManager) HandleSkillsTeamSkillsHubInstall(ctx context.Context, pa
 		sm.AddInstalledPlugin(map[string]any{
 			"name":         skillName,
 			"marketplace":  "teamskillshub",
-			"version":      toString(meta["version"]), // 从 SKILL.md meta 获取
-			"commit":       "",                        // TeamSkillsHub 安装无 git commit
+			"version":      productVersion, // 来自 artifact/meta 的产品版本
+			"commit":       "",             // TeamSkillsHub 安装无 git commit
 			"source":       "teamskillshub",
 			"installed_at": time.Now().Format(time.RFC3339),
 		})
@@ -2447,13 +2531,17 @@ func (sm *SkillManager) McpSkillsDirs() []map[string]string {
 // ListDisabledSkills 从 skill_configs 中返回已禁用的技能名称列表（排序）。
 // Python: SkillManager.list_disabled_skills()
 func (sm *SkillManager) ListDisabledSkills() []string {
-	return ListDisabledSkills(sm.state)
+	base := ListDisabledSkills(sm.state)
+	base = append(base, sm.unavailableSkillpacks()...)
+	return sortedUniqueStrings(base)
 }
 
 // ListExecutionDisabledSkills 返回当前已安装的已禁用技能名称列表。
 // Python: SkillManager.list_execution_disabled_skills()
 func (sm *SkillManager) ListExecutionDisabledSkills() []string {
-	return ListExecutionDisabledSkills(sm.state)
+	base := ListExecutionDisabledSkills(sm.state)
+	base = append(base, sm.unavailableSkillpacks()...)
+	return sortedUniqueStrings(base)
 }
 
 // HandleSkillsImportUpload 导入浏览器上传的本地 zip 技能包。
@@ -2511,6 +2599,14 @@ func (sm *SkillManager) HandleSkillsImportUpload(ctx context.Context, params map
 	skillDir := findSkillMDPath(tmpDir)
 	if skillDir == "" {
 		return skillUploadFailure(skillErrInvalidPkg, "包内未找到 SKILL.md，不是有效 Skill 包")
+	}
+	if _, errAssert := sm.assertSkillPackageSafe(skillDir, false, false); errAssert != nil {
+		code := skillErrInvalidPkg
+		var rpcErr *RPCError
+		if errors.As(errAssert, &rpcErr) && rpcErr.Code != "" {
+			code = rpcErr.Code
+		}
+		return skillUploadFailure(code, errAssert.Error())
 	}
 
 	// 对齐 Python: _install_imported_skill_dir(force=overwrite, origin="file-api:upload",
@@ -2950,6 +3046,12 @@ func (sm *SkillManager) resolveLocalSkillDir(skillName string) string {
 			continue
 		}
 		childDir := filepath.Join(sm.skillsDir, entry.Name())
+		if skillpack.IsContainerSkillpack(childDir) {
+			if memberDir := skillpack.FindContainerMemberDir(childDir, skillName); memberDir != "" {
+				return memberDir
+			}
+			continue
+		}
 		mdPath := sm.tryFindSkillFile(childDir)
 		if mdPath == "" {
 			continue
@@ -2979,20 +3081,18 @@ func (sm *SkillManager) resolveSkillSource(skillName string) string {
 // scanLocalSkills 扫描本地技能目录
 // Python: SkillManager._scan_local_skills()
 func (sm *SkillManager) scanLocalSkills() []map[string]any {
-	var skills []map[string]any
-	// 递归收集（支持嵌套目录 skills/<group>/<skill>/SKILL.md；对齐 locateSkillDir 的
-	// rglob 递归语义——Python _scan_local_skills 亦按 rglob("SKILL.md") 收集）
-	for _, mdPath := range collectSkillMDPaths(sm.skillsDir) {
-		meta := sm.parseSkillMD(mdPath)
+	skills := make([]map[string]any, 0)
+	entries, err := os.ReadDir(sm.skillsDir)
+	if err != nil {
+		return skills
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
+	for _, entry := range entries {
+		if !entry.IsDir() || strings.HasPrefix(entry.Name(), "_") {
+			continue
+		}
+		meta := sm.scanOneSkillDir(filepath.Join(sm.skillsDir, entry.Name()), "")
 		if meta != nil {
-			name := toString(meta["name"])
-			if name != "" {
-				meta["source"] = sm.resolveSkillSource(name)
-				// Python: meta["installed"] = True（_scan_one_skill_dir）——本地目录扫描出的
-				// 技能视为已安装，前端据此决定卡片是"可勾选"还是"显示安装按钮"。
-				meta["installed"] = true
-				meta["enabled"] = GetSkillEnabled(sm.state, name)
-			}
 			skills = append(skills, meta)
 		}
 	}

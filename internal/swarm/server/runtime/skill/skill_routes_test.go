@@ -64,8 +64,8 @@ func TestSkillRouteHandler_核心方法(t *testing.T) {
 
 // TestSkillRouteCount_30 验证 skills.* 路由总数为 30
 func TestSkillRouteCount_31(t *testing.T) {
-	if count := SkillRouteCount(); count != 42 {
-		t.Errorf("SkillRouteCount() = %d, want 42（16.11a 六方法注册）", count)
+	if count := SkillRouteCount(); count != 46 {
+		t.Errorf("SkillRouteCount() = %d, want 46（16.11a 六方法 + 16.11c 四方法）", count)
 	}
 }
 
@@ -178,5 +178,24 @@ func TestPluginRouteHandler_不存在(t *testing.T) {
 	_, ok := PluginRouteHandler(schema.ReqMethodChatSend)
 	if ok {
 		t.Error("chat.send 不应在 plugin 路由中")
+	}
+}
+
+// TestSkillRouteHandler_16_11c新增方法 16.11c 四方法路由登记。
+func TestSkillRouteHandler_16_11c新增方法(t *testing.T) {
+	cases := map[schema.ReqMethod]string{
+		schema.ReqMethodSkillsPackMemberInstall: "HandleSkillsPackMemberInstall",
+		schema.ReqMethodSkillsFilesList:         "HandleSkillsFilesList",
+		schema.ReqMethodSkillsFilesGet:          "HandleSkillsFilesGet",
+		schema.ReqMethodSkillsVersionsList:      "HandleSkillsVersionsList",
+	}
+	for m, want := range cases {
+		got, ok := SkillRouteHandler(m)
+		if !ok || got != want {
+			t.Fatalf("%q => %q,%v want %q", m, got, ok, want)
+		}
+		if !IsSkillMethod(m) {
+			t.Fatalf("%q 应属于 skill method", m)
+		}
 	}
 }

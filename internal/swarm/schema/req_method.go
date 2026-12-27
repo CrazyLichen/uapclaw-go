@@ -506,6 +506,14 @@ const (
 	ReqMethodSkillsExperienceList ReqMethod = "skills.experience.list"
 	// ReqMethodSkillsExperienceRequest 重开指定经验候选的审批卡
 	ReqMethodSkillsExperienceRequest ReqMethod = "skills.experience.request"
+	// ReqMethodSkillsPackMemberInstall 从技能包成员备份恢复成员
+	ReqMethodSkillsPackMemberInstall ReqMethod = "skills.pack_member.install"
+	// ReqMethodSkillsFilesList 列出技能工作副本文件树
+	ReqMethodSkillsFilesList ReqMethod = "skills.files.list"
+	// ReqMethodSkillsFilesGet 预览技能工作副本单个文件
+	ReqMethodSkillsFilesGet ReqMethod = "skills.files.get"
+	// ReqMethodSkillsVersionsList 列出技能本地产品版本
+	ReqMethodSkillsVersionsList ReqMethod = "skills.versions.list"
 
 	// ─── 插件 ───
 
@@ -1010,6 +1018,10 @@ func AllReqMethods() []ReqMethod {
 		ReqMethodSkillsGraphCancel,
 		ReqMethodSkillsExperienceList,
 		ReqMethodSkillsExperienceRequest,
+		ReqMethodSkillsPackMemberInstall,
+		ReqMethodSkillsFilesList,
+		ReqMethodSkillsFilesGet,
+		ReqMethodSkillsVersionsList,
 		// Symphony 控制面（16.6a 新-d 常量漏登记 AllReqMethods，16.11a 接线批补登）
 		ReqMethodSymphonyGraphStatus,
 		ReqMethodSymphonyGraph,
