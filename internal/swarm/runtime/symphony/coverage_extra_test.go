@@ -1022,3 +1022,28 @@ func TestLLMConfigFromModelEntry_思考族剥离full(t *testing.T) {
 		}
 	}
 }
+
+// TestServiceRepair_ActiveBuildSkip 对齐 Python _repair_interrupted_build_state：
+// 在途构建时 graph_status/graph 触发 repair 不得把运行中日志误判为孤儿取消。
+func TestServiceRepair_ActiveBuildSkip(t *testing.T) {
+	graphDir := t.TempDir()
+	logger := NewBuildProcessLogger(filepath.Join(graphDir, buildLogFilename), nil)
+	logger.Record("update.start", map[string]any{"force": true})
+	svc := NewSwarmSymphonyService()
+	svc.buildGuard.Lock()
+	svc.activeBuildID = "run-active"
+	svc.buildGuard.Unlock()
+
+	svc.repairInterruptedBuildState(graphDir)
+	if got, _ := BuildProgress(ReadBuildLog(graphDir, 80))["status"].(string); got != "running" {
+		t.Fatalf("在途构建日志不应被取消: status=%q", got)
+	}
+
+	svc.buildGuard.Lock()
+	svc.activeBuildID = ""
+	svc.buildGuard.Unlock()
+	svc.repairInterruptedBuildState(graphDir)
+	if got, _ := BuildProgress(ReadBuildLog(graphDir, 80))["status"].(string); got != "cancelled" {
+		t.Fatalf("无在途任务时孤儿日志应标记 cancelled: status=%q", got)
+	}
+}

@@ -882,7 +882,15 @@ func (s *SwarmSymphonyService) retireRuntime(runtime *SymphonyRuntimeType) {
 // repairInterruptedBuildState 修复中断构建（对齐 service.py:1019；
 // checkpoint 残留 → cancelled 化，build log 修复）。
 func (s *SwarmSymphonyService) repairInterruptedBuildState(graphDir string) {
+	// 对齐 service.py:1230-1241：在途构建时不得把运行中日志误判为孤儿取消。
+	s.buildGuard.Lock()
+	running := s.activeBuildID != ""
+	s.buildGuard.Unlock()
+	if running {
+		return
+	}
 	if RepairInterruptedBuildLog(graphDir) {
+		s.invalidateGraphStatusCache()
 		return
 	}
 	resumeFrom := LatestIncompleteBuild(graphDir)
