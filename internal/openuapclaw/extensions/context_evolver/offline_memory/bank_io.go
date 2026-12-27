@@ -244,10 +244,10 @@ func MergeProfile(old map[string]any, new map[string]any, listCap ...int) map[st
 				combined = combined[:capN]
 			}
 			// 保持 []string 入参/返回的一致性（JSON/YAML 路径通常为 []any）
-			oldStr, oldStrOK := oldVal.([]string)
-			newStr, newStrOK := value.([]string)
+			_, oldStrOK := oldVal.([]string)
+			_, newStrOK := value.([]string)
 			if oldStrOK && newStrOK {
-				merged[key] = stringsFromAny(combined, oldStr, newStr)
+				merged[key] = stringsFromAny(combined)
 				continue
 			}
 			merged[key] = combined
@@ -301,7 +301,7 @@ func containsAny(items []any, target any) bool {
 }
 
 // stringsFromAny 将合并结果转回 []string（保留 []string 输入类型）。
-func stringsFromAny(combined []any, oldStr, newStr []string) []string {
+func stringsFromAny(combined []any) []string {
 	out := make([]string, 0, len(combined))
 	for _, item := range combined {
 		out = append(out, fmt.Sprint(item))

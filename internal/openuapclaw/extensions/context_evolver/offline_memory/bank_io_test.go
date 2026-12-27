@@ -180,10 +180,6 @@ func TestBankIO_NewItemID(t *testing.T) {
 
 // checkHex 校验字符串是否为合法 hex。
 func checkHex(s string) (bool, error) {
-	_, err := filepath.Match("[0-9a-f]*", s)
-	if err != nil {
-		return false, err
-	}
 	if strings.Trim(s, "0123456789abcdef") != "" {
 		return false, os.ErrInvalid
 	}

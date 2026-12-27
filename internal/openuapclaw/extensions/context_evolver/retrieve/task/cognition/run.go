@@ -110,7 +110,11 @@ func (o *LoadSchemaOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext
 		for _, node := range nodes {
 			cog := ceschema.NewCognitionMemoryFromVectorNode(node)
 			if cog == nil {
-				logger.Warn(logComponent).Str("node_id", node.ID).Msg("Failed to parse cognition node")
+				nodeID := ""
+				if node != nil {
+					nodeID = node.ID
+				}
+				logger.Warn(logComponent).Str("node_id", nodeID).Msg("Failed to parse cognition node")
 				continue
 			}
 			allCognitions = append(allCognitions, cog)
