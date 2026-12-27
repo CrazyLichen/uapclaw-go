@@ -1,13 +1,136 @@
 package symphony
 
-// experience.go 接线残余段（一比一对齐 jiuwenswarm runtime/symphony/
-// experience.py:61-73；_build_graph_evolution_rail 不落——16.7 装配真身
-// 已覆盖（D-16.7-5 形态），偏差 D-16.8a-5）。
+// experience.go 执行图演进共享构造与候选 recipe 引用解析
+// （一比一对齐 jiuwenswarm/runtime/symphony/experience.py:15-73）。
+// 适配器 DeepAdapter 与 swarm provider 共用 BuildGraphEvolutionRail，
+// 不复制第二份 service/runtime/提交/评估消费装配。
 
 import (
+	"context"
+	"fmt"
 	"math"
 	"strings"
+
+	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/trajectory"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/observability/demand"
+	corellm "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/evolution"
+	syminterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/interfaces"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/observation"
 )
+
+// ──────────────────────────── 结构体 ────────────────────────────
+
+// GraphEvolutionRailParams 执行图演进 rail 构造参数（Python
+// experience.py:15-22 具形参承载；Go 无动态 kwargs）。
+type GraphEvolutionRailParams struct {
+	// Service 进程级 Symphony 服务（调用方经 tools.GetSwarmSymphonyService 注入；
+	// 语言层规避 runtime/symphony ↔ tools 包循环依赖，见 D-16.11-4）
+	Service *SwarmSymphonyService
+	// GraphDir 图谱根目录（config.paths.graph_dir）
+	GraphDir string
+	// CaptureMode 捕获模式（agent / team；对齐 Python Literal）
+	CaptureMode string
+	// Model 边判决 LLM（nil 时评估 fail-closed）
+	Model *corellm.Model
+	// ChannelID 调用期动态取通道（Python channel_id callable）
+	ChannelID func() string
+	// TrajectorySpanProcessor 可选轨迹 span processor（nil 时取进程 demand 单例）
+	TrajectorySpanProcessor *trajectory.TrajectorySpanProcessor
+}
+
+// graphEvolutionSubmitter 提交缝实现：service.submit_evolution_and_notify
+// （Python experience.py:31-44 闭包等价承载）。
+type graphEvolutionSubmitter struct {
+	// service 进程级 Symphony 服务
+	service *SwarmSymphonyService
+	// captureMode 构造期捕获的捕获模式（对齐 Python mode 闭包）
+	captureMode string
+	// channelID 调用期动态通道回调
+	channelID func() string
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+
+// BuildGraphEvolutionRail 共享执行图演进 rail 构造（对齐 Python
+// experience.py:15-58 _build_graph_evolution_rail）：
+//   - GetSwarmSymphonyService().RuntimeFor(ctx) 急切创建 runtime；
+//   - PublishedCapabilitySnapshotProvider(ResolveGraphArtifactDir(graphDir))；
+//   - graph snapshot 经 runtime.CaptureGraphSnapshot；
+//   - 提交走 service.SubmitEvolutionAndNotify（模式用 params.CaptureMode）；
+//   - 评估轨迹写侧保留 Go-only D-16.10-8（对 Deep/team 统一）；
+//   - trajectory processor 默认取进程 demand 单例（等价 get_trajectory_span_processor）。
+func BuildGraphEvolutionRail(ctx context.Context, params GraphEvolutionRailParams) (*evolution.SymphonyGraphEvolutionRail, error) {
+	service := params.Service
+	if service == nil {
+		return nil, fmt.Errorf("symphony service unavailable")
+	}
+	runtime, err := service.RuntimeFor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	capabilityProvider := evolution.NewPublishedCapabilitySnapshotProvider(
+		ResolveGraphArtifactDir(params.GraphDir))
+	graphSnapshotProvider := func() map[string]any {
+		snapshot, snapErr := runtime.CaptureGraphSnapshot()
+		if snapErr != nil {
+			logger.Warn(logger.ComponentAgentCore).Err(snapErr).
+				Msg("Symphony graph snapshot unavailable")
+			return nil
+		}
+		return snapshot
+	}
+	var evaluatorLLM syminterfaces.SymphonyLLM
+	if params.Model != nil {
+		evaluatorLLM = NewCoreModelSymphonyLLM(params.Model)
+	}
+	spanProcessor := params.TrajectorySpanProcessor
+	if spanProcessor == nil {
+		if p := demand.GetTrajectorySpanProcessor(); p != nil {
+			spanProcessor, _ = p.(*trajectory.TrajectorySpanProcessor)
+		}
+	}
+	evaluationStore := observation.NewEvaluationCaseStore(params.GraphDir)
+	evaluationConsumer := func(_ context.Context, prepared *evolution.SymphonyGraphEvolutionInput) {
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				logger.Warn(logger.ComponentAgentCore).Msg("Symphony evaluation trace consumer failed")
+			}
+		}()
+		cases := evolution.ProjectSymphonyEvaluationCases(prepared)
+		if len(cases) == 0 {
+			return
+		}
+		if appendErr := evaluationStore.Append(cases); appendErr != nil {
+			logger.Warn(logger.ComponentAgentCore).Err(appendErr).
+				Msg("Symphony evaluation trace store append failed")
+		}
+	}
+	rail, railErr := evolution.NewSymphonyGraphEvolutionRail(
+		spanProcessor,
+		capabilityProvider,
+		graphSnapshotProvider,
+		evaluatorLLM,
+		&graphEvolutionSubmitter{
+			service:     service,
+			captureMode: params.CaptureMode,
+			channelID:   params.ChannelID,
+		},
+		evaluationConsumer,
+		true,
+		3,
+		200,
+	)
+	if railErr != nil {
+		return nil, railErr
+	}
+	logger.Info(logger.ComponentAgentCore).
+		Str("graph_dir", params.GraphDir).
+		Bool("evaluator_llm", evaluatorLLM != nil).
+		Msg("Symphony graph evolution rail assembled")
+	return rail, nil
+}
 
 // ParseRecipeReference 归一候选 recipe 引用（对齐 experience.py:61
 // _parse_recipe_reference：保留 Host 错误原因——invalid_recipe_version/
@@ -36,6 +159,17 @@ func ParseRecipeReference(recipeID, rawVersion any) (string, int, error) {
 	default:
 		return "", 0, errInvalidRecipeVersion()
 	}
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+
+// SubmitEvolution 提交图对至 service 真链（experience.py:31-44）。
+func (s *graphEvolutionSubmitter) SubmitEvolution(ctx context.Context, plannedGraph, executionGraph map[string]any, sessionID, _ string) error {
+	channel := ""
+	if s.channelID != nil {
+		channel = s.channelID()
+	}
+	return s.service.SubmitEvolutionAndNotify(ctx, plannedGraph, executionGraph, sessionID, s.captureMode, channel)
 }
 
 // parseRecipeVersion 版本校验段（对齐 experience.py:66-72：version<1 或
