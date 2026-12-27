@@ -845,6 +845,7 @@ func TestInstallSkill_TeamSkillsHub(t *testing.T) {
 			"code": 200,
 			"data": map[string]any{
 				"asset_id":        "test-asset",
+				"version":         "1.0.0",
 				"download_url":    downloadServer.URL + "/file.zip",
 				"checksum_sha256": "",
 			},

@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	swarmtools "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/tools"
@@ -106,5 +107,24 @@ func TestHandleSkillsRequest_注入会话与渠道参数(t *testing.T) {
 	}
 	if captured["_channel_id"] != "web" {
 		t.Fatalf("_channel_id=%v", captured["_channel_id"])
+	}
+}
+
+// TestRunMessageDirect_技能错误不被吞掉 验证无状态技能 handler 返回错误时直接上抛，
+// 不会因 resp==nil 被忽略并落入普通对话路径。
+func TestRunMessageDirect_技能错误不被吞掉(t *testing.T) {
+	method := schema.ReqMethodSkillsFilesList
+	previous := skill.SkillRoutes[method]
+	t.Cleanup(func() { skill.SkillRoutes[method] = previous })
+	skill.SkillRoutes[method] = func(_ *skill.SkillManager, _ context.Context, _ map[string]any) (map[string]any, error) {
+		return nil, errors.New("boom")
+	}
+	uc := &UapClawSwarm{skillManager: skill.NewSkillManager(t.TempDir())}
+	resp, err := uc.runMessageDirect(context.Background(), &schema.AgentRequest{
+		RequestID: "req-skill-error", ChannelID: "web",
+		ReqMethod: method, Params: json.RawMessage(`{"name":"x"}`),
+	})
+	if err == nil || err.Error() != "boom" {
+		t.Fatalf("err=%v resp=%+v", err, resp)
 	}
 }

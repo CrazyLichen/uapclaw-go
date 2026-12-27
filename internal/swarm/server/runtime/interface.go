@@ -234,13 +234,13 @@ func (uc *UapClawSwarm) runMessageDirect(ctx context.Context, request *schema.Ag
 	// 2. 无状态 RPC 分支（skills/skilldev/plugins/Skill Graph）不需要 adapter，
 	// 对齐 Python interface.py:3509-3523：在 _ensure_adapter 之前检查，避免触发
 	// adapter 懒初始化；SkillDev 优先于 Skills 判断。
-	if resp, err := uc.handleSkillDevRequest(ctx, request); resp != nil {
+	if resp, err := uc.handleSkillDevRequest(ctx, request); resp != nil || err != nil {
 		return resp, err
 	}
-	if resp, err := uc.handleSkillsRequest(ctx, request); resp != nil {
+	if resp, err := uc.handleSkillsRequest(ctx, request); resp != nil || err != nil {
 		return resp, err
 	}
-	if resp, err := uc.handlePluginsRequest(ctx, request); resp != nil {
+	if resp, err := uc.handlePluginsRequest(ctx, request); resp != nil || err != nil {
 		return resp, err
 	}
 

@@ -96,6 +96,20 @@ func TestModelResponseText(t *testing.T) {
 	}
 }
 
+// textContent 模拟 core schema.MessageContent 的 Stringer 文本承载。
+type textContent string
+
+func (c textContent) String() string { return string(c) }
+
+// TestModelResponseText_Stringer内容 对齐 core AssistantMessage 的 MessageContent 字段。
+func TestModelResponseText_Stringer内容(t *testing.T) {
+	type response struct{ Content textContent }
+	got, err := ModelResponseText(response{Content: `{"verdict":"approved"}`})
+	if err != nil || got != `{"verdict":"approved"}` {
+		t.Fatalf("Stringer content: %q %v", got, err)
+	}
+}
+
 // TestSanitizeDistilledText_长候选优先 多候选按长度降序替换，防止短候选先替换破坏长匹配。
 func TestSanitizeDistilledText_长候选优先(t *testing.T) {
 	got := SanitizeDistilledText("abc xyz abcdef", "abcdef", "abc")

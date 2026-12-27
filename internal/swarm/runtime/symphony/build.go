@@ -105,6 +105,9 @@ func NewCoreModelSymphonyLLM(model *corellm.Model) interfaces.SymphonyLLM {
 func (a *coreModelSymphonyLLM) Invoke(ctx context.Context, messages interfaces.SymphonyMessages, options *interfaces.InvokeOptions) (any, error) {
 	invokeOpts := []model_clients.InvokeOption{}
 	if options != nil {
+		if options.Temperature != nil {
+			invokeOpts = append(invokeOpts, model_clients.WithInvokeTemperature(*options.Temperature))
+		}
 		if options.Timeout != nil {
 			invokeOpts = append(invokeOpts, model_clients.WithInvokeTimeout(*options.Timeout))
 		}

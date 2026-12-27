@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 // TestContentHash 字符串与结构体双形态
@@ -251,6 +253,15 @@ func TestSkillPackAdapter_Render(t *testing.T) {
 	}
 	content, _ := os.ReadFile(outputs[0])
 	text := string(content)
+	// frontmatter 必须被 YAML 正确解析（description 以 [ 开头时需由 YAML 序列化转义）
+	frontmatter := strings.SplitN(strings.TrimPrefix(text, "---\n"), "\n---\n", 2)[0]
+	var parsed map[string]any
+	if err := yaml.Unmarshal([]byte(frontmatter), &parsed); err != nil {
+		t.Fatalf("frontmatter YAML 无效: %v\n%s", err, frontmatter)
+	}
+	if parsed["kind"] != "skillpack" || parsed["description"] != "[技能包] 串联两技能" {
+		t.Fatalf("frontmatter 字段不符: %v", parsed)
+	}
 	for _, section := range []string{
 		"kind: skillpack", "[技能包] 串联两技能", "## When to use", "## Do not use",
 		"- `a.goal`（text）：目标", "`a`：成员 A 的用途说明",
@@ -260,6 +271,9 @@ func TestSkillPackAdapter_Render(t *testing.T) {
 		if !strings.Contains(text, section) {
 			t.Errorf("SKILL.md 缺段 %s:\n%s", section, text)
 		}
+	}
+	if strings.Count(text, "```") != 2 {
+		t.Fatalf("Workflow Graph JSON 代码块围栏未闭合:\n%s", text)
 	}
 	// meta_name 与成员冲突 → 加 -pack 后缀
 	conflict := map[string]any{

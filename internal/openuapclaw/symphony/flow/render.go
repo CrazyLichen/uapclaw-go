@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 )
 
 // ──────────────────────────── 异常 ────────────────────────────
@@ -152,6 +154,18 @@ func (SkillAdapter) renderDependenciesYaml(pkg map[string]any) string {
 	return strings.Join(lines, "\n") + "\n"
 }
 
+// skillpackFrontmatter SDD-0010 根文档 frontmatter（字段顺序对齐 Python dict 插入序）。
+type skillpackFrontmatter struct {
+	// Name 包名
+	Name string `yaml:"name"`
+	// Kind 固定 skillpack
+	Kind string `yaml:"kind"`
+	// Description 任务描述（[技能包] 前缀）
+	Description string `yaml:"description"`
+	// Skills 有序成员 ID 列表
+	Skills []any `yaml:"skills"`
+}
+
 // SkillPackAdapter 渲染为 SDD-0010 SkillPack 根文档（对齐 render.py:102）。
 type SkillPackAdapter struct{}
 
@@ -210,16 +224,16 @@ func (a SkillPackAdapter) Render(pkg map[string]any, artifactDir string) ([]stri
 	trigger := compactText(applicability["trigger_conditions"], "", 0)
 	nodes := dictOrEmpty(structure["nodes"])
 
-	frontmatter, err := yamlSafeDump(map[string]any{
-		"name":        name,
-		"kind":        "skillpack",
-		"description": description,
-		"skills":      toAnyStrings(members),
+	frontmatterBytes, err := yaml.Marshal(skillpackFrontmatter{
+		Name:        name,
+		Kind:        "skillpack",
+		Description: description,
+		Skills:      toAnyStrings(members),
 	})
 	if err != nil {
 		return nil, err
 	}
-	frontmatter = strings.TrimSpace(frontmatter)
+	frontmatter := strings.TrimSpace(string(frontmatterBytes))
 	nodeMap := map[string]any{}
 	for _, member := range members {
 		nodeMap[member] = map[string]any{"label": member, "metadata": map[string]any{"skill": member}}
@@ -281,6 +295,7 @@ func (a SkillPackAdapter) Render(pkg map[string]any, artifactDir string) ([]stri
 		"",
 		"```json",
 		string(workflowJSON),
+		"```",
 		"",
 	}, "\n")
 	root := artifactDir
@@ -576,39 +591,4 @@ func triggerLine(trigger, taskDescription string) string {
 		return "\n触发条件：" + trigger
 	}
 	return ""
-}
-
-// yamlSafeDump YAML 序列化（Python yaml.safe_dump allow_unicode sort_keys=False 等价；
-// Go map 键序天然有序，值含 Unicode 原样输出）。
-func yamlSafeDump(value map[string]any) (string, error) {
-	var builder strings.Builder
-	if err := yamlDumpValue(&builder, value, 0); err != nil {
-		return "", err
-	}
-	return builder.String(), nil
-}
-
-// yamlDumpValue 简单两键级 YAML 输出（本文件的 frontmatter 结构固定）
-func yamlDumpValue(builder *strings.Builder, value any, indent int) error {
-	switch typed := value.(type) {
-	case map[string]any:
-		keys := sortedKeys(typed)
-		for index, key := range keys {
-			if index > 0 || indent == 0 {
-				builder.WriteString(strings.Repeat(" ", indent))
-			}
-			switch inner := typed[key].(type) {
-			case []any:
-				fmt.Fprintf(builder, "%s:\n", key)
-				for _, item := range inner {
-					fmt.Fprintf(builder, "%s- %v\n", strings.Repeat(" ", indent+2), item)
-				}
-			default:
-				fmt.Fprintf(builder, "%s: %v\n", key, inner)
-			}
-		}
-		return nil
-	default:
-		return fmt.Errorf("unsupported yaml value type %T", value)
-	}
 }

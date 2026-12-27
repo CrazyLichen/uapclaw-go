@@ -5,6 +5,7 @@ package flow
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"regexp"
 	"sort"
@@ -97,6 +98,11 @@ func ModelResponseText(value any) (string, error) {
 		if fieldValue != nil {
 			if text, ok := fieldValue.(string); ok {
 				return text, nil
+			}
+			// Go core schema.AssistantMessage.content 为 MessageContent（Stringer 文本承载），
+			// 对齐 Python 属性 str 形态取文本值。
+			if stringer, ok := fieldValue.(fmt.Stringer); ok {
+				return stringer.String(), nil
 			}
 		}
 	}
