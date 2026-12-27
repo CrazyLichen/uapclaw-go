@@ -1,6 +1,7 @@
 package symphony
 
 import (
+	"context"
 	"path/filepath"
 	"testing"
 
@@ -153,7 +154,7 @@ func TestGraphStatusEntry函数(t *testing.T) {
 
 func TestBuildGraphEntry_空根报错(t *testing.T) {
 	// 无技能根扫描失败（不存在目录）→ 报错
-	_, err := BuildGraphEntry(filepath.Join(t.TempDir(), "nope"), t.TempDir(), nil, false, nil, nil, nil, true, nil)
+	_, err := BuildGraphEntry(context.Background(), filepath.Join(t.TempDir(), "nope"), t.TempDir(), nil, false, nil, nil, nil, true, nil)
 	if err == nil {
 		t.Fatal("空根应报错")
 	}

@@ -271,7 +271,9 @@ func (s *SwarmSymphonyService) CancelBuild(ctx context.Context) map[string]any {
 	// 取消等待期间 activeBuildID 保持占用，避免新构建插入后与本步骤清理交错；
 	// 落 update.cancelled 后仅当仍是本任务时释放槽位（buildGraph defer 可能已清理）。
 	s.buildGuard.Lock()
-	buildLogger.Record("update.cancelled", nil)
+	if BuildProgress(ReadBuildLog(graphDir, 80))["status"] != "cancelled" {
+		buildLogger.Record("update.cancelled", nil)
+	}
 	if s.activeBuildID == currentTask {
 		s.activeBuildID = ""
 		s.activeBuildCancel = nil
@@ -579,13 +581,34 @@ func (s *SwarmSymphonyService) RuntimeFor(ctx context.Context) (*SymphonyRuntime
 	return s.runtimeFor(config, nil)
 }
 
-// Close 关闭（对齐 service.py:943 close）。
+// Close 关闭（对齐 service.py:943 close）：取消在途后台构建并等待其退出后释放 runtime。
 func (s *SwarmSymphonyService) Close() error {
+	return s.CloseContext(context.Background())
+}
+
+// CloseContext 关闭并取消在途后台构建（ctx 限制等待构建退出的时长）。
+func (s *SwarmSymphonyService) CloseContext(ctx context.Context) error {
 	var err error
 	s.closeOnce.Do(func() {
 		s.closing = true
+		s.buildGuard.Lock()
+		cancel := s.activeBuildCancel
+		done := s.activeBuildDone
+		s.buildGuard.Unlock()
+		if cancel != nil {
+			cancel()
+		}
+		if done != nil {
+			select {
+			case <-done:
+			case <-ctx.Done():
+				err = ctx.Err()
+			}
+		}
 		if s.runtime != nil {
-			err = s.runtime.Close()
+			if closeErr := s.runtime.Close(); closeErr != nil && err == nil {
+				err = closeErr
+			}
 			s.runtime = nil
 			s.runtimeKey = ""
 		}
@@ -666,6 +689,19 @@ func (s *SwarmSymphonyService) buildGraph(ctx context.Context, force bool, progr
 	modelName := llmConfig.Model
 	buildLogger.Record("model.probe.start", map[string]any{"model": modelName})
 	if probeErr := ProbeModelConnection(ctx, llmConfig); probeErr != nil {
+		if ctx.Err() != nil {
+			if BuildProgress(ReadBuildLog(graphDir, 80))["status"] != "cancelled" {
+				buildLogger.Record("update.cancelled", nil)
+			}
+			payload := map[string]any{
+				"success": false, "graph_dir": graphDir, "cancelled": true,
+				"build_status": "cancelled", "detail": "技能总谱构建已取消，可再次执行增量构建继续。",
+			}
+			for key, value := range BuildLogPayload(graphDir, 80) {
+				payload[key] = value
+			}
+			return payload
+		}
 		errorText := strings.TrimSpace(probeErr.Error())
 		detail := fmt.Sprintf("主模型连接测试未通过：%s", errorText)
 		buildLogger.Record("update.failed", map[string]any{"error": errorText, "detail": detail, "failure_stage": "model.probe"})
@@ -692,8 +728,21 @@ func (s *SwarmSymphonyService) buildGraph(ctx context.Context, force bool, progr
 		return payload
 	default:
 	}
-	result, buildErr := BuildGraphEntry(skillsRoot, graphDir, llmConfig, force, buildLogger.Record, config, nil, true, nil)
+	result, buildErr := BuildGraphEntry(ctx, skillsRoot, graphDir, llmConfig, force, buildLogger.Record, config, nil, true, nil)
 	if buildErr != nil {
+		if ctx.Err() != nil {
+			if BuildProgress(ReadBuildLog(graphDir, 80))["status"] != "cancelled" {
+				buildLogger.Record("update.cancelled", nil)
+			}
+			payload := map[string]any{
+				"success": false, "graph_dir": graphDir, "cancelled": true,
+				"build_status": "cancelled", "detail": "技能总谱构建已取消，可再次执行增量构建继续。",
+			}
+			for key, value := range BuildLogPayload(graphDir, 80) {
+				payload[key] = value
+			}
+			return payload
+		}
 		errorText := strings.TrimSpace(buildErr.Error())
 		detail := fmt.Sprintf("Symphony 总谱构建失败: %s", errorText)
 		buildLogger.Record("update.failed", map[string]any{"error": errorText, "detail": detail})

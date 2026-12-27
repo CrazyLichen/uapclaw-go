@@ -611,7 +611,7 @@ func TestBuildGraphEntry_日志记录链(t *testing.T) {
 	svc, skillsRoot, graphDir, llmConfig := buildChainFixture(t)
 	config, _ := svc.LoadServiceConfig()
 	var stages []string
-	result, err := BuildGraphEntry(skillsRoot, graphDir, llmConfig, true, func(stage string, details map[string]any) {
+	result, err := BuildGraphEntry(context.Background(), skillsRoot, graphDir, llmConfig, true, func(stage string, details map[string]any) {
 		stages = append(stages, stage)
 	}, config, nil, true, nil)
 	if err != nil {
@@ -755,7 +755,7 @@ func TestBuilderInject缝与Resume分支(t *testing.T) {
 	}
 	builder := NewSymphonyGraphBuilder(nil, nil)
 	var stages []string
-	_, buildErr := builder.Build(filepath.Join(root, "skills"), graphDir, nil, false, func(stage string, details map[string]any) {
+	_, buildErr := builder.Build(context.Background(), filepath.Join(root, "skills"), graphDir, nil, false, func(stage string, details map[string]any) {
 		stages = append(stages, stage)
 	}, nil, true, nil)
 	if buildErr == nil {

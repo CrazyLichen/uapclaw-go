@@ -268,8 +268,10 @@ func (b *SymphonyGraphBuilder) Status(skillsRoot, graphDir string, llmConfig *LL
 	}, nil
 }
 
-// Build 构建/刷新（对齐 build.py:242 build，步骤序照搬）。
+// Build 构建/刷新（对齐 build.py:242 build，步骤序照搬；ctx 承载取消链，
+// Python asyncio CancelledError 的 Go 等价协作取消，见 D-16.11-3）。
 func (b *SymphonyGraphBuilder) Build(
+	ctx context.Context,
 	skillsRoot, graphDir string,
 	llmConfig *LLMConfig,
 	force bool,
@@ -278,6 +280,9 @@ func (b *SymphonyGraphBuilder) Build(
 	resume bool,
 	evaluationWindow *evaluation.EvaluationWindow,
 ) (*GraphBuildOutcome, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	runtimeConfig := symphonyConfig
 	if runtimeConfig == nil {
 		runtimeConfig = swarmcommon.DefaultSymphonyConfig()
@@ -307,6 +312,9 @@ func (b *SymphonyGraphBuilder) Build(
 	RecordBuildLog(buildLog, "scan.start", map[string]any{"skills_root": skillsRoot})
 	scanResult, err := b.runtimeFactory.Scan(skillsRoot, runtimeConfig.Fingerprint.Scan.MaxDepth)
 	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	currentHashes := b.stateBuilder.CapabilityHashes(scanResult.Capabilities)
@@ -344,9 +352,15 @@ func (b *SymphonyGraphBuilder) Build(
 	} else if len(traces) > 0 {
 		RecordBuildLog(buildLog, "trace.cases.loaded", map[string]any{"count": len(traces)})
 	}
-	fingerprintArtifact, buildErr := fingerprintService.Build(context.Background(), force, traces, evaluationWindow, recordFingerprintProgress)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	fingerprintArtifact, buildErr := fingerprintService.Build(ctx, force, traces, evaluationWindow, recordFingerprintProgress)
 	if buildErr != nil {
 		return nil, buildErr
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	fingerprintFailureCount := 0
 	for i := range fingerprintArtifact.Fingerprints {
@@ -452,9 +466,15 @@ func (b *SymphonyGraphBuilder) Build(
 			return nil
 		}
 	}
-	graphBuild, buildGraphErr := runtime.Orchestration().Build(context.Background(), force, progress, nil, nil)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	graphBuild, buildGraphErr := runtime.Orchestration().Build(ctx, force, progress, nil, nil)
 	if buildGraphErr != nil {
 		return nil, buildGraphErr
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	var graphPayload map[string]any
 	if len(preparedGraph) > 0 {
