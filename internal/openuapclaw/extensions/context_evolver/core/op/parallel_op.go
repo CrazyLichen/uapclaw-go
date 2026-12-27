@@ -26,19 +26,22 @@ type ParallelOp struct {
 // 对齐 Python ParallelOp.__or__(other)。
 // 如果 other 是 *ParallelOp，则扁平化追加其所有操作（对齐 Python 的 __or__ 扁平化）。
 func (p *ParallelOp) With(other BaseOp) *ParallelOp {
+	newOps := make([]BaseOp, 0, len(p.ops)+1)
+	newOps = append(newOps, p.ops...)
 	if nested, ok := other.(*ParallelOp); ok {
-		p.ops = append(p.ops, nested.ops...)
+		newOps = append(newOps, nested.ops...)
 	} else {
-		p.ops = append(p.ops, other)
+		newOps = append(newOps, other)
 	}
-	return p
+	return &ParallelOp{ops: newOps}
 }
 
 // Execute 并行执行所有操作。
 // 对齐 Python ParallelOp.async_execute(context)，使用 asyncio.gather。
 // Go 使用 errgroup.Group，任一操作失败会 cancel 其余操作。
 // Python 的 asyncio.gather 不设 return_exceptions=True，异常会传播并取消 gather，Go 对齐此行为。
-func (p *ParallelOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) error {
+func (p *ParallelOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) (err error) {
+	defer traceOperation("ParallelOp", &err)()
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("parallel op context cancelled: %w", err)
 	}

@@ -62,6 +62,8 @@ type fakeLifecycleRail struct {
 	allowWrite bool
 	// commitResult BeforeWorktreeCommit 返回值
 	commitResult *string
+	// commitMessages BeforeWorktreeCommit 收到的 message 列表
+	commitMessages []string
 	// syncFiles OnWorktreeSync 返回的过滤结果
 	syncFiles []string
 	// afterCreateCalls AfterWorktreeCreate 调用次数
@@ -100,7 +102,8 @@ func (f *fakeLifecycleRail) OnWorktreeFileWrite(_ context.Context, _ *interfaces
 }
 
 // BeforeWorktreeCommit 返回预设提交消息。
-func (f *fakeLifecycleRail) BeforeWorktreeCommit(_ context.Context, _ *interfaces.AgentCallbackContext, _ *WorktreeSession, _ string, _ []string) (*string, error) {
+func (f *fakeLifecycleRail) BeforeWorktreeCommit(_ context.Context, _ *interfaces.AgentCallbackContext, _ *WorktreeSession, message string, _ []string) (*string, error) {
+	f.commitMessages = append(f.commitMessages, message)
 	return f.commitResult, nil
 }
 
@@ -375,4 +378,89 @@ func TestEnter_workspace未设置(t *testing.T) {
 
 	_, err := mgr.Enter(ctx, "slug", "member", "team")
 	require.Error(t, err)
+}
+
+func TestEnter_缺少State报错(t *testing.T) {
+	mgr := NewWorktreeManager(NewWorktreeConfig(), &recordingBackend{})
+	_, err := mgr.Enter(context.Background(), "slug-1", "member", "team")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "WorktreeSessionState missing")
+}
+
+func TestEnter_共享CtxHolder且LifecycleAuto(t *testing.T) {
+	repo := t.TempDir()
+	initGitRepoAt(t, repo)
+	workspace := t.TempDir()
+	slug := "state-ok"
+	target := WorktreePathFor(workspace, slug)
+	require.NoError(t, os.MkdirAll(target, 0o755))
+	backend := &recordingBackend{createResult: &WorktreeCreateResult{
+		WorktreePath: target, WorktreeBranch: WorktreeBranchName(slug),
+	}}
+	mgr := NewWorktreeManager(NewWorktreeConfig(), backend)
+	state := InitWorktreeSessionState()
+	ctx := WithWorktreeSessionState(worktreeCtx(t, repo, workspace), state)
+
+	session, err := mgr.Enter(ctx, slug, "member", "team")
+	require.NoError(t, err)
+	assert.Equal(t, WorktreeLifecyclePolicyAuto, session.LifecyclePolicy)
+	assert.Same(t, session, state.GetCurrentSession())
+	assert.Same(t, session, GetCurrentSession(ctx))
+}
+
+func TestEnter_事件处理器错误向上返回(t *testing.T) {
+	repo := t.TempDir()
+	initGitRepoAt(t, repo)
+	workspace := t.TempDir()
+	slug := "event-err"
+	target := WorktreePathFor(workspace, slug)
+	require.NoError(t, os.MkdirAll(target, 0o755))
+	backend := &recordingBackend{createResult: &WorktreeCreateResult{
+		WorktreePath: target, WorktreeBranch: WorktreeBranchName(slug),
+	}}
+	mgr := NewWorktreeManager(NewWorktreeConfig(), backend, WithEventHandler(func(context.Context, WorktreeEvent) error {
+		return errors.New("handler boom")
+	}))
+	ctx := WithWorktreeSessionState(worktreeCtx(t, repo, workspace), InitWorktreeSessionState())
+
+	session, err := mgr.Enter(ctx, slug, "member", "team")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "worktree event handler failed")
+	assert.NotNil(t, session)
+	assert.NotNil(t, GetCurrentSession(ctx), "Enter 已在事件前写入 session，与 Python 一致")
+}
+
+func TestCopyFile_保留Atime与Mtime(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "src.txt")
+	dst := filepath.Join(dir, "dst.txt")
+	require.NoError(t, os.WriteFile(src, []byte("payload"), 0o640))
+	atime := time.Unix(1600000000, 0)
+	mtime := time.Unix(1600000100, 0)
+	require.NoError(t, os.Chtimes(src, atime, mtime))
+
+	require.NoError(t, copyFile(src, dst))
+	info, err := os.Stat(dst)
+	require.NoError(t, err)
+	assert.Equal(t, mtime.Unix(), info.ModTime().Unix(), "mtime 应保留")
+	assert.Equal(t, atime.Unix(), sourceAccessTime(info).Unix(), "atime 应保留源文件值")
+	data, err := os.ReadFile(dst)
+	require.NoError(t, err)
+	assert.Equal(t, "payload", string(data))
+}
+
+func TestFireBeforeCommit_同参遍历lastNonNil(t *testing.T) {
+	first := "first-msg"
+	second := "second-msg"
+	r1 := &fakeLifecycleRail{commitResult: &first}
+	r2 := &fakeLifecycleRail{commitResult: &second}
+	mgr := NewWorktreeManager(NewWorktreeConfig(), &recordingBackend{},
+		WithLifecycleRails(r1, r2))
+
+	got, err := mgr.fireBeforeCommit(context.Background(), nil, &WorktreeSession{}, "orig", nil)
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	assert.Equal(t, "second-msg", *got, "应取最后一个非 nil 返回")
+	assert.Equal(t, []string{"orig"}, r1.commitMessages, "前一条 rail 结果不应链式传给后续 rail")
+	assert.Equal(t, []string{"orig"}, r2.commitMessages, "所有 rail 应收到同一原始 message")
 }

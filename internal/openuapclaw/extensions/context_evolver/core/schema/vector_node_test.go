@@ -46,11 +46,23 @@ func TestVectorNode_JSON_序列化(t *testing.T) {
 	assert.Equal(t, n.Content, recovered.Content)
 }
 
-func TestVectorNode_Embedding_omitempty(t *testing.T) {
+func TestVectorNode_Embedding始终输出(t *testing.T) {
 	n := &VectorNode{ID: "id4", Content: "text", Metadata: map[string]any{}}
 	data, err := json.Marshal(n)
 	require.NoError(t, err)
-	assert.NotContains(t, string(data), "embedding")
+	assert.Contains(t, string(data), `"embedding":null`)
+
+	empty := &VectorNode{ID: "id5", Content: "text", Embedding: []float64{}, Metadata: map[string]any{}}
+	data, err = json.Marshal(empty)
+	require.NoError(t, err)
+	assert.Contains(t, string(data), `"embedding":[]`)
+
+	dict := n.ToDict()
+	_, hasEmb := dict["embedding"]
+	assert.True(t, hasEmb, "ToDict 始终输出 embedding 字段")
+	if dict["embedding"] != nil {
+		t.Errorf("nil embedding 在 ToDict 中应为 nil，实际 %#v", dict["embedding"])
+	}
 }
 
 func TestVectorNodeFromDict_缺失字段(t *testing.T) {
@@ -85,9 +97,10 @@ func TestVectorNode_String(t *testing.T) {
 	assert.Contains(t, s2, "...")
 }
 
-func TestVectorNode_ToDict_无embedding时不包含(t *testing.T) {
+func TestVectorNode_ToDict_无embedding时包含null(t *testing.T) {
 	n := &VectorNode{ID: "id7", Content: "text", Metadata: map[string]any{"k": "v"}}
 	dict := n.ToDict()
-	_, hasEmb := dict["embedding"]
-	assert.False(t, hasEmb) // 无 embedding 时不输出该字段
+	value, hasEmb := dict["embedding"]
+	assert.True(t, hasEmb, "无 embedding 时也应输出该字段")
+	assert.Nil(t, value)
 }

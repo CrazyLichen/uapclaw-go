@@ -112,3 +112,19 @@ func TestParallelOp_String(t *testing.T) {
 	assert.Contains(t, s, "ParallelOp")
 	assert.Contains(t, s, "2")
 }
+
+func TestParallelOp_With不修改原对象且切片独立(t *testing.T) {
+	opA := &mockOp{name: "a"}
+	opB := &mockOp{name: "b"}
+	base := Par(opA)
+	left := base.With(opB)
+	right := base.With(&mockOp{name: "c"})
+
+	require.Len(t, base.Ops(), 1)
+	require.Len(t, left.Ops(), 2)
+	require.Len(t, right.Ops(), 2)
+	left2 := left.With(&mockOp{name: "d"})
+	require.Len(t, left2.Ops(), 3)
+	require.Len(t, left.Ops(), 2)
+	require.Len(t, right.Ops(), 2)
+}

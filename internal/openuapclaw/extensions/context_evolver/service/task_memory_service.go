@@ -897,6 +897,9 @@ func (s *TaskMemoryService) createReMeMemory(_ context.Context, userID string, r
 		whenToUse = *req.WhenToUse
 	}
 	now := time.Now().UTC()
+	stepType := "manual"
+	confidence := 1.0
+	utility := 1.0
 	memory := ceschema.ReMeMemory{
 		BaseMemory: ceschema.BaseMemory{WorkspaceID: userID},
 		WhenToUse:  whenToUse,
@@ -906,11 +909,11 @@ func (s *TaskMemoryService) createReMeMemory(_ context.Context, userID string, r
 		UpdatedAt:  now,
 		Metadata: ceschema.ReMeMemoryMetadata{
 			Tags:       []string{},
-			StepType:   "manual",
+			StepType:   &stepType,
 			ToolsUsed:  []string{},
-			Confidence: 1.0,
+			Confidence: &confidence,
 			Freq:       1,
-			Utility:    1.0,
+			Utility:    &utility,
 		},
 	}
 	node := memory.ToVectorNode()

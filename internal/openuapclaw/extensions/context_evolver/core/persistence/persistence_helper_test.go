@@ -195,3 +195,14 @@ func (m *mockMilvusConnector) LoadFromDB(_ context.Context, _ string) (map[strin
 func (m *mockMilvusConnector) Exists(_ context.Context, _ string) bool { return true }
 func (m *mockMilvusConnector) Delete(_ context.Context, _ string) bool { return false }
 func (m *mockMilvusConnector) Ping(_ context.Context) bool             { return true }
+func (m *mockMilvusConnector) Search(_ context.Context, _ string, _ []float32, _ int, _ string) ([]map[string]any, error) {
+	return nil, nil
+}
+func (m *mockMilvusConnector) DeleteNodes(_ context.Context, _ string, _ []string) bool { return false }
+func (m *mockMilvusConnector) ListNamespaces(_ context.Context) []string                { return nil }
+func (m *mockMilvusConnector) Count(_ context.Context, _ string) int                    { return 0 }
+func (m *mockMilvusConnector) Flush(_ context.Context)                                  {}
+func (m *mockMilvusConnector) Close(_ context.Context)                                  {}
+
+var _ MilvusConnector = (*mockMilvusConnector)(nil)
+var _ MilvusConnector = (*MilvusConnectorImpl)(nil)

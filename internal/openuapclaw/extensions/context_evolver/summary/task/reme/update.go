@@ -97,17 +97,23 @@ type PersistMemoryOp struct {
 	helper *cepersistence.MemoryPersistenceHelper
 }
 
+// ──────────────────────────── 常量 ────────────────────────────
+
+// remeAlgoName ReMe 持久化算法名。
+// 对齐 Python PersistMemoryOp._ALGO_NAME = "reme"。
+const remeAlgoName = "reme"
+
 // ──────────────────────────── 导出函数 ────────────────────────────
 
 // NewTrajectoryPreprocessOp 创建轨迹预处理操作。
 func NewTrajectoryPreprocessOp(sc *cecontext.ServiceContext) *TrajectoryPreprocessOp {
-	return &TrajectoryPreprocessOp{OpBase: *op.NewOpBase(sc)}
+	return &TrajectoryPreprocessOp{OpBase: *op.NewNamedOpBase(sc, "TrajectoryPreprocessOp", nil)}
 }
 
 // NewSuccessExtractionOp 创建成功轨迹经验提取操作。
 func NewSuccessExtractionOp(sc *cecontext.ServiceContext, useExtraction bool) *SuccessExtractionOp {
 	return &SuccessExtractionOp{
-		OpBase:        *op.NewOpBase(sc),
+		OpBase:        *op.NewNamedOpBase(sc, "SuccessExtractionOp", map[string]any{"use_extraction": useExtraction}),
 		useExtraction: useExtraction,
 		prompts:       ReMeSummaryDefaultPrompts,
 	}
@@ -116,7 +122,7 @@ func NewSuccessExtractionOp(sc *cecontext.ServiceContext, useExtraction bool) *S
 // NewFailureExtractionOp 创建失败轨迹经验提取操作。
 func NewFailureExtractionOp(sc *cecontext.ServiceContext, useExtraction bool) *FailureExtractionOp {
 	return &FailureExtractionOp{
-		OpBase:        *op.NewOpBase(sc),
+		OpBase:        *op.NewNamedOpBase(sc, "FailureExtractionOp", map[string]any{"use_extraction": useExtraction}),
 		useExtraction: useExtraction,
 		prompts:       ReMeSummaryDefaultPrompts,
 	}
@@ -125,7 +131,7 @@ func NewFailureExtractionOp(sc *cecontext.ServiceContext, useExtraction bool) *F
 // NewComparativeExtractionOp 创建对比经验提取操作。
 func NewComparativeExtractionOp(sc *cecontext.ServiceContext, useExtraction bool) *ComparativeExtractionOp {
 	return &ComparativeExtractionOp{
-		OpBase:        *op.NewOpBase(sc),
+		OpBase:        *op.NewNamedOpBase(sc, "ComparativeExtractionOp", map[string]any{"use_extraction": useExtraction}),
 		useExtraction: useExtraction,
 		prompts:       ReMeSummaryDefaultPrompts,
 	}
@@ -134,7 +140,7 @@ func NewComparativeExtractionOp(sc *cecontext.ServiceContext, useExtraction bool
 // NewComparativeAllExtractionOp 创建全量对比经验提取操作。
 func NewComparativeAllExtractionOp(sc *cecontext.ServiceContext, useExtraction bool) *ComparativeAllExtractionOp {
 	return &ComparativeAllExtractionOp{
-		OpBase:        *op.NewOpBase(sc),
+		OpBase:        *op.NewNamedOpBase(sc, "ComparativeAllExtractionOp", map[string]any{"use_extraction": useExtraction}),
 		useExtraction: useExtraction,
 		prompts:       ReMeSummaryDefaultPrompts,
 	}
@@ -143,7 +149,7 @@ func NewComparativeAllExtractionOp(sc *cecontext.ServiceContext, useExtraction b
 // NewMemoryValidationOp 创建记忆校验操作。
 func NewMemoryValidationOp(sc *cecontext.ServiceContext, useValidation bool) *MemoryValidationOp {
 	return &MemoryValidationOp{
-		OpBase:        *op.NewOpBase(sc),
+		OpBase:        *op.NewNamedOpBase(sc, "MemoryValidationOp", map[string]any{"use_validation": useValidation}),
 		useValidation: useValidation,
 		prompts:       ReMeSummaryDefaultPrompts,
 	}
@@ -152,7 +158,10 @@ func NewMemoryValidationOp(sc *cecontext.ServiceContext, useValidation bool) *Me
 // NewMemoryDeduplicationOp 创建记忆去重操作。
 func NewMemoryDeduplicationOp(sc *cecontext.ServiceContext, useDeduplication bool, similarityThreshold float64) *MemoryDeduplicationOp {
 	return &MemoryDeduplicationOp{
-		OpBase:              *op.NewOpBase(sc),
+		OpBase: *op.NewNamedOpBase(sc, "MemoryDeduplicationOp", map[string]any{
+			"use_deduplication":    useDeduplication,
+			"similarity_threshold": similarityThreshold,
+		}),
 		useDeduplication:    useDeduplication,
 		similarityThreshold: similarityThreshold,
 	}
@@ -160,20 +169,37 @@ func NewMemoryDeduplicationOp(sc *cecontext.ServiceContext, useDeduplication boo
 
 // NewUpdateVectorStoreOp 创建向量存储更新操作。
 func NewUpdateVectorStoreOp(sc *cecontext.ServiceContext) *UpdateVectorStoreOp {
-	return &UpdateVectorStoreOp{OpBase: *op.NewOpBase(sc)}
+	return &UpdateVectorStoreOp{OpBase: *op.NewNamedOpBase(sc, "UpdateVectorStoreOp", nil)}
 }
 
 // NewPersistMemoryOp 创建记忆持久化操作。
 func NewPersistMemoryOp(sc *cecontext.ServiceContext, helper *cepersistence.MemoryPersistenceHelper) *PersistMemoryOp {
+	params := map[string]any{
+		"persist_type":      "auto",
+		"persist_path":      "./memories/{algo_name}/{user_id}.json",
+		"milvus_host":       "localhost",
+		"milvus_port":       19530,
+		"milvus_collection": "vector_nodes",
+	}
+	if helper != nil {
+		params = map[string]any{
+			"persist_type":      helper.PersistType(),
+			"persist_path":      helper.PersistPath(),
+			"milvus_host":       helper.MilvusHost(),
+			"milvus_port":       helper.MilvusPort(),
+			"milvus_collection": helper.MilvusCollection(),
+		}
+	}
 	return &PersistMemoryOp{
-		OpBase: *op.NewOpBase(sc),
+		OpBase: *op.NewNamedOpBase(sc, "PersistMemoryOp", params),
 		helper: helper,
 	}
 }
 
 // Execute 执行轨迹预处理，按分数分组。
 // 对齐 Python TrajectoryPreprocessOp.async_execute。
-func (op *TrajectoryPreprocessOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) error {
+func (op *TrajectoryPreprocessOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) (err error) {
+	defer op.Trace(&err)()
 	trajectories, _ := cecontext.GetTyped[[]string](rc, "trajectories")
 	score, _ := cecontext.GetTyped[[]float64](rc, "score")
 	// Python: threshold = context.get("threshold", 1) —— 只在键缺失时取默认值，
@@ -224,7 +250,8 @@ func (op *TrajectoryPreprocessOp) Execute(ctx context.Context, rc *cecontext.Run
 
 // Execute 执行成功轨迹经验提取。
 // 对齐 Python SuccessExtractionOp.async_execute。
-func (op *SuccessExtractionOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) error {
+func (op *SuccessExtractionOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) (err error) {
+	defer op.Trace(&err)()
 	if !op.useExtraction {
 		rc.Set("success_memories", []*ceschema.ReMeMemory{})
 		return nil
@@ -279,11 +306,11 @@ func (op *SuccessExtractionOp) Execute(ctx context.Context, rc *cecontext.Runtim
 				UpdatedAt:  time.Now().UTC(),
 				Metadata: ceschema.ReMeMemoryMetadata{
 					Tags:       getStringSliceFromMap(expData, "tags"),
-					StepType:   getStringFromMap(expData, "step_type", ""),
+					StepType:   ptrString(getStringFromMap(expData, "step_type", "")),
 					ToolsUsed:  getStringSliceFromMap(expData, "tools_used"),
-					Confidence: getFloatFromMap(expData, "confidence", 1.0),
+					Confidence: ptrFloat(getFloatFromMap(expData, "confidence", 1.0)),
 					Freq:       0,
-					Utility:    0,
+					Utility:    ptrFloat(0),
 				},
 			}
 			if memory.WhenToUse == "" || memory.Content == "" {
@@ -304,7 +331,8 @@ func (op *SuccessExtractionOp) Execute(ctx context.Context, rc *cecontext.Runtim
 
 // Execute 执行失败轨迹经验提取。
 // 对齐 Python FailureExtractionOp.async_execute。
-func (op *FailureExtractionOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) error {
+func (op *FailureExtractionOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) (err error) {
+	defer op.Trace(&err)()
 	if !op.useExtraction {
 		rc.Set("failure_memories", []*ceschema.ReMeMemory{})
 		return nil
@@ -359,11 +387,11 @@ func (op *FailureExtractionOp) Execute(ctx context.Context, rc *cecontext.Runtim
 				UpdatedAt:  time.Now().UTC(),
 				Metadata: ceschema.ReMeMemoryMetadata{
 					Tags:       getStringSliceFromMap(expData, "tags"),
-					StepType:   getStringFromMap(expData, "step_type", ""),
+					StepType:   ptrString(getStringFromMap(expData, "step_type", "")),
 					ToolsUsed:  getStringSliceFromMap(expData, "tools_used"),
-					Confidence: getFloatFromMap(expData, "confidence", 1.0),
+					Confidence: ptrFloat(getFloatFromMap(expData, "confidence", 1.0)),
 					Freq:       0,
-					Utility:    0,
+					Utility:    ptrFloat(0),
 				},
 			}
 			if memory.WhenToUse == "" || memory.Content == "" {
@@ -384,7 +412,8 @@ func (op *FailureExtractionOp) Execute(ctx context.Context, rc *cecontext.Runtim
 
 // Execute 执行对比经验提取（高低分轨迹对比）。
 // 对齐 Python ComparativeExtractionOp.async_execute。
-func (op *ComparativeExtractionOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) error {
+func (op *ComparativeExtractionOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) (err error) {
+	defer op.Trace(&err)()
 	if !op.useExtraction {
 		rc.Set("comparative_memories", []*ceschema.ReMeMemory{})
 		return nil
@@ -474,11 +503,11 @@ func (op *ComparativeExtractionOp) Execute(ctx context.Context, rc *cecontext.Ru
 			UpdatedAt:  time.Now().UTC(),
 			Metadata: ceschema.ReMeMemoryMetadata{
 				Tags:       getStringSliceFromMap(expData, "tags"),
-				StepType:   getStringFromMap(expData, "step_type", ""),
+				StepType:   ptrString(getStringFromMap(expData, "step_type", "")),
 				ToolsUsed:  getStringSliceFromMap(expData, "tools_used"),
-				Confidence: getFloatFromMap(expData, "confidence", 1.0),
+				Confidence: ptrFloat(getFloatFromMap(expData, "confidence", 1.0)),
 				Freq:       0,
-				Utility:    0,
+				Utility:    ptrFloat(0),
 			},
 		}
 		if memory.WhenToUse == "" || memory.Content == "" {
@@ -494,7 +523,8 @@ func (op *ComparativeExtractionOp) Execute(ctx context.Context, rc *cecontext.Ru
 
 // Execute 执行全量对比经验提取。
 // 对齐 Python ComparativeAllExtractionOp.async_execute。
-func (op *ComparativeAllExtractionOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) error {
+func (op *ComparativeAllExtractionOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) (err error) {
+	defer op.Trace(&err)()
 	if !op.useExtraction {
 		rc.Set("comparative_memories", []*ceschema.ReMeMemory{})
 		return nil
@@ -551,11 +581,11 @@ func (op *ComparativeAllExtractionOp) Execute(ctx context.Context, rc *cecontext
 			UpdatedAt:  time.Now().UTC(),
 			Metadata: ceschema.ReMeMemoryMetadata{
 				Tags:       getStringSliceFromMap(expData, "tags"),
-				StepType:   getStringFromMap(expData, "step_type", ""),
+				StepType:   ptrString(getStringFromMap(expData, "step_type", "")),
 				ToolsUsed:  getStringSliceFromMap(expData, "tools_used"),
-				Confidence: getFloatFromMap(expData, "confidence", 1.0),
+				Confidence: ptrFloat(getFloatFromMap(expData, "confidence", 1.0)),
 				Freq:       0,
-				Utility:    0,
+				Utility:    ptrFloat(0),
 			},
 		}
 		if memory.WhenToUse == "" || memory.Content == "" {
@@ -571,7 +601,8 @@ func (op *ComparativeAllExtractionOp) Execute(ctx context.Context, rc *cecontext
 
 // Execute 执行记忆校验，过滤低质量记忆。
 // 对齐 Python MemoryValidationOp.async_execute。
-func (op *MemoryValidationOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) error {
+func (op *MemoryValidationOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) (err error) {
+	defer op.Trace(&err)()
 	successMemories, _ := cecontext.GetTyped[[]*ceschema.ReMeMemory](rc, "success_memories")
 	failureMemories, _ := cecontext.GetTyped[[]*ceschema.ReMeMemory](rc, "failure_memories")
 	comparativeMemories, _ := cecontext.GetTyped[[]*ceschema.ReMeMemory](rc, "comparative_memories")
@@ -598,6 +629,7 @@ func (op *MemoryValidationOp) Execute(ctx context.Context, rc *cecontext.Runtime
 	}
 
 	var validated []*ceschema.ReMeMemory
+	logger.Info(logComponent).Msg(fmt.Sprintf("Validating %d memories", len(allMemories)))
 	for _, memory := range allMemories {
 		valid, score, reason := op.validateMemory(ctx, llm, memory)
 		if valid {
@@ -611,12 +643,14 @@ func (op *MemoryValidationOp) Execute(ctx context.Context, rc *cecontext.Runtime
 	}
 
 	rc.Set("validated_memories", validated)
+	logger.Info(logComponent).Msg(fmt.Sprintf("Validated %d out of %d memories", len(validated), len(allMemories)))
 	return nil
 }
 
 // Execute 执行记忆去重，基于 embedding 相似度。
 // 对齐 Python MemoryDeduplicationOp.async_execute。
-func (op *MemoryDeduplicationOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) error {
+func (op *MemoryDeduplicationOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) (err error) {
+	defer op.Trace(&err)()
 	memories, _ := cecontext.GetTyped[[]*ceschema.ReMeMemory](rc, "validated_memories")
 	userID, _ := cecontext.GetTyped[string](rc, "user_id")
 	if userID == "" {
@@ -643,13 +677,25 @@ func (op *MemoryDeduplicationOp) Execute(ctx context.Context, rc *cecontext.Runt
 	}
 	vectorStore := op.VectorStore()
 
-	// 获取已有记忆的 embeddings
+	// 对齐 Python: async_search(dummy_embedding=[0.0]*2560, top_k=1000, filter)
+	logger.Info(logComponent).Msg(fmt.Sprintf("Starting deduplication for %d memories", len(memories)))
+
+	// 获取已有记忆的 embeddings（历史上 Python 用 dummy 向量检索绕开无列出接口，
+	// 这里严格对齐其 mask：全零 2560 维 + top_k=1000 + metadata_filter）
 	var existingEmbeddings [][]float64
 	if vectorStore != nil {
-		existingNodes := vectorStore.GetAll(map[string]any{"workspace_id": userID, "type": "reme_memory"})
-		for _, node := range existingNodes {
-			if node.Embedding != nil {
-				existingEmbeddings = append(existingEmbeddings, node.Embedding)
+		dummyEmbedding := make([]float64, 2560)
+		existingNodes, existingErr := vectorStore.Search(ctx, dummyEmbedding, 1000, map[string]any{
+			"workspace_id": userID,
+			"type":         "reme_memory",
+		})
+		if existingErr != nil {
+			logger.Warn(logComponent).Err(existingErr).Msg("Failed to retrieve existing memory embeddings")
+		} else {
+			for _, node := range existingNodes {
+				if node.Embedding != nil {
+					existingEmbeddings = append(existingEmbeddings, node.Embedding)
+				}
 			}
 		}
 	}
@@ -709,12 +755,14 @@ func (op *MemoryDeduplicationOp) Execute(ctx context.Context, rc *cecontext.Runt
 
 	rc.Set("deduplicated_memories", uniqueMemories)
 	rc.Set("duplicate_count", duplicateCount)
+	logger.Info(logComponent).Msg(fmt.Sprintf("Deduplicated %d memories to %d (removed %d duplicates)", len(memories), len(uniqueMemories), duplicateCount))
 	return nil
 }
 
 // Execute 执行向量存储更新，将记忆写入向量库。
 // 对齐 Python UpdateVectorStoreOp.async_execute。
-func (op *UpdateVectorStoreOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) error {
+func (op *UpdateVectorStoreOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) (err error) {
+	defer op.Trace(&err)()
 	memories, _ := cecontext.GetTyped[[]*ceschema.ReMeMemory](rc, "deduplicated_memories")
 	userID, _ := cecontext.GetTyped[string](rc, "user_id")
 	if userID == "" {
@@ -744,6 +792,7 @@ func (op *UpdateVectorStoreOp) Execute(ctx context.Context, rc *cecontext.Runtim
 		memory.WorkspaceID = userID
 		contents[i] = memory.WhenToUse
 	}
+	logger.Info(logComponent).Msg(fmt.Sprintf("Storing %d ReMe memories to vector store...", len(memories)))
 
 	embeddings, err := embeddingModel.EmbedBatch(ctx, contents)
 	if err != nil {
@@ -762,6 +811,7 @@ func (op *UpdateVectorStoreOp) Execute(ctx context.Context, rc *cecontext.Runtim
 			logger.Warn(logComponent).Err(err).Str("node_id", node.ID).Msg("Failed to upsert vector node")
 			continue
 		}
+		logger.Debug(logComponent).Str("node_id", node.ID).Msg(fmt.Sprintf("Stored ReMe memory: %s", node.ID))
 		memoryIDs = append(memoryIDs, node.ID)
 		storedCount++
 	}
@@ -769,12 +819,14 @@ func (op *UpdateVectorStoreOp) Execute(ctx context.Context, rc *cecontext.Runtim
 	rc.Set("stored_count", storedCount)
 	rc.Set("memory_ids", memoryIDs)
 	rc.Set("memories", memories)
+	logger.Info(logComponent).Msg(fmt.Sprintf("Successfully stored %d ReMe memories in vector store", storedCount))
 	return nil
 }
 
 // Execute 执行记忆持久化，将向量节点保存到外部存储。
 // 对齐 Python PersistMemoryOp.async_execute。
-func (op *PersistMemoryOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) error {
+func (op *PersistMemoryOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) (err error) {
+	defer op.Trace(&err)()
 	userID, _ := cecontext.GetTyped[string](rc, "user_id")
 	if userID == "" {
 		userID = "default"
@@ -801,7 +853,7 @@ func (op *PersistMemoryOp) Execute(ctx context.Context, rc *cecontext.RuntimeCon
 	}
 
 	if op.helper != nil {
-		if err := op.helper.Save(ctx, userID, "reme", nodesDict); err != nil {
+		if err := op.helper.Save(ctx, userID, remeAlgoName, nodesDict); err != nil {
 			return fmt.Errorf("failed to persist memories: %w", err)
 		}
 	}
@@ -816,6 +868,11 @@ func (op *PersistMemoryOp) Execute(ctx context.Context, rc *cecontext.RuntimeCon
 	return nil
 }
 
+// Helper 返回持久化助手（对齐 Python PersistMemoryOp.helper 属性）。
+func (op *PersistMemoryOp) Helper() *cepersistence.MemoryPersistenceHelper {
+	return op.helper
+}
+
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
 // validateMemory 校验单条记忆质量。
@@ -828,41 +885,46 @@ func (op *MemoryValidationOp) validateMemory(ctx context.Context, llm cecontext.
 		"TaskMemoryContent": memory.Content,
 	}); err != nil {
 		logger.Error(logComponent).Err(err).Msg("Failed to execute memory validation prompt template")
-		return false, 0, fmt.Sprintf("template execute failed: %v", err)
+		return false, 0, fmt.Sprintf("LLM validation error: %v", err)
 	}
 	userPrompt := buf.String()
 	response, err := llm.Generate(ctx, userPrompt)
 	if err != nil {
-		logger.Error(logComponent).Err(err).Msg("LLM validation failed")
-		return false, 0, fmt.Sprintf("LLM generate failed: %v", err)
+		logger.Error(logComponent).Err(err).Msg("LLM validation failed for memory")
+		return false, 0, fmt.Sprintf("LLM validation error: %v", err)
 	}
 
 	// 提取 ```json 代码块
 	jsonBlocks := jsonBlockPattern.FindAllStringSubmatch(response, -1)
-	jsonStr := ""
-	if len(jsonBlocks) > 0 {
-		jsonStr = jsonBlocks[0][1]
-	} else {
-		// fallback: 尝试直接解析整个响应
-		jsonStr = response
-	}
-
 	var result map[string]any
-	if err := json.Unmarshal([]byte(jsonStr), &result); err != nil {
-		return false, 0, fmt.Sprintf("JSON parse failed: %v", err)
-	}
-
-	isValid, _ := result["is_valid"].(bool)
-	score := getFloatFromMap(result, "score", 0)
-	reason := getStringFromMap(result, "reason", "")
-
-	if !isValid || score < 0.5 {
-		if reason == "" {
-			reason = getStringFromMap(result, "feedback", "score too low or invalid")
+	if len(jsonBlocks) > 0 {
+		if err := json.Unmarshal([]byte(jsonBlocks[0][1]), &result); err != nil {
+			logger.Error(logComponent).Err(err).Msg("Failed to parse validation JSON block")
+			return false, 0, fmt.Sprintf("LLM validation error: %v", err)
 		}
-		return false, score, reason
+	} else {
+		// fallback: 尝试直接解析整个响应；解析失败按 Python parsed={} 处理
+		if err := json.Unmarshal([]byte(response), &result); err != nil {
+			result = map[string]any{}
+		}
+	}
+	if result == nil {
+		result = map[string]any{}
 	}
 
+	isValid := true
+	if rawValid, ok := result["is_valid"]; ok {
+		if b, ok := rawValid.(bool); ok {
+			isValid = b
+		} else {
+			isValid = false
+		}
+	}
+	score := getFloatFromMap(result, "score", 0.5)
+	valid := isValid && score >= 0.5
+	if !valid {
+		return false, score, fmt.Sprintf("Low validation score (%.2f) or marked as invalid", score)
+	}
 	return true, score, ""
 }
 
@@ -873,6 +935,12 @@ func (op *PersistMemoryOp) persistType() string {
 	}
 	return "none"
 }
+
+// ptrString 取字符串指针（用于可选字段构造）。
+func ptrString(s string) *string { return &s }
+
+// ptrFloat 取浮点数指针（用于可选字段构造）。
+func ptrFloat(f float64) *float64 { return &f }
 
 // getStringFromMap 从 map[string]any 中安全获取字符串字段。
 func getStringFromMap(m map[string]any, key, defaultVal string) string {

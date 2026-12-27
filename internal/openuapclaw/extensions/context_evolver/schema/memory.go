@@ -22,6 +22,14 @@ type MemoryInterface interface {
 	ToVectorNode() *coreschema.VectorNode
 }
 
+// DefaultWorkspaceID 默认工作空间标识，对齐 Python BaseMemory.workspace_id 默认值。
+const DefaultWorkspaceID = "default"
+
+// NewBaseMemory 创建 BaseMemory；空 workspace_id 归一为默认值 "default"。
+func NewBaseMemory(workspaceID string) BaseMemory {
+	return BaseMemory{WorkspaceID: normalizeWorkspaceID(workspaceID)}
+}
+
 // BaseMemory 记忆类型的公共基类。
 // 对齐 Python io_schema.BaseMemory(BaseModel)，各 Memory 类型嵌入此结构体。
 // Python 中 BaseMemory 含 workspace_id 字段（默认 "default"），
@@ -123,16 +131,16 @@ type PersonalMemory struct {
 type ReMeMemoryMetadata struct {
 	// Tags 记忆标签，默认空列表
 	Tags []string `json:"tags"`
-	// StepType 步骤类型，可选
-	StepType string `json:"step_type"`
+	// StepType 步骤类型，可选；nil 对齐 Python None
+	StepType *string `json:"step_type"`
 	// ToolsUsed 使用的工具，默认空列表
 	ToolsUsed []string `json:"tools_used"`
-	// Confidence 置信度，可选
-	Confidence float64 `json:"confidence"`
+	// Confidence 置信度，可选；nil 对齐 Python None
+	Confidence *float64 `json:"confidence"`
 	// Freq 使用频率，默认 0
 	Freq int `json:"freq"`
-	// Utility 效用分数，可选
-	Utility float64 `json:"utility"`
+	// Utility 效用分数，可选；nil 对齐 Python None
+	Utility *float64 `json:"utility"`
 }
 
 // ReMeMemory ReMe 算法的记忆类型。
@@ -164,17 +172,15 @@ func NewACEMemoryFromVectorNode(node *coreschema.VectorNode) *ACEMemory {
 	updatedAt := parseTimeField(metadata, "updated_at")
 
 	return &ACEMemory{
-		BaseMemory: BaseMemory{
-			WorkspaceID: getStringField(metadata, "workspace_id", "default"),
-		},
-		ID:        getStringField(metadata, "id", ""),
-		Section:   getStringField(metadata, "section", ""),
-		Content:   getStringField(metadata, "content", ""),
-		Helpful:   getIntField(metadata, "helpful"),
-		Harmful:   getIntField(metadata, "harmful"),
-		Neutral:   getIntField(metadata, "neutral"),
-		CreatedAt: createdAt,
-		UpdatedAt: updatedAt,
+		BaseMemory: NewBaseMemory(getStringField(metadata, "workspace_id", "default")),
+		ID:         getStringField(metadata, "id", ""),
+		Section:    getStringField(metadata, "section", ""),
+		Content:    getStringField(metadata, "content", ""),
+		Helpful:    getIntField(metadata, "helpful"),
+		Harmful:    getIntField(metadata, "harmful"),
+		Neutral:    getIntField(metadata, "neutral"),
+		CreatedAt:  createdAt,
+		UpdatedAt:  updatedAt,
 	}
 }
 
@@ -199,12 +205,10 @@ func NewReasoningBankMemoryFromVectorNode(node *coreschema.VectorNode) *Reasonin
 	}
 
 	return &ReasoningBankMemory{
-		BaseMemory: BaseMemory{
-			WorkspaceID: getStringField(metadata, "workspace_id", "default"),
-		},
-		Query:  getStringField(metadata, "query", ""),
-		Memory: memoryItems,
-		Label:  label,
+		BaseMemory: NewBaseMemory(getStringField(metadata, "workspace_id", "default")),
+		Query:      getStringField(metadata, "query", ""),
+		Memory:     memoryItems,
+		Label:      label,
 	}
 }
 
@@ -232,15 +236,13 @@ func NewReMeMemoryFromVectorNode(node *coreschema.VectorNode) *ReMeMemory {
 	}
 
 	return &ReMeMemory{
-		BaseMemory: BaseMemory{
-			WorkspaceID: getStringField(metadata, "workspace_id", ""),
-		},
-		WhenToUse: getStringField(metadata, "when_to_use", ""),
-		Content:   getStringField(metadata, "content", ""),
-		Score:     getFloatField(metadata, "score"),
-		CreatedAt: createdAt,
-		UpdatedAt: updatedAt,
-		Metadata:  memMetadata,
+		BaseMemory: NewBaseMemory(getStringField(metadata, "workspace_id", "default")),
+		WhenToUse:  getStringField(metadata, "when_to_use", ""),
+		Content:    getStringField(metadata, "content", ""),
+		Score:      getFloatField(metadata, "score"),
+		CreatedAt:  createdAt,
+		UpdatedAt:  updatedAt,
+		Metadata:   memMetadata,
 	}
 }
 
@@ -249,9 +251,7 @@ func NewReMeMemoryFromVectorNode(node *coreschema.VectorNode) *ReMeMemory {
 func NewTaskMemoryFromVectorNode(node *coreschema.VectorNode) *TaskMemory {
 	metadata := node.Metadata
 	return &TaskMemory{
-		BaseMemory: BaseMemory{
-			WorkspaceID: getStringField(metadata, "workspace_id", "default"),
-		},
+		BaseMemory:   NewBaseMemory(getStringField(metadata, "workspace_id", "default")),
 		Content:      getStringField(metadata, "content", ""),
 		WhenToUse:    getStringField(metadata, "when_to_use", ""),
 		HelpfulCount: getIntField(metadata, "helpful_count"),
@@ -263,14 +263,15 @@ func NewTaskMemoryFromVectorNode(node *coreschema.VectorNode) *TaskMemory {
 // ToVectorNode 实现 MemoryInterface 接口。
 // 对齐 Python TaskMemory.to_vector_node()。
 func (m TaskMemory) ToVectorNode() *coreschema.VectorNode {
+	workspaceID := normalizeWorkspaceID(m.WorkspaceID)
 	contentHash := md5Hash(m.Content)
-	nodeID := fmt.Sprintf("task_%s_%s", m.WorkspaceID, contentHash)
+	nodeID := fmt.Sprintf("task_%s_%s", workspaceID, contentHash)
 	embeddingContent := fmt.Sprintf("When to use: %s\n\nContent: %s", m.WhenToUse, m.Content)
 	metadata := map[string]any{
 		"type":          "task_memory",
 		"when_to_use":   m.WhenToUse,
 		"content":       m.Content,
-		"workspace_id":  m.WorkspaceID,
+		"workspace_id":  workspaceID,
 		"helpful_count": m.HelpfulCount,
 		"harmful_count": m.HarmfulCount,
 		"section":       m.Section,
@@ -295,9 +296,7 @@ func NewPersonalMemoryFromVectorNode(node *coreschema.VectorNode) *PersonalMemor
 		}
 	}
 	return &PersonalMemory{
-		BaseMemory: BaseMemory{
-			WorkspaceID: getStringField(metadata, "workspace_id", "default"),
-		},
+		BaseMemory:        NewBaseMemory(getStringField(metadata, "workspace_id", "default")),
 		Content:           getStringField(metadata, "content", ""),
 		Target:            getStringField(metadata, "target", ""),
 		ReflectionSubject: refl,
@@ -307,8 +306,9 @@ func NewPersonalMemoryFromVectorNode(node *coreschema.VectorNode) *PersonalMemor
 // ToVectorNode 实现 MemoryInterface 接口。
 // 对齐 Python PersonalMemory.to_vector_node()。
 func (m PersonalMemory) ToVectorNode() *coreschema.VectorNode {
+	workspaceID := normalizeWorkspaceID(m.WorkspaceID)
 	contentHash := md5Hash(m.Content)
-	nodeID := fmt.Sprintf("personal_%s_%s", m.WorkspaceID, contentHash)
+	nodeID := fmt.Sprintf("personal_%s_%s", workspaceID, contentHash)
 	embeddingContent := fmt.Sprintf("About: %s\n\nContent: %s", m.Target, m.Content)
 	var refl any
 	if m.ReflectionSubject != nil {
@@ -318,7 +318,7 @@ func (m PersonalMemory) ToVectorNode() *coreschema.VectorNode {
 		"type":               "personal_memory",
 		"target":             m.Target,
 		"content":            m.Content,
-		"workspace_id":       m.WorkspaceID,
+		"workspace_id":       workspaceID,
 		"reflection_subject": refl,
 	}
 	return coreschema.NewVectorNode(nodeID, embeddingContent, nil, metadata)
@@ -355,10 +355,18 @@ func VectorNodeToMemory(node *coreschema.VectorNode) (MemoryInterface, error) {
 }
 
 // GetWorkspaceID 实现 MemoryInterface 接口。
-// 对齐 Python BaseMemory.workspace_id 属性访问。
+// 对齐 Python BaseMemory.workspace_id 属性访问；零值归一为 "default"。
 // 使用值接收者：不修改接收者，且值类型 ACEMemory 需满足 MemoryInterface 约束（SummarizeResponse[T MemoryInterface]）。
 func (b BaseMemory) GetWorkspaceID() string {
-	return b.WorkspaceID
+	return normalizeWorkspaceID(b.WorkspaceID)
+}
+
+// normalizeWorkspaceID 空 workspace_id 归一为 Python 默认值 "default"。
+func normalizeWorkspaceID(id string) string {
+	if id == "" {
+		return DefaultWorkspaceID
+	}
+	return id
 }
 
 // ToVectorNode 实现 MemoryInterface 接口。
@@ -366,8 +374,9 @@ func (b BaseMemory) GetWorkspaceID() string {
 // metadata.type = "ace_memory"，向量嵌入内容 = Content。
 // 使用值接收者：不修改接收者，且值类型需满足 MemoryInterface 约束。
 func (m ACEMemory) ToVectorNode() *coreschema.VectorNode {
+	workspaceID := normalizeWorkspaceID(m.WorkspaceID)
 	// 对齐 Python: node_id = f"ace_{self.workspace_id}_{self.id}"
-	nodeID := fmt.Sprintf("ace_%s_%s", m.WorkspaceID, m.ID)
+	nodeID := fmt.Sprintf("ace_%s_%s", workspaceID, m.ID)
 
 	// 对齐 Python: embedding_content = self.content
 	embeddingContent := m.Content
@@ -383,7 +392,7 @@ func (m ACEMemory) ToVectorNode() *coreschema.VectorNode {
 		"neutral":      m.Neutral,
 		"created_at":   formatTimeField(m.CreatedAt),
 		"updated_at":   formatTimeField(m.UpdatedAt),
-		"workspace_id": m.WorkspaceID,
+		"workspace_id": workspaceID,
 	}
 
 	return coreschema.NewVectorNode(nodeID, embeddingContent, nil, metadata)
@@ -394,6 +403,7 @@ func (m ACEMemory) ToVectorNode() *coreschema.VectorNode {
 // metadata.type = "reasoning_bank_memory"，向量嵌入内容 = Query。
 // 使用值接收者：不修改接收者，且值类型需满足 MemoryInterface 约束。
 func (m ReasoningBankMemory) ToVectorNode() *coreschema.VectorNode {
+	workspaceID := normalizeWorkspaceID(m.WorkspaceID)
 	// 对齐 Python: combined = f"{self.query}|{self.memory[0].title}" if self.memory else self.query
 	combined := m.Query
 	if len(m.Memory) > 0 {
@@ -402,7 +412,7 @@ func (m ReasoningBankMemory) ToVectorNode() *coreschema.VectorNode {
 
 	// 对齐 Python: content_hash = hashlib.md5(combined.encode()).hexdigest()
 	contentHash := md5Hash(combined)
-	nodeID := fmt.Sprintf("reasoning_bank_%s_%s", m.WorkspaceID, contentHash)
+	nodeID := fmt.Sprintf("reasoning_bank_%s_%s", workspaceID, contentHash)
 
 	// 对齐 Python: embedding_content = self.query
 	embeddingContent := m.Query
@@ -426,7 +436,7 @@ func (m ReasoningBankMemory) ToVectorNode() *coreschema.VectorNode {
 		"query":        m.Query,
 		"memory":       memoryData,
 		"label":        m.Label,
-		"workspace_id": m.WorkspaceID,
+		"workspace_id": workspaceID,
 	}
 
 	return coreschema.NewVectorNode(nodeID, embeddingContent, nil, metadata)
@@ -437,9 +447,10 @@ func (m ReasoningBankMemory) ToVectorNode() *coreschema.VectorNode {
 // metadata.type = "reme_memory"，向量嵌入内容 = WhenToUse。
 // 使用值接收者：不修改接收者，且值类型需满足 MemoryInterface 约束。
 func (m ReMeMemory) ToVectorNode() *coreschema.VectorNode {
+	workspaceID := normalizeWorkspaceID(m.WorkspaceID)
 	// 对齐 Python: node_id = f"reme_{self.workspace_id}_{hashlib.md5(self.when_to_use.encode()).hexdigest()[:12]}"
 	contentHash := md5Hash(m.WhenToUse)[:12]
-	nodeID := fmt.Sprintf("reme_%s_%s", m.WorkspaceID, contentHash)
+	nodeID := fmt.Sprintf("reme_%s_%s", workspaceID, contentHash)
 
 	// 对齐 Python: embedding_content = self.when_to_use
 	embeddingContent := m.WhenToUse
@@ -452,14 +463,14 @@ func (m ReMeMemory) ToVectorNode() *coreschema.VectorNode {
 		"score":        m.Score,
 		"created_at":   formatTimeField(m.CreatedAt),
 		"updated_at":   formatTimeField(m.UpdatedAt),
-		"workspace_id": m.WorkspaceID,
+		"workspace_id": workspaceID,
 		"metadata": map[string]any{
 			"tags":       m.Metadata.Tags,
-			"step_type":  m.Metadata.StepType,
+			"step_type":  optionalStringValue(m.Metadata.StepType),
 			"tools_used": m.Metadata.ToolsUsed,
-			"confidence": m.Metadata.Confidence,
+			"confidence": optionalFloatValue(m.Metadata.Confidence),
 			"freq":       m.Metadata.Freq,
-			"utility":    m.Metadata.Utility,
+			"utility":    optionalFloatValue(m.Metadata.Utility),
 		},
 	}
 
@@ -606,14 +617,79 @@ func parseReMeMemoryMetadata(m map[string]any) ReMeMemoryMetadata {
 	tags := parseStringSlice(m, "tags")
 	toolsUsed := parseStringSlice(m, "tools_used")
 
+	stepType := optionalStringField(m, "step_type", "")
+	confidence := optionalFloatField(m, "confidence", 0.0)
+	utility := optionalFloatField(m, "utility", 0.0)
+
 	return ReMeMemoryMetadata{
 		Tags:       tags,
-		StepType:   getStringField(m, "step_type", ""),
+		StepType:   stepType,
 		ToolsUsed:  toolsUsed,
-		Confidence: getFloatField(m, "confidence"),
+		Confidence: confidence,
 		Freq:       getIntField(m, "freq"),
-		Utility:    getFloatField(m, "utility"),
+		Utility:    utility,
 	}
+}
+
+// optionalStringField 解析可选字符串字段：键缺失时用默认值，键存在且值为 nil 时返回 nil。
+func optionalStringField(m map[string]any, key, defaultVal string) *string {
+	v, ok := m[key]
+	if !ok {
+		d := defaultVal
+		return &d
+	}
+	if v == nil {
+		return nil
+	}
+	s := fmt.Sprintf("%v", v)
+	if raw, ok := v.(string); ok {
+		s = raw
+	}
+	return &s
+}
+
+// optionalFloatField 解析可选浮点字段：键缺失时用默认值，键存在且值为 nil 时返回 nil。
+func optionalFloatField(m map[string]any, key string, defaultVal float64) *float64 {
+	v, ok := m[key]
+	if !ok {
+		d := defaultVal
+		return &d
+	}
+	if v == nil {
+		return nil
+	}
+	var f float64
+	switch n := v.(type) {
+	case float64:
+		f = n
+	case int:
+		f = float64(n)
+	case json.Number:
+		if parsed, err := n.Float64(); err == nil {
+			f = parsed
+		} else {
+			f = defaultVal
+		}
+	default:
+		f = defaultVal
+	}
+	return &f
+}
+
+// optionalStringValue 将 *string 转为 map 输出值（nil→nil，非 nil→字符串）。
+func optionalStringValue(v *string) any {
+	if v == nil {
+		return nil
+	}
+	return *v
+}
+
+// optionalFloatValue 将 *float64 转为 map 输出值（nil→nil，非 nil→数值）。
+func optionalFloatValue(v *float64) any {
+	if v == nil {
+		return nil
+	}
+	return *v
 }
 
 // parseStringSlice 从 metadata 中解析字符串切片。

@@ -97,7 +97,10 @@ const (
 // 对齐 Python ParallelScalingOp(k=3, temperature=0.9)。
 func NewParallelScalingOp(sc *cecontext.ServiceContext, k int, temperature float64) *ParallelScalingOp {
 	return &ParallelScalingOp{
-		OpBase:      *op.NewOpBase(sc),
+		OpBase: *op.NewNamedOpBase(sc, "ParallelScalingOp", map[string]any{
+			"k":           k,
+			"temperature": temperature,
+		}),
 		k:           k,
 		temperature: temperature,
 		prompts:     defaultReasoningBankPrompt,
@@ -108,7 +111,7 @@ func NewParallelScalingOp(sc *cecontext.ServiceContext, k int, temperature float
 // 对齐 Python SequentialScalingOp(k=3)。
 func NewSequentialScalingOp(sc *cecontext.ServiceContext, k int) *SequentialScalingOp {
 	return &SequentialScalingOp{
-		OpBase:  *op.NewOpBase(sc),
+		OpBase:  *op.NewNamedOpBase(sc, "SequentialScalingOp", map[string]any{"k": k}),
 		k:       k,
 		prompts: defaultReasoningBankPrompt,
 	}
@@ -118,7 +121,7 @@ func NewSequentialScalingOp(sc *cecontext.ServiceContext, k int) *SequentialScal
 // 对齐 Python BestOfNOp()。
 func NewBestOfNOp(sc *cecontext.ServiceContext) *BestOfNOp {
 	return &BestOfNOp{
-		OpBase:  *op.NewOpBase(sc),
+		OpBase:  *op.NewNamedOpBase(sc, "BestOfNOp", nil),
 		prompts: defaultReasoningBankPrompt,
 	}
 }
@@ -127,14 +130,15 @@ func NewBestOfNOp(sc *cecontext.ServiceContext) *BestOfNOp {
 // 对齐 Python SelfContrastMemoryOp()。
 func NewSelfContrastMemoryOp(sc *cecontext.ServiceContext) *SelfContrastMemoryOp {
 	return &SelfContrastMemoryOp{
-		OpBase:  *op.NewOpBase(sc),
+		OpBase:  *op.NewNamedOpBase(sc, "SelfContrastMemoryOp", nil),
 		prompts: defaultReasoningBankPrompt,
 	}
 }
 
 // Execute 执行并行缩放，生成 k 条轨迹。
 // 对齐 Python ParallelScalingOp.async_execute。
-func (o *ParallelScalingOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) error {
+func (o *ParallelScalingOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) (err error) {
+	defer o.Trace(&err)()
 	logger.Info(logComponent).Int("k", o.k).Msg("Executing parallel scaling")
 
 	query, _ := cecontext.GetTyped[string](rc, "query")
@@ -191,7 +195,8 @@ func (o *ParallelScalingOp) Execute(ctx context.Context, rc *cecontext.RuntimeCo
 
 // Execute 执行串行缩放，迭代精炼轨迹。
 // 对齐 Python SequentialScalingOp.async_execute。
-func (o *SequentialScalingOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) error {
+func (o *SequentialScalingOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) (err error) {
+	defer o.Trace(&err)()
 	logger.Info(logComponent).Int("k", o.k).Msg("Executing sequential scaling")
 
 	query, _ := cecontext.GetTyped[string](rc, "query")
@@ -255,7 +260,8 @@ func (o *SequentialScalingOp) Execute(ctx context.Context, rc *cecontext.Runtime
 
 // Execute 执行 Best-of-N 评估，选择最优轨迹。
 // 对齐 Python BestOfNOp.async_execute。
-func (o *BestOfNOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) error {
+func (o *BestOfNOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) (err error) {
+	defer o.Trace(&err)()
 	trajectories, ok := cecontext.GetTyped[[]*trajectoryData](rc, "parallel_trajectories")
 	if !ok || len(trajectories) == 0 {
 		return fmt.Errorf("BestOfNOp: parallel_trajectories not set or empty")
@@ -337,7 +343,8 @@ func (o *BestOfNOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) e
 
 // Execute 执行自对比记忆提取。
 // 对齐 Python SelfContrastMemoryOp.async_execute。
-func (o *SelfContrastMemoryOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) error {
+func (o *SelfContrastMemoryOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) (err error) {
+	defer o.Trace(&err)()
 	trajectories, ok := cecontext.GetTyped[[]*trajectoryData](rc, "parallel_trajectories")
 	if !ok || len(trajectories) == 0 {
 		return fmt.Errorf("SelfContrastMemoryOp: parallel_trajectories not set or empty")

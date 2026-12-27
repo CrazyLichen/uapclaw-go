@@ -3,6 +3,7 @@ package worktree
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 
@@ -34,7 +35,7 @@ func TestEnterWorktreeTool_Invoke_已在Worktree(t *testing.T) {
 	mgr := NewWorktreeManager(cfg, &fakeBackend{})
 
 	// 使用 manager 内部的 sessionState 注入 ctx，确保 Invoke 检测到已有 session
-	ctx := WithWorktreeSessionState(context.Background(), mgr.SessionState())
+	ctx := WithWorktreeSessionState(context.Background(), InitWorktreeSessionState())
 
 	// 设置已有 session
 	SetCurrentSession(ctx, &WorktreeSession{WorktreeName: "existing"})
@@ -52,6 +53,9 @@ func TestEnterWorktreeTool_Invoke_已在Worktree(t *testing.T) {
 	if !ok {
 		t.Error("已在 worktree 时应返回 error 字段")
 	} else {
+		if result["success"] != false {
+			t.Errorf("失败应返回 success=false，实际 %v", result["success"])
+		}
 		if !strings.Contains(errVal.(string), "Already in worktree") {
 			t.Errorf("错误信息应包含 'Already in worktree'，实际: %s", errVal)
 		}
@@ -62,7 +66,7 @@ func TestEnterWorktreeTool_Invoke_已在Worktree(t *testing.T) {
 func TestExitWorktreeTool_Invoke_无Session(t *testing.T) {
 	cfg := NewWorktreeConfig()
 	mgr := NewWorktreeManager(cfg, &fakeBackend{})
-	ctx := WithWorktreeSessionState(context.Background(), mgr.SessionState())
+	ctx := WithWorktreeSessionState(context.Background(), InitWorktreeSessionState())
 
 	exitTool := &ExitWorktreeTool{
 		worktreeToolBase: worktreeToolBase{manager: mgr},
@@ -81,7 +85,7 @@ func TestExitWorktreeTool_Invoke_无Session(t *testing.T) {
 func TestExitWorktreeTool_Invoke_无效Action(t *testing.T) {
 	cfg := NewWorktreeConfig()
 	mgr := NewWorktreeManager(cfg, &fakeBackend{})
-	ctx := WithWorktreeSessionState(context.Background(), mgr.SessionState())
+	ctx := WithWorktreeSessionState(context.Background(), InitWorktreeSessionState())
 	SetCurrentSession(ctx, &WorktreeSession{WorktreeName: "test"})
 
 	exitTool := &ExitWorktreeTool{
@@ -98,7 +102,7 @@ func TestExitWorktreeTool_Invoke_无效Action(t *testing.T) {
 func TestEnterWorktreeTool_Invoke_Enter失败(t *testing.T) {
 	cfg := NewWorktreeConfig()
 	mgr := NewWorktreeManager(cfg, &failingBackend{})
-	ctx := WithWorktreeSessionState(context.Background(), mgr.SessionState())
+	ctx := WithWorktreeSessionState(context.Background(), InitWorktreeSessionState())
 
 	enterTool := &EnterWorktreeTool{
 		worktreeToolBase: worktreeToolBase{manager: mgr},
@@ -126,7 +130,7 @@ func (f *failingBackend) Exists(_ context.Context, _ string) bool            { r
 func TestExitWorktreeTool_Invoke_Keep(t *testing.T) {
 	cfg := NewWorktreeConfig()
 	mgr := NewWorktreeManager(cfg, &fakeBackend{})
-	ctx := WithWorktreeSessionState(context.Background(), mgr.SessionState())
+	ctx := WithWorktreeSessionState(context.Background(), InitWorktreeSessionState())
 	SetCurrentSession(ctx, &WorktreeSession{
 		OriginalCWD:    "/home/user/project",
 		WorktreePath:   "/tmp/worktree-test",
@@ -142,11 +146,18 @@ func TestExitWorktreeTool_Invoke_Keep(t *testing.T) {
 	if result == nil {
 		t.Fatal("结果不应为 nil")
 	}
-	if result["action"] != "keep" {
-		t.Errorf("action 期望 keep，实际 %v", result["action"])
+	if result["success"] != true {
+		t.Errorf("成功应返回 success=true，实际 %v", result["success"])
 	}
-	if result["worktree_name"] != "test" {
-		t.Errorf("worktree_name 期望 test，实际 %v", result["worktree_name"])
+	data, ok := result["data"].(map[string]any)
+	if !ok {
+		t.Fatalf("成功结果应包含 data map，实际 %#v", result)
+	}
+	if data["action"] != "keep" {
+		t.Errorf("action 期望 keep，实际 %v", data["action"])
+	}
+	if data["worktree_name"] != "test" {
+		t.Errorf("worktree_name 期望 test，实际 %v", data["worktree_name"])
 	}
 }
 
@@ -174,5 +185,55 @@ func TestRandomSlug_唯一性(t *testing.T) {
 			t.Errorf("随机 slug 重复: %s", slug)
 		}
 		seen[slug] = true
+	}
+}
+
+func TestRandomInt_无越界(t *testing.T) {
+	for _, n := range []int{1, 2, 3, 5, 7, 100} {
+		for i := 0; i < 300; i++ {
+			v := randomInt(n)
+			if v < 0 || v >= n {
+				t.Fatalf("randomInt(%d) = %d 越界", n, v)
+			}
+		}
+	}
+	if randomInt(0) != 0 {
+		t.Error("randomInt(0) 应为 0")
+	}
+}
+
+func TestEnterWorktreeTool_Invoke_成功返回ToolOutput信封(t *testing.T) {
+	repo := t.TempDir()
+	initGitRepoAt(t, repo)
+	workspace := t.TempDir()
+	slug := "tool-ok"
+	target := WorktreePathFor(workspace, slug)
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	backend := &recordingBackend{createResult: &WorktreeCreateResult{
+		WorktreePath: target, WorktreeBranch: WorktreeBranchName(slug),
+	}}
+	mgr := NewWorktreeManager(NewWorktreeConfig(), backend)
+	state := InitWorktreeSessionState()
+	ctx := WithWorktreeSessionState(worktreeCtx(t, repo, workspace), state)
+	enterTool := &EnterWorktreeTool{worktreeToolBase: worktreeToolBase{manager: mgr}}
+
+	result, err := enterTool.Invoke(ctx, map[string]any{"name": slug})
+	if err != nil {
+		t.Fatalf("Invoke 返回 err: %v", err)
+	}
+	if result["success"] != true {
+		t.Fatalf("成功应返回 success=true，实际 %#v", result)
+	}
+	data, ok := result["data"].(map[string]any)
+	if !ok {
+		t.Fatalf("成功结果应包含 data map，实际 %#v", result)
+	}
+	if data["worktree_path"] != target || data["worktree_branch"] != WorktreeBranchName(slug) {
+		t.Fatalf("data 字段不符: %#v", data)
+	}
+	if GetCurrentSession(ctx) == nil {
+		t.Fatal("Enter 后 ctx 中应可见 session（唯一状态源）")
 	}
 }

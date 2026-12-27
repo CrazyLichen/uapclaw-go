@@ -61,8 +61,8 @@ func ParseJSONListResponse(response string, key string) []int {
 // ParseJSONField 从 LLM 响应中解析指定 JSON 字段。
 // 对齐 Python parse_json_field(response, key)。
 // 优先从 ```json``` 代码块解析，其次从纯 JSON 解析。
-// 未找到时返回空字符串。
-func ParseJSONField(response string, key string) string {
+// 返回 (value, ok)：ok=false 表示解析失败/字段缺失；ok=true 时 value 可为合法空字符串。
+func ParseJSONField(response string, key string) (string, bool) {
 	// 尝试从 ```json``` 代码块解析
 	jsonBlocks := jsonBlockPattern.FindAllStringSubmatch(response, -1)
 	if len(jsonBlocks) > 0 {
@@ -70,10 +70,10 @@ func ParseJSONField(response string, key string) string {
 		if err := json.Unmarshal([]byte(jsonBlocks[0][1]), &parsed); err == nil {
 			if val, ok := parsed[key]; ok {
 				if s, ok := val.(string); ok {
-					return s
+					return s, true
 				}
 				// 非字符串类型，转为字符串
-				return fmt.Sprintf("%v", val)
+				return fmt.Sprintf("%v", val), true
 			}
 		}
 	}
@@ -83,9 +83,9 @@ func ParseJSONField(response string, key string) string {
 	if err := json.Unmarshal([]byte(response), &parsed); err == nil {
 		if val, ok := parsed[key]; ok {
 			if s, ok := val.(string); ok {
-				return s
+				return s, true
 			}
-			return fmt.Sprintf("%v", val)
+			return fmt.Sprintf("%v", val), true
 		}
 	}
 
@@ -93,7 +93,7 @@ func ParseJSONField(response string, key string) string {
 	logger.Warn(logComponent).
 		Str("key", key).
 		Msg("Failed to parse JSON response field")
-	return ""
+	return "", false
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────

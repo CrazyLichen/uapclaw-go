@@ -30,7 +30,7 @@ func NewRBRecallMemoryOp(sc *cecontext.ServiceContext, topK int) *RBRecallMemory
 		topK = 1
 	}
 	return &RBRecallMemoryOp{
-		OpBase: *op.NewOpBase(sc),
+		OpBase: *op.NewNamedOpBase(sc, "RBRecallMemoryOp", map[string]any{"top_k": topK}),
 		topK:   topK,
 	}
 }
@@ -38,7 +38,8 @@ func NewRBRecallMemoryOp(sc *cecontext.ServiceContext, topK int) *RBRecallMemory
 // Execute 执行 ReasoningBank 记忆检索。
 // 对齐 Python RecallMemoryOp.async_execute()：
 // 从 RuntimeContext 获取 query + user_id → Embed → Search → 转为 []ReasoningBankRetrievedMemory。
-func (o *RBRecallMemoryOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) error {
+func (o *RBRecallMemoryOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) (err error) {
+	defer o.Trace(&err)()
 	embeddingModel := o.EmbeddingModel()
 	if embeddingModel == nil {
 		return fmt.Errorf("embedding model not configured in ServiceContext")

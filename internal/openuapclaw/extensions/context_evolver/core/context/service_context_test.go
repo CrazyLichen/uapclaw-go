@@ -20,6 +20,10 @@ func TestServiceContext_RegisterService_GetService(t *testing.T) {
 	sc.RegisterService("llm", "mock-llm-client")
 	assert.Equal(t, "mock-llm-client", sc.GetService("llm"))
 	assert.Nil(t, sc.GetService("nonexistent"))
+
+	// 约定：初始化阶段允许覆盖注册，初始化后只读（CE1-S-02 回归）
+	sc.RegisterService("llm", "mock-llm-client-2")
+	assert.Equal(t, "mock-llm-client-2", sc.GetService("llm"))
 }
 
 // fakeLLMService LLMService 的 mock 实现

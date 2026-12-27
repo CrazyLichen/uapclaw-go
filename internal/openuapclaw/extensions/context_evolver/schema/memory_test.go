@@ -2,6 +2,8 @@ package schema
 
 import (
 	"encoding/json"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -306,6 +308,9 @@ func TestReasoningBankMemoryItem_JSON往返(t *testing.T) {
 
 // ──────────────────────────── ReMeMemory ReMe 记忆 ────────────────────────────
 
+func testStrPtr(s string) *string     { return &s }
+func testFloatPtr(f float64) *float64 { return &f }
+
 func TestReMeMemory_ToVectorNode(t *testing.T) {
 	mem := ReMeMemory{
 		BaseMemory: BaseMemory{WorkspaceID: "ws3"},
@@ -316,11 +321,11 @@ func TestReMeMemory_ToVectorNode(t *testing.T) {
 		UpdatedAt:  time.Date(2024, 6, 1, 0, 0, 0, 0, time.UTC),
 		Metadata: ReMeMemoryMetadata{
 			Tags:       []string{"python", "caching"},
-			StepType:   "implementation",
+			StepType:   testStrPtr("implementation"),
 			ToolsUsed:  []string{"functools"},
-			Confidence: 0.95,
+			Confidence: testFloatPtr(0.95),
 			Freq:       5,
-			Utility:    4,
+			Utility:    testFloatPtr(4),
 		},
 	}
 	node := mem.ToVectorNode()
@@ -349,11 +354,11 @@ func TestReMeMemory_FromVectorNode_往返(t *testing.T) {
 		UpdatedAt:  time.Date(2024, 3, 2, 0, 0, 0, 0, time.UTC),
 		Metadata: ReMeMemoryMetadata{
 			Tags:       []string{"python"},
-			StepType:   "error_handling",
+			StepType:   testStrPtr("error_handling"),
 			ToolsUsed:  []string{"try"},
-			Confidence: 0.9,
+			Confidence: testFloatPtr(0.9),
 			Freq:       3,
-			Utility:    5,
+			Utility:    testFloatPtr(5),
 		},
 	}
 	node := original.ToVectorNode()
@@ -367,8 +372,8 @@ func TestReMeMemory_FromVectorNode_往返(t *testing.T) {
 	if restored.Score != original.Score {
 		t.Errorf("Score = %f, want %f", restored.Score, original.Score)
 	}
-	if restored.Metadata.StepType != original.Metadata.StepType {
-		t.Errorf("Metadata.StepType = %q, want %q", restored.Metadata.StepType, original.Metadata.StepType)
+	if !reflect.DeepEqual(restored.Metadata.StepType, original.Metadata.StepType) {
+		t.Errorf("Metadata.StepType = %v, want %v", restored.Metadata.StepType, original.Metadata.StepType)
 	}
 	if len(restored.Metadata.Tags) != 1 || restored.Metadata.Tags[0] != "python" {
 		t.Errorf("Metadata.Tags = %v, want [python]", restored.Metadata.Tags)
@@ -392,7 +397,7 @@ func TestReMeMemory_JSON往返(t *testing.T) {
 		UpdatedAt:  time.Date(2024, 1, 2, 0, 0, 0, 0, time.UTC),
 		Metadata: ReMeMemoryMetadata{
 			Tags:      []string{"t1"},
-			StepType:  "s1",
+			StepType:  testStrPtr("s1"),
 			ToolsUsed: []string{"tool1"},
 		},
 	}
@@ -416,11 +421,11 @@ func TestReMeMemory_JSON往返(t *testing.T) {
 func TestReMeMemoryMetadata_JSON往返(t *testing.T) {
 	original := ReMeMemoryMetadata{
 		Tags:       []string{"a", "b"},
-		StepType:   "impl",
+		StepType:   testStrPtr("impl"),
 		ToolsUsed:  []string{"t1", "t2"},
-		Confidence: 0.85,
+		Confidence: testFloatPtr(0.85),
 		Freq:       10,
-		Utility:    3.5,
+		Utility:    testFloatPtr(3.5),
 	}
 	data, err := json.Marshal(original)
 	if err != nil {
@@ -431,8 +436,8 @@ func TestReMeMemoryMetadata_JSON往返(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Unmarshal 失败: %v", err)
 	}
-	if restored.StepType != original.StepType {
-		t.Errorf("StepType = %q, want %q", restored.StepType, original.StepType)
+	if !reflect.DeepEqual(restored.StepType, original.StepType) {
+		t.Errorf("StepType = %v, want %v", restored.StepType, original.StepType)
 	}
 	if restored.Freq != original.Freq {
 		t.Errorf("Freq = %d, want %d", restored.Freq, original.Freq)
@@ -553,5 +558,57 @@ func TestVectorNodeToMemory_type非字符串(t *testing.T) {
 	_, err := VectorNodeToMemory(node)
 	if err == nil {
 		t.Error("期望返回 error，得到 nil")
+	}
+}
+
+func TestReMeMemoryMetadata_未设置字段序列化为null(t *testing.T) {
+	raw, err := json.Marshal(ReMeMemoryMetadata{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"step_type", "confidence", "utility"} {
+		if v, ok := m[key]; !ok || v != nil {
+			t.Errorf("%s 应为 null 且存在，got ok=%v v=%v raw=%s", key, ok, v, raw)
+		}
+	}
+	// 显式值应保留
+	raw2, err := json.Marshal(ReMeMemoryMetadata{StepType: testStrPtr(""), Confidence: testFloatPtr(0), Utility: testFloatPtr(0)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m2 map[string]any
+	_ = json.Unmarshal(raw2, &m2)
+	if m2["step_type"] != "" || m2["confidence"] != float64(0) || m2["utility"] != float64(0) {
+		t.Errorf("显式 0/空串被错误序列化: %s", raw2)
+	}
+}
+
+func TestBaseMemory_零值WorkspaceID归一为default(t *testing.T) {
+	if got := (BaseMemory{}).GetWorkspaceID(); got != "default" {
+		t.Fatalf("零值 GetWorkspaceID = %q, want default", got)
+	}
+	for _, m := range []MemoryInterface{
+		TaskMemory{Content: "c"},
+		PersonalMemory{Content: "c"},
+		ACEMemory{ID: "id", Content: "c"},
+		ReasoningBankMemory{Query: "q"},
+		ReMeMemory{WhenToUse: "w", Content: "c"},
+	} {
+		node := m.ToVectorNode()
+		if node.Metadata["workspace_id"] != "default" {
+			t.Errorf("%T metadata workspace_id = %v, want default", m, node.Metadata["workspace_id"])
+		}
+		if !strings.HasPrefix(node.ID, "default") && !strings.Contains(node.ID, "_default_") {
+			t.Errorf("%T nodeID = %q, want 包含 default", m, node.ID)
+		}
+	}
+	node := coreschema.NewVectorNode("n", "c", nil, map[string]any{"type": "reme_memory", "when_to_use": "w"})
+	restored := NewReMeMemoryFromVectorNode(node)
+	if restored.GetWorkspaceID() != "default" {
+		t.Fatalf("ReMe from vector workspace = %q, want default", restored.GetWorkspaceID())
 	}
 }

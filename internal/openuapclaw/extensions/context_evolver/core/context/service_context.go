@@ -4,8 +4,12 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/extensions/context_evolver/core/schema"
 )
+
+// logComponent 日志组件标识
+const logComponent = logger.ComponentCommon
 
 // ──────────────────────────── 结构体 ────────────────────────────
 
@@ -136,8 +140,9 @@ func WithMaxTokens(n int) GenerateOption {
 
 // RegisterService 注册服务。
 // 对齐 Python ServiceContext.register_service(name, service)。
-// 非并发安全，需在初始化阶段调用。
+// 非并发安全：按约定仅在初始化阶段调用，初始化完成后只读。
 func (sc *ServiceContext) RegisterService(name string, svc any) {
+	logger.Debug(logComponent).Str("service", name).Msg("register service in initialization phase")
 	sc.services[name] = svc
 }
 

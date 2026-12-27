@@ -4,10 +4,10 @@ import (
 	"context"
 	"os"
 	"regexp"
+	"sync"
 	"time"
 
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/sys_operation/cwd"
-	"golang.org/x/sync/errgroup"
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
@@ -90,20 +90,21 @@ func CleanupStaleWorktrees(ctx context.Context, config WorktreeConfig, backend W
 			continue
 		}
 
-		// Python: asyncio.gather — 并行执行安全检查，对齐 Python 并发行为
+		// Python: asyncio.gather — 并行执行安全检查
 		var changes []string
 		var changesErr error
 		var unpushedResult *bool
-		eg, egCtx := errgroup.WithContext(ctx)
-		eg.Go(func() error {
-			changes, changesErr = statusPorcelain(egCtx, wtPath)
-			return nil
-		})
-		eg.Go(func() error {
-			unpushedResult = hasUnpushedCommits(egCtx, wtPath)
-			return nil
-		})
-		_ = eg.Wait()
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			changes, changesErr = statusPorcelain(ctx, wtPath)
+		}()
+		go func() {
+			defer wg.Done()
+			unpushedResult = hasUnpushedCommits(ctx, wtPath)
+		}()
+		wg.Wait()
 
 		// 检查未提交变更
 		if changesErr != nil || len(changes) > 0 {

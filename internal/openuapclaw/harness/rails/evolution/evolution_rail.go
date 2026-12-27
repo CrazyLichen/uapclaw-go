@@ -351,10 +351,8 @@ func (r *EvolutionRail) BeforeInvoke(ctx context.Context, cbc *agentinterfaces.A
 
 	sessionID := r.resolveSessionID(cbc, inputs)
 	if sessionID == "" {
-		// 偏差 D-25.2b-9：Go harness 在 BeforeInvoke 时会话 ID 可为空（旧实现
-		// 容忍空串）；上游 offline/builder.py 校验 session_id 必填。此处回退
-		// "unknown" 保持收集不中断，回收条件=无。
-		sessionID = "unknown"
+		// 对齐 Python evolution_rail.py:369-370：session_id 必填，缺失直接报错
+		return fmt.Errorf("trajectory session_id is required")
 	}
 
 	// Python: 捕获 member_id 用于团队轨迹聚合

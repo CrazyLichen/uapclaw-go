@@ -4,17 +4,36 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	cecontext "github.com/uapclaw/uapclaw-go/internal/openuapclaw/extensions/context_evolver/core/context"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/extensions/context_evolver/core/persistence"
+	coreschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/extensions/context_evolver/core/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/extensions/context_evolver/core/vector_store"
 	ceschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/extensions/context_evolver/schema"
 )
 
 // ──────────────────────────── 测试辅助 ────────────────────────────
+
+// spyVectorStore 记录 Search 入参的向量库替身（CE3S-S-04 回归）。
+type spyVectorStore struct {
+	*vector_store.MemoryVectorStore
+	searchCalled    bool
+	searchEmbedding []float64
+	searchTopK      int
+	searchFilter    map[string]any
+}
+
+func (s *spyVectorStore) Search(ctx context.Context, embedding []float64, topK int, metadataFilter map[string]any) ([]*coreschema.VectorNode, error) {
+	s.searchCalled = true
+	s.searchEmbedding = append([]float64(nil), embedding...)
+	s.searchTopK = topK
+	s.searchFilter = metadataFilter
+	return s.MemoryVectorStore.Search(ctx, embedding, topK, metadataFilter)
+}
 
 // fakeLLMService LLMService 的 mock 实现
 type fakeLLMService struct {
@@ -133,9 +152,11 @@ func TestSuccessExtractionOp_正常提取(t *testing.T) {
 	assert.Equal(t, "test exp", memories[0].Content)
 	assert.Equal(t, "user1", memories[0].WorkspaceID)
 	assert.Equal(t, []string{"tag1"}, memories[0].Metadata.Tags)
-	assert.Equal(t, "action", memories[0].Metadata.StepType)
+	assert.NotNil(t, memories[0].Metadata.StepType)
+	assert.Equal(t, "action", *memories[0].Metadata.StepType)
 	assert.Equal(t, []string{"tool1"}, memories[0].Metadata.ToolsUsed)
-	assert.InDelta(t, 0.8, memories[0].Metadata.Confidence, 0.01)
+	assert.NotNil(t, memories[0].Metadata.Confidence)
+	assert.InDelta(t, 0.8, *memories[0].Metadata.Confidence, 0.01)
 }
 
 // TestSuccessExtractionOp_跳过提取 测试 useExtraction=false 时跳过
@@ -801,7 +822,7 @@ func TestMemoryValidationOp_ValidateMemoryLLM失败(t *testing.T) {
 	assert.Empty(t, validated)
 }
 
-// TestMemoryValidationOp_JSON解析失败 测试 validateMemory 中 JSON 解析失败
+// TestMemoryValidationOp_JSON解析失败 测试整段非 JSON 时按 Python parsed={} 走默认值通过
 func TestMemoryValidationOp_JSON解析失败(t *testing.T) {
 	sc := cecontext.NewServiceContext()
 	llm := &fakeLLMService{response: "not valid json at all"}
@@ -818,9 +839,99 @@ func TestMemoryValidationOp_JSON解析失败(t *testing.T) {
 	err := op.Execute(context.Background(), rc)
 	require.NoError(t, err)
 
-	// JSON 解析失败时记忆被过滤
+	// Python: parsed={} → is_valid 默认 True、score 默认 0.5，达到阈值通过
+	validated, _ := cecontext.GetTyped[[]*ceschema.ReMeMemory](rc, "validated_memories")
+	require.Len(t, validated, 1)
+	assert.InDelta(t, 0.5, validated[0].Score, 0.001)
+}
+
+func TestMemoryValidationOp_JSON代码块非法判失败(t *testing.T) {
+	sc := cecontext.NewServiceContext()
+	llm := &fakeLLMService{response: "```json\nnot json\n```"}
+	sc.RegisterService("llm", llm)
+
+	op := NewMemoryValidationOp(sc, true)
+	rc := cecontext.NewRuntimeContext()
+	rc.Set("success_memories", []*ceschema.ReMeMemory{
+		{WhenToUse: "when1", Content: "content1"},
+	})
+	rc.Set("failure_memories", []*ceschema.ReMeMemory{})
+	rc.Set("comparative_memories", []*ceschema.ReMeMemory{})
+
+	err := op.Execute(context.Background(), rc)
+	require.NoError(t, err)
 	validated, _ := cecontext.GetTyped[[]*ceschema.ReMeMemory](rc, "validated_memories")
 	assert.Empty(t, validated)
+}
+
+func TestMemoryValidationOp_不使用feedback作为reason(t *testing.T) {
+	sc := cecontext.NewServiceContext()
+	llm := &fakeLLMService{
+		response: "```json\n{\"is_valid\": false, \"score\": 0.2, \"feedback\": \"custom feedback\"}\n```",
+	}
+	sc.RegisterService("llm", llm)
+	op := NewMemoryValidationOp(sc, true)
+	valid, score, reason := op.validateMemory(context.Background(), llm, &ceschema.ReMeMemory{
+		WhenToUse: "w", Content: "c",
+	})
+	assert.False(t, valid)
+	assert.InDelta(t, 0.2, score, 0.001)
+	assert.Equal(t, "Low validation score (0.20) or marked as invalid", reason)
+}
+
+func TestMemoryValidationOp_缺省is_valid与score(t *testing.T) {
+	sc := cecontext.NewServiceContext()
+	llm := &fakeLLMService{response: "```json\n{}\n```"}
+	sc.RegisterService("llm", llm)
+	op := NewMemoryValidationOp(sc, true)
+	valid, score, reason := op.validateMemory(context.Background(), llm, &ceschema.ReMeMemory{})
+	assert.True(t, valid)
+	assert.InDelta(t, 0.5, score, 0.001)
+	assert.Equal(t, "", reason)
+}
+
+func TestMemoryDeduplicationOp_使用dummy向量检索已有记忆(t *testing.T) {
+	sc := cecontext.NewServiceContext()
+	emb := &fakeEmbeddingService{embeddings: [][]float64{{1, 0, 0}}}
+	sc.RegisterService("embedding_model", emb)
+	spy := &spyVectorStore{MemoryVectorStore: vector_store.NewMemoryVectorStore()}
+	sc.RegisterService("vector_store", spy)
+
+	// 已有记忆与待去重记忆同方向（搜索返回后应判重）
+	existing := &ceschema.ReMeMemory{
+		BaseMemory: ceschema.BaseMemory{WorkspaceID: "user1"},
+		WhenToUse:  "existing", Content: "c",
+		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
+	}
+	node := existing.ToVectorNode()
+	node.Embedding = []float64{1, 0, 0}
+	require.NoError(t, spy.Upsert(context.Background(), node))
+
+	op := NewMemoryDeduplicationOp(sc, true, 0.9)
+	rc := cecontext.NewRuntimeContext()
+	rc.Set("validated_memories", []*ceschema.ReMeMemory{{WhenToUse: "w", Content: "c"}})
+	rc.Set("user_id", "user1")
+	require.NoError(t, op.Execute(context.Background(), rc))
+
+	assert.True(t, spy.searchCalled)
+	assert.Len(t, spy.searchEmbedding, 2560)
+	for _, v := range spy.searchEmbedding {
+		assert.Equal(t, float64(0), v)
+	}
+	assert.Equal(t, 1000, spy.searchTopK)
+	assert.Equal(t, "user1", spy.searchFilter["workspace_id"])
+	assert.Equal(t, "reme_memory", spy.searchFilter["type"])
+	deduped, _ := cecontext.GetTyped[[]*ceschema.ReMeMemory](rc, "deduplicated_memories")
+	assert.Empty(t, deduped)
+}
+
+func TestPersistMemoryOp_Helper访问器与算法名常量(t *testing.T) {
+	sc := cecontext.NewServiceContext()
+	helper := persistence.NewMemoryPersistenceHelper()
+	op := NewPersistMemoryOp(sc, helper)
+	assert.Same(t, helper, op.Helper())
+	assert.Equal(t, "reme", remeAlgoName)
+	assert.Contains(t, op.String(), "PersistMemoryOp(")
 }
 
 // TestPersistMemoryOp_Helper为Nil 测试 helper 为 nil 时的 persistType

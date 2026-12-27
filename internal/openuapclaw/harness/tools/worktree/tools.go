@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"math/big"
 	"strings"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/exception"
@@ -104,29 +105,21 @@ func (t *worktreeToolBase) Stream(_ context.Context, _ map[string]any, _ ...tool
 // Invoke EnterWorktreeTool 的执行入口。
 // Python: EnterWorktreeTool.invoke(inputs, **kwargs)
 func (t *EnterWorktreeTool) Invoke(ctx context.Context, inputs map[string]any, opts ...tool.ToolOption) (map[string]any, error) {
-	// 优先通过 ctx 传播获取 session，回退到 manager.sessionState
 	existing := GetCurrentSession(ctx)
-	if existing == nil && t.manager != nil && t.manager.SessionState() != nil {
-		// 回退：ctx 传播未携带时从 manager.sessionState 读取
-		logger.Warn(logComponent).Msg("GetCurrentSession(ctx) returned nil, falling back to manager.SessionState()")
-		existing = t.manager.SessionState().GetCurrentSession()
-	}
 	if existing != nil {
-		return map[string]any{
-			"error": fmt.Sprintf("Already in worktree '%s'. Exit first with exit_worktree.", existing.WorktreeName),
-		}, nil
+		return worktreeToolError(fmt.Sprintf("Already in worktree '%s'. Exit first with exit_worktree.", existing.WorktreeName)), nil
 	}
 
 	slug, existed, err := t.resolveSlug(ctx, inputs)
 	if err != nil {
-		return map[string]any{"error": err.Error()}, nil
+		return worktreeToolError(err.Error()), nil
 	}
 
 	ownerID, tag := resolveOwner(inputs)
 
 	session, err := t.manager.Enter(ctx, slug, ownerID, tag)
 	if err != nil {
-		return map[string]any{"error": fmt.Sprintf("Failed to create worktree: %s", err)}, nil
+		return worktreeToolError(fmt.Sprintf("Failed to create worktree: %s", err)), nil
 	}
 
 	// 切换 CWD
@@ -153,7 +146,7 @@ func (t *EnterWorktreeTool) Invoke(ctx context.Context, inputs map[string]any, o
 	if existed {
 		result["existed"] = true
 	}
-	return result, nil
+	return worktreeToolSuccess(result), nil
 }
 
 // Invoke ExitWorktreeTool 的执行入口。
@@ -161,12 +154,12 @@ func (t *EnterWorktreeTool) Invoke(ctx context.Context, inputs map[string]any, o
 func (t *ExitWorktreeTool) Invoke(ctx context.Context, inputs map[string]any, _ ...tool.ToolOption) (map[string]any, error) {
 	session := GetCurrentSession(ctx)
 	if session == nil {
-		return map[string]any{"error": "No active worktree session to exit."}, nil
+		return worktreeToolError("No active worktree session to exit."), nil
 	}
 
 	action, _ := inputs["action"].(string)
 	if action != "keep" && action != "remove" {
-		return map[string]any{"error": "'action' must be 'keep' or 'remove'."}, nil
+		return worktreeToolError("'action' must be 'keep' or 'remove'."), nil
 	}
 
 	discard := false
@@ -194,10 +187,10 @@ func (t *ExitWorktreeTool) Invoke(ctx context.Context, inputs map[string]any, _ 
 		var baseErr *exception.BaseError
 		if errors.As(err, &baseErr) && baseErr.Status() == exception.StatusToolWorktreeExitInvalid {
 			// ValidationError: 直接传递验证错误消息
-			return map[string]any{"error": baseErr.Message()}, nil
+			return worktreeToolError(baseErr.Message()), nil
 		}
 		// RuntimeError / 其他错误: 包装为 "Failed to exit worktree: ..."
-		return map[string]any{"error": fmt.Sprintf("Failed to exit worktree: %s", err.Error())}, nil
+		return worktreeToolError(fmt.Sprintf("Failed to exit worktree: %s", err.Error())), nil
 	}
 
 	// 恢复 CWD
@@ -237,7 +230,23 @@ func (t *ExitWorktreeTool) Invoke(ctx context.Context, inputs map[string]any, _ 
 	if discardedCommits != nil {
 		data["discarded_commits"] = *discardedCommits
 	}
-	return data, nil
+	return worktreeToolSuccess(data), nil
+}
+
+// worktreeToolSuccess 包装 Python ToolOutput(success=true, data=...) 等价形态。
+func worktreeToolSuccess(data map[string]any) map[string]any {
+	return map[string]any{
+		"success": true,
+		"data":    data,
+	}
+}
+
+// worktreeToolError 包装 Python ToolOutput(success=false, error=...) 等价形态。
+func worktreeToolError(message string) map[string]any {
+	return map[string]any{
+		"success": false,
+		"error":   message,
+	}
 }
 
 // resolveSlug 解析 worktree slug。
@@ -335,14 +344,17 @@ func resolveOwner(inputs map[string]any) (string, string) {
 	return ownerID, tag
 }
 
-// randomInt 生成 [0, n) 范围的随机整数
+// randomInt 生成 [0, n) 范围的均匀随机整数（无取模偏差）。
 func randomInt(n int) int {
 	if n <= 0 {
 		return 0
 	}
-	b := make([]byte, 1)
-	_, _ = rand.Read(b)
-	return int(b[0]) % n
+	v, err := rand.Int(rand.Reader, big.NewInt(int64(n)))
+	if err != nil {
+		logger.Warn(logComponent).Err(err).Msg("randomInt: crypto/rand failed, using 0")
+		return 0
+	}
+	return int(v.Int64())
 }
 
 // randomHex 生成 n 字节的随机十六进制字符串
