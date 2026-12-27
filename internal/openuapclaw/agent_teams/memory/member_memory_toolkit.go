@@ -18,7 +18,7 @@ import (
 
 // liteToolCtx 记忆工具上下文最小接口
 type liteToolCtx interface {
-	EnsureManager() bool
+	EnsureManager(ctx context.Context) bool
 	IsClosed() bool
 }
 
@@ -108,6 +108,7 @@ func (t *MemberMemoryToolkit) Initialize(ctx context.Context) (bool, error) {
 		EmbeddingConfig: t.embeddingConfig,
 		SysOperation:    t.sysOperation,
 		NodeName:        nodeName,
+		Ctx:             ctx,
 	}
 	mgr, err := lite.GetMemoryIndexManager(params)
 	if err != nil {

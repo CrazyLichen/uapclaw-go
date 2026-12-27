@@ -313,6 +313,7 @@ func TestCloseMemoryManagersFor_只关目标agent(t *testing.T) {
 			Workspace: ws,
 			Settings:  settings,
 			NodeName:  "memory",
+			Ctx:       context.Background(),
 		})
 		if err != nil {
 			t.Fatalf("初始化 manager 失败: %v", err)
@@ -360,6 +361,7 @@ func TestCloseMemoryManagersFor_不同工作空间不误关(t *testing.T) {
 	get := func(ws *workspace.Workspace, dir string) *memoryIndexManager {
 		mgr, err := GetMemoryIndexManager(MemoryManagerParams{
 			AgentID: "same-agent", Workspace: ws, Settings: mkSettings(dir), NodeName: "memory",
+			Ctx: context.Background(),
 		})
 		if err != nil {
 			t.Fatalf("初始化失败: %v", err)

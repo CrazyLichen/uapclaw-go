@@ -154,16 +154,22 @@ func TestBaseEmbeddingAdapter_接口满足(t *testing.T) {
 	var _ EmbeddingProvider = &baseEmbeddingAdapter{}
 }
 
-// TestBaseEmbeddingAdapter_Metadata 测试 baseEmbeddingAdapter 的 ID/Model/Dims
+// TestBaseEmbeddingAdapter_Metadata 测试 baseEmbeddingAdapter 的 ID/Model/Dims。
+// Dims 语义（S-02）：未探测到实测维度前返回 0（占位 1024 不算实测），
+// 首次成功调用后按响应长度覆盖（对齐 Python embeddings.py:135-136）。
 func TestBaseEmbeddingAdapter_Metadata(t *testing.T) {
-	adapter := &baseEmbeddingAdapter{prov: "test-prov", model: "test-model", dims: 256}
+	adapter := &baseEmbeddingAdapter{prov: "test-prov", model: "test-model", dims: 1024}
 	if adapter.ID() != "test-prov" {
 		t.Errorf("ID() = %q, want %q", adapter.ID(), "test-prov")
 	}
 	if adapter.Model() != "test-model" {
 		t.Errorf("Model() = %q, want %q", adapter.Model(), "test-model")
 	}
-	if adapter.Dims() != 256 {
-		t.Errorf("Dims() = %d, want 256", adapter.Dims())
+	if got := adapter.Dims(); got != 0 {
+		t.Errorf("未探测时 Dims() = %d, want 0", got)
+	}
+	adapter.setDims(256)
+	if got := adapter.Dims(); got != 256 {
+		t.Errorf("探测后 Dims() = %d, want 256", got)
 	}
 }
