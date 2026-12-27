@@ -41,6 +41,7 @@
 //	├── team_manager_monitor.go       # 监控/流
 //	├── team_manager_skill.go         # 技能管理
 //	├── team_manager_spec.go          # Spec 构建
+//	├── team_observability.go         # 团队观测 provider demand 同步（16.11b）
 //	└── workspace_report_path_rail.go # 工作区产物路径提示 rail
 //
 // 对应 Python 代码：jiwenswarm/agents/harness/team/team_manager.py

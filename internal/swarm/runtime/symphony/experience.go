@@ -55,7 +55,7 @@ type graphEvolutionSubmitter struct {
 
 // BuildGraphEvolutionRail 共享执行图演进 rail 构造（对齐 Python
 // experience.py:15-58 _build_graph_evolution_rail）：
-//   - GetSwarmSymphonyService().RuntimeFor(ctx) 急切创建 runtime；
+//   - 调用方注入 params.Service.RuntimeFor(ctx) 急切创建 runtime（D-16.11-4）；
 //   - PublishedCapabilitySnapshotProvider(ResolveGraphArtifactDir(graphDir))；
 //   - graph snapshot 经 runtime.CaptureGraphSnapshot；
 //   - 提交走 service.SubmitEvolutionAndNotify（模式用 params.CaptureMode）；
