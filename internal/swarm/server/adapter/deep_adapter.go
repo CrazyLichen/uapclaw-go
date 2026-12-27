@@ -1639,6 +1639,7 @@ func (d *DeepAdapter) ProcessMessageImpl(ctx context.Context, req *schema.AgentR
 	// Python: result = await Runner.run_agent(agent=self._instance, inputs=inputs)
 	var result map[string]any
 	var runErr error
+	commitRound := false
 	func() {
 		defer func() {
 			// 步骤 20: finally 清理
@@ -1664,11 +1665,15 @@ func (d *DeepAdapter) ProcessMessageImpl(ctx context.Context, req *schema.AgentR
 				WaitingForUser: false,
 				Completion:     completionReceipt,
 			})
+			if commitRound && !isAttachOnlySubscription(req.Params) {
+				d.commitRoundState(sessionID)
+			}
 		}()
 		// 步骤 18: 抢租约 + 投递输入，把租约帧聚合成响应载荷。
 		// Python: interface_deep.py:18457-18560 —— 非流式同样先 attach 再 send_input。
 		var opened interactionOpenResult
 		opened, runErr = d.openInteractionStream(ctx, req, inputs, sessionID)
+		commitRound = runErr == nil && (opened.controlFrame != nil || opened.rawCh != nil)
 		if runErr == nil && opened.controlFrame != nil {
 			// goal op 提前结束（confirm_required / error）：直接作为响应载荷。
 			// Python: interface_deep.py:18480-18560
@@ -2075,6 +2080,9 @@ func (d *DeepAdapter) ProcessMessageStreamImpl(ctx context.Context, req *schema.
 	if opened.controlFrame != nil {
 		// goal op 提前结束（confirm_required / error）：只发这一帧。
 		// Python: interface_deep.py:19842-19875
+		if !isTeamAttachOnlySubscription(req.Params) {
+			d.commitRoundState(sessionID)
+		}
 		d.unmarkSessionActive(sessionID)
 		ch := make(chan *schema.AgentResponseChunk, 1)
 		ch <- schema.NewAgentResponseChunk(req.RequestID, req.ChannelID, opened.controlFrame,
@@ -2111,6 +2119,9 @@ func (d *DeepAdapter) ProcessMessageStreamImpl(ctx context.Context, req *schema.
 		status := "success"
 		waitingForUser := false
 		defer func() {
+			if !isTeamAttachOnlySubscription(req.Params) {
+				d.commitRoundState(sessionID)
+			}
 			d.unmarkSessionActive(sessionID)
 			// 轮结束（对齐 interface.py:3957 / :4348 forks.turn_ended）。
 			// 流式终态由流内事件决定：chat.error → error、ctx 取消 → cancelled。

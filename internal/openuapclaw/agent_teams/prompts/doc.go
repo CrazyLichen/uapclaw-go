@@ -25,7 +25,7 @@
 //	│                         #   任务下发/任务状态机/bridge/额外/入站标签）+ 统一入口与政策披露
 //	├── sections_leader.go    # leader 三步披露 builder（bootstrap/prebuilt/bound_group）
 //	├── messages.go           # 团队状态消息正文（身份/团队信息/名册）+ 名册 diff
-//	├── message_template.go   # 任务修订说明与正文 diff（expand_message 全家 ⤵️ 25.6）
+//	├── message_template.go   # 任务修订说明与正文 diff（render 引擎在 message_template_expand.go）
 //	├── team_plan_agent.go    # ApplyTeamPlanAgentPrompt + 常量
 //	├── team_plan_mode.go     # BuildTeamPlanModeSection + 常量
 //	├── cn/                   # 34 个中文 .md 模板

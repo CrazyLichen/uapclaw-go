@@ -72,5 +72,5 @@ func TestRegisterSwarmProviders_幂等且全集注册(t *testing.T) {
 	require.True(t, ok, "subagent provider 未注册: swarm.browser_agent")
 	// 群聊三件必须不在（F2）
 	_, ok = hschema.LookupRailProvider("swarm.group_member_template")
-	assert.False(t, ok, "group_chat 三件 ⤴️25.6，不得在本批注册")
+	assert.False(t, ok, "group_chat 三件属 25.6a，不得在本批注册")
 }

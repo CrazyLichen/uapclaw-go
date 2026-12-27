@@ -27,6 +27,8 @@ func (r *cleanupRecorder) record(step string) { r.steps = append(r.steps, step) 
 type fakeCoordinator struct {
 	// recorder 步骤记录
 	recorder *cleanupRecorder
+	// controlTarget HasControlTarget 返回（默认 false）
+	controlTarget bool
 	// snapshot 快照返回（nil 表示会话不在协调器中）
 	snapshot *sessionpkg.RuntimeSessionSnapshot
 	// closeResult CloseSession 返回值
@@ -43,6 +45,11 @@ func (f *fakeCoordinator) SnapshotSession(string) *sessionpkg.RuntimeSessionSnap
 // LookupExecution 满足 CoordinatorPort（fake 默认查无）。
 func (f *fakeCoordinator) LookupExecution(string) *sessionpkg.SessionExecutionHandle {
 	return nil
+}
+
+// HasControlTarget 满足 CoordinatorPort（fake 可预设）。
+func (f *fakeCoordinator) HasControlTarget(string, string) bool {
+	return f.controlTarget
 }
 
 // DeliverControlStream 满足 CoordinatorPort（fake 默认拒绝）。

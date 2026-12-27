@@ -46,11 +46,11 @@ const sessionInputMessageRouteExtraKey = "session_input_message_route"
 
 // sessionMessagingToolCallIDExtraKey 工具调用标识经调用级 extra 载运的键。
 // Python: :181-182 _CALL_TOKEN_ATTR（ContextVar token）；Go 等价载体（spec §5 登记）。
-const sessionMessagingToolCallIDExtraKey = "jiuwenswarm.session_messaging_tool_call_id.v1"
+const sessionMessagingToolCallIDExtraKey = "uapclawswarm.session_messaging_tool_call_id.v1"
 
 // sessionMessagingRouteTokenExtraKey 路由经调用级 extra 载运的键（token 等价）。
 // Python: :181 _ROUTE_TOKEN_ATTR。
-const sessionMessagingRouteTokenExtraKey = "jiuwenswarm.session_messaging_route_token.v1"
+const sessionMessagingRouteTokenExtraKey = "uapclawswarm.session_messaging_route_token.v1"
 
 // sessionToolsPromptBeforeModelCall 每轮模型调用前刷新的跨会话队列快照提示词。
 // Python: session_messaging_toolkit.py:214-229（一比一复刻原文，不做翻译）。

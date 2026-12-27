@@ -38,6 +38,9 @@ type CoordinatorPort interface {
 		operation func(context.Context, TeamExecutionContext) (<-chan *schema.AgentResponseChunk, error), options StreamOptions, emit func(*schema.AgentResponseChunk) bool) error
 	// LookupExecution 按 execution_id 查执行句柄（补充输入锚定复核）。
 	LookupExecution(executionID string) *SessionExecutionHandle
+	// HasControlTarget 会话是否有可被控制恢复的活跃执行。
+	// Python: RuntimeSessionCoordinator.has_control_target
+	HasControlTarget(sessionID, requestID string) bool
 	// DeliverControlStream 控制输入流（交互答案 resume；控制车道，不占
 	// 工作车道）：认领父执行→exec-2 记账→ResumeWaiting→operation 逐 chunk
 	// emit（emit=false → exec-2 CANCELLED + 父执行放回 waiting）。

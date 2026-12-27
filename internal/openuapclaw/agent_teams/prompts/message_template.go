@@ -8,13 +8,10 @@
 //	ChangeNotesLines   上述条目的 `- rN (by): note` 渲染
 //	RevisionDiff       两个正文版本的行级 diff
 //
-// ⤵️ 25.6 回填：parse_meta / build_meta / expand_message / _resolve_namespaces /
-// _substitute / task_links / revision_getters，以及 completion_summary /
-// upstream_brief / subtask_brief 等任务简报渲染器。它们依赖 6 个尚不存在的 DAO
-// 方法（get_dependent_task_ids / get_tasks_by_ids / get_revision_snapshot /
-// get_subtasks / get_parent_task_id）与 47 个尚不存在的 scheduler_* 模板，且在
-// 25.0c 零生产调用方——落地即死码（规则 8）。subtask_brief 另依赖
-// database/graph.stale_against（Go 侧不存在），随 25.4 一并落。
+// parse_meta / build_meta / expand_message / _resolve_namespaces / _substitute /
+// task_links / revision_getters 及 completion_summary / upstream_brief /
+// subtask_brief 等渲染器已随 25.2a 提前落地到 message_template_expand.go
+// （原 ⤵️25.6 挂账已回收，见 25.6 收尾批登记）。
 //
 // Python: openjiuwen/agent_teams/message_template.py
 package prompts
