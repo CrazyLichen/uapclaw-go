@@ -269,19 +269,60 @@ func TestReadMergeTeamCheckpoints(t *testing.T) {
 	assert.Equal(t, mapping2, got)
 }
 
-// TestReadTeamCheckpoints_坏数据视为不存在 验证非 dict / 非法记录退化为“没有索引”。
+// TestReadTeamCheckpoints_坏数据视为不存在 验证非 dict 命名空间/raw 退化为“没有索引”。
+// Python: read_team_checkpoints (metadata.py:128-157)
 func TestReadTeamCheckpoints_坏数据视为不存在(t *testing.T) {
 	sess := newFakeSessionFacade()
 	metadata.MergeTeamNamespace(sess, "team-a", map[string]any{metadata.TeamCheckpointsKey: "bad"})
 	_, ok := metadata.ReadTeamCheckpoints(sess, "team-a")
 	assert.False(t, ok)
 
+	// raw 是 dict 但所有条目非法：Python 跳过非法条目返回空 dict（存在）。
 	sess2 := newFakeSessionFacade()
 	metadata.MergeTeamNamespace(sess2, "team-a", map[string]any{
 		metadata.TeamCheckpointsKey: map[string]any{"x": "not-a-record"},
 	})
-	_, ok = metadata.ReadTeamCheckpoints(sess2, "team-a")
-	assert.False(t, ok)
+	got, ok := metadata.ReadTeamCheckpoints(sess2, "team-a")
+	assert.True(t, ok)
+	assert.Empty(t, got)
+}
+
+// TestReadTeamCheckpoints_逐条容错与legacy归一 验证非法条目跳过继续、返回部分
+// 结果，legacy 裸 int 收敛为固定结构，description/created_by 缺失或 null 归空串。
+// Python: read_team_checkpoints (metadata.py:128-157)
+func TestReadTeamCheckpoints_逐条容错与legacy归一(t *testing.T) {
+	sess := newFakeSessionFacade()
+	metadata.MergeTeamNamespace(sess, "team-a", map[string]any{
+		metadata.TeamCheckpointsKey: map[string]any{
+			"good": map[string]any{
+				"count":       12,
+				"description": "编码就绪",
+				"created_by":  "alice",
+			},
+			"legacy":      7,
+			"legacyFloat": float64(5),
+			"badType":     "not-a-record",
+			"missingCount": map[string]any{
+				"description": "no count",
+			},
+			"fractionalCount": map[string]any{
+				"count": 1.5,
+			},
+			"nullFields": map[string]any{
+				"count":       3,
+				"description": nil,
+				"created_by":  nil,
+			},
+		},
+	})
+	got, ok := metadata.ReadTeamCheckpoints(sess, "team-a")
+	assert.True(t, ok)
+	assert.Equal(t, map[string]metadata.CheckpointRecord{
+		"good":        {Count: 12, Description: "编码就绪", CreatedBy: "alice"},
+		"legacy":      {Count: 7},
+		"legacyFloat": {Count: 5},
+		"nullFields":  {Count: 3},
+	}, got)
 }
 
 // GetCacheIdentity 返回零值缓存身份（测试替身，不参与 KV 亲和）。

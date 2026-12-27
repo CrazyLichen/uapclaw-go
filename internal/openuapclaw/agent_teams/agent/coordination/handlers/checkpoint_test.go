@@ -33,6 +33,7 @@ func TestCheckpointHandler_OnCheckpointCreated_LeaderAnnouncement(t *testing.T) 
 	event := types.CoordinationEvent{Transport: &events.EventMessage{
 		EventType: events.TeamEventCheckpointCreated,
 		Payload: map[string]any{
+			"team_name":     "test-team",
 			"name":          "code-ready",
 			"member_name":   "dev-1",
 			"message_count": float64(12),
@@ -42,6 +43,84 @@ func TestCheckpointHandler_OnCheckpointCreated_LeaderAnnouncement(t *testing.T) 
 	h.OnCheckpointCreated(context.Background(), event)
 	if !host.deliverCalled {
 		t.Fatal("leader 应收到 announcement 投递")
+	}
+}
+
+// TestCheckpointHandler_OnCheckpointCreated_缺MessageCount跳过 验证 payload
+// 缺必填 message_count 时解码失败直接丢弃，不按 0 继续投递。
+// Python: CheckpointCreatedEvent.model_validate (schema/events.py:287-299)
+func TestCheckpointHandler_OnCheckpointCreated_缺MessageCount跳过(t *testing.T) {
+	host := &fakeHost{}
+	h := NewCheckpointHandler(host, &fakeBP{role: schema.TeamRoleLeader}, nil, &fakePollCtrl{})
+	event := types.CoordinationEvent{Transport: &events.EventMessage{
+		EventType: events.TeamEventCheckpointCreated,
+		Payload: map[string]any{
+			"team_name":   "test-team",
+			"name":        "code-ready",
+			"member_name": "dev-1",
+		},
+	}}
+	h.OnCheckpointCreated(context.Background(), event)
+	if host.deliverCalled {
+		t.Fatal("缺 message_count 不应投递")
+	}
+}
+
+// TestCheckpointHandler_OnCheckpointCreated_缺TeamName跳过 验证基类必填
+// team_name 缺失时解码失败不投递。
+// Python: BaseEventMessage.team_name = Field(...) (schema/events.py:199)
+func TestCheckpointHandler_OnCheckpointCreated_缺TeamName跳过(t *testing.T) {
+	host := &fakeHost{}
+	h := NewCheckpointHandler(host, &fakeBP{role: schema.TeamRoleLeader}, nil, &fakePollCtrl{})
+	event := types.CoordinationEvent{Transport: &events.EventMessage{
+		EventType: events.TeamEventCheckpointCreated,
+		Payload: map[string]any{
+			"name":          "code-ready",
+			"message_count": float64(12),
+		},
+	}}
+	h.OnCheckpointCreated(context.Background(), event)
+	if host.deliverCalled {
+		t.Fatal("缺 team_name 不应投递")
+	}
+}
+
+// TestCheckpointHandler_OnCheckpointCreated_非法MessageCount跳过 验证
+// message_count 非整数类型时解码失败不投递。
+func TestCheckpointHandler_OnCheckpointCreated_非法MessageCount跳过(t *testing.T) {
+	host := &fakeHost{}
+	h := NewCheckpointHandler(host, &fakeBP{role: schema.TeamRoleLeader}, nil, &fakePollCtrl{})
+	event := types.CoordinationEvent{Transport: &events.EventMessage{
+		EventType: events.TeamEventCheckpointCreated,
+		Payload: map[string]any{
+			"team_name":     "test-team",
+			"name":          "code-ready",
+			"message_count": "not-an-int",
+		},
+	}}
+	h.OnCheckpointCreated(context.Background(), event)
+	if host.deliverCalled {
+		t.Fatal("非法 message_count 不应投递")
+	}
+}
+
+// TestCheckpointHandler_OnCheckpointCreated_整数Count且缺省Description可投递
+// 验证 int 形态 message_count 与缺省 description（默认空串）均可投递。
+func TestCheckpointHandler_OnCheckpointCreated_整数Count且缺省Description可投递(t *testing.T) {
+	host := &fakeHost{}
+	h := NewCheckpointHandler(host, &fakeBP{role: schema.TeamRoleLeader}, nil, &fakePollCtrl{})
+	event := types.CoordinationEvent{Transport: &events.EventMessage{
+		EventType: events.TeamEventCheckpointCreated,
+		Payload: map[string]any{
+			"team_name":     "test-team",
+			"name":          "code-ready",
+			"member_name":   "dev-1",
+			"message_count": 12,
+		},
+	}}
+	h.OnCheckpointCreated(context.Background(), event)
+	if !host.deliverCalled {
+		t.Fatal("合法 payload（整数 count + 缺省 description）应投递")
 	}
 }
 

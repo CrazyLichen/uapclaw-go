@@ -1,7 +1,9 @@
 package agent
 
 import (
+	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -10,6 +12,7 @@ import (
 	atschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/tools"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/tools/database"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session"
 )
 
 // newTestTeamBackendForAgent 创建测试用 TeamBackend（agent 包内联助手，
@@ -33,6 +36,40 @@ func TestTeamAgent_SetCheckpoint_首次存成功(t *testing.T) {
 	require.Len(t, snapshot, 1)
 	require.Equal(t, metadata.CheckpointRecord{Count: 12, Description: "编码就绪", CreatedBy: "alice"},
 		snapshot["code-ready"])
+}
+
+// TestTeamAgent_SetCheckpoint_leader绑定session镜像不死锁 验证 leader 绑定 team
+// session 时 SetCheckpoint 不因同锁重入死锁，且镜像写入 session 命名空间。
+// Python: set_checkpoint → _merge_checkpoints_into_session (team_agent.py:1774-1813)
+func TestTeamAgent_SetCheckpoint_leader绑定session镜像不死锁(t *testing.T) {
+	a := newTestTeamAgent(t)
+	spec := atschema.NewTeamAgentSpec()
+	ctx := atschema.TeamRuntimeContext{
+		Role:       atschema.TeamRoleLeader,
+		MemberName: "leader_1",
+		TeamSpec:   &atschema.TeamSpec{TeamName: "test_team"},
+	}
+	require.NoError(t, a.Configure(context.Background(), spec, ctx))
+	teamSession := session.CreateAgentTeamSession("leader-checkpoint-sess", nil, "test_team")
+	a.sessionManager.SetTeamSession(teamSession)
+
+	done := make(chan map[string]any, 1)
+	go func() {
+		done <- a.SetCheckpoint("code-ready", 12, "编码就绪", "leader_1")
+	}()
+
+	var conflict map[string]any
+	select {
+	case conflict = <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("leader 绑定 team session 时 SetCheckpoint 死锁（同锁重入）")
+	}
+	require.Nil(t, conflict)
+
+	got, ok := metadata.ReadTeamCheckpoints(teamSession, "test_team")
+	require.True(t, ok)
+	require.Equal(t, metadata.CheckpointRecord{Count: 12, Description: "编码就绪", CreatedBy: "leader_1"},
+		got["code-ready"])
 }
 
 // TestTeamAgent_SetCheckpoint_重名冲突返回既有记录 验证团队全局唯一名。

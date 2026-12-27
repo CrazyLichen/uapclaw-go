@@ -15,7 +15,9 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/tools"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/tools/database"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/tracker"
+	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	runnerspawn "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner/spawn"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session"
 	agentschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/tools/worktree"
 )
@@ -384,6 +386,43 @@ func TestAgentConfigurator_Configure(t *testing.T) {
 	assert.NotEmpty(t, c.RolePolicy())
 	assert.NotNil(t, c.TeamSpec())
 	assert.Equal(t, "temporary", c.Lifecycle())
+}
+
+// TestAgentConfigurator_SnapshotContextLength_真实条数 验证 checkpoint 工具的
+// count 来源闭包读取 DeepAgent default_context_id 的真实上下文条数，不再因
+// contextID 空串恒返回 0。
+// Python: agent_configurator.py:1230-1240 _snapshot_length 闭包。
+func TestAgentConfigurator_SnapshotContextLength_真实条数(t *testing.T) {
+	card := agentschema.NewAgentCard()
+	c := NewAgentConfigurator(card)
+	spec := atschema.NewTeamAgentSpec()
+	ctx := atschema.TeamRuntimeContext{
+		Role:           atschema.TeamRoleLeader,
+		MemberName:     "leader_1",
+		TeamSpec:       &atschema.TeamSpec{TeamName: "snap_team"},
+		MessagerConfig: &atschema.MessagerTransportConfig{Backend: "inprocess", TeamName: "snap_team"},
+	}
+	h, err := c.Configure(spec, ctx)
+	require.NoError(t, err)
+	require.NotNil(t, h)
+	tb := c.TeamBackend()
+	require.NotNil(t, tb)
+	native := h.Native().DeepAgent()
+	require.NotNil(t, native)
+
+	sess := session.CreateAgentSession("snap-sess", card, nil)
+	require.NoError(t, sess.PreRun(context.Background(), map[string]any{}))
+	msgs := []llmschema.BaseMessage{
+		llmschema.NewUserMessage("u1"),
+		llmschema.NewAssistantMessage("a1"),
+		llmschema.NewUserMessage("u2"),
+		llmschema.NewAssistantMessage("a2"),
+	}
+	_, err = native.CreateNewContextEngine(context.Background(), sess.GetSessionID(), msgs)
+	require.NoError(t, err)
+	_, _, err = native.PrepareInteractionTaskLoop(context.Background(), sess)
+	require.NoError(t, err)
+	require.Equal(t, 4, tb.SnapshotContextLength(), "snapshot_length 应读取 default_context_id 的真实消息条数")
 }
 
 // TestAgentConfigurator_SetupInfra 测试 SetupInfra

@@ -1,7 +1,8 @@
 package metadata
 
 import (
-	"encoding/json"
+	"fmt"
+	"math"
 
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/interfaces"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/state"
@@ -189,9 +190,10 @@ func RemoveTeamNamespace(sess interfaces.SessionFacade, teamName string) bool {
 	return true
 }
 
-// ReadTeamCheckpoints 读取 per-team 命名空间中的命名 checkpoint 索引；
-// 缺失/形态不符返回不存在。
-// Python: read_team_checkpoints (metadata.py:129-157)
+// ReadTeamCheckpoints 读取 per-team 命名空间中的命名 checkpoint 索引。
+// 桶缺失或 checkpoints 非 dict 返回不存在；逐条容错：非法条目跳过继续、
+// 返回部分结果，legacy 裸 int 收敛为 {count, "", ""}。
+// Python: read_team_checkpoints (metadata.py:128-157)
 func ReadTeamCheckpoints(sess interfaces.SessionFacade, teamName string) (map[string]CheckpointRecord, bool) {
 	bucket := ReadTeamNamespace(sess, teamName)
 	if bucket == nil {
@@ -203,9 +205,9 @@ func ReadTeamCheckpoints(sess interfaces.SessionFacade, teamName string) (map[st
 	}
 	out := make(map[string]CheckpointRecord, len(raw))
 	for name, v := range raw {
-		rec, err := decodeCheckpointRecord(v)
-		if err != nil {
-			return nil, false
+		rec, ok := decodeCheckpointRecord(v)
+		if !ok {
+			continue
 		}
 		out[name] = rec
 	}
@@ -247,17 +249,73 @@ func copyMap(m map[string]any) map[string]any {
 	return result
 }
 
-// decodeCheckpointRecord 把 session state 中的记录值（map[string]any）还原为
-// CheckpointRecord：经 json tag 序列化往返（struct json tag 直转，不写独立
-// marshal 包装层）。任何形态不符返回错误，由调用方整体退化为“没有索引”。
-func decodeCheckpointRecord(v any) (CheckpointRecord, error) {
-	var rec CheckpointRecord
-	raw, err := json.Marshal(v)
-	if err != nil {
-		return rec, err
+// decodeCheckpointRecord 把 session state 中的记录值还原为 CheckpointRecord。
+// 对齐 Python metadata.py:146-155：legacy 裸 int 收敛为
+// {count:int, description:"", created_by:""}；dict 必须含整数 count，
+// description/created_by 经 str(value or "") 归一；其余形态返回 false 由
+// 调用方跳过（部分结果继续返回）。
+func decodeCheckpointRecord(v any) (CheckpointRecord, bool) {
+	switch value := v.(type) {
+	case CheckpointRecord:
+		return value, true
+	case *CheckpointRecord:
+		if value == nil {
+			return CheckpointRecord{}, false
+		}
+		return *value, true
+	case map[string]any:
+		rawCount, exists := value["count"]
+		if !exists {
+			return CheckpointRecord{}, false
+		}
+		count, ok := checkpointInt(rawCount)
+		if !ok {
+			return CheckpointRecord{}, false
+		}
+		return CheckpointRecord{
+			Count:       count,
+			Description: checkpointString(value["description"]),
+			CreatedBy:   checkpointString(value["created_by"]),
+		}, true
+	default:
+		if count, ok := checkpointInt(v); ok {
+			return CheckpointRecord{Count: count}, true
+		}
+		return CheckpointRecord{}, false
 	}
-	if err := json.Unmarshal(raw, &rec); err != nil {
-		return rec, err
+}
+
+// checkpointInt 解析整数形态：Python isinstance(int) 的 Go 等价，兼容 session
+// state JSON 往返产生的整值 float64（Go 侧数字无 JSON int 类型）。
+func checkpointInt(v any) (int, bool) {
+	switch n := v.(type) {
+	case int:
+		return n, true
+	case int8:
+		return int(n), true
+	case int16:
+		return int(n), true
+	case int32:
+		return int(n), true
+	case int64:
+		return int(n), true
+	case float64:
+		if math.IsNaN(n) || math.IsInf(n, 0) || n != math.Trunc(n) {
+			return 0, false
+		}
+		return int(n), true
+	default:
+		return 0, false
 	}
-	return rec, nil
+}
+
+// checkpointString 对齐 Python str(value or "")：nil/空串归空串，其余转字符串。
+func checkpointString(v any) string {
+	if v == nil {
+		return ""
+	}
+	if s, ok := v.(string); ok {
+		return s
+	}
+	return fmt.Sprint(v)
 }

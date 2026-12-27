@@ -645,7 +645,9 @@ func (c *AgentConfigurator) SetupTeamBackend(spec atschema.TeamAgentSpec, ctx at
 		if native == nil {
 			return 0
 		}
-		msgs, err := native.GetCurrentContext(context.Background(), "", "")
+		// Python: get_current_context() 默认 context_id="default_context_id"
+		//（deep_agent.py:1148-1155）；Go 显式传参，sessionID 留空走绑定会话。
+		msgs, err := native.GetCurrentContext(context.Background(), "", "default_context_id")
 		if err != nil {
 			return 0
 		}

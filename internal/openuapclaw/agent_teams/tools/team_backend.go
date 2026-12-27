@@ -73,6 +73,11 @@ type TeamBackend struct {
 	storeCheckpointFn storeCheckpointFn
 	// listCheckpointFn 快照列表回调。Python: _checkpoint_list_fn。
 	listCheckpointFn func() map[string]map[string]any
+	// ── fork/checkpoint 状态（forkStateMu 保护）──
+	// forkStateMu 保护 checkpoints / pendingForks 与三个回调字段；回调在锁外
+	// 调用，避免与 leader TeamAgent 锁嵌套。Python 侧单线程共享这些状态，
+	// 按 asyncio→Go 并发惯例加锁。
+	forkStateMu sync.RWMutex
 	// checkpoints 本地快照 dict（无回调时的回退存储）。
 	// Python: TeamBackend._checkpoints。
 	checkpoints map[string]storeCheckpointRecord
@@ -240,6 +245,7 @@ type ForkInfo struct {
 // 成员创建回调一次性消费）。
 // Python: mark_fork_on_spawn (team.py:617-626)
 func (tb *TeamBackend) MarkForkOnSpawn(member string, forkValue any, forkSource string, forkMode string) {
+	tb.forkStateMu.Lock()
 	if tb.pendingForks == nil {
 		tb.pendingForks = make(map[string]ForkInfo)
 	}
@@ -248,6 +254,7 @@ func (tb *TeamBackend) MarkForkOnSpawn(member string, forkValue any, forkSource 
 		Source:   forkSource,
 		ForkMode: forkMode,
 	}
+	tb.forkStateMu.Unlock()
 	logger.Debug(logComponent).
 		Str("member", member).
 		Any("fork", forkValue).
@@ -260,11 +267,15 @@ func (tb *TeamBackend) MarkForkOnSpawn(member string, forkValue any, forkSource 
 // ConsumeForkOnSpawn 取走并删除成员的 fork 请求（一次性）。
 // Python: consume_fork_on_spawn (team.py:628-633)
 func (tb *TeamBackend) ConsumeForkOnSpawn(member string) *ForkInfo {
+	tb.forkStateMu.Lock()
 	info, ok := tb.pendingForks[member]
+	if ok {
+		delete(tb.pendingForks, member)
+	}
+	tb.forkStateMu.Unlock()
 	if !ok {
 		return nil
 	}
-	delete(tb.pendingForks, member)
 	logger.Debug(logComponent).
 		Str("member", member).
 		Str("team_name", tb.teamName).
@@ -280,8 +291,11 @@ func (tb *TeamBackend) ForkEnabled() bool { return tb.forkEnabled }
 // SnapshotContextLength 当前会话上下文长度（fork 快照的消息数）。
 // 无回调时 Debug 日志 + 返回 0（Python team.py:639-654 同款）。
 func (tb *TeamBackend) SnapshotContextLength() int {
-	if tb.snapshotLengthFn != nil {
-		result := tb.snapshotLengthFn()
+	tb.forkStateMu.RLock()
+	fn := tb.snapshotLengthFn
+	tb.forkStateMu.RUnlock()
+	if fn != nil {
+		result := fn()
 		logger.Debug(logComponent).
 			Str("member_name", tb.memberName).
 			Int("len", result).
@@ -306,9 +320,16 @@ func (tb *TeamBackend) StoreCheckpoint(name string, count int, description, crea
 		Str("name", name).
 		Int("count", count).
 		Msg("[fork] store_checkpoint")
-	if tb.storeCheckpointFn != nil {
-		return tb.storeCheckpointFn(name, count, description, createdBy)
+	// 回调锁外调用：回调可能回环访问本 backend（如 leader 镜像链），持锁
+	// 调用会形成自锁。
+	tb.forkStateMu.RLock()
+	fn := tb.storeCheckpointFn
+	tb.forkStateMu.RUnlock()
+	if fn != nil {
+		return fn(name, count, description, createdBy)
 	}
+	tb.forkStateMu.Lock()
+	defer tb.forkStateMu.Unlock()
 	if tb.checkpoints == nil {
 		tb.checkpoints = map[string]storeCheckpointRecord{}
 	}
@@ -326,9 +347,14 @@ func (tb *TeamBackend) StoreCheckpoint(name string, count int, description, crea
 // ListCheckpoints 本团队的权威快照映射（优先回调命名空间）。
 // Python: list_checkpoints (team.py:692-702)
 func (tb *TeamBackend) ListCheckpoints() map[string]map[string]any {
-	if tb.listCheckpointFn != nil {
-		return tb.listCheckpointFn()
+	tb.forkStateMu.RLock()
+	fn := tb.listCheckpointFn
+	tb.forkStateMu.RUnlock()
+	if fn != nil {
+		return fn()
 	}
+	tb.forkStateMu.RLock()
+	defer tb.forkStateMu.RUnlock()
 	out := map[string]map[string]any{}
 	for name, record := range tb.checkpoints {
 		out[name] = map[string]any{
@@ -513,20 +539,26 @@ type storeCheckpointFn = func(name string, count int, description, createdBy str
 // SetStoreCheckpointFn 注册命名 checkpoint 存储回调（写 leader 权威命名空间）。
 // Python: set_store_checkpoint_fn (team.py:584-589)
 func (tb *TeamBackend) SetStoreCheckpointFn(fn func(name string, count int, description, createdBy string) map[string]any) {
+	tb.forkStateMu.Lock()
 	tb.storeCheckpointFn = fn
+	tb.forkStateMu.Unlock()
 }
 
 // SetCheckpointListFn 注册权威索引表读取回调（list_checkpoints 工具消费）。
 // Python: set_checkpoint_list_fn (team.py:597-599)
 func (tb *TeamBackend) SetCheckpointListFn(fn func() map[string]map[string]any) {
+	tb.forkStateMu.Lock()
 	tb.listCheckpointFn = fn
+	tb.forkStateMu.Unlock()
 }
 
 // SetSnapshotLengthFn 注册当前会话上下文长度回调（checkpoint 工具的 count 来源）。
 // 装配点在 agent_configurator（闭包惰性读 harness 的 DeepAgent 上下文长度）。
 // Python: set_snapshot_length (team.py:578-583)
 func (tb *TeamBackend) SetSnapshotLengthFn(fn func() int) {
+	tb.forkStateMu.Lock()
 	tb.snapshotLengthFn = fn
+	tb.forkStateMu.Unlock()
 }
 
 // CheckpointCreatedEventAlias 值形态别名（TypedEvent 值接收者）。

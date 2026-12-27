@@ -543,6 +543,8 @@ func (a *TeamAgent) SetCheckpoint(name string, count int, description, createdBy
 
 // mergeCheckpointsIntoSession 把当前索引表全量镜像进 bound team session 的
 // per-team 命名空间（TEAM_CHECKPOINTS_KEY）。走 persistTeamDbState 同款通道。
+// 调用方 SetCheckpoint 已持 namedCheckpointsMu 写锁——Python 单线程直接读
+// self._named_checkpoints；Go 读写锁不可重入，故此处用 *Locked 助手构造快照。
 // Python: _merge_checkpoints_into_session (team_agent.py:1799-1813)
 func (a *TeamAgent) mergeCheckpointsIntoSession() {
 	teamSession := a.sessionManager.TeamSession()
@@ -550,7 +552,7 @@ func (a *TeamAgent) mergeCheckpointsIntoSession() {
 	if teamSession == nil || teamName == "" {
 		return
 	}
-	snapshot := a.checkpointsSnapshot()
+	snapshot := a.checkpointsSnapshotLocked()
 	metadata.MergeTeamCheckpoints(teamSession, teamName, snapshot)
 }
 
@@ -559,6 +561,11 @@ func (a *TeamAgent) mergeCheckpointsIntoSession() {
 func (a *TeamAgent) checkpointsSnapshot() map[string]metadata.CheckpointRecord {
 	a.namedCheckpointsMu.RLock()
 	defer a.namedCheckpointsMu.RUnlock()
+	return a.checkpointsSnapshotLocked()
+}
+
+// checkpointsSnapshotLocked 调用方持有 namedCheckpointsMu 时构造索引表快照。
+func (a *TeamAgent) checkpointsSnapshotLocked() map[string]metadata.CheckpointRecord {
 	out := make(map[string]metadata.CheckpointRecord, len(a.namedCheckpoints))
 	for name, rec := range a.namedCheckpoints {
 		out[name] = rec
