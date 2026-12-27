@@ -400,6 +400,7 @@ func (o *RewriteMemoryOp) Execute(_ context.Context, rc *cecontext.RuntimeContex
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
+// stripJSON 去除响应文本中的代码块围栏并提取 JSON。
 func stripJSON(response string) string {
 	text := strings.TrimSpace(response)
 	if strings.HasPrefix(text, "```json") {
@@ -411,6 +412,7 @@ func stripJSON(response string) string {
 	return strings.TrimSpace(text)
 }
 
+// parseJSONObject 解析 JSON 对象文本。
 func parseJSONObject(text string) (map[string]any, error) {
 	var result map[string]any
 	if err := json.Unmarshal([]byte(text), &result); err != nil {
@@ -422,6 +424,7 @@ func parseJSONObject(text string) (map[string]any, error) {
 	return result, nil
 }
 
+// jsonText 将值序列化为紧凑 JSON 文本。
 func jsonText(v any) string {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
@@ -432,6 +435,7 @@ func jsonText(v any) string {
 	return strings.TrimSuffix(buf.String(), "\n")
 }
 
+// jsonTextIndent 将值序列化为带缩进的 JSON 文本。
 func jsonTextIndent(v any) string {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
@@ -443,6 +447,7 @@ func jsonTextIndent(v any) string {
 	return strings.TrimSuffix(buf.String(), "\n")
 }
 
+// sortedKeys 返回排序后的 map 键列表。
 func sortedKeys(m map[string]any) []string {
 	keys := make([]string, 0, len(m))
 	for k := range m {
@@ -452,6 +457,7 @@ func sortedKeys(m map[string]any) []string {
 	return keys
 }
 
+// getStringAnyMap 从运行时上下文读取 map[string]any 值，缺失时返回回退值。
 func getStringAnyMap(rc *cecontext.RuntimeContext, key string, fallback map[string]any) map[string]any {
 	if m, ok := cecontext.GetTyped[map[string]any](rc, key); ok && m != nil {
 		return m
@@ -459,6 +465,7 @@ func getStringAnyMap(rc *cecontext.RuntimeContext, key string, fallback map[stri
 	return fallback
 }
 
+// containsAttrValue 判断属性值列表是否包含指定值。
 func containsAttrValue(list any, value any) bool {
 	for _, item := range anySlice(list) {
 		if attrEqual(item, value) {
@@ -468,6 +475,7 @@ func containsAttrValue(list any, value any) bool {
 	return false
 }
 
+// anySlice 将任意值转为切片。
 func anySlice(raw any) []any {
 	switch v := raw.(type) {
 	case []any:
@@ -483,6 +491,7 @@ func anySlice(raw any) []any {
 	}
 }
 
+// attrEqual 判断两个属性值是否相等。
 func attrEqual(a, b any) bool {
 	if a == nil || b == nil {
 		return a == b
@@ -490,6 +499,7 @@ func attrEqual(a, b any) bool {
 	return fmt.Sprint(a) == fmt.Sprint(b)
 }
 
+// cosineScores 计算向量间的余弦相似度。
 func cosineScores(vecs [][]float64, query []float64) []float64 {
 	qNorm := norm(query)
 	out := make([]float64, len(vecs))
@@ -516,6 +526,7 @@ func cosineScores(vecs [][]float64, query []float64) []float64 {
 	return out
 }
 
+// norm 计算向量范数。
 func norm(vec []float64) float64 {
 	sum := 0.0
 	for _, v := range vec {

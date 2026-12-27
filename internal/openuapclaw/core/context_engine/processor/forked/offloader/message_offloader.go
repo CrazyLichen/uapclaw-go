@@ -545,22 +545,27 @@ func (mo *MessageSummaryOffloader) contextOccupancyTokens(mc iface.ModelContext)
 	return mo.countMessagesTokens(mc, messages, true)
 }
 
+// ttlOccupancyTokenThreshold 返回 TTL 占用率阈值配置。
 func (mo *MessageSummaryOffloader) ttlOccupancyTokenThreshold(mc iface.ModelContext) int {
 	return support.ResolveRatioTokenThreshold(mo.contextMax(mc), mo.Config().TTLContextOccupancyRatio)
 }
 
+// addMessageTokenThreshold 返回新增消息 token 阈值配置。
 func (mo *MessageSummaryOffloader) addMessageTokenThreshold(mc iface.ModelContext) int {
 	return support.ResolveRatioTokenThreshold(mo.contextMax(mc), mo.Config().AddMessageThresholdRatio)
 }
 
+// ttlMessageTokenThreshold 返回 TTL 消息 token 阈值配置。
 func (mo *MessageSummaryOffloader) ttlMessageTokenThreshold(mc iface.ModelContext) int {
 	return support.ResolveRatioTokenThreshold(mo.contextMax(mc), mo.Config().TTLMessageThresholdRatio)
 }
 
+// addMessageMaxChars 返回新增消息最大字符数配置。
 func (mo *MessageSummaryOffloader) addMessageMaxChars(mc iface.ModelContext) int {
 	return mo.characterBudget(mc, mo.Config().AddMessageThresholdRatio)
 }
 
+// ttlMessageMaxChars 返回 TTL 消息最大字符数配置。
 func (mo *MessageSummaryOffloader) ttlMessageMaxChars(mc iface.ModelContext) int {
 	return mo.characterBudget(mc, mo.Config().TTLMessageThresholdRatio)
 }
@@ -571,10 +576,12 @@ func (mo *MessageSummaryOffloader) characterBudget(mc iface.ModelContext, ratio 
 	return max(int(float64(mo.contextMax(mc))*3*ratio), 1)
 }
 
+// contextMax 返回上下文窗口上限配置。
 func (mo *MessageSummaryOffloader) contextMax(mc iface.ModelContext) int {
 	return support.ResolveContextMax(mc, "")
 }
 
+// countMessagesTokens 统计消息列表的 token 数。
 func (mo *MessageSummaryOffloader) countMessagesTokens(mc iface.ModelContext, messages []llm_schema.BaseMessage, usageAware bool) int {
 	return support.CountMessagesTokens(messages, mc.TokenCounter(), "", mo.ProcessorType(), usageAware)
 }
@@ -592,14 +599,17 @@ func (mo *MessageSummaryOffloader) headTailPreview(content string, description s
 	return content[:keepChars] + "\n" + omitString + " [" + description + "] " + omitString + "\n" + content[len(content)-keepChars:]
 }
 
+// shouldTryRuleCompression 判断是否应尝试规则压缩。
 func (mo *MessageSummaryOffloader) shouldTryRuleCompression() bool {
 	return offloadStrategy != OffloadStrategyTruncateOnly
 }
 
+// shouldFallbackToPlainOffload 判断是否应回退到普通卸载。
 func (mo *MessageSummaryOffloader) shouldFallbackToPlainOffload() bool {
 	return offloadStrategy != OffloadStrategyRuleOnly
 }
 
+// shouldTruncateRulePreview 判断规则预览是否需要截断。
 func (mo *MessageSummaryOffloader) shouldTruncateRulePreview() bool {
 	return offloadStrategy == OffloadStrategyRuleThenTruncate
 }
@@ -639,6 +649,7 @@ func (mo *MessageSummaryOffloader) writeDebugLog(mc iface.ModelContext, event st
 	logger.Warn(logComponent).Msg("[MessageSummaryOffloader] failed to write debug log")
 }
 
+// debugLogPath 返回调试日志路径。
 func (mo *MessageSummaryOffloader) debugLogPath(mc iface.ModelContext) string {
 	return filepath.Join(mo.debugLogDir(mc), messageOffloaderDebugLogFile)
 }
@@ -660,6 +671,7 @@ func (mo *MessageSummaryOffloader) debugLogDir(mc iface.ModelContext) string {
 	return mustAbs(filepath.Join("context", "message_offloader_debug_logs"))
 }
 
+// expandDebugDirTemplate 展开调试目录模板变量。
 func (mo *MessageSummaryOffloader) expandDebugDirTemplate(path string, mc iface.ModelContext) string {
 	if !strings.Contains(path, "{session_id}") && !strings.Contains(path, "{context_id}") {
 		return path
@@ -697,6 +709,7 @@ func safeFilenamePart(value string) string {
 	return safe
 }
 
+// mustAbs 返回绝对路径，失败时返回原路径。
 func mustAbs(path string) string {
 	abs, err := filepath.Abs(path)
 	if err != nil {

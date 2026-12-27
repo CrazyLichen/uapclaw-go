@@ -423,6 +423,7 @@ func providerSupportsModelDiscovery(cliAgent string) (bool, error) {
 // stringValue/stringListOf/dictListOf/isEmptyAny 已收归 config.String/
 // StringListOrEmpty/DictList/IsEmptyList（internal/common/config/mapvalue.go）。
 
+// anyListOf 将 map 列表转为 []any。
 func anyListOf(dicts []map[string]any) []any {
 	out := make([]any, 0, len(dicts))
 	for _, dict := range dicts {
@@ -431,6 +432,7 @@ func anyListOf(dicts []map[string]any) []any {
 	return out
 }
 
+// cloneStringMap 浅拷贝字符串键 map。
 func cloneStringMap(src map[string]any) map[string]any {
 	dst := make(map[string]any, len(src))
 	for k, v := range src {
@@ -439,6 +441,7 @@ func cloneStringMap(src map[string]any) map[string]any {
 	return dst
 }
 
+// strSet 将字符串列表转为集合。
 func strSet(list []string) map[string]bool {
 	set := map[string]bool{}
 	for _, item := range list {
@@ -447,6 +450,7 @@ func strSet(list []string) map[string]bool {
 	return set
 }
 
+// mergeStrMaps 合并两个字符串 map，后者覆盖前者。
 func mergeStrMaps(a, b map[string]string) map[string]string {
 	out := map[string]string{}
 	for k, v := range a {
@@ -458,6 +462,7 @@ func mergeStrMaps(a, b map[string]string) map[string]string {
 	return out
 }
 
+// equalStrings 判断两个字符串切片是否逐项相等。
 func equalStrings(a, b []string) bool {
 	if len(a) != len(b) {
 		return false
@@ -470,6 +475,7 @@ func equalStrings(a, b []string) bool {
 	return true
 }
 
+// containsStr 判断字符串切片是否包含目标值。
 func containsStr(list []string, target string) bool {
 	for _, item := range list {
 		if item == target {
@@ -479,6 +485,7 @@ func containsStr(list []string, target string) bool {
 	return false
 }
 
+// joinComma 用逗号拼接字符串列表。
 func joinComma(list []string) string {
 	out := ""
 	for i, item := range list {
@@ -490,6 +497,7 @@ func joinComma(list []string) string {
 	return out
 }
 
+// anyFromStrings 将字符串切片转为 []any。
 func anyFromStrings(list []string) []any {
 	out := make([]any, 0, len(list))
 	for _, item := range list {
@@ -498,6 +506,7 @@ func anyFromStrings(list []string) []any {
 	return out
 }
 
+// emptyOrSlice 将字符串列表格式化为方括号形式，空列表输出 []。
 func emptyOrSlice(list []string) string {
 	if len(list) == 0 {
 		return "[]"
