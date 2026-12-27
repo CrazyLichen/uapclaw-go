@@ -531,3 +531,74 @@
 5. `InvokeStageAgent` 复用同一 agent 连续 `Invoke` 是否会累积会话历史（skilldev 多文件生成场景），需 runtime 验证。
 6. TUI 客户端 `getTrustedDirs()` 是否可能返回含空串/None 的列表（决定 T-16 的真实触发面）。
 7. gopsutil v3 在非 Linux/旧内核上 `Available` 是否恒取 `MemAvailable`（决定 `available_mb` 与 Python 的对齐程度）。
+
+
+---
+
+## 八、复核与处置记录
+
+> 逐条复核当前 HEAD 现状后的处置结论（2026-12-27 起讨论，按模块分提交落地）。
+> 状态：✅ 已修 / 📝 已确认无需改 / ⏭️ 本轮尚未讨论。
+
+### 8.1 S 类（8 项）
+
+| 编号 | 状态 | 处置 |
+|---|---|---|
+| S-01 | ✅ 已修 | 记忆索引重建地基（`8deefc8b7` 批） |
+| S-02 | ✅ 已修 | vec0 维度重建按实测维度回灌（`8deefc8b7` 批） |
+| S-03 | ✅ 已修 | coding/team 记忆初始化 ctx 校验（`8deefc8b7` 批） |
+| S-04 ~ S-06 | ✅ 已修 | 非零退出语义 / Pulsar 生命周期锁 / 超时收尾守卫（`0f8c3f9a9` 批） |
+| S-07 | ✅ 已修 | Pulsar 生命周期（Start/Stop 与 Produce/Subscribe 同步） |
+| S-08 | ✅ 已修 | 流中途 DeadlineExceeded 不当作最终答复 |
+
+### 8.2 M 类（18 项）
+
+M-01 ~ M-17 已按模块提交（`46f4468bb` / `8430173ef` / `88b2dd818` / `e088e08f3` / `f572a49b8` / `eebcd1a55`）；
+M-08 定案「归档不修（纯 Go 链路无数组 payload）」、M-14 为流程项无代码。
+M-18（StreamController.cancelRound 并发）为既有问题，未在本轮处理。
+
+### 8.3 T 类逐条结论（26 项）
+
+| 编号 | 状态 | 结论 |
+|---|---|---|
+| T-01 | ✅ 已修 | 集成用例迁入 `tests/integration/extensions/message_queue/`（suite 化），CI `integration-test` job 加 `services: apachepulsar/pulsar:3.3.2` + `PULSAR_URL` +「等待 Pulsar 就绪」轮询步骤；`.integration-scope-exempt` B 类登记；删 internal 旧文件（`5470d74ef`） |
+| T-02 | 已定 A，待修 | consumer 配 `AckTimeout`/`RetryEnable`/DLQ + 新增 `Nack`；handler 失败/反序列化失败走 Nack（现为只 continue） |
+| T-03 | 已定 A，待修 | 非超时 Receive 错误加指数退避 100ms→5s（成功复位），退避期间监听 ctx.Done/active |
+| T-04 | 已定 A'，待修 | `time.Time` 改 `Format(time.RFC3339Nano)`；结构体分支维持原样并登记偏差 |
+| T-05 | 已定，待修（4 子项全修） | a 透传 BaseError 补 topic；b `message_serializer.go:69` 删空 topic 参数；c「closing producers」日志前移；d `Start()` 失败加结构化 Error 事件 + `LastStartError()` |
+| T-06 | 已定 A，待修 | `sdkConsumer.Ack` 类型不符返回 error（不再返回 nil 静默成功）；同步改 `TestSDKConsumer_Ack非sdkMessage` 断言 error |
+| T-07 | 📝 已确认已修 | `KeywordMinScore=0.1`（`config.go:41`/`manager_impl.go:437-447` 独立阈值），随 S-01 批修 |
+| T-08 | 已定 A，待修 | `SearchOpts.MinScore *float64` / `MaxResults *int`（nil=用默认，显式 0=Python 语义 `"key" in opts`）；4 个调用点同步改 |
+| T-09 | 已定 A1，待修 | 删旧 chunks 前先 `SELECT rowid FROM chunks WHERE path=?` 再按 rowid 删 FTS（实测 `WHERE path=?` 在 contentless 表上删不掉，sqlite 3.45 复现）；错误不再 `_ =` 吞掉。已确认 Python 同样有此问题（`_index_file` 同款）、靠查询侧 `rowid IN (...)` 兜底（Go `:1736` 同）；A1 为 Go 侧先修 |
+| T-10 | 📝 结案 | 见 8.4：memory 侧 gse 已随 E-04 删除、无残留；bleve 侧维持全局单例 |
+| T-11 | ⏭️ 待续 | 尚未讨论 |
+| T-12 | ⏭️ 待续 | 尚未讨论 |
+| T-13 | 📝 已确认已修 | 已改 `GetSharedTransport`（共享连接池），不再每次建 Transport |
+| T-14 | ⏭️ 待续 | 尚未讨论 |
+| T-15 | ⏭️ 待续 | 尚未讨论（流程项） |
+| T-16 | ⏭️ 待续 | 尚未讨论 |
+| T-17 | ⏭️ 待续 | 尚未讨论 |
+| T-18 | ⏭️ 待续 | 尚未讨论 |
+| T-19 | 📝 已确认已修 | `web_connect.go:145` 已有 `handler error: %v` 前缀 |
+| T-20 | ⏭️ 待续 | 尚未讨论 |
+| T-21 | 📝 已确认已消失 | `rate` 键已随 context-usage.v1 快照改版不存在 |
+| T-22 | ⏭️ 待续 | 尚未讨论 |
+| T-23 | ⏭️ 待续 | 尚未讨论 |
+| T-24 | ⏭️ 待续 | 尚未讨论 |
+| T-25 | ⏭️ 待续 | 尚未讨论 |
+| T-26 | ⏭️ 待续 | 尚未讨论 |
+
+### 8.4 T-10 结案：gse 分词器
+
+**结论**：memory 侧已无 gse 残留（无需删除）；gse 仅剩 KB bleve 稀疏检索一处在用，维持全局单例。
+
+- **memory 侧**：`E-04` 之后索引侧写原文 + FTS5 `trigram` 分词，`internal/openuapclaw/core/memory/lite/` 已无任何 gse 代码；
+  `internal/openuapclaw/harness/rails/memory/` 亦无 gse 预热（grep 零命中）；
+  仅 `manager_impl.go:1034` 留一句「分词器（gse）版本判定已随 E-04 删除」注释。
+  原审查指出的 `segmenter.go:39-49` 全局单例、`memory_rail.go:91` 无条件预热两处对象均已不存在。
+- **bleve（KB）侧**：`internal/openuapclaw/core/retrieval/vector_store/bleve_tokenizer.go` 用 `gse.NewEmbed("zh")`
+  词级分词（`sync.Once` 懒加载 35.9MB 词典，`gseHolder` 包级单例），`chroma_bleve.go:76` 设为 `defaultAnalyzer`
+  并实际用于索引/查询两侧（`kb_service.go:147` 走 `NewChromaBleveStore`）。
+  保留全局单例：加载成本高（一次加载、进程内共享）、实例只读（词级查表）、bleve analyzer 按**名词**
+  从全局 registry 取（无 per-store 实例）。
+- **未做**：`-race` 并发 Cut 用例尚未补（gse 未声明并发安全，当前仅「大概率安全」判断）。
