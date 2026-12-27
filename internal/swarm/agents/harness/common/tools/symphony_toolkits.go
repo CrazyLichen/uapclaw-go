@@ -375,7 +375,7 @@ func (t *SymphonyToolkit) makeTool(name, description string, params []*schema.Pa
 		properties["resilience"] = map[string]any{"timeout_s": nil}
 	}
 	return &symphonyTool{
-		card:   tool.NewToolCard(name, description, params, properties),
+		card:   tool.NewToolCardWithID(name, name, description, params, properties),
 		invoke: fn,
 	}
 }
