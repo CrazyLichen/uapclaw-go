@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/md5"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,10 +17,12 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/extensions/context_evolver/core/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/extensions/context_evolver/core/vector_store"
 	aceretrieve "github.com/uapclaw/uapclaw-go/internal/openuapclaw/extensions/context_evolver/retrieve/task/ace"
+	cogretrieve "github.com/uapclaw/uapclaw-go/internal/openuapclaw/extensions/context_evolver/retrieve/task/cognition"
 	rbretrieve "github.com/uapclaw/uapclaw-go/internal/openuapclaw/extensions/context_evolver/retrieve/task/rb"
 	emeretrieve "github.com/uapclaw/uapclaw-go/internal/openuapclaw/extensions/context_evolver/retrieve/task/reme"
 	ceschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/extensions/context_evolver/schema"
 	acesummary "github.com/uapclaw/uapclaw-go/internal/openuapclaw/extensions/context_evolver/summary/task/ace"
+	cogsummary "github.com/uapclaw/uapclaw-go/internal/openuapclaw/extensions/context_evolver/summary/task/cognition"
 	rbsummary "github.com/uapclaw/uapclaw-go/internal/openuapclaw/extensions/context_evolver/summary/task/rb"
 	remesummary "github.com/uapclaw/uapclaw-go/internal/openuapclaw/extensions/context_evolver/summary/task/reme"
 )
@@ -42,8 +45,8 @@ type RetrieveResult struct {
 
 // SummarizeResult 摘要结果。对齐 Python SummarizeResponse(BaseModel)。
 type SummarizeResult struct {
-	// Memories 更新后的记忆节点列表
-	Memories []*schema.VectorNode
+	// Memories 更新后的 memory 对象列表（Python SummarizeResponse.memory）
+	Memories []ceschema.MemoryInterface
 	// UserID 用户标识
 	UserID string
 	// Query 查询
@@ -92,6 +95,8 @@ type AddMemoryRequest struct {
 	Section string
 	// Label 记忆标签（仅 ReasoningBank）
 	Label *string
+	// Attributes 动态 schema 标签（仅 Cognition）
+	Attributes map[string]any
 }
 
 // taskMemoryServiceConfig 内部配置结构，不导出。
@@ -128,9 +133,9 @@ type TaskMemoryService struct {
 	// serviceContext 共享服务上下文
 	serviceContext *cecontext.ServiceContext
 	// llm LLM 服务（具体类型，对齐 Python self.llm）
-	llm *OpenAILLMWrapper
+	llm *LLMWrapper
 	// embedding Embedding 服务（具体类型，对齐 Python self.embedding）
-	embedding *OpenAIEmbeddingWrapper
+	embedding *EmbeddingWrapper
 	// vectorStore 向量存储
 	vectorStore cecontext.VectorStoreService
 	// retrievalAlgorithm 检索算法名称
@@ -162,12 +167,14 @@ type TaskMemoryServiceOption func(*taskMemoryServiceConfig)
 // ──────────────────────────── 全局变量 ────────────────────────────
 // algoNameMap 算法名规范化映射。对齐 Python normalize_algo_name。
 var algoNameMap = map[string]string{
-	"RB":            "ReasoningBank",
-	"REASONINGBANK": "ReasoningBank",
-	"REME":          "ReMe",
-	"ACE":           "ACE",
-	"REFCON":        "RefCon",
-	"DIVCON":        "DivCon",
+	"RB":             "ReasoningBank",
+	"REASONINGBANK":  "ReasoningBank",
+	"REASONING_BANK": "ReasoningBank",
+	"REME":           "ReMe",
+	"ACE":            "ACE",
+	"REFCON":         "RefCon",
+	"DIVCON":         "DivCon",
+	"COGNITION":      "Cognition",
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
@@ -187,8 +194,10 @@ func NewTaskMemoryService(opts ...TaskMemoryServiceOption) (*TaskMemoryService, 
 	// 对齐 Python：创建 ServiceContext
 	sc := cecontext.NewServiceContext()
 
-	// 对齐 Python：创建 OpenAILLMWrapper
-	llm, err := NewOpenAILLMWrapper(cfg.llmModel, cfg.apiKey, cfg.apiBase, 0.7, 2000)
+	// 对齐 Python：创建 LLMWrapper（provider/temperature/max_tokens）
+	llmProvider := ceconfig.GetString("MODEL_PROVIDER", "OpenAI")
+	llmTemperature := configFloat("LLM_TEMPERATURE", 0.7)
+	llm, err := NewLLMWrapper(cfg.llmModel, cfg.apiKey, cfg.apiBase, llmTemperature, 4096, llmProvider)
 	if err != nil {
 		logger.Error(logComponent).Err(err).Msg("TaskMemoryService initialization failed")
 		return nil, exception.NewBaseError(
@@ -197,8 +206,16 @@ func NewTaskMemoryService(opts ...TaskMemoryServiceOption) (*TaskMemoryService, 
 		)
 	}
 
-	// 对齐 Python：创建 OpenAIEmbeddingWrapper
-	emb, err := NewOpenAIEmbeddingWrapper(cfg.embeddingModel, cfg.apiKey, cfg.apiBase)
+	// 对齐 Python：创建 EmbeddingWrapper（支持独立 EMBEDDING_API_KEY/EMBEDDING_API_BASE）
+	embedAPIKey := ceconfig.GetString("EMBEDDING_API_KEY", "")
+	if embedAPIKey == "" {
+		embedAPIKey = cfg.apiKey
+	}
+	embedAPIBase := ceconfig.GetString("EMBEDDING_API_BASE", "")
+	if embedAPIBase == "" {
+		embedAPIBase = cfg.apiBase
+	}
+	emb, err := NewEmbeddingWrapper(cfg.embeddingModel, embedAPIKey, embedAPIBase)
 	if err != nil {
 		logger.Error(logComponent).Err(err).Msg("TaskMemoryService initialization failed")
 		return nil, exception.NewBaseError(
@@ -304,7 +321,7 @@ func (s *TaskMemoryService) Retrieve(ctx context.Context, userID string, query s
 		// RB/ACE：遍历 MemoryItem 切片，调 FormatMemoryString 拼接
 		memoryString = formatMemoryItems(retrievedMemories)
 	default:
-		// ReMe/RefCon/DivCon：直接从 RuntimeContext 取 memory_string
+		// ReMe/RefCon/DivCon/Cognition：直接从 RuntimeContext 取 memory_string
 		if ms, ok := rc.Get("memory_string").(string); ok {
 			memoryString = ms
 		}
@@ -357,8 +374,35 @@ func (s *TaskMemoryService) Summarize(ctx context.Context, userID string, matts 
 		)
 	}
 
-	// 对齐 Python：获取结果
-	memories, _ := cecontext.GetTyped[[]*schema.VectorNode](rc, "memories")
+	// 对齐 Python：按算法提取 memory 对象（[]MemoryInterface）
+	var memories []ceschema.MemoryInterface
+	switch s.summaryAlgorithm {
+	case "ACE":
+		typed, _ := cecontext.GetTyped[[]ceschema.ACEMemory](rc, "memories")
+		for _, m := range typed {
+			memories = append(memories, m)
+		}
+	case "ReasoningBank":
+		typed, _ := cecontext.GetTyped[[]*ceschema.ReasoningBankMemory](rc, "memories")
+		for _, m := range typed {
+			memories = append(memories, m)
+		}
+	case "ReMe", "RefCon", "DivCon":
+		typed, _ := cecontext.GetTyped[[]*ceschema.ReMeMemory](rc, "memories")
+		for _, m := range typed {
+			memories = append(memories, m)
+		}
+	case "Cognition":
+		typed, _ := cecontext.GetTyped[[]ceschema.CognitionMemory](rc, "memories")
+		for _, m := range typed {
+			memories = append(memories, m)
+		}
+	default:
+		typed, _ := cecontext.GetTyped[[]ceschema.ACEMemory](rc, "memories")
+		for _, m := range typed {
+			memories = append(memories, m)
+		}
+	}
 
 	result := &SummarizeResult{
 		Memories:  memories,
@@ -388,21 +432,30 @@ func (s *TaskMemoryService) AddMemory(ctx context.Context, userID string, req Ad
 
 	switch s.summaryAlgorithm {
 	case "ReasoningBank":
-		if req.Content == "" || (req.Title == nil || *req.Title == "") || (req.Description == nil || *req.Description == "") {
+		if req.Content == "" {
 			return nil, exception.NewBaseError(
 				exception.StatusToolchainEvolvingMemoryAddExecutionError,
-				exception.WithMsg("ReasoningBank add_memory requires content, title, and description"),
+				exception.WithMsg("ReasoningBank add_memory requires content"),
 			)
 		}
 		node, memoryID = s.createRBMemory(ctx, userID, req)
 	case "ReMe", "RefCon", "DivCon":
-		if req.Content == "" || (req.WhenToUse == nil || *req.WhenToUse == "") {
+		whenToUse := firstNonEmpty(req.WhenToUse, req.Query, req.Description)
+		if req.Content == "" || whenToUse == "" {
 			return nil, exception.NewBaseError(
 				exception.StatusToolchainEvolvingMemoryAddExecutionError,
 				exception.WithMsg(fmt.Sprintf("%s add_memory requires content and when_to_use", s.summaryAlgorithm)),
 			)
 		}
 		node, memoryID = s.createReMeMemory(ctx, userID, req)
+	case "Cognition":
+		if req.Content == "" {
+			return nil, exception.NewBaseError(
+				exception.StatusToolchainEvolvingMemoryAddExecutionError,
+				exception.WithMsg("Cognition algorithm requires 'content' parameters"),
+			)
+		}
+		node, memoryID = s.createCognitionMemory(ctx, userID, req)
 	case "ACE":
 		// Section 已在入口归一化为 "general"，此处只需校验 content
 		if req.Content == "" {
@@ -620,8 +673,8 @@ func NormalizeAlgoName(algo string) (string, error) {
 // newTaskMemoryServiceWithServices 内部构造逻辑，被 NewTaskMemoryService 共用。
 func newTaskMemoryServiceWithServices(
 	sc *cecontext.ServiceContext,
-	llm *OpenAILLMWrapper,
-	emb *OpenAIEmbeddingWrapper,
+	llm *LLMWrapper,
+	emb *EmbeddingWrapper,
 	vs cecontext.VectorStoreService,
 	cfg *taskMemoryServiceConfig,
 ) (*TaskMemoryService, error) {
@@ -767,6 +820,15 @@ func (s *TaskMemoryService) createRetrieveFlow() op.BaseOp {
 			Then(emeretrieve.NewRerankMemoryOp(sc, llmRerank, topKRerank)).
 			Then(emeretrieve.NewRewriteMemoryOp(sc, llmRewrite))
 
+	case "Cognition":
+		topKRetrieval := ceconfig.GetInt("TOPK_RETRIEVAL", 10)
+		topKRerank := ceconfig.GetInt("TOPK_RERANK", 5)
+		return op.Seq(cogretrieve.NewLoadSchemaOp(sc)).
+			Then(cogretrieve.NewClassifyQueryOp(sc)).
+			Then(cogretrieve.NewRecallCognitionOp(sc, topKRetrieval)).
+			Then(cogretrieve.NewRerankCognitionOp(sc, topKRerank)).
+			Then(cogretrieve.NewRewriteMemoryOp(sc))
+
 	case "RefCon", "DivCon":
 		// 同 ReMe 但用硬编码参数（对齐 Python）
 		return op.Seq(emeretrieve.NewRecallMemoryOp(sc, 10)).
@@ -827,6 +889,15 @@ func (s *TaskMemoryService) createSummaryFlow() op.BaseOp {
 		}
 		return flow
 
+	case "Cognition":
+		flow := op.Seq(cogsummary.NewSolutionClassifyOp(sc)).
+			Then(cogsummary.NewGenerateExperienceOp(sc)).
+			Then(cogsummary.NewUpdateVectorStoreOp(sc))
+		if s.persistType != nil {
+			flow = flow.Then(cogsummary.NewPersistMemoryOp(sc, s.persistenceHelper))
+		}
+		return flow
+
 	case "RefCon", "DivCon":
 		flow := op.Seq(remesummary.NewTrajectoryPreprocessOp(sc)).
 			Then(remesummary.NewComparativeAllExtractionOp(sc, true)).
@@ -854,12 +925,26 @@ func (s *TaskMemoryService) createRBMemory(_ context.Context, userID string, req
 	if req.Title != nil {
 		title = *req.Title
 	}
+	if title == "" {
+		if req.Query != nil && *req.Query != "" {
+			title = *req.Query
+		} else {
+			title = "Memory"
+		}
+	}
 	description := ""
 	if req.Description != nil {
 		description = *req.Description
 	}
+	if description == "" {
+		if req.Query != nil && *req.Query != "" {
+			description = *req.Query
+		} else {
+			description = title
+		}
+	}
 	query := description
-	if req.Query != nil {
+	if req.Query != nil && *req.Query != "" {
 		query = *req.Query
 	}
 	label := ""
@@ -892,10 +977,7 @@ func (s *TaskMemoryService) createRBMemory(_ context.Context, userID string, req
 // 对齐 Python: memory = ReMeMemory(...); vector_node = memory.to_vector_node()
 // node_id = f"reme_{workspace_id}_{md5(when_to_use)[:12]}"，嵌入内容为 when_to_use。
 func (s *TaskMemoryService) createReMeMemory(_ context.Context, userID string, req AddMemoryRequest) (*schema.VectorNode, string) {
-	whenToUse := ""
-	if req.WhenToUse != nil {
-		whenToUse = *req.WhenToUse
-	}
+	whenToUse := firstNonEmpty(req.WhenToUse, req.Query, req.Description)
 	now := time.Now().UTC()
 	memory := ceschema.ReMeMemory{
 		BaseMemory: ceschema.BaseMemory{WorkspaceID: userID},
@@ -915,6 +997,103 @@ func (s *TaskMemoryService) createReMeMemory(_ context.Context, userID string, r
 	}
 	node := memory.ToVectorNode()
 	return node, node.ID
+}
+
+// createCognitionMemory 创建 Cognition 格式的记忆。
+// Python: TaskMemoryService.add_memory Cognition 分支
+func (s *TaskMemoryService) createCognitionMemory(_ context.Context, userID string, req AddMemoryRequest) (*schema.VectorNode, string) {
+	desc := firstNonEmpty(req.Description, firstStringPtr(req.WhenToUse, req.Query), nil)
+	if desc == "" {
+		desc = "Manual Seed"
+	}
+	q := firstNonEmpty(req.Query, req.WhenToUse)
+	if q == "" {
+		q = "Manual Seed"
+	}
+	customAttrs := req.Attributes
+	if customAttrs == nil {
+		customAttrs = map[string]any{}
+	}
+	defaultDomain := "general"
+	if req.Section != "" && req.Section != "general" {
+		defaultDomain = req.Section
+	}
+	var domain any = defaultDomain
+	if v, ok := customAttrs["domain"]; ok {
+		domain = v
+	}
+	var intent any = "general"
+	if v, ok := customAttrs["intent"]; ok {
+		intent = v
+	}
+	var other any
+	if v, ok := customAttrs["other"]; ok {
+		other = v
+	}
+	finalAttrs := map[string]any{"domain": domain, "intent": intent, "other": other}
+	sum := md5.Sum([]byte(req.Content))
+	isCorrect := true
+	memory := ceschema.CognitionMemory{
+		BaseMemory:  ceschema.BaseMemory{WorkspaceID: userID},
+		ID:          fmt.Sprintf("%x", sum[:4]),
+		Query:       q,
+		Description: desc,
+		Experience:  []string{req.Content},
+		IsCorrect:   &isCorrect,
+		Attributes:  finalAttrs,
+		CreatedAt:   time.Now().UTC(),
+	}
+	node := memory.ToVectorNode()
+	return node, node.ID
+}
+
+// configFloat 读取浮点配置值。对齐 Python config.get(key, default) 的数值语义。
+func configFloat(key string, defaultVal float64) float64 {
+	v := ceconfig.Get(key, defaultVal)
+	switch n := v.(type) {
+	case float64:
+		return n
+	case float32:
+		return float64(n)
+	case int:
+		return float64(n)
+	case int64:
+		return float64(n)
+	case string:
+		if f, err := strconv.ParseFloat(n, 64); err == nil {
+			return f
+		}
+	}
+	return defaultVal
+}
+
+// helper 读取首个非空 *string/value
+func firstNonEmpty(values ...any) string {
+	for _, v := range values {
+		if v == nil {
+			continue
+		}
+		switch val := v.(type) {
+		case string:
+			if val != "" {
+				return val
+			}
+		case *string:
+			if val != nil && *val != "" {
+				return *val
+			}
+		}
+	}
+	return ""
+}
+
+func firstStringPtr(vals ...*string) string {
+	for _, p := range vals {
+		if p != nil && *p != "" {
+			return *p
+		}
+	}
+	return ""
 }
 
 // createACEMemory 创建 ACE 格式的记忆。
@@ -946,6 +1125,8 @@ func algoToPersistName(algo string) string {
 		return "rb"
 	case "ReMe", "RefCon", "DivCon":
 		return "reme"
+	case "Cognition":
+		return "cognition"
 	default:
 		return strings.ToLower(algo)
 	}

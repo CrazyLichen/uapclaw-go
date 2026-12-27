@@ -7,8 +7,8 @@
 //
 //	service/
 //	├── doc.go                     # 包文档
-//	├── llm_wrapper.go             # OpenAILLMWrapper — BaseModelClient 适配，支持 ceconfig APIKey 兜底
-//	├── embedding_wrapper.go       # OpenAIEmbeddingWrapper — BaseEmbedding 适配，支持 ceconfig APIKey 兜底
+//	├── llm_wrapper.go             # LLMWrapper — BaseModelClient 适配，支持 ceconfig APIKey 兜底
+//	├── embedding_wrapper.go       # EmbeddingWrapper — BaseEmbedding 适配，支持 ceconfig APIKey 兜底
 //	├── task_memory_service.go     # TaskMemoryService 核心编排器 + 结果 struct + ceconfig 运行时参数
 //	└── trajectory_generator.go    # EvaluateTrial / RunTrials / SummarizeTrajectories / FormatTrajectory 轨迹生成和 MaTTS 试验函数
 //

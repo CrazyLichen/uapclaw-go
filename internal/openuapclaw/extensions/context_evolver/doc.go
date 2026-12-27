@@ -53,8 +53,8 @@
 //	│       └── utils.go                      # SafeJSONLoads 安全 JSON 解析
 //	└── service/                              # 服务层函数
 //	    ├── doc.go                            # 包文档
-//	    ├── llm_wrapper.go                    # OpenAILLMWrapper — BaseModelClient 适配
-//	    ├── embedding_wrapper.go              # OpenAIEmbeddingWrapper — BaseEmbedding 适配
+//	    ├── llm_wrapper.go                    # LLMWrapper — BaseModelClient 适配
+//	    ├── embedding_wrapper.go              # EmbeddingWrapper — BaseEmbedding 适配
 //	    ├── task_memory_service.go            # TaskMemoryService + 结果 struct + ceconfig 运行时参数
 //	    └── trajectory_generator.go           # 轨迹生成和 MaTTS 试验函数
 //

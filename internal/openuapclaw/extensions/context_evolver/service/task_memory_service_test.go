@@ -71,7 +71,7 @@ func (m *mockVectorStoreForTMS) GetAll(_ map[string]any) []*schema.VectorNode {
 }
 
 // newTestTaskMemoryService 创建测试用 TaskMemoryService。
-// 使用 mock client 注入 OpenAILLMWrapper/OpenAIEmbeddingWrapper + MemoryVectorStore。
+// 使用 mock client 注入 LLMWrapper/EmbeddingWrapper + MemoryVectorStore。
 func newTestTaskMemoryService(opts ...TaskMemoryServiceOption) (*TaskMemoryService, *mockVectorStoreForTMS, error) {
 	cfg := &taskMemoryServiceConfig{}
 	for _, opt := range opts {
@@ -80,14 +80,14 @@ func newTestTaskMemoryService(opts ...TaskMemoryServiceOption) (*TaskMemoryServi
 	cfg = applyConfigDefaults(cfg)
 
 	sc := cecontext.NewServiceContext()
-	llm := &OpenAILLMWrapper{
+	llm := &LLMWrapper{
 		modelName:    cfg.llmModel,
 		temperature:  0.7,
 		maxTokens:    2000,
 		isNewerModel: false,
 		client:       &mockLLMClient{},
 	}
-	emb := NewOpenAIEmbeddingWrapperWithClient(cfg.embeddingModel, &mockEmbeddingClient{})
+	emb := NewEmbeddingWrapperWithClient(cfg.embeddingModel, &mockEmbeddingClient{})
 	vs := newMockVectorStore()
 
 	sc.RegisterService("llm", llm)
@@ -261,41 +261,41 @@ func TestTaskMemoryService_AddMemory_ReasoningBank(t *testing.T) {
 	assert.Equal(t, "ReasoningBank", result.Algorithm)
 }
 
-// TestTaskMemoryService_AddMemory_RB_缺少Title 验证 RB 输入校验。
+// TestTaskMemoryService_AddMemory_RB_缺少Title 验证 RB 缺少 Title 时从 query/默认值推导。
 func TestTaskMemoryService_AddMemory_RB_缺少Title(t *testing.T) {
 	svc, _, err := newTestTaskMemoryService(WithSummaryAlgo("RB"))
 	require.NoError(t, err)
 
 	desc := "test description"
-	_, err = svc.AddMemory(context.Background(), "user1", AddMemoryRequest{
+	result, err := svc.AddMemory(context.Background(), "user1", AddMemoryRequest{
 		Content:     "This is an RB memory",
 		Description: &desc,
-		// Title 为空
+		// Title 为空：对齐 Python rb_title = request.title or request.query or "Memory"
 	})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "content, title, and description")
+	require.NoError(t, err)
+	assert.Equal(t, "success", result.Status)
 }
 
-// TestTaskMemoryService_AddMemory_RB_缺少Description 验证 RB 输入校验。
+// TestTaskMemoryService_AddMemory_RB_缺少Description 验证 RB 缺少 Description 时从 query/title 推导。
 func TestTaskMemoryService_AddMemory_RB_缺少Description(t *testing.T) {
 	svc, _, err := newTestTaskMemoryService(WithSummaryAlgo("RB"))
 	require.NoError(t, err)
 
 	title := "test title"
-	_, err = svc.AddMemory(context.Background(), "user1", AddMemoryRequest{
+	result, err := svc.AddMemory(context.Background(), "user1", AddMemoryRequest{
 		Content: "This is an RB memory",
 		Title:   &title,
-		// Description 为空
+		// Description 为空：对齐 Python rb_description = request.description or request.query or rb_title
 	})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "content, title, and description")
+	require.NoError(t, err)
+	assert.Equal(t, "success", result.Status)
 }
 
 // TestTaskMemoryService_AddMemory_不支持的算法 验证不支持的算法返回错误。
 func TestTaskMemoryService_AddMemory_不支持的算法(t *testing.T) {
 	svc := &TaskMemoryService{
 		summaryAlgorithm: "Unknown",
-		embedding:        NewOpenAIEmbeddingWrapperWithClient("test", &mockEmbeddingClient{}),
+		embedding:        NewEmbeddingWrapperWithClient("test", &mockEmbeddingClient{}),
 	}
 
 	_, err := svc.AddMemory(context.Background(), "user1", AddMemoryRequest{
@@ -411,18 +411,18 @@ func TestApplyConfigDefaults_自定义值(t *testing.T) {
 	assert.Equal(t, "ReMe", cfg.summaryAlgo)
 }
 
-// TestNewOpenAIEmbeddingWrapperWithClient 验证 WithClient 构造。
-func TestNewOpenAIEmbeddingWrapperWithClient(t *testing.T) {
+// TestNewEmbeddingWrapperWithClient 验证 WithClient 构造。
+func TestNewEmbeddingWrapperWithClient(t *testing.T) {
 	mock := &mockEmbeddingClient{}
-	wrapper := NewOpenAIEmbeddingWrapperWithClient("test-model", mock)
+	wrapper := NewEmbeddingWrapperWithClient("test-model", mock)
 	assert.Equal(t, "test-model", wrapper.modelName)
 	assert.Equal(t, mock, wrapper.client)
 }
 
-// TestNewOpenAILLMWrapperWithMockClient 验证内部构造注入。
-func TestNewOpenAILLMWrapperWithMockClient(t *testing.T) {
+// TestNewLLMWrapperWithMockClient 验证内部构造注入。
+func TestNewLLMWrapperWithMockClient(t *testing.T) {
 	mock := &mockLLMClient{}
-	wrapper := &OpenAILLMWrapper{
+	wrapper := &LLMWrapper{
 		modelName:    "gpt-3.5-turbo",
 		temperature:  0.7,
 		maxTokens:    2000,
@@ -554,19 +554,19 @@ func TestTaskMemoryService_属性访问器_默认值(t *testing.T) {
 	assert.Equal(t, "", svc.MilvusCollection())
 }
 
-// TestNewOpenAIEmbeddingWrapper_CeconfigFallback 验证 APIKey 空时从 ceconfig 兜底。
-func TestNewOpenAIEmbeddingWrapper_CeconfigFallback(t *testing.T) {
+// TestNewEmbeddingWrapper_CeconfigFallback 验证 APIKey 空时从 ceconfig 兜底。
+func TestNewEmbeddingWrapper_CeconfigFallback(t *testing.T) {
 	// 设置 ceconfig 中的 API_KEY
 	ceconfig.Set("API_KEY", "test-ceconfig-key")
 	defer ceconfig.Delete("API_KEY")
 
-	wrapper, err := NewOpenAIEmbeddingWrapper("text-embedding-3-small", "", "https://api.openai.com/v1")
+	wrapper, err := NewEmbeddingWrapper("text-embedding-3-small", "", "https://api.openai.com/v1")
 	require.NoError(t, err)
 	assert.NotNil(t, wrapper)
 }
 
-// TestNewOpenAIEmbeddingWrapper_CeconfigFallback_无Key 验证 ceconfig 无 key 时返回错误。
-func TestNewOpenAIEmbeddingWrapper_CeconfigFallback_无Key(t *testing.T) {
+// TestNewEmbeddingWrapper_CeconfigFallback_无Key 验证 ceconfig 无 key 时返回错误。
+func TestNewEmbeddingWrapper_CeconfigFallback_无Key(t *testing.T) {
 	// 清除 ceconfig 中的 API_KEY
 	ceconfig.Delete("API_KEY")
 	// 清除 os.Getenv 中的 API_KEY（以防环境变量存在）
@@ -578,7 +578,7 @@ func TestNewOpenAIEmbeddingWrapper_CeconfigFallback_无Key(t *testing.T) {
 		}
 	}()
 
-	_, err := NewOpenAIEmbeddingWrapper("text-embedding-3-small", "", "https://api.openai.com/v1")
+	_, err := NewEmbeddingWrapper("text-embedding-3-small", "", "https://api.openai.com/v1")
 	require.Error(t, err)
 }
 
@@ -687,8 +687,8 @@ func TestTaskMemoryService_Summarize_ACE(t *testing.T) {
 		summaryAlgorithm: "ACE",
 		summaryFlow: &mockFlowOp{
 			setupFn: func(rc *cecontext.RuntimeContext) {
-				rc.Set("memories", []*schema.VectorNode{
-					schema.NewVectorNode("id1", "content", []float64{0.1}, nil),
+				rc.Set("memories", []ceschema.ACEMemory{
+					{ID: "id1", Content: "content"},
 				})
 			},
 		},

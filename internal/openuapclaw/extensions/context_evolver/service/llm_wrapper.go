@@ -16,15 +16,15 @@ import (
 
 // ──────────────────────────── 结构体 ────────────────────────────
 
-// OpenAILLMWrapper 包装 BaseModelClient 提供 LLMService 接口。
-// 对齐 Python OpenAILLMWrapper。
+// LLMWrapper 包装 BaseModelClient 提供 LLMService 接口。
+// 对齐 Python LLMWrapper。
 // 设计决策：
 //   - 直接调 BaseModelClient.Invoke()，不走 Model 门面回调（对齐 Python 绕过 Model facade）
 //   - 内部用 Go 已有的 model_clients.NewOpenAIModelClient() 创建 client
 //   - 保留 isNewerModel 判断（gpt-4/gpt-5/o1/o3 不传 max_tokens）
 //
-// Python: openjiuwen/extensions/context_evolver/service/task_memory_service.py (OpenAILLMWrapper)
-type OpenAILLMWrapper struct {
+// Python: openjiuwen/extensions/context_evolver/service/task_memory_service.py (LLMWrapper)
+type LLMWrapper struct {
 	// modelName 模型名称
 	modelName string
 	// temperature 采样温度
@@ -43,11 +43,11 @@ type OpenAILLMWrapper struct {
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 
-// NewOpenAILLMWrapper 创建 OpenAI LLM 适配器。
-// 对齐 Python OpenAILLMWrapper.__init__(model_name, api_key, base_url, temperature, max_tokens)。
+// NewLLMWrapper 创建 OpenAI LLM 适配器。
+// 对齐 Python LLMWrapper.__init__(model_name, api_key, base_url, temperature, max_tokens)。
 // 内部用 Go 已有的 model_clients.NewOpenAIModelClient() 创建 client，直接调 client.Invoke()，
 // 不走 Model 门面（无回调装饰，与 Python 行为一致）。
-func NewOpenAILLMWrapper(modelName string, apiKey string, baseURL string, temperature float64, maxTokens int) (*OpenAILLMWrapper, error) {
+func NewLLMWrapper(modelName string, apiKey string, baseURL string, temperature float64, maxTokens int, provider ...string) (*LLMWrapper, error) {
 	// 对齐 Python：api_key = api_key or config.get("API_KEY")
 	if apiKey == "" {
 		apiKey = ceconfig.GetString("API_KEY", "")
@@ -67,9 +67,13 @@ func NewOpenAILLMWrapper(modelName string, apiKey string, baseURL string, temper
 	// 对齐 Python：_is_newer_model 判断
 	isNewer := isNewerModelCheck(modelName)
 
+	providerName := "OpenAI"
+	if len(provider) > 0 && provider[0] != "" {
+		providerName = provider[0]
+	}
 	// 构建 ModelClientConfig（对齐 Python ModelClientConfig）
 	clientConfig := &llmschema.ModelClientConfig{
-		ClientProvider: "OpenAI",
+		ClientProvider: providerName,
 		APIKey:         apiKey,
 		APIBase:        baseURL,
 		VerifySSL:      false,
@@ -95,7 +99,7 @@ func NewOpenAILLMWrapper(modelName string, apiKey string, baseURL string, temper
 		Str("model_name", modelName).
 		Msg("Initialized OpenAI LLM")
 
-	return &OpenAILLMWrapper{
+	return &LLMWrapper{
 		modelName:    modelName,
 		temperature:  temperature,
 		maxTokens:    maxTokens,
@@ -107,9 +111,9 @@ func NewOpenAILLMWrapper(modelName string, apiKey string, baseURL string, temper
 }
 
 // Generate 调用 LLM 生成文本响应。
-// 对齐 Python OpenAILLMWrapper.async_generate(prompt, system_prompt?, temperature?, max_tokens?)。
+// 对齐 Python LLMWrapper.async_generate(prompt, system_prompt?, temperature?, max_tokens?)。
 // 实现 cecontext.LLMService 接口。
-func (w *OpenAILLMWrapper) Generate(ctx context.Context, prompt string, opts ...cecontext.GenerateOption) (string, error) {
+func (w *LLMWrapper) Generate(ctx context.Context, prompt string, opts ...cecontext.GenerateOption) (string, error) {
 	// 解析选项
 	cfg := &cecontext.GenerateConfig{}
 	for _, opt := range opts {
@@ -133,8 +137,8 @@ func (w *OpenAILLMWrapper) Generate(ctx context.Context, prompt string, opts ...
 }
 
 // GenerateWithMessages 使用消息列表调用 LLM 生成文本响应。
-// 对齐 Python OpenAILLMWrapper.async_generate_with_messages(messages, temperature?, max_tokens?)。
-func (w *OpenAILLMWrapper) GenerateWithMessages(ctx context.Context, messages []map[string]any, opts ...cecontext.GenerateOption) (string, error) {
+// 对齐 Python LLMWrapper.async_generate_with_messages(messages, temperature?, max_tokens?)。
+func (w *LLMWrapper) GenerateWithMessages(ctx context.Context, messages []map[string]any, opts ...cecontext.GenerateOption) (string, error) {
 	cfg := &cecontext.GenerateConfig{}
 	for _, opt := range opts {
 		opt(cfg)
@@ -144,16 +148,16 @@ func (w *OpenAILLMWrapper) GenerateWithMessages(ctx context.Context, messages []
 }
 
 // String 实现 Stringer 接口。
-// 对齐 Python OpenAILLMWrapper.__repr__()。
-func (w *OpenAILLMWrapper) String() string {
-	return fmt.Sprintf("OpenAILLMWrapper(model=%s)", w.modelName)
+// 对齐 Python LLMWrapper.__repr__()。
+func (w *LLMWrapper) String() string {
+	return fmt.Sprintf("LLMWrapper(model=%s)", w.modelName)
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
 // invokeWithDicts 核心调用逻辑，对齐 Python 中 async_generate / async_generate_with_messages 的公共部分。
 // 构建 InvokeOption → client.Invoke() → 提取 content。
-func (w *OpenAILLMWrapper) invokeWithDicts(ctx context.Context, dicts []map[string]any, cfg *cecontext.GenerateConfig) (string, error) {
+func (w *LLMWrapper) invokeWithDicts(ctx context.Context, dicts []map[string]any, cfg *cecontext.GenerateConfig) (string, error) {
 	// 对齐 Python：构建 invoke kwargs
 	invokeOpts := make([]model_clients.InvokeOption, 0, 2)
 
@@ -201,7 +205,7 @@ func (w *OpenAILLMWrapper) invokeWithDicts(ctx context.Context, dicts []map[stri
 }
 
 // isNewerModelCheck 判断模型是否为较新模型（不传 max_tokens）。
-// 对齐 Python OpenAILLMWrapper._is_newer_model。
+// 对齐 Python LLMWrapper._is_newer_model。
 // gpt-4/gpt-5/o1/o3 系列使用 max_completion_tokens 而非 max_tokens，
 // Go SDK 内置此判断，Wrapper 层只需不在 InvokeOption 中传 MaxTokens 即可。
 func isNewerModelCheck(modelName string) bool {

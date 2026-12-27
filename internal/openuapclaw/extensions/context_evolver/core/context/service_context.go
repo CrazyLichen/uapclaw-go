@@ -10,8 +10,8 @@ import (
 // ──────────────────────────── 结构体 ────────────────────────────
 
 // LLMService LLM 服务本地接口。
-// 对齐 Python OpenAILLMWrapper.async_generate(prompt, system_prompt?, temperature?, max_tokens?)。
-// P6 的 OpenAILLMWrapper 实现此接口。
+// 对齐 Python LLMWrapper.async_generate(prompt, system_prompt?, temperature?, max_tokens?)。
+// P6 的 LLMWrapper 实现此接口。
 type LLMService interface {
 	// Generate 调用 LLM 生成文本响应。
 	// 对齐 Python async_generate(prompt) → str。
@@ -19,8 +19,8 @@ type LLMService interface {
 }
 
 // EmbeddingService Embedding 模型本地接口。
-// 对齐 Python OpenAIEmbeddingWrapper.async_embed(text)/async_embed_batch(texts)。
-// P6 的 OpenAIEmbeddingWrapper 实现此接口。
+// 对齐 Python EmbeddingWrapper.async_embed(text)/async_embed_batch(texts)。
+// P6 的 EmbeddingWrapper 实现此接口。
 type EmbeddingService interface {
 	// Embed 生成单文本的向量嵌入。
 	// 对齐 Python async_embed(text) → List[float]。
