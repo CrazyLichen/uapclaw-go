@@ -46,13 +46,13 @@ func TestBuildConversationSnippet_正常(t *testing.T) {
 		{"role": "user", "content": "Hello"},
 		{"role": "assistant", "content": "Hi there"},
 	}
-	snippet := buildConversationSnippet(messages, 30, 300, "cn")
+	snippet := BuildConversationSnippet(messages, 30, 300, "cn")
 	assert.Contains(t, snippet, "[user] Hello")
 	assert.Contains(t, snippet, "[assistant] Hi there")
 }
 
 func TestBuildConversationSnippet_空消息(t *testing.T) {
-	snippet := buildConversationSnippet(nil, 30, 300, "cn")
+	snippet := BuildConversationSnippet(nil, 30, 300, "cn")
 	assert.Equal(t, "", snippet)
 }
 
@@ -67,7 +67,7 @@ func TestBuildConversationSnippet_截断(t *testing.T) {
 		{"role": "user", "content": "ok"},        // 第5条
 		{"role": "assistant", "content": "ok"},   // 第6条
 	}
-	snippet := buildConversationSnippet(messages, 30, 300, "cn")
+	snippet := BuildConversationSnippet(messages, 30, 300, "cn")
 	assert.Contains(t, snippet, "已截断")
 }
 
@@ -77,7 +77,7 @@ func TestBuildConversationSnippet_toolCalls(t *testing.T) {
 			map[string]any{"name": "search"},
 		}},
 	}
-	snippet := buildConversationSnippet(messages, 30, 300, "en")
+	snippet := BuildConversationSnippet(messages, 30, 300, "en")
 	assert.Contains(t, snippet, "[assistant] (tool_calls: search)")
 }
 
