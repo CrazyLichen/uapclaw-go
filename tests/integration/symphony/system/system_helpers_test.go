@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"github.com/stretchr/testify/suite"
 
 	artifactstore "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration/artifacts"
 	workflows "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/retrieval/build/workflows"
@@ -321,4 +322,34 @@ func readIndexArtifacts(t *testing.T, dir string) map[string]any {
 
 func loadEmptyArtifactsFixture(root string) (*artifactstore.GraphArtifacts, error) {
 	return artifactstore.LoadGraphArtifacts(root, "")
+}
+
+// SystemHelpersSuite 公共助手自检（审计要求每个 active 文件调用 suite.Run）。
+type SystemHelpersSuite struct {
+	suite.Suite
+}
+
+// TestSystemHelpersSuite 套件入口。
+func TestSystemHelpersSuite(t *testing.T) {
+	suite.Run(t, new(SystemHelpersSuite))
+}
+
+// TestCanonicalGraphIgnoresVolatileFields 规范化忽略易变字段并稳定排序。
+func (s *SystemHelpersSuite) TestCanonicalGraphIgnoresVolatileFields() {
+	a := map[string]any{
+		"generated_at": "2026-12-27T00:00:00Z",
+		"capabilities": []any{
+			map[string]any{"id": "b"},
+			map[string]any{"id": "a"},
+		},
+	}
+	b := map[string]any{
+		"generated_at": "2026-12-28T00:00:00Z",
+		"capabilities": []any{
+			map[string]any{"id": "a"},
+			map[string]any{"id": "b"},
+		},
+	}
+	s.Equal(canonicalGraph(a), canonicalGraph(b))
+	s.NotContains(canonicalGraph(a), "generated_at")
 }
