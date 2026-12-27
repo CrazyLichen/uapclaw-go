@@ -47,6 +47,10 @@ type SwarmSymphonyService struct {
 	buildGuard sync.Mutex
 	// activeBuildID 在途构建标识（空=无）
 	activeBuildID string
+	// activeBuildCancel 后台构建取消函数（start_refresh_graph task.cancel 等价承载）
+	activeBuildCancel context.CancelFunc
+	// activeBuildDone 后台构建完成信号（close 后表示 goroutine 已退出，供 CancelBuild await 等价等待）
+	activeBuildDone chan struct{}
 	// runtime 缓存的默认 runtime
 	runtime *SymphonyRuntimeType
 	// runtimeKey runtime 缓存键（service.py:533 key 元组展开承载）
@@ -207,9 +211,14 @@ func (s *SwarmSymphonyService) StartRefreshGraph(ctx context.Context, force bool
 	buildLogger := NewBuildProcessLogger(filepath.Join(graphDir, buildLogFilename), nil)
 	buildLogger.Reset()
 	buildLogger.Record("update.start", map[string]any{"skills_root": config.Paths.SkillsRoot, "out_dir": graphDir, "force": force})
+	buildCtx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
 	s.activeBuildID = NewRunID()
+	s.activeBuildCancel = cancel
+	s.activeBuildDone = done
 	go func() {
-		s.buildGraph(ctx, force, nil, true, config, nil)
+		defer close(done)
+		s.buildGraph(buildCtx, force, nil, true, config, nil)
 	}()
 	s.buildGuard.Unlock()
 	payload := map[string]any{
@@ -222,7 +231,7 @@ func (s *SwarmSymphonyService) StartRefreshGraph(ctx context.Context, force bool
 	return payload
 }
 
-// CancelBuild 取消构建（对齐 service.py:371）。
+// CancelBuild 取消构建（对齐 service.py:371：记录取消日志、取消 task 并等待结束）。
 func (s *SwarmSymphonyService) CancelBuild(ctx context.Context) map[string]any {
 	config, err := s.LoadServiceConfig()
 	if err != nil {
@@ -231,6 +240,8 @@ func (s *SwarmSymphonyService) CancelBuild(ctx context.Context) map[string]any {
 	graphDir := config.Paths.GraphDir
 	s.buildGuard.Lock()
 	running := s.activeBuildID != ""
+	cancel := s.activeBuildCancel
+	done := s.activeBuildDone
 	if running {
 		s.activeBuildID = ""
 		s.invalidateGraphStatusCache()
@@ -249,6 +260,21 @@ func (s *SwarmSymphonyService) CancelBuild(ctx context.Context) map[string]any {
 		payload["build_status"] = "idle"
 		return payload
 	}
+	if cancel != nil {
+		cancel()
+	}
+	if done != nil {
+		<-done
+	}
+	buildLogger := NewBuildProcessLogger(filepath.Join(graphDir, buildLogFilename), nil)
+	buildLogger.Record("update.cancel_requested", nil)
+	buildLogger.Record("update.cancelled", nil)
+	s.buildGuard.Lock()
+	s.activeBuildID = ""
+	s.activeBuildCancel = nil
+	s.activeBuildDone = nil
+	s.invalidateGraphStatusCache()
+	s.buildGuard.Unlock()
 	payload := map[string]any{
 		"success": true, "graph_dir": graphDir, "cancelled": true,
 		"build_status": "cancelled", "detail": "已取消技能总谱构建，已完成的缓存和 checkpoint 会保留。",
@@ -577,8 +603,14 @@ func (s *SwarmSymphonyService) buildGraph(ctx context.Context, force bool, progr
 	}
 	skillsRoot := config.Paths.SkillsRoot
 	graphDir := config.Paths.GraphDir
-	currentTask := NewRunID()
 	s.buildGuard.Lock()
+	currentTask := NewRunID()
+	if prestarted && s.activeBuildID != "" {
+		// 对齐 Python service.py:491-505：后台任务由 start_refresh_graph 预登记
+		// active_build_task 为自身 task；Go 以预写 runID 作为同一任务标识，
+		// 否则新生成的 currentTask 与预登记 ID 不同会误判为双启而直接早退。
+		currentTask = s.activeBuildID
+	}
 	activeTask := s.activeBuildID
 	if activeTask != "" && activeTask != currentTask {
 		s.buildGuard.Unlock()
@@ -605,6 +637,8 @@ func (s *SwarmSymphonyService) buildGraph(ctx context.Context, force bool, progr
 		s.buildGuard.Lock()
 		if s.activeBuildID == currentTask {
 			s.activeBuildID = ""
+			s.activeBuildCancel = nil
+			s.activeBuildDone = nil
 		}
 		s.buildGuard.Unlock()
 	}()
