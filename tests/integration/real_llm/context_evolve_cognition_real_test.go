@@ -136,6 +136,7 @@ func (s *CognitionRealSuite) TestCognition_真实LLM_AddRetrieveSummarize() {
 	retrieved, err := svc2.Retrieve(ctx, userID, "debug python script with pdb")
 	s.Require().NoError(err)
 	s.Require().NotNil(retrieved)
+	s.Equal("success", retrieved.Status)
 	s.Equal("Cognition", retrieved.Algorithm)
 	s.NotEmpty(retrieved.RetrievedMemory, "真实 LLM 检索应返回记忆")
 	s.NotEmpty(strings.TrimSpace(retrieved.MemoryString))
@@ -154,6 +155,7 @@ func (s *CognitionRealSuite) TestCognition_真实LLM_AddRetrieveSummarize() {
 		map[string]any{"is_correct": []bool{true}, "score": []float64{1.0}},
 	)
 	s.Require().NoError(err)
+	s.Equal("success", summarized.Status)
 	s.Require().NotEmpty(summarized.Memories, "Cognition summarize 应返回记忆对象")
 	cogMem, ok := summarized.Memories[0].(ceschema.CognitionMemory)
 	s.Require().True(ok)

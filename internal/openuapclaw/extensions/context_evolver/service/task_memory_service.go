@@ -31,6 +31,8 @@ import (
 
 // RetrieveResult 检索结果。对齐 Python RetrieveResponse(BaseModel)。
 type RetrieveResult struct {
+	// Status 操作状态（对齐 Python RetrieveResponse.status）
+	Status string `json:"status"`
 	// MemoryString 格式化后的记忆文本
 	MemoryString string
 	// RetrievedMemory 检索到的记忆项列表
@@ -45,6 +47,8 @@ type RetrieveResult struct {
 
 // SummarizeResult 摘要结果。对齐 Python SummarizeResponse(BaseModel)。
 type SummarizeResult struct {
+	// Status 操作状态（对齐 Python SummarizeResponse.status）
+	Status string `json:"status"`
 	// Memories 更新后的 memory 对象列表（Python SummarizeResponse.memory）
 	Memories []ceschema.MemoryInterface
 	// UserID 用户标识
@@ -346,6 +350,7 @@ func (s *TaskMemoryService) Retrieve(ctx context.Context, userID string, query s
 	}
 
 	result := &RetrieveResult{
+		Status:          "success",
 		MemoryString:    memoryString,
 		RetrievedMemory: retrievedMemories,
 		Query:           query,
@@ -423,6 +428,7 @@ func (s *TaskMemoryService) Summarize(ctx context.Context, userID string, matts 
 	}
 
 	result := &SummarizeResult{
+		Status:    "success",
 		Memories:  memories,
 		UserID:    userID,
 		Query:     query,

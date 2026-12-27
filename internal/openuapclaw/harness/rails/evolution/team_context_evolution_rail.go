@@ -704,22 +704,20 @@ func (r *TeamContextEvolutionRail) writePersonalAndHandoff(
 	}
 
 	var personalResult *ceservice.SummarizeResult
-	var isCorrect any
-	switch taskStatus {
-	case "resolved":
-		isCorrect = true
-	case "failed":
-		isCorrect = false
-	default:
-		isCorrect = nil
-	}
 	score := 0.0
 	if taskStatus == "resolved" {
 		score = 1.0
 	}
-	var isCorrectList any = []any{isCorrect}
-	if b, ok := isCorrect.(bool); ok {
-		isCorrectList = []bool{b}
+	// 对齐 Python: is_correct=[True/False/None]；resolved/failed 用 []bool，
+	// unknown 用 []any{nil} 保留空判定语义（不提前构造中间 any 变量）。
+	extra := map[string]any{"score": []float64{score}}
+	switch taskStatus {
+	case "resolved":
+		extra["is_correct"] = []bool{true}
+	case "failed":
+		extra["is_correct"] = []bool{false}
+	default:
+		extra["is_correct"] = []any{nil}
 	}
 
 	if r.personalService == nil {
@@ -733,10 +731,7 @@ func (r *TeamContextEvolutionRail) writePersonalAndHandoff(
 			"none",
 			r.currentQuery,
 			[]string{trajectory},
-			map[string]any{
-				"is_correct": isCorrectList,
-				"score":      []float64{score},
-			},
+			extra,
 		)
 		if err != nil {
 			logger.Error(logComponent).Err(err).

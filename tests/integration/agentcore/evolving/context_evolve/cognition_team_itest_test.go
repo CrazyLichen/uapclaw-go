@@ -311,6 +311,7 @@ func (s *CognitionTeamEvolutionITSuite) TestCognitionQuickstart_AddRetrieveSumma
 	retrieved, err := svc2.Retrieve(ctx, "user1", "debug python")
 	s.Require().NoError(err)
 	s.NotNil(retrieved)
+	s.Equal("success", retrieved.Status)
 	s.Equal("Cognition", retrieved.Algorithm)
 	s.Require().Len(retrieved.RetrievedMemory, 1)
 	cogRetrieved, ok := retrieved.RetrievedMemory[0].(ceschema.CognitionRetrievedMemory)
@@ -325,6 +326,7 @@ func (s *CognitionTeamEvolutionITSuite) TestCognitionQuickstart_AddRetrieveSumma
 		map[string]any{"is_correct": []bool{true}, "score": []float64{1.0}},
 	)
 	s.Require().NoError(err)
+	s.Equal("success", summarized.Status)
 	s.Require().Len(summarized.Memories, 1)
 	cogMem, ok := summarized.Memories[0].(ceschema.CognitionMemory)
 	s.Require().True(ok)

@@ -687,6 +687,7 @@ func TestTaskMemoryService_Retrieve_ACE(t *testing.T) {
 	result, err := svc.Retrieve(context.Background(), "user1", "test query")
 	require.NoError(t, err)
 	assert.NotNil(t, result)
+	assert.Equal(t, "success", result.Status)
 	assert.Equal(t, "user1", result.UserID)
 	assert.Equal(t, "test query", result.Query)
 	assert.Equal(t, "ACE", result.Algorithm)
@@ -710,6 +711,7 @@ func TestTaskMemoryService_Retrieve_ReMe(t *testing.T) {
 
 	result, err := svc.Retrieve(context.Background(), "user1", "test query")
 	require.NoError(t, err)
+	assert.Equal(t, "success", result.Status)
 	assert.Equal(t, "reme formatted memory", result.MemoryString)
 	assert.Equal(t, "ReMe", result.Algorithm)
 }
@@ -745,6 +747,7 @@ func TestTaskMemoryService_Summarize_ACE(t *testing.T) {
 	result, err := svc.Summarize(context.Background(), "user1", "matts", "query", []string{"traj1"})
 	require.NoError(t, err)
 	assert.NotNil(t, result)
+	assert.Equal(t, "success", result.Status)
 	assert.Equal(t, "user1", result.UserID)
 	assert.Equal(t, "ACE", result.Algorithm)
 	assert.Len(t, result.Memories, 1)

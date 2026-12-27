@@ -66,6 +66,7 @@ func TestTaskMemoryService_Retrieve_Cognition(t *testing.T) {
 	}
 	result, err := svc.Retrieve(context.Background(), "user1", "test query")
 	require.NoError(t, err)
+	assert.Equal(t, "success", result.Status)
 	assert.Equal(t, "cognition formatted memory", result.MemoryString)
 	assert.Equal(t, "Cognition", result.Algorithm)
 	require.Len(t, result.RetrievedMemory, 1)
@@ -87,6 +88,7 @@ func TestTaskMemoryService_Summarize_四算法返回具体类型(t *testing.T) {
 		}
 		result, err := svc.Summarize(context.Background(), "u", "none", "q", []string{"t"})
 		require.NoError(t, err)
+		assert.Equal(t, "success", result.Status)
 		require.Len(t, result.Memories, 1)
 		cog, ok := result.Memories[0].(ceschema.CognitionMemory)
 		require.True(t, ok)
@@ -104,6 +106,7 @@ func TestTaskMemoryService_Summarize_四算法返回具体类型(t *testing.T) {
 		}
 		result, err := svc.Summarize(context.Background(), "u", "none", "q", []string{"t"})
 		require.NoError(t, err)
+		assert.Equal(t, "success", result.Status)
 		require.Len(t, result.Memories, 1)
 		rb, ok := result.Memories[0].(*ceschema.ReasoningBankMemory)
 		require.True(t, ok)
@@ -121,6 +124,7 @@ func TestTaskMemoryService_Summarize_四算法返回具体类型(t *testing.T) {
 		}
 		result, err := svc.Summarize(context.Background(), "u", "none", "q", []string{"t"})
 		require.NoError(t, err)
+		assert.Equal(t, "success", result.Status)
 		require.Len(t, result.Memories, 1)
 		reme, ok := result.Memories[0].(*ceschema.ReMeMemory)
 		require.True(t, ok)
@@ -136,6 +140,7 @@ func TestTaskMemoryService_Summarize_四算法返回具体类型(t *testing.T) {
 		}
 		result, err := svc.Summarize(context.Background(), "u", "none", "q", []string{"t"})
 		require.NoError(t, err)
+		assert.Equal(t, "success", result.Status)
 		require.Len(t, result.Memories, 1)
 		ace, ok := result.Memories[0].(ceschema.ACEMemory)
 		require.True(t, ok)

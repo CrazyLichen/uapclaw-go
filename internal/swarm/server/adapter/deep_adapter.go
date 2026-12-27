@@ -242,6 +242,8 @@ type DeepAdapter struct {
 	contextProcessorRail sainterfaces.AgentRail
 	// metisContextEvolveRail Metis 任务记忆 rail（react.evolution.metis opt-in，默认关闭）
 	metisContextEvolveRail *evolution.MetisContextEvolveRail
+	// metisContextEvolveRailKey 当前持有 Metis rail 的进程级缓存键
+	metisContextEvolveRailKey metisRailCacheKey
 	// runtimePromptRail 运行时提示词护栏
 	// ✅ 已回填：RuntimePromptRail（对齐 Python: _runtime_prompt_rail: RuntimePromptRail | None）
 	runtimePromptRail *commrails.RuntimePromptRail
@@ -2873,6 +2875,7 @@ func (d *DeepAdapter) PendingInteractions(sessionID string) ([]map[string]any, e
 //
 //	Python: 1. await self._close_a2x_client()
 func (d *DeepAdapter) Cleanup() error {
+	defer d.releaseMetisContextEvolveRail()
 	// 步骤 1: 关闭 a2x 客户端
 	_ = d.closeA2xClient()
 
