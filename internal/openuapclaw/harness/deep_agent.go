@@ -1192,7 +1192,7 @@ func NewDeepAgent(card *agentschema.AgentCard) *DeepAgent {
 	d := &DeepAgent{
 		card:            card,
 		abilityManager:  ability.NewAbilityManager(runner.GetResourceMgr()),
-		callbackManager: agentinterfaces.NewAgentCallbackManager(card.ID),
+		callbackManager: agentinterfaces.NewAgentCallbackManager(card.ID, uuid.NewString()),
 		attachments:     hprompts.NewManager(),
 	}
 	return d

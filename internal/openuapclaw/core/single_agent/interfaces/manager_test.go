@@ -27,6 +27,37 @@ func TestNewAgentCallbackManager(t *testing.T) {
 	}
 }
 
+// TestAgentCallbackManager_实例命名空间隔离 同 agentID 的两个实例事件命名空间
+// 互不串扰（对齐 Python BaseAgent._instance_id event_namespace）。
+func TestAgentCallbackManager_实例命名空间隔离(t *testing.T) {
+	const agentID = "task4_test_agent_isolated"
+	m1 := NewAgentCallbackManager(agentID, "instance-1")
+	m2 := NewAgentCallbackManager(agentID, "instance-2")
+	defer m1.Clear()
+	defer m2.Clear()
+
+	var called int32
+	m1.RegisterCallback(context.Background(), CallbackBeforeInvoke, func(_ context.Context, _ any) error {
+		atomic.AddInt32(&called, 1)
+		return nil
+	})
+	if m2.HasHooks(CallbackBeforeInvoke) {
+		t.Fatal("另一实例命名空间不应看到已注册回调")
+	}
+	if err := m2.Execute(context.Background(), CallbackBeforeInvoke, nil); err != nil {
+		t.Fatalf("m2 Execute 返回错误: %v", err)
+	}
+	if got := atomic.LoadInt32(&called); got != 0 {
+		t.Fatalf("另一实例触发不应调用回调，called=%d", got)
+	}
+	if err := m1.Execute(context.Background(), CallbackBeforeInvoke, nil); err != nil {
+		t.Fatalf("m1 Execute 返回错误: %v", err)
+	}
+	if got := atomic.LoadInt32(&called); got != 1 {
+		t.Fatalf("本实例触发应调用一次，called=%d", got)
+	}
+}
+
 // TestRegisterCallback_And_Execute 测试注册回调并触发执行。
 func TestRegisterCallback_And_Execute(t *testing.T) {
 	const agentID = "task4_test_agent_3"

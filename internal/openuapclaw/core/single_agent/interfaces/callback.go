@@ -154,8 +154,11 @@ type AgentCallbackContext struct {
 // 不自持回调存储，将注册/触发委托给全局 CallbackFramework，
 // 通过 "{agentID}_{event}" 前缀实现命名空间隔离。
 type AgentCallbackManager struct {
-	// agentID Agent 唯一标识，用于构造事件名前缀
+	// agentID Agent 卡片标识
 	agentID string
+	// eventNamespace 事件命名空间（默认回落 agentID；每个 Agent 实例应传唯一 id，
+	// 对齐 Python BaseAgent._instance_id 隔离多实例同名 agent 的回调注册）
+	eventNamespace string
 }
 
 // BaseRail AgentRail 的 no-op 默认实现。
@@ -956,8 +959,13 @@ func (c *AgentCallbackContext) ForkForToolCall(toolCall *llmschema.ToolCall) *Ag
 }
 
 // NewAgentCallbackManager 创建回调管理器。
-func NewAgentCallbackManager(agentID string) *AgentCallbackManager {
-	return &AgentCallbackManager{agentID: agentID}
+// Python: AgentCallbackManager(agent_id, event_namespace=None)
+func NewAgentCallbackManager(agentID string, eventNamespace ...string) *AgentCallbackManager {
+	namespace := agentID
+	if len(eventNamespace) > 0 && eventNamespace[0] != "" {
+		namespace = eventNamespace[0]
+	}
+	return &AgentCallbackManager{agentID: agentID, eventNamespace: namespace}
 }
 
 // RegisterCallback 注册回调。
@@ -1275,5 +1283,9 @@ func parseToolArguments(args string) map[string]any {
 
 // getAgentEvent 生成带 agentID 前缀的事件名。
 func (m *AgentCallbackManager) getAgentEvent(event AgentCallbackEvent) string {
-	return m.agentID + "_" + string(event)
+	namespace := m.eventNamespace
+	if namespace == "" {
+		namespace = m.agentID
+	}
+	return namespace + "_" + string(event)
 }

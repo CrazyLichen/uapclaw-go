@@ -10,10 +10,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 
 	isuite "github.com/uapclaw/uapclaw-go/tests/integration/suite"
@@ -112,6 +115,9 @@ func (s *RealServiceContextEvolveSuite) writeConfigWithEnvPlaceholders() {
       model_config_obj:
         model: "${LLM_MODEL_NAME:-deepseek-v4.1-flash}"
       is_default: true
+health_check:
+  every: 3600
+  target: web
 react:
   evolution:
     metis:
@@ -291,6 +297,294 @@ func (s *RealServiceContextEvolveSuite) readDiagLog() string {
 		return ""
 	}
 	return string(raw)
+}
+
+// TestRealLLM_ConcurrentSessions 多会话并发真实服务 + 真实 LLM 全流程验证。
+// 同一进程级共享 Metis rail 下并发多 WS 会话：首轮写快照、次轮并发检索注入、
+// 后台演进串行提交，核对所有 query 均恰好落入快照且无串位/失败日志。
+func (s *RealServiceContextEvolveSuite) TestRealLLM_ConcurrentSessions() {
+	if os.Getenv("OPENUAPCLAW_TEST_REAL_SERVICE") != "1" {
+		s.T().Skip("OPENUAPCLAW_TEST_REAL_SERVICE 未设置，跳过真 LLM 真实服务 E2E")
+	}
+	if strings.TrimSpace(os.Getenv("LLM_API_KEY")) == "" {
+		s.T().Skip("LLM_API_KEY 未设置，跳过真 LLM 真实服务 E2E")
+	}
+	const sessions = 3
+	suiteT := s.T()
+	s.stopAndClose()
+	s.dataDir = suiteT.TempDir()
+	s.metisDir = suiteT.TempDir()
+	s.binPath = filepath.Join(suiteT.TempDir(), "uapclaw")
+	s.buildUapclaw()
+	s.writeConfigWithEnvPlaceholders()
+	s.seedMetisSnapshot()
+	s.startAppProcess()
+
+	clients := make([]*realWSClient, sessions)
+	sessionIDs := make([]string, sessions)
+	for i := 0; i < sessions; i++ {
+		clients[i] = dialRealWS(suiteT, s.wsPort)
+		defer clients[i].close()
+	}
+
+	runConcurrent := func(queries []string) {
+		var wg sync.WaitGroup
+		for i := 0; i < sessions; i++ {
+			wg.Add(1)
+			go func(idx int, query string) {
+				defer wg.Done()
+				if sessionIDs[idx] == "" {
+					sessionIDs[idx] = clients[idx].createSession(fmt.Sprintf("metis_concurrent_%d", idx))
+				}
+				clients[idx].sendChat(sessionIDs[idx], query)
+			}(i, queries[i])
+		}
+		wg.Wait()
+	}
+
+	alphaQueries := make([]string, sessions)
+	betaQueries := make([]string, sessions)
+	for i := 0; i < sessions; i++ {
+		alphaQueries[i] = fmt.Sprintf("Reply with the single word alpha%d.", i)
+		betaQueries[i] = fmt.Sprintf("Reply with the single word beta%d.", i)
+	}
+	// 首轮并发（建会话 + 对话），第二轮并发命中检索+并发后台演进。
+	runConcurrent(alphaQueries)
+	runConcurrent(betaQueries)
+
+	allQueries := append(append([]string{}, alphaQueries...), betaQueries...)
+	snapshotPath := filepath.Join(s.metisDir, "metis_real_e2e.json")
+	var snapshot map[string]any
+	deadline := time.Now().Add(240 * time.Second)
+	for time.Now().Before(deadline) && snapshot == nil {
+		raw, err := os.ReadFile(snapshotPath)
+		var candidate map[string]any
+		if err == nil && json.Unmarshal(raw, &candidate) == nil {
+			recent, _ := candidate["recent_queries"].([]any)
+			joined := make([]string, 0, len(recent))
+			for _, q := range recent {
+				if text, ok := q.(string); ok {
+					joined = append(joined, text)
+				}
+			}
+			text := strings.Join(joined, "\n")
+			allPresent := true
+			for _, query := range allQueries {
+				if !strings.Contains(text, query) {
+					allPresent = false
+					break
+				}
+			}
+			if allPresent {
+				snapshot = candidate
+			}
+		}
+		if snapshot == nil {
+			time.Sleep(500 * time.Millisecond)
+		}
+	}
+	if snapshot == nil {
+		rawSnap, _ := os.ReadFile(snapshotPath)
+		diag := s.readDiagLog()
+		if len(diag) > 6000 {
+			diag = diag[len(diag)-6000:]
+		}
+		suiteT.Logf("并发快照未完整落盘 path=%s raw=%s", snapshotPath, string(rawSnap))
+		suiteT.Logf("uapclaw diag tail:\n%s", diag)
+	}
+	require.NotNil(suiteT, snapshot, "并发会话快照 240s 内应落盘并包含全部 query: %s", snapshotPath)
+	s.Equal(float64(2), snapshot["version"])
+	s.IsType([]any{}, snapshot["tips"])
+	s.IsType([]any{}, snapshot["tools"])
+	recent, _ := snapshot["recent_queries"].([]any)
+	recentStrings := make([]string, 0, len(recent))
+	for _, q := range recent {
+		if text, ok := q.(string); ok {
+			recentStrings = append(recentStrings, text)
+		}
+	}
+	for _, query := range allQueries {
+		matched := 0
+		for _, text := range recentStrings {
+			if strings.Contains(text, query) {
+				matched++
+			}
+		}
+		require.Equal(suiteT, 1, matched, "query %q 应恰好提交一次，实际 %d 次（recent=%v）", query, matched, recentStrings)
+	}
+
+	// 检索日志按次出现（每轮每次对话至少一次检索）且 scope 正确。
+	waitLogCount := func(needle string, min int, timeout time.Duration) string {
+		logDeadline := time.Now().Add(timeout)
+		logText := s.readDiagLog()
+		for time.Now().Before(logDeadline) && strings.Count(logText, needle) < min {
+			time.Sleep(300 * time.Millisecond)
+			logText = s.readDiagLog()
+		}
+		return logText
+	}
+	logText := waitLogCount("[MetisQueryService]", 2*sessions, 30*time.Second)
+	require.GreaterOrEqual(suiteT, strings.Count(logText, "[MetisQueryService]"), 2*sessions)
+	require.GreaterOrEqual(suiteT, strings.Count(logText, "scope=metis_real_e2e"), 2*sessions)
+	logText = waitLogCount("context evolve evolution done", 2*sessions, 30*time.Second)
+	require.GreaterOrEqual(suiteT, strings.Count(logText, "context evolve evolution done"), 2*sessions)
+	for _, bad := range []string{
+		"Background evolution execution failed",
+		"duplicate context-evolve writer",
+		"scope window drain failed",
+		"context evolve retrieval failed",
+		"multiple active trajectory captures match scope",
+	} {
+		var hits []string
+		for _, line := range strings.Split(logText, "\n") {
+			if strings.Contains(line, bad) {
+				hits = append(hits, line)
+			}
+		}
+		if len(hits) > 0 {
+			allLines := strings.Split(logText, "\n")
+			for i, line := range allLines {
+				if strings.Contains(line, bad) {
+					start := i - 6
+					if start < 0 {
+						start = 0
+					}
+					end := i + 4
+					if end > len(allLines) {
+						end = len(allLines)
+					}
+					suiteT.Logf("首次命中 %q 的上下文:\n%s", bad, strings.Join(allLines[start:end], "\n"))
+					break
+				}
+			}
+		}
+		require.Empty(suiteT, hits, "并发演进日志不应包含失败标记 %q", bad)
+	}
+}
+
+// realWSClient 独立 WS 客户端（并发多会话用例每会话一连接，独立收帧）。
+type realWSClient struct {
+	t      *testing.T
+	conn   *websocket.Conn
+	frames []map[string]any
+	id     int64
+	seq    int
+}
+
+var realWSClientSeq atomic.Int64
+
+func dialRealWS(t *testing.T, port int) *realWSClient {
+	t.Helper()
+	wsURL := fmt.Sprintf("ws://127.0.0.1:%d/ws", port)
+	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	require.NoError(t, err, "WS 连接失败")
+	c := &realWSClient{t: t, conn: conn, id: realWSClientSeq.Add(1)}
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+		_, data, readErr := conn.ReadMessage()
+		if readErr != nil {
+			break
+		}
+		if strings.Contains(string(data), "connection.ack") {
+			return c
+		}
+	}
+	t.Fatal("15s 内未收到 connection.ack")
+	return nil
+}
+
+func (c *realWSClient) close() {
+	if c.conn != nil {
+		_ = c.conn.Close()
+		c.conn = nil
+	}
+}
+
+func (c *realWSClient) call(method, sessionID string, params map[string]any) map[string]any {
+	c.t.Helper()
+	if params == nil {
+		params = map[string]any{}
+	}
+	params["session_id"] = sessionID
+	c.seq++
+	reqID := fmt.Sprintf("conc-%d-%s-%d", c.id, strings.ReplaceAll(method, ".", "_"), c.seq)
+	frame := map[string]any{"type": "req", "id": reqID, "method": method, "params": params}
+	data, err := json.Marshal(frame)
+	require.NoError(c.t, err)
+	require.NoError(c.t, c.conn.WriteMessage(websocket.TextMessage, data))
+	deadline := time.Now().Add(180 * time.Second)
+	for time.Now().Before(deadline) {
+		_ = c.conn.SetReadDeadline(deadline)
+		_, raw, readErr := c.conn.ReadMessage()
+		require.NoError(c.t, readErr, "读 WS 帧失败 method=%s", method)
+		var resp map[string]any
+		require.NoError(c.t, json.Unmarshal(raw, &resp))
+		c.frames = append(c.frames, resp)
+		if resp["type"] == "res" && resp["id"] == reqID {
+			require.Equal(c.t, true, resp["ok"], "%s 应成功: %v", method, resp)
+			payload, _ := resp["payload"].(map[string]any)
+			return payload
+		}
+	}
+	c.t.Fatalf("等待 req %s 的 res 帧超时", reqID)
+	return nil
+}
+
+func (c *realWSClient) createSession(title string) string {
+	c.t.Helper()
+	payload := c.call("session.create", "", map[string]any{
+		"title": title, "create_token": fmt.Sprintf("%s-%d", title, time.Now().UnixNano()),
+	})
+	sessionID, _ := payload["session_id"].(string)
+	require.NotEmpty(c.t, sessionID, "session.create 应返回 session_id: %v", payload)
+	return sessionID
+}
+
+// waitProcessingDone 等待本会话的 chat.processing_status is_processing=false 事件。
+// 轮询 session.get_metadata 可能在任务尚未启动时先看到 false 提前返回，事件流更可靠。
+func (c *realWSClient) waitProcessingDone(sessionID string, fromFrame int, timeout time.Duration) {
+	c.t.Helper()
+	checkFrame := func(frame map[string]any) bool {
+		if frame["type"] != "event" || frame["event"] != "chat.processing_status" {
+			return false
+		}
+		payload, _ := frame["payload"].(map[string]any)
+		if sid, _ := payload["session_id"].(string); sid != "" && sid != sessionID {
+			return false
+		}
+		isProc, _ := payload["is_processing"].(bool)
+		if isProc {
+			return false
+		}
+		complete, hasComplete := payload["is_complete"].(bool)
+		return !hasComplete || complete
+	}
+	for i := fromFrame; i < len(c.frames); i++ {
+		if checkFrame(c.frames[i]) {
+			return
+		}
+	}
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		_ = c.conn.SetReadDeadline(deadline)
+		_, raw, err := c.conn.ReadMessage()
+		require.NoError(c.t, err, "等待 chat.processing_status 读帧失败 session=%s", sessionID)
+		var frame map[string]any
+		require.NoError(c.t, json.Unmarshal(raw, &frame))
+		c.frames = append(c.frames, frame)
+		if checkFrame(frame) {
+			return
+		}
+	}
+	c.t.Fatalf("%s 内未收到 chat.processing_status is_processing=false（%s）", timeout, sessionID)
+}
+
+func (c *realWSClient) sendChat(sessionID, query string) {
+	c.t.Helper()
+	from := len(c.frames)
+	c.call("chat.send", sessionID, map[string]any{"query": query})
+	c.waitProcessingDone(sessionID, from, 180*time.Second)
 }
 
 func freePort(t *testing.T) int {

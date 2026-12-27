@@ -689,8 +689,15 @@ func (r *EvolutionRail) triggerEvolution(ctx context.Context, traj *trajectory.T
 
 		// Python: Phase 2 — 启动后台任务
 		skillName := formatSkillName(snapshot)
+		// Python: asyncio.create_task(_safe_run_evolution(...)) 是独立任务，
+		// 不随调用方请求取消；Go 传 context.WithoutCancel 保留值但剥离取消/截止时间，
+		// 否则并发会话排队等 evolution_sem 时会被已结束 invoke 的 ctx 取消而丢演进。
+		taskCtx := context.Background()
+		if ctx != nil {
+			taskCtx = context.WithoutCancel(ctx)
+		}
 		bgTask, err := utils.CreateBackgroundTask(
-			ctx,
+			taskCtx,
 			func(bgCtx context.Context) error {
 				return r.safeRunEvolution(bgCtx, snapshot)
 			},

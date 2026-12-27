@@ -3,6 +3,8 @@ package agents
 import (
 	"sync"
 
+	"github.com/google/uuid"
+
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	ceinterface "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/interface"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/usage"
@@ -125,7 +127,7 @@ func NewReActAgent(
 	agent := &ReActAgent{
 		card:                   card,
 		abilityManager:         ability.NewAbilityManager(runner.GetResourceMgr()),
-		callbackManager:        interfaces.NewAgentCallbackManager(card.ID),
+		callbackManager:        interfaces.NewAgentCallbackManager(card.ID, uuid.NewString()),
 		config:                 config,
 		promptBuilder:          prompts.NewSystemPromptBuilder(),
 		contextUsageAggregator: usage.NewSessionKVCacheAggregator(),

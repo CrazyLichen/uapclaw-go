@@ -5,6 +5,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/kv_cache"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -554,3 +555,51 @@ func (f *fakeSessionFacade) GetCacheIdentity() kv_cache.KVCacheIdentity {
 
 // GetParentSessionID 返回空父会话（测试替身）。
 func (f *fakeSessionFacade) GetParentSessionID() string { return "" }
+
+// detachedEvolutionExtension 用于验证后台演进任务不随调用方 ctx 取消。
+type detachedEvolutionExtension struct {
+	noOpExtension
+	started chan struct{}
+	release chan struct{}
+	done    chan struct{}
+}
+
+func (e *detachedEvolutionExtension) SnapshotForEvolution(_ context.Context, traj *trajectory.Trajectory, _ *agentinterfaces.AgentCallbackContext) *EvolutionSnapshot {
+	return &EvolutionSnapshot{Trajectory: traj}
+}
+
+func (e *detachedEvolutionExtension) RunEvolution(ctx context.Context, _ *trajectory.Trajectory, _ *EvolutionSnapshot) error {
+	close(e.started)
+	<-e.release
+	if err := ctx.Err(); err != nil {
+		close(e.done)
+		return err
+	}
+	close(e.done)
+	return nil
+}
+
+// TestTriggerEvolution_后台任务不随调用方取消 Python asyncio.create_task 独立于
+// 请求取消；并发会话排队等 evolution_sem 时不能被已结束 invoke 的 ctx 取消。
+func TestTriggerEvolution_后台任务不随调用方取消(t *testing.T) {
+	ext := &detachedEvolutionExtension{
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+		done:    make(chan struct{}),
+	}
+	rail := NewEvolutionRail(ext, WithAsyncEvolution(true), WithMaxConcurrentEvolution(1))
+	ctx, cancel := context.WithCancel(context.Background())
+	require.NoError(t, rail.triggerEvolution(ctx, trajectory.NewTestTrajectoryWithID("t-detached"), &agentinterfaces.AgentCallbackContext{}))
+	cancel()
+	select {
+	case <-ext.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("后台演进任务未启动")
+	}
+	close(ext.release)
+	select {
+	case <-ext.done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("后台演进任务未完成")
+	}
+}
