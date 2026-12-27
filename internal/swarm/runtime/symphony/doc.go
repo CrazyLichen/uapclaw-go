@@ -17,6 +17,7 @@
 //	├── build_support.go       # ← build.py:562-872 + service.py 缓存/digest 段
 //	├── service.go             # ← service.py:70-1246 主体段（16.8a 装配真身+notify 链）
 //	├── service_candidates.go # ← service.py:94-1019 候选/flow 段（16.8a 真数据源）
+//	├── service_install.go     # ← service.py:1027-1155 候选安装/回执持久化（16.11c）
 //	├── experience.go         # ← experience.py:15-73（共享 BuildGraphEvolutionRail 构造器 +
 //	│                          ParseRecipeReference 残余段）
 //	└── service_web.go        # ← service.py web payload/build log 段

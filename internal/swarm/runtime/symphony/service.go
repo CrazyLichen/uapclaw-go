@@ -81,6 +81,8 @@ type SwarmSymphonyService struct {
 	// 16.11a 由 AgentServer.wireSymphonyRuntime 绑定 SendPush（D-16.8a-7 回收）；
 	// nil 时 notify warn 降级且不记守卫，对齐 Python push 失败可重推）
 	pushTransport CandidatePushTransport
+	// installMu 安装串行锁（对齐 Python _install_lock；与 installReceipts 并发访问统一加锁）
+	installMu sync.Mutex
 	// installReceipts 安装回执
 	installReceipts map[string]map[string]any
 	// configProvider 配置读取缝（测试注入；nil 走 symphony_config 默认）
