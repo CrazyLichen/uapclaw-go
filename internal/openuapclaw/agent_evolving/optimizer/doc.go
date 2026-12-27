@@ -31,6 +31,12 @@
 //	├── memory_call/          # 记忆维度优化器
 //	│   ├── doc.go            # 包文档
 //	│   └── base.go           # MemoryOptimizerBase（记忆优化器基类） 声明式骨架
+//	├── context_evolve_call/ # 语境演进优化器（基类/contracts + Metis 任务记忆算法）
+//	│   ├── doc.go            # 包文档
+//	│   ├── base.go           # ContextEvolveOptimizerBase（signal 过滤 + scope_states）
+//	│   ├── contracts.go      # ContextRetrievalResult/ContextEvolveRecord/Retriever/Store 契约
+//	│   ├── metis_optimizer.go # MetisContextEvolveOptimizer（任务记忆演进）
+//	│   └── metis/            # Metis 算法包（schema/store/query/orchestrator/reflection 等）
 //	├── skill_call/          # 技能经验优化器
 //	│   ├── doc.go            # 包文档
 //	│   ├── base.go           # SkillExperienceOptimizerBase（技能经验优化器基类） 共享字段/方法/常量
