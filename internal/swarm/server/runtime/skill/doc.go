@@ -15,12 +15,20 @@
 //	├── state_utils.go      # 纯函数式状态查询（GetStateFile/NormalizeSkillConfigs 等）
 //	├── skill_manager.go    # SkillManager 核心结构体与 handler 方法（含 ClawHub/TeamSkillsHub 全套）
 //	├── skill_routes.go     # ReqMethod → handler 路由映射 + NeedsRebuild
+//	├── skill_type.go       # 技能类型识别（skillpack/swarm_skill/multimodal_skill/skill）
+//	├── archive_store.go    # .archive/versions 版本库索引/副本/checksum
+//	├── skill_files.go      # 工作副本文件树与安全预览
+//	├── skill_error.go      # 技能 RPC 错误类型与错误码
+//	├── skill_install.go    # SkillPack 安装/恢复/导入校验与文件/版本 handler 辅助
 //	├── remote_import.go    # 远程 URL 下载技能归档（ZIP/tar.gz）+ SHA256 校验 + 解压导入
 //	├── git_ops.go          # git clone/pull/rev-parse 操作
 //	├── plugin_yaml.go      # plugin.yaml 解析、技能包 ZIP 安装、README 提取
 //	├── agent_data.go       # agent-data.json 索引文件生成与刷新
 //	├── proxy_context.go    # SkillNet 代理环境变量上下文
-//	└── safe_rmtree.go      # 安全删除目录（带重试和 Windows 权限修复）
+//	├── safe_rmtree.go      # 安全删除目录（带重试和 Windows 权限修复）
+//	├── skillpack/          # SkillPack 解析/校验/容器成员/投影叶子子包
+//	│	├── doc.go          # 子包文档
+//	│	└── skillpack.go    # 标准包与容器型 SkillPack 全部实现
 //	└── skilldev/           # 技能开发子包（SkillDev 服务、Schema、Store、Workspace 等）
 //	    ├── doc.go          # 子包文档
 //	    ├── schema.go       # 技能开发 Schema 定义
