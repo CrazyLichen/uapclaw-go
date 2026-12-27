@@ -778,9 +778,6 @@ func TestUninit_工具注销(t *testing.T) {
 	if len(r.ownedToolNames) != 0 {
 		t.Error("Uninit 应清空 ownedToolNames")
 	}
-	if len(r.ownedToolIDs) != 0 {
-		t.Error("Uninit 应清空 ownedToolIDs")
-	}
 }
 
 // ──────────────────────────── SkillsMeta / ClearSkills 测试 ────────────────────────────

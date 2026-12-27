@@ -487,12 +487,12 @@ type fakeAbilityManager struct {
 	abilities map[string]schema.Ability
 }
 
-// AddAbility 空实现（接口扩张后补齐，规则 10）。
+// AddAbility 测试替身：复用 Add 语义（登记工具卡）。
 func (f *fakeAbilityManager) AddAbility(card *tool.ToolCard, _ tool.Tool) agentschema.AddAbilityResult {
 	if card == nil {
 		return agentschema.AddAbilityResult{Added: false, Reason: "nil_card"}
 	}
-	return agentschema.AddAbilityResult{Name: card.Name, Added: true}
+	return f.Add(card)
 }
 
 func newFakeAbilityManager() *fakeAbilityManager {
@@ -569,3 +569,10 @@ func (f *fakeAbilityManager) Has(name string) bool {
 
 // TeardownTools 测试替身空实现（对齐 AbilityManagerInterface 扩张）。
 func (f *fakeAbilityManager) TeardownTools() {}
+
+// RemoveAbility 测试替身：按名移除登记卡。
+func (f *fakeAbilityManager) RemoveAbility(names ...string) {
+	for _, name := range names {
+		f.Remove(name)
+	}
+}

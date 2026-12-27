@@ -20,6 +20,7 @@ import (
 	mcptypes "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/tool/mcp/types"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/embedding"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner/resources_manager"
 	sessioninterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/interfaces"
 	sainterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
 	agentschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/schema"
@@ -910,13 +911,9 @@ func (c *CodeAdapter) updateRuntimeConfig(ctx context.Context, config *runtimeCo
 	if c.deep.agentWorkspaceDir != "" && c.deep.instance != nil {
 		swarmtools.SetGlobalWorkspaceDir(c.deep.agentWorkspaceDir)
 		for _, ut := range swarmtools.GetDecoratedTools() {
-			if existing, gerr := runner.GetResourceMgr().GetTool([]string{ut.Card().ID}); gerr != nil || len(existing) == 0 {
-				if aerr := runner.GetResourceMgr().AddTool(ut); aerr != nil {
-					logger.Warn(logComponent).Err(aerr).Str("tool", "user_todos").Msg("Failed to register tool to ResourceMgr")
-					continue
-				}
-			}
-			c.deep.instance.AbilityManager().Add(ut.Card())
+			// Python: _register_shared_tool（mark_stateless + register_tool 共享语义）+ ability_manager.add
+			ut.Card().Stateless = true
+			c.deep.instance.AbilityManager().AddAbility(ut.Card(), ut)
 		}
 	}
 
@@ -1097,8 +1094,10 @@ func (c *CodeAdapter) getToolCards(agentID string) []*tool.ToolCard {
 				swarmtools.SetGlobalWorkspaceDir(c.deep.agentWorkspaceDir)
 			}
 			for _, ut := range swarmtools.GetDecoratedTools() {
-				if existing, gerr := runner.GetResourceMgr().GetTool([]string{ut.Card().ID}); gerr != nil || len(existing) == 0 {
-					if aerr := runner.GetResourceMgr().AddTool(ut); aerr != nil {
+				// Python: _register_shared_tool（mark_stateless + register_tool 共享语义）
+				ut.Card().Stateless = true
+				if rm := runner.GetResourceMgr(); rm != nil {
+					if aerr := rm.AddTool(ut, resources_manager.WithSkipIfExists()); aerr != nil {
 						logger.Warn(logComponent).Err(aerr).Str("tool", "user_todos").Msg("Failed to register tool to ResourceMgr")
 						continue
 					}

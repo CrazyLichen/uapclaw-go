@@ -138,13 +138,33 @@ func (sessionMetadataAdapter) GetAllSessionsMetadata() ([]map[string]any, error)
 // Python: session_history.py read_history_cursor_page（session_read 数据源）
 type sessionHistoryCursorProvider struct{}
 
+// sessionReadRestorable read_session 历史过滤谓词。
+// Python: session_message_service.py:429-432
+//
+//	is_restorable=lambda item: item.get("role") in {"user", "assistant"}
+//	and bool(item.get("content") or item.get("error"))
+func sessionReadRestorable(record map[string]any) bool {
+	if record == nil {
+		return false
+	}
+	role, _ := record["role"].(string)
+	if role != "user" && role != "assistant" {
+		return false
+	}
+	content, _ := record["content"].(string)
+	if content == "" {
+		content, _ = record["error"].(string)
+	}
+	return content != ""
+}
+
 // ReadHistoryCursorPage 游标分页读取会话历史（空 cursor 视作首页）。
 func (sessionHistoryCursorProvider) ReadHistoryCursorPage(
 	sessionID, cursor string, limit int,
 ) ([]map[string]any, string, bool, error) {
 	cursorGiven := strings.TrimSpace(cursor) != ""
 	page, err := swsession.ReadHistoryCursorPage(
-		sessionID, cursor, cursorGiven, limit, isRestorableHistoryRecord, "")
+		sessionID, cursor, cursorGiven, limit, sessionReadRestorable, "")
 	if err != nil {
 		var invalid *swsession.InvalidHistoryCursor
 		if errors.As(err, &invalid) {

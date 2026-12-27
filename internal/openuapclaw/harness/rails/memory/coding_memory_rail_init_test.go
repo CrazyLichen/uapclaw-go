@@ -19,8 +19,7 @@ func TestCodingMemoryRail_Init注册工具(t *testing.T) {
 
 	assert.NotEmpty(t, rail.agentID, "Init 必须记录 agentID")
 	assert.NotNil(t, rail.systemPromptBuilder, "Init 必须保存提示词构建器")
-	assert.NotEmpty(t, rail.ownedToolNames, "必须登记已注册工具名")
-	assert.NotEmpty(t, rail.ownedToolIDs, "必须登记已注册工具 ID")
+	assert.NotEmpty(t, rail.ownedToolNames, "必须登记已注册工具卡片")
 	assert.NotNil(t, rail.toolCtx, "必须构造工具上下文")
 }
 
@@ -32,8 +31,7 @@ func TestCodingMemoryRail_Uninit注销工具(t *testing.T) {
 
 	require.NoError(t, rail.Uninit(agent))
 
-	assert.Empty(t, rail.ownedToolNames, "Uninit 后工具名集合应清空")
-	assert.Empty(t, rail.ownedToolIDs, "Uninit 后工具 ID 集合应清空")
+	assert.Empty(t, rail.ownedToolNames, "Uninit 后工具卡片表应清空")
 }
 
 // TestCodingMemoryRail_优先级 与 MemoryRail 相同（80）。

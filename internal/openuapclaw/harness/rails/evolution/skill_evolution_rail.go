@@ -2698,7 +2698,7 @@ func (r *SkillEvolutionRail) unregisterRuntimeTools(agent agentinterfaces.BaseAg
 	if am := agent.AbilityManager(); am != nil {
 		for _, t := range tools {
 			if card := t.Card(); card != nil {
-				am.Remove(card.Name)
+				am.RemoveAbility(card.Name)
 			}
 		}
 	}

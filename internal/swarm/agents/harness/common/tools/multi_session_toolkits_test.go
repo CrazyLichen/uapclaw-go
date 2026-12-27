@@ -122,11 +122,11 @@ func TestNewMultiSessionToolkit_基础(t *testing.T) {
 	if tk.sessionID != "s1" || tk.channelID != "ch1" || tk.requestID != "r1" {
 		t.Errorf("toolkit fields: %+v", tk)
 	}
-	if len(tk.GetTools()) != 3 {
-		t.Errorf("GetTools len=%d, want 3", len(tk.GetTools()))
+	if len(tk.GetTools()) != 2 {
+		t.Errorf("GetTools len=%d, want 2", len(tk.GetTools()))
 	}
-	names := []string{tk.GetTools()[0].Card().Name, tk.GetTools()[1].Card().Name, tk.GetTools()[2].Card().Name}
-	for i, want := range []string{"session_new", "session_cancel", "session_list"} {
+	names := []string{tk.GetTools()[0].Card().Name, tk.GetTools()[1].Card().Name}
+	for i, want := range []string{"session_new", "session_cancel"} {
 		if names[i] != want {
 			t.Errorf("tool[%d] name=%s, want %s", i, names[i], want)
 		}
@@ -137,15 +137,6 @@ func TestNewMultiSessionToolkit_基础(t *testing.T) {
 func TestSessionTools_文案(t *testing.T) {
 	tk, _ := newTestToolkit(t)
 	ctx := context.Background()
-
-	// session_list 空态
-	res, err := tk.GetTools()[2].Invoke(ctx, map[string]any{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !containsDeep(res, "暂无协程") {
-		t.Errorf("empty list res=%v", res)
-	}
 
 	// session_cancel 未找到
 	res2, _ := tk.GetTools()[1].Invoke(ctx, map[string]any{"session_id": "nope"})
@@ -361,11 +352,16 @@ func TestCreateNewSessions_创建与文案(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	// session_list 非空路径：两条记录均在（completed/error 皆为合法结束态）
-	listRes, _ := tk.ListAllSessions(context.Background(), nil)
-	listContent, _ := listRes["content"].(string)
-	if !strings.Contains(listContent, "task A") || !strings.Contains(listContent, "task B") {
-		t.Errorf("list content=%q", listContent)
+	// 两条记录均在（completed/error 皆为合法结束态）
+	tk.mu.Lock()
+	var descs []string
+	for _, st := range tk.sessions {
+		descs = append(descs, st.Description)
+	}
+	tk.mu.Unlock()
+	joined := strings.Join(descs, "|")
+	if !strings.Contains(joined, "task A") || !strings.Contains(joined, "task B") {
+		t.Errorf("sessions=%q", joined)
 	}
 	// tasks map 已清理（finally 弹出）
 	tk.mu.Lock()

@@ -12,7 +12,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/tool"
 	lite "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/memory/lite"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/embedding"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner"
 	cb "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner/callback"
 	agentinterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
 	saprompt "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/prompts"
@@ -56,10 +55,8 @@ type CodingMemoryRail struct {
 	recallResult *recallResult
 	// recallDone 预取完成信号通道（受 mu 保护）
 	recallDone chan struct{}
-	// ownedToolNames 本 Rail 注册到 ability_manager 的工具名称集合
-	ownedToolNames map[string]struct{}
-	// ownedToolIDs 本 Rail 注册到 resource_mgr 的工具 ID 集合
-	ownedToolIDs map[string]struct{}
+	// ownedToolNames 本 Rail 注册到 ability_manager 的工具卡片（name → card，供 uninit 判归属）
+	ownedToolNames map[string]*tool.ToolCard
 	// attachmentManager 会话级动态提示词管理器（Init 时取一次）
 	// Python: self.attachment_manager（coding_memory_rail.py:92/105-107）
 	attachmentManager *hprompts.Manager
@@ -114,8 +111,7 @@ func NewCodingMemoryRail(codingMemoryDir string, embeddingConfig *embedding.Embe
 		codingMemoryDir: codingMemoryDir,
 		embeddingConfig: embeddingConfig,
 		language:        language,
-		ownedToolNames:  make(map[string]struct{}),
-		ownedToolIDs:    make(map[string]struct{}),
+		ownedToolNames:  make(map[string]*tool.ToolCard),
 	}
 	r.WithPriority(codingMemoryRailPriority)
 	return r
@@ -146,23 +142,19 @@ func (r *CodingMemoryRail) Init(_ context.Context, agent agentinterfaces.BaseAge
 // Uninit 注销编程记忆工具。
 // Python: CodingMemoryRail.uninit(agent)
 func (r *CodingMemoryRail) Uninit(agent agentinterfaces.BaseAgent) error {
-	// 锁内快照待移除的工具集合（Uninit 后清理状态会重置 map）
+	// 锁内快照待移除的工具卡片（Uninit 后清理状态会重置 map）
 	r.mu.RLock()
-	toolNames := make([]string, 0, len(r.ownedToolNames))
-	for name := range r.ownedToolNames {
-		toolNames = append(toolNames, name)
-	}
-	toolIDs := make([]string, 0, len(r.ownedToolIDs))
-	for toolID := range r.ownedToolIDs {
-		toolIDs = append(toolIDs, toolID)
+	ownedCards := make(map[string]*tool.ToolCard, len(r.ownedToolNames))
+	for name, card := range r.ownedToolNames {
+		ownedCards[name] = card
 	}
 	r.mu.RUnlock()
 
-	// 从 ability_manager 移除工具
+	// 从 ability_manager 移除本 Rail 仍拥有的工具
 	am := agent.AbilityManager()
 	if am != nil {
-		for _, name := range toolNames {
-			func(name string) {
+		for name, toolCard := range ownedCards {
+			func(name string, toolCard *tool.ToolCard) {
 				defer func() {
 					if rec := recover(); rec != nil {
 						logger.Warn(logComponent).
@@ -171,26 +163,12 @@ func (r *CodingMemoryRail) Uninit(agent agentinterfaces.BaseAgent) error {
 							Msgf("failed to remove tool from ability_manager: %v", rec)
 					}
 				}()
-				am.Remove(name)
-			}(name)
-		}
-	}
-
-	// 从 resource_mgr 移除工具
-	resourceMgr := runner.GetResourceMgr()
-	if resourceMgr != nil {
-		for _, toolID := range toolIDs {
-			func(toolID string) {
-				defer func() {
-					if rec := recover(); rec != nil {
-						logger.Warn(logComponent).
-							Str("event_type", "coding_memory_rail_uninit").
-							Str("tool_id", toolID).
-							Msgf("failed to remove tool from resource_mgr: %v", rec)
-					}
-				}()
-				_, _ = resourceMgr.RemoveTool([]string{toolID})
-			}(toolID)
+				// 同名工具若已被其他 rail 重新注册（卡片指针变了），不再拆除
+				if am.Get(name) != toolCard {
+					return
+				}
+				am.RemoveAbility(name)
+			}(name, toolCard)
 		}
 	}
 
@@ -204,8 +182,7 @@ func (r *CodingMemoryRail) Uninit(agent agentinterfaces.BaseAgent) error {
 
 	// 清理状态
 	r.mu.Lock()
-	r.ownedToolNames = make(map[string]struct{})
-	r.ownedToolIDs = make(map[string]struct{})
+	r.ownedToolNames = make(map[string]*tool.ToolCard)
 	r.managerInitialized = false
 	r.manager = nil
 	r.toolCtx = nil
@@ -481,8 +458,7 @@ func (r *CodingMemoryRail) registerCodingMemoryTools(agent agentinterfaces.BaseA
 		r.toolCtx.CodingMemoryDir = r.codingMemoryDir
 	}
 
-	// 注册到 resource_mgr 和 ability_manager
-	resourceMgr := runner.GetResourceMgr()
+	// 注册到 ability_manager（card + 资源统一入口，按 stateless 决定是否限定 id）
 	for _, t := range memoryTools {
 		toolCard := t.Card()
 		if toolCard == nil {
@@ -492,33 +468,6 @@ func (r *CodingMemoryRail) registerCodingMemoryTools(agent agentinterfaces.BaseA
 			continue
 		}
 
-		// 注册到 resource_mgr
-		if resourceMgr != nil {
-			func(t tool.Tool) {
-				defer func() {
-					if rec := recover(); rec != nil {
-						logger.Warn(logComponent).
-							Str("event_type", "coding_memory_rail_register_tools").
-							Str("tool_id", t.Card().ID).
-							Msgf("failed to register tool to resource_mgr: %v", rec)
-					}
-				}()
-				existing, err := resourceMgr.GetTool([]string{t.Card().ID})
-				if err != nil || len(existing) == 0 {
-					if addErr := resourceMgr.AddTool(t); addErr != nil {
-						logger.Warn(logComponent).
-							Str("event_type", "coding_memory_rail_register_tools").
-							Str("tool_id", t.Card().ID).
-							Err(addErr).
-							Msg("failed to register tool to resource_mgr")
-					} else {
-						r.ownedToolIDs[t.Card().ID] = struct{}{}
-					}
-				}
-			}(t)
-		}
-
-		// 注册到 ability_manager
 		func(t tool.Tool) {
 			defer func() {
 				if rec := recover(); rec != nil {
@@ -528,12 +477,12 @@ func (r *CodingMemoryRail) registerCodingMemoryTools(agent agentinterfaces.BaseA
 						Msgf("failed to register tool to ability_manager: %v", rec)
 				}
 			}()
-			result := am.Add(t.Card())
+			result := am.AddAbility(toolCard, t)
 			if result.Added {
-				r.ownedToolNames[t.Card().Name] = struct{}{}
+				r.ownedToolNames[toolCard.Name] = toolCard
 				logger.Info(logComponent).
 					Str("event_type", "coding_memory_rail_register_tools").
-					Str("tool_name", t.Card().Name).
+					Str("tool_name", toolCard.Name).
 					Msg("tool registered successfully")
 			}
 		}(t)

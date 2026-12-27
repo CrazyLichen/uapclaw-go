@@ -29,6 +29,10 @@ type AbilityManagerInterface interface {
 	AddAbility(card *tool.ToolCard, resource tool.Tool) agentschema.AddAbilityResult
 	// AddMany 批量添加能力。
 	AddMany(abilities []schema.Ability) []agentschema.AddAbilityResult
+	// RemoveAbility 按名称移除工具能力，并同步从资源管理器摘除有状态工具。
+	// 无状态共享工具只从本管理器移除，保留资源管理器中的共享实例。
+	// Python: AbilityManager.remove_ability (ability_manager.py:842)
+	RemoveAbility(names ...string)
 	// Remove 移除指定名称的能力。
 	Remove(name string) schema.Ability
 	// RemoveMany 批量移除能力。

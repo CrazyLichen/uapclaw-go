@@ -2,6 +2,7 @@ package memory
 
 import (
 	"context"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/tool"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/kv_cache"
 	"testing"
 
@@ -47,9 +48,6 @@ func TestNewCodingMemoryRail_默认值(t *testing.T) {
 	}
 	if len(rail.ownedToolNames) != 0 {
 		t.Error("ownedToolNames 应为空")
-	}
-	if len(rail.ownedToolIDs) != 0 {
-		t.Error("ownedToolIDs 应为空")
 	}
 }
 
@@ -203,9 +201,9 @@ func TestCodingMemoryRail_BuildDateTag(t *testing.T) {
 	}
 }
 
-// TestSetToSortedSlice 测试 set 到排序切片的转换
+// TestSetToSortedSlice 测试工具卡片表到排序名称切片的转换
 func TestSetToSortedSlice(t *testing.T) {
-	s := map[string]struct{}{
+	s := map[string]*tool.ToolCard{
 		"coding_memory_read":  {},
 		"coding_memory_write": {},
 		"coding_memory_edit":  {},

@@ -382,3 +382,6 @@ func TestResolveToolBinding_非ToolCard但工具存在(t *testing.T) {
 
 // TeardownTools 测试替身空实现（对齐 AbilityManagerInterface 扩张）。
 func (f *fakeAbilityManager) TeardownTools() {}
+
+// RemoveAbility 测试替身空实现（对齐 AbilityManagerInterface 扩张）。
+func (f *fakeAbilityManager) RemoveAbility(names ...string) {}

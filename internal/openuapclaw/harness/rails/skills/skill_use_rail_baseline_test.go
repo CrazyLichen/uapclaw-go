@@ -437,6 +437,9 @@ func TestSkillsSignatureEquals(t *testing.T) {
 // TeardownTools 测试替身空实现（对齐 AbilityManagerInterface 扩张）。
 func (f *mockAbilityManager) TeardownTools() {}
 
+// RemoveAbility 测试替身空实现（对齐 AbilityManagerInterface 扩张）。
+func (f *mockAbilityManager) RemoveAbility(names ...string) {}
+
 // GetCacheIdentity 返回零值缓存身份（测试替身，不参与 KV 亲和）。
 // Python: SessionFacade.get_cache_identity 的测试替身实现。
 func (f *skillFakeSession) GetCacheIdentity() kv_cache.KVCacheIdentity {

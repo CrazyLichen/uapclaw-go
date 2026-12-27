@@ -157,7 +157,6 @@ func (r *SubagentRail) RefreshAvailableAgents(agent agentinterfaces.BaseAgent) {
 func (r *SubagentRail) Uninit(agent agentinterfaces.BaseAgent) error {
 	// Python: if self.tools and hasattr(agent, "ability_manager")
 	am := agent.AbilityManager()
-	resourceMgr := runner.GetResourceMgr()
 	for _, t := range r.tools {
 		func(t tool.Tool) {
 			defer func() {
@@ -176,13 +175,9 @@ func (r *SubagentRail) Uninit(agent agentinterfaces.BaseAgent) error {
 			if t == nil || t.Card() == nil {
 				return
 			}
-			// Python: name = getattr(tool.card, "name", None) → ability_manager.remove(name)
+			// Python: name = getattr(tool.card, "name", None) → ability_manager.remove_ability(name)
 			if am != nil {
-				am.Remove(t.Card().Name)
-			}
-			// Python: tool_id = tool.card.id → Runner.resource_mgr.remove_tool(tool_id)
-			if resourceMgr != nil {
-				_, _ = resourceMgr.RemoveTool([]string{t.Card().ID})
+				am.RemoveAbility(t.Card().Name)
 			}
 		}(t)
 	}
@@ -381,15 +376,13 @@ func (r *SubagentRail) Init(_ context.Context, agent agentinterfaces.BaseAgent) 
 		}
 	}
 
-	// Python: Runner.resource_mgr.add_tool(list(self.tools))
-	// Python: for tool in self.tools: agent.ability_manager.add(tool.card)
+	// Python: SubagentRail.init 对每个工具统一走 add_ability
 	am := agent.AbilityManager()
 	resourceMgr := runner.GetResourceMgr()
 	for _, t := range r.tools {
 		if am != nil {
-			am.Add(t.Card())
-		}
-		if resourceMgr != nil {
+			am.AddAbility(t.Card(), t)
+		} else if resourceMgr != nil {
 			_ = resourceMgr.AddTool(t)
 		}
 	}

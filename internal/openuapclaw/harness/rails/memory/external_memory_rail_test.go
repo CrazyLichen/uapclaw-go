@@ -60,6 +60,7 @@ func (f *fakeAbilityManager) AddAbility(card *tool.ToolCard, _ tool.Tool) agents
 	if card == nil {
 		return agentschema.AddAbilityResult{Added: false, Reason: "nil_card"}
 	}
+	f.addedAbilities[card.Name] = true
 	return agentschema.AddAbilityResult{Name: card.Name, Added: true}
 }
 
@@ -764,11 +765,6 @@ func TestExternalMemoryRail_Init_注册工具和注入提示词(t *testing.T) {
 		t.Error("search 应在 ownedToolNames 中")
 	}
 
-	// 验证 ownedToolIDs
-	toolID := "external_memory_test_search"
-	if _, ok := rail.ownedToolIDs[toolID]; !ok {
-		t.Errorf("工具 ID %q 应在 ownedToolIDs 中", toolID)
-	}
 }
 
 func TestExternalMemoryRail_Uninit_注销工具和关闭Provider(t *testing.T) {
@@ -800,9 +796,6 @@ func TestExternalMemoryRail_Uninit_注销工具和关闭Provider(t *testing.T) {
 	}
 	if len(rail.ownedToolNames) != 0 {
 		t.Error("Uninit 后 ownedToolNames 应为空")
-	}
-	if len(rail.ownedToolIDs) != 0 {
-		t.Error("Uninit 后 ownedToolIDs 应为空")
 	}
 
 	// 验证 Provider Shutdown 被调用
@@ -1038,6 +1031,13 @@ func (f *fakeProviderErrHandle) SyncTurn(_ context.Context, _, _ string, _ ...ex
 
 // TeardownTools 测试替身空实现（对齐 AbilityManagerInterface 扩张）。
 func (f *fakeAbilityManager) TeardownTools() {}
+
+// RemoveAbility 测试替身空实现（对齐 AbilityManagerInterface 扩张）。
+func (f *fakeAbilityManager) RemoveAbility(names ...string) {
+	for _, name := range names {
+		delete(f.addedAbilities, name)
+	}
+}
 
 // TestExternalMemoryRail_无Manager时不写系统提示词 验证缺 manager 只告警跳过，
 // 不再回落 system prompt（对齐 external_memory_rail.py:181-200）。

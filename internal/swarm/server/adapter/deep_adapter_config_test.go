@@ -997,37 +997,10 @@ func TestBuildModelFromEntry_customHeaders透传(t *testing.T) {
 
 // ──────────────────────────── updateToolsForMode 测试（10.6.24c） ────────────────────────────
 
-// TestUpdateToolsForMode_非agentFast直接返回 mode 不匹配时不注册（不 panic）
-// Python: if mode != "agent.work.normal": return
-func TestUpdateToolsForMode_非agentFast直接返回(t *testing.T) {
-	d := NewDeepAdapter()
-	// code/team 模式不注册（不 panic 即可——instance nil 守卫）
-	d.updateToolsForMode(t.Context(), &runtimeConfig{Mode: "code", SessionID: "s", RequestID: "r"})
-}
-
-// TestUpdateToolsForMode_三条件守卫 mode 对但缺 requestID/sessionID/modelClientConfig
-// Python: if not (request_id and session_id and self._model_client_config is not None): return
-func TestUpdateToolsForMode_三条件守卫(t *testing.T) {
-	d := NewDeepAdapter()
-	// 缺 requestID
-	d.updateToolsForMode(t.Context(), &runtimeConfig{Mode: "agent.work.normal", SessionID: "s"})
-	// 缺 sessionID
-	d.updateToolsForMode(t.Context(), &runtimeConfig{Mode: "agent.work.normal", RequestID: "r"})
-	// 缺 modelClientConfig
-	d.updateToolsForMode(t.Context(), &runtimeConfig{Mode: "agent.work.normal", SessionID: "s", RequestID: "r"})
-}
-
-// TestUpdateToolsForMode_instance未初始化降级 三条件齐但 instance nil
-// Python: self._instance.ability_manager 抛异常 → except 降级
-func TestUpdateToolsForMode_instance未初始化降级(t *testing.T) {
-	d := NewDeepAdapter()
-	d.modelClientConfig = &llmschema.ModelClientConfig{}
-	ctx := cronbridge.BindRuntimeCronContext(t.Context(), "web", "s", nil, "r", "agent.work.normal")
-	d.updateToolsForMode(ctx, &runtimeConfig{Mode: "agent.work.normal", SessionID: "s", RequestID: "r"})
-}
-
-// TestUpdateToolsForMode_正常注册 全链路：移除旧卡+注册三工具到 AbilityManager
-func TestUpdateToolsForMode_正常注册(t *testing.T) {
+// TestUpdateToolsForMode_清理遗留工具 清理历史遗留 session_new/session_cancel，
+// 不再注册旧 MultiSessionToolkit 工具（产品会话工具由 SessionMessagingToolkit 提供）。
+// Python: _update_tools_for_mode (interface_deep.py:14119-14137)
+func TestUpdateToolsForMode_清理遗留工具(t *testing.T) {
 	d := NewDeepAdapter()
 	d.modelClientConfig = &llmschema.ModelClientConfig{}
 	card := agentschema.NewAgentCard(
@@ -1035,35 +1008,43 @@ func TestUpdateToolsForMode_正常注册(t *testing.T) {
 		agentschema.WithAgentName("ms-test-agent"),
 	)
 	d.instance = harness.NewDeepAgent(card)
+	am := d.instance.AbilityManager()
+	// 预置遗留工具卡（模拟旧 agent.fast 会话切换而来）
+	for _, legacy := range []string{"session_new", "session_cancel"} {
+		am.Add(tool.NewToolCardWithID(legacy, legacy, legacy, nil, nil))
+	}
+	// 非本次清理范围的工具保持不动
+	am.Add(tool.NewToolCardWithID("other_tool", "other_tool", "other_tool", nil, nil))
 
 	ctx := cronbridge.BindRuntimeCronContext(t.Context(), "web", "sess-ms", nil, "req-ms", "agent.work.normal")
 	d.updateToolsForMode(ctx, &runtimeConfig{Mode: "agent.work.normal", SessionID: "sess-ms", RequestID: "req-ms"})
 
-	// 两工具卡已注册到 AbilityManager（session_list 归 25.6 SessionMessagingToolkit）
 	names := map[string]bool{}
-	for _, a := range d.instance.AbilityManager().List() {
+	for _, a := range am.List() {
 		names[a.AbilityName()] = true
 	}
-	for _, want := range []string{"session_new", "session_cancel"} {
-		if !names[want] {
-			t.Errorf("ability %s not registered, got %v", want, names)
+	for _, legacy := range []string{"session_new", "session_cancel"} {
+		if names[legacy] {
+			t.Errorf("legacy %s 应被清理", legacy)
 		}
 	}
-	if names["session_list"] {
-		t.Errorf("legacy MultiSession session_list 不应注册，应由 SessionMessagingToolkit 提供")
+	if !names["other_tool"] {
+		t.Error("无关工具不应被清理")
 	}
+	// 反向验证：正常调用后不会重新注册旧工具
+	for _, want := range []string{"session_new", "session_cancel", "session_list"} {
+		if names[want] {
+			t.Errorf("%s 不应由 updateToolsForMode 注册", want)
+		}
+	}
+}
 
-	// 幂等：二次调用移除旧卡再注册（不重复）
-	d.updateToolsForMode(ctx, &runtimeConfig{Mode: "agent.work.normal", SessionID: "sess-ms", RequestID: "req-ms"})
-	count := 0
-	for _, a := range d.instance.AbilityManager().List() {
-		if a.AbilityName() == "session_new" {
-			count++
-		}
-	}
-	if count != 1 {
-		t.Errorf("session_new ability count=%d, want 1（移除旧卡后重注册）", count)
-	}
+// TestUpdateToolsForMode_instance未初始化降级 instance nil 时不 panic（整体 recover 降级）。
+func TestUpdateToolsForMode_instance未初始化降级(t *testing.T) {
+	d := NewDeepAdapter()
+	d.modelClientConfig = &llmschema.ModelClientConfig{}
+	ctx := cronbridge.BindRuntimeCronContext(t.Context(), "web", "s", nil, "r", "agent.work.normal")
+	d.updateToolsForMode(ctx, &runtimeConfig{Mode: "agent.work.normal", SessionID: "s", RequestID: "r"})
 }
 
 // TestResolveEnableTaskLoop_SkillCreate覆盖 验证 skill_evolution=true 时强制启用 task loop

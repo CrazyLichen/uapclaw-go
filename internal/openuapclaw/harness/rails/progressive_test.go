@@ -35,12 +35,12 @@ type progressiveFakeAbilityManager struct {
 	executeCalls int
 }
 
-// AddAbility 空实现（接口扩张后补齐，规则 10）。
+// AddAbility 测试替身：复用 Add 语义（登记工具卡）。
 func (f *progressiveFakeAbilityManager) AddAbility(card *tool.ToolCard, _ tool.Tool) agentschema.AddAbilityResult {
 	if card == nil {
 		return agentschema.AddAbilityResult{Added: false, Reason: "nil_card"}
 	}
-	return agentschema.AddAbilityResult{Name: card.Name, Added: true}
+	return f.Add(card)
 }
 
 // newProgressiveFakeAbilityManager 创建测试用能力管理器。
@@ -810,6 +810,13 @@ func toolCallCtx(agent agentinterfaces.BaseAgent, session sessioninterfaces.Sess
 
 // TeardownTools 测试替身空实现（对齐 AbilityManagerInterface 扩张）。
 func (f *progressiveFakeAbilityManager) TeardownTools() {}
+
+// RemoveAbility 测试替身：按名移除登记卡。
+func (f *progressiveFakeAbilityManager) RemoveAbility(names ...string) {
+	for _, name := range names {
+		f.Remove(name)
+	}
+}
 
 // GetCacheIdentity 返回零值缓存身份（测试替身，不参与 KV 亲和）。
 // Python: SessionFacade.get_cache_identity 的测试替身实现。

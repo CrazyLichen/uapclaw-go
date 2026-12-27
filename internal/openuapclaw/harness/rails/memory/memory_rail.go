@@ -9,7 +9,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/tool"
 	lite "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/memory/lite"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/embedding"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner"
 	cb "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner/callback"
 	agentinterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
 	saprompt "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/prompts"
@@ -43,10 +42,8 @@ type MemoryRail struct {
 	systemPromptBuilder saprompt.SystemPromptBuilderInterface
 	// isReadOnly 是否只读模式
 	isReadOnly bool
-	// ownedToolNames 本 Rail 注册到 ability_manager 的工具名称集合
-	ownedToolNames map[string]struct{}
-	// ownedToolIDs 本 Rail 注册到 resource_mgr 的工具 ID 集合
-	ownedToolIDs map[string]struct{}
+	// ownedToolNames 本 Rail 注册到 ability_manager 的工具卡片（name → card，供 uninit 判归属）
+	ownedToolNames map[string]*tool.ToolCard
 }
 
 // ──────────────────────────── 常量 ────────────────────────────
@@ -73,8 +70,7 @@ func NewMemoryRail(embeddingConfig *embedding.EmbeddingConfig, isProactive bool)
 		DeepAgentRail:   *rails.NewDeepAgentRail(),
 		embeddingConfig: embeddingConfig,
 		isProactive:     isProactive,
-		ownedToolNames:  make(map[string]struct{}),
-		ownedToolIDs:    make(map[string]struct{}),
+		ownedToolNames:  make(map[string]*tool.ToolCard),
 	}
 	r.WithPriority(memoryRailPriority)
 	return r
@@ -95,11 +91,11 @@ func (r *MemoryRail) Init(_ context.Context, agent agentinterfaces.BaseAgent) er
 // Uninit 注销记忆工具。
 // Python: MemoryRail.uninit(agent)
 func (r *MemoryRail) Uninit(agent agentinterfaces.BaseAgent) error {
-	// 从 ability_manager 移除工具
+	// 从 ability_manager 移除本 Rail 仍拥有的工具
 	am := agent.AbilityManager()
 	if am != nil {
-		for name := range r.ownedToolNames {
-			func(name string) {
+		for name, toolCard := range r.ownedToolNames {
+			func(name string, toolCard *tool.ToolCard) {
 				defer func() {
 					if rec := recover(); rec != nil {
 						logger.Warn(logComponent).
@@ -108,32 +104,17 @@ func (r *MemoryRail) Uninit(agent agentinterfaces.BaseAgent) error {
 							Msgf("failed to remove tool from ability_manager: %v", rec)
 					}
 				}()
-				am.Remove(name)
-			}(name)
-		}
-	}
-
-	// 从 resource_mgr 移除工具
-	resourceMgr := runner.GetResourceMgr()
-	if resourceMgr != nil {
-		for toolID := range r.ownedToolIDs {
-			func(toolID string) {
-				defer func() {
-					if rec := recover(); rec != nil {
-						logger.Warn(logComponent).
-							Str("event_type", "memory_rail_uninit").
-							Str("tool_id", toolID).
-							Msgf("failed to remove tool from resource_mgr: %v", rec)
-					}
-				}()
-				_, _ = resourceMgr.RemoveTool([]string{toolID})
-			}(toolID)
+				// 同名工具若已被其他 rail 重新注册（卡片指针变了），不再拆除
+				if am.Get(name) != toolCard {
+					return
+				}
+				am.RemoveAbility(name)
+			}(name, toolCard)
 		}
 	}
 
 	// 清理状态
-	r.ownedToolNames = make(map[string]struct{})
-	r.ownedToolIDs = make(map[string]struct{})
+	r.ownedToolNames = make(map[string]*tool.ToolCard)
 	r.initialized = false
 	r.managerInitialized = false
 	r.toolCtx = nil
@@ -278,8 +259,7 @@ func (r *MemoryRail) registerMemoryTools(agent agentinterfaces.BaseAgent) {
 	// 创建工具
 	memoryTools := mt.CreateMemoryTools(r.toolCtx, language, agentID)
 
-	// 注册到 resource_mgr 和 ability_manager
-	resourceMgr := runner.GetResourceMgr()
+	// 注册到 ability_manager（card + 资源统一入口，按 stateless 决定是否限定 id）
 	for _, t := range memoryTools {
 		toolCard := t.Card()
 		if toolCard == nil {
@@ -289,33 +269,6 @@ func (r *MemoryRail) registerMemoryTools(agent agentinterfaces.BaseAgent) {
 			continue
 		}
 
-		// 注册到 resource_mgr
-		if resourceMgr != nil {
-			func(t tool.Tool) {
-				defer func() {
-					if rec := recover(); rec != nil {
-						logger.Warn(logComponent).
-							Str("event_type", "memory_rail_register_tools").
-							Str("tool_id", t.Card().ID).
-							Msgf("failed to register tool to resource_mgr: %v", rec)
-					}
-				}()
-				existing, err := resourceMgr.GetTool([]string{t.Card().ID})
-				if err != nil || len(existing) == 0 {
-					if addErr := resourceMgr.AddTool(t); addErr != nil {
-						logger.Warn(logComponent).
-							Str("event_type", "memory_rail_register_tools").
-							Str("tool_id", t.Card().ID).
-							Err(addErr).
-							Msg("failed to register tool to resource_mgr")
-					} else {
-						r.ownedToolIDs[t.Card().ID] = struct{}{}
-					}
-				}
-			}(t)
-		}
-
-		// 注册到 ability_manager
 		func(t tool.Tool) {
 			defer func() {
 				if rec := recover(); rec != nil {
@@ -325,12 +278,12 @@ func (r *MemoryRail) registerMemoryTools(agent agentinterfaces.BaseAgent) {
 						Msgf("failed to register tool to ability_manager: %v", rec)
 				}
 			}()
-			result := am.Add(t.Card())
+			result := am.AddAbility(toolCard, t)
 			if result.Added {
-				r.ownedToolNames[t.Card().Name] = struct{}{}
+				r.ownedToolNames[toolCard.Name] = toolCard
 				logger.Info(logComponent).
 					Str("event_type", "memory_rail_register_tools").
-					Str("tool_name", t.Card().Name).
+					Str("tool_name", toolCard.Name).
 					Msg("tool registered successfully")
 			}
 		}(t)
@@ -393,8 +346,8 @@ func (r *MemoryRail) initMemoryManager(ctx context.Context) {
 	}
 }
 
-// memorySetToSortedSlice 将 set 转为排序后的切片（用于日志）
-func memorySetToSortedSlice(s map[string]struct{}) []string {
+// memorySetToSortedSlice 将工具卡片表转为排序后的名称切片（用于日志）
+func memorySetToSortedSlice(s map[string]*tool.ToolCard) []string {
 	result := make([]string, 0, len(s))
 	for k := range s {
 		result = append(result, k)

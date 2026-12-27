@@ -213,33 +213,14 @@ func (r *SysOperationRail) Init(_ context.Context, agent agentinterfaces.BaseAge
 		}
 	}
 
-	// 幂等注册: 已存在则先 remove, 再 add
-	// Python: L85-88
+	// Python: SysOperationRail.init 对每个工具统一走 add_ability（有状态 refresh 重绑）
 	resourceMgr := runner.GetResourceMgr()
-	for _, t := range r.tools {
-		toolID := t.Card().ID
-		if resourceMgr != nil && toolID != "" {
-			existing, err := resourceMgr.GetTool([]string{toolID})
-			if err == nil && len(existing) > 0 {
-				_, _ = resourceMgr.RemoveTool([]string{toolID})
-			}
-		}
-	}
-
-	// 批量注册到 ResourceMgr
-	// Python: L88: Runner.resource_mgr.add_tool(self.tools)
-	if resourceMgr != nil {
-		for _, t := range r.tools {
-			_ = resourceMgr.AddTool(t)
-		}
-	}
-
-	// 注册到 AbilityManager
-	// Python: L90-91: agent.ability_manager.add(tool.card)
 	am := agent.AbilityManager()
-	if am != nil {
-		for _, t := range r.tools {
-			am.Add(t.Card())
+	for _, t := range r.tools {
+		if am != nil {
+			am.AddAbility(t.Card(), t)
+		} else if resourceMgr != nil {
+			_ = resourceMgr.AddTool(t)
 		}
 	}
 
@@ -261,9 +242,8 @@ func (r *SysOperationRail) Uninit(agent agentinterfaces.BaseAgent) error {
 	}
 
 	am := agent.AbilityManager()
-	resourceMgr := runner.GetResourceMgr()
 
-	// Python: L95-102
+	// Python: L95-102（remove_ability 同时摘除有状态工具的 resource 条目）
 	for _, t := range r.tools {
 		func(t tool.Tool) {
 			defer func() {
@@ -274,15 +254,9 @@ func (r *SysOperationRail) Uninit(agent agentinterfaces.BaseAgent) error {
 						Msgf("failed to unregister tool: %v", rec)
 				}
 			}()
-			// 从 AbilityManager 移除
 			name := t.Card().Name
 			if name != "" && am != nil {
-				am.Remove(name)
-			}
-			// 从 ResourceMgr 移除
-			toolID := t.Card().ID
-			if toolID != "" && resourceMgr != nil {
-				_, _ = resourceMgr.RemoveTool([]string{toolID})
+				am.RemoveAbility(name)
 			}
 		}(t)
 	}

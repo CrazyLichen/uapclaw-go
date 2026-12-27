@@ -52,8 +52,8 @@ const (
 	planHiddenToolMarker = "在 plan 模式下已隐藏"
 )
 
-// sessionToolNames multi-session 工具（updateToolsForMode 注册 / plan 模式卸载）
-var sessionToolNames = []string{"session_cancel", "session_list", "session_new"}
+// sessionToolNames 历史遗留 multi-session 工具（plan/fast 合并后不再注册，仅清理遗留卡）
+var sessionToolNames = []string{"session_cancel", "session_new"}
 
 // modeSwitchToolNames AgentModeRail 常驻注册的模式切换工具
 var modeSwitchToolNames = []string{"enter_plan_mode", "exit_plan_mode", "switch_mode"}
@@ -150,7 +150,7 @@ func (s *ModeSwitchTodoSuite) TestPlan模式_plan分支完整生效() {
 		"todo_create 应被拒绝且文案含「在 plan 模式下已隐藏」，事件: %v", eventTypes(events))
 
 	for _, name := range sessionToolNames {
-		s.False(hasAbility(inst, name), "plan 模式应卸载 %s", name)
+		s.False(hasAbility(inst, name), "plan 模式不应存在遗留工具 %s", name)
 	}
 }
 
@@ -174,7 +174,7 @@ func (s *ModeSwitchTodoSuite) TestAgent模式_多会话语义() {
 	s.NotContains(system, todoSectionMarker, "实发提示词不应含 todo 指令")
 
 	for _, name := range sessionToolNames {
-		s.True(hasAbility(inst, name), "性能模式应注册 %s（updateToolsForMode）", name)
+		s.False(hasAbility(inst, name), "旧 multi-session 工具 %s 不应再注册（plan/fast 合并后下线）", name)
 	}
 	for _, name := range modeSwitchToolNames {
 		s.True(hasAbility(inst, name), "AgentModeRail 注册的 %s 应常驻在册", name)

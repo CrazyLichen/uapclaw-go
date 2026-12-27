@@ -381,3 +381,6 @@ func TestNewTeamToolRail_空成员名归一化(t *testing.T) {
 
 // TeardownTools 测试替身空实现（对齐 AbilityManagerInterface 扩张）。
 func (f *fakeAbilityManagerTeam) TeardownTools() {}
+
+// RemoveAbility 测试替身空实现（对齐 AbilityManagerInterface 扩张）。
+func (f *fakeAbilityManagerTeam) RemoveAbility(names ...string) {}

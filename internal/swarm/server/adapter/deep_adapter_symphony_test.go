@@ -76,11 +76,13 @@ func TestSyncSymphonyToolsForRuntime_开关增删(t *testing.T) {
 	if d.symphonyToolsRegistered || len(d.symphonyTools) != 0 {
 		t.Fatalf("禁用后应移除: registered=%v tools=%d", d.symphonyToolsRegistered, len(d.symphonyTools))
 	}
+	// Symphony 工具卡声明 stateless（共享单例）：对齐 Python unregister_tool 语义，
+	// 禁用组时只从 AbilityManager 摘卡，进程级 ResourceMgr 共享条目保留。
 	if rm != nil {
 		for _, name := range names {
 			got, _ := rm.GetTool([]string{name})
-			if len(got) != 0 {
-				t.Fatalf("ResourceMgr 应移除 %q，实际剩余 %d", name, len(got))
+			if len(got) != 1 {
+				t.Fatalf("共享工具 %q 的 ResourceMgr 条目应保留，实际 %d", name, len(got))
 			}
 		}
 	}

@@ -510,6 +510,9 @@ func TestSubagentRail_Uninit_同步模式不清理toolkit(t *testing.T) {
 // TeardownTools 测试替身空实现（对齐 AbilityManagerInterface 扩张）。
 func (f *fakeAbilityManagerForTools) TeardownTools() {}
 
+// RemoveAbility 测试替身空实现（对齐 AbilityManagerInterface 扩张）。
+func (f *fakeAbilityManagerForTools) RemoveAbility(names ...string) {}
+
 // TestSubagentRail_RefreshAvailableAgents_热重载刷新文案 对齐 Python
 // subagent_rail.py:177-216：卸掉子代理后 task_tool 描述不再广告旧成员。
 func TestSubagentRail_RefreshAvailableAgents_热重载刷新文案(t *testing.T) {

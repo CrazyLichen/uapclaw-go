@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner"
 	swarmtools "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/tools"
 )
 
@@ -70,14 +69,13 @@ func (d *DeepAdapter) refreshAcpRuntimeTools(config *runtimeConfig) {
 	// Python L3043-3045: 无条件移除已注册的 ACP 六工具（按能力重建）
 	for _, existing := range abilityMgr.List() {
 		if isAcpRuntimeToolName(existing.AbilityName()) {
-			abilityMgr.Remove(existing.AbilityName())
+			abilityMgr.RemoveAbility(existing.AbilityName())
 		}
 	}
 
 	fsEnabled, terminalEnabled := acpRuntimeToolsEnabled(requestMetadata)
 	hasRuntimeCapability := fsEnabled || terminalEnabled
 	if shouldRegisterAcpRuntimeTools(channelID, requestID, sessionID, hasRuntimeCapability) {
-		resourceMgr := runner.GetResourceMgr()
 		for _, acpTool := range swarmtools.GetAcpOutputTools(sessionID, requestID) {
 			name := acpTool.Card().Name
 			switch name {
@@ -92,9 +90,8 @@ func (d *DeepAdapter) refreshAcpRuntimeTools(config *runtimeConfig) {
 					continue
 				}
 			}
-			// Python L3062: Runner.resource_mgr.add_tool(tool)（重复静默失败）
-			_ = resourceMgr.AddTool(acpTool)
-			abilityMgr.Add(acpTool.Card())
+			// Python L3061-3062: _register_agent_owned_tool + ability_manager.add
+			abilityMgr.AddAbility(acpTool.Card(), acpTool)
 		}
 	}
 

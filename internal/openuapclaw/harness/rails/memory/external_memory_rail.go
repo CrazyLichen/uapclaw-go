@@ -16,7 +16,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/tool"
 	ext "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/memory/external"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner"
 	cb "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner/callback"
 	agentinterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
 	saprompt "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/prompts"
@@ -119,8 +118,7 @@ func NewExternalMemoryRail(
 	r := &ExternalMemoryRail{
 		MemoryRail: MemoryRail{
 			DeepAgentRail:  *rails.NewDeepAgentRail(),
-			ownedToolNames: make(map[string]struct{}),
-			ownedToolIDs:   make(map[string]struct{}),
+			ownedToolNames: make(map[string]*tool.ToolCard),
 		},
 		provider:  provider,
 		userID:    userID,
@@ -179,8 +177,8 @@ func (r *ExternalMemoryRail) Uninit(agent agentinterfaces.BaseAgent) error {
 	// Python: for tool_name in list(self._owned_tool_names): agent.ability_manager.remove(tool_name)
 	am := agent.AbilityManager()
 	if am != nil {
-		for name := range r.ownedToolNames {
-			func(name string) {
+		for name, toolCard := range r.ownedToolNames {
+			func(name string, toolCard *tool.ToolCard) {
 				defer func() {
 					if rec := recover(); rec != nil {
 						logger.Warn(logComponent).
@@ -189,33 +187,17 @@ func (r *ExternalMemoryRail) Uninit(agent agentinterfaces.BaseAgent) error {
 							Msgf("failed to remove tool from ability_manager: %v", rec)
 					}
 				}()
-				am.Remove(name)
-			}(name)
-		}
-	}
-
-	// 2. 从 resource_mgr 移除 Provider 工具
-	// Python: for tool_id in list(self._owned_tool_ids): Runner.resource_mgr.remove_tool(tool_id)
-	resourceMgr := runner.GetResourceMgr()
-	if resourceMgr != nil {
-		for toolID := range r.ownedToolIDs {
-			func(toolID string) {
-				defer func() {
-					if rec := recover(); rec != nil {
-						logger.Warn(logComponent).
-							Str("event_type", "external_memory_rail_uninit").
-							Str("tool_id", toolID).
-							Msgf("failed to remove tool from resource_mgr: %v", rec)
-					}
-				}()
-				_, _ = resourceMgr.RemoveTool([]string{toolID})
-			}(toolID)
+				// 同名工具若已被其他 rail 重新注册（卡片指针变了），不再拆除
+				if am.Get(name) != toolCard {
+					return
+				}
+				am.RemoveAbility(name)
+			}(name, toolCard)
 		}
 	}
 
 	// 3. 清理 ExternalMemoryRail 自身状态
-	r.ownedToolNames = make(map[string]struct{})
-	r.ownedToolIDs = make(map[string]struct{})
+	r.ownedToolNames = make(map[string]*tool.ToolCard)
 	r.initialized = false
 
 	// 4. 从 systemPromptBuilder 移除 ExternalMemory 相关 section
@@ -607,7 +589,6 @@ func (r *ExternalMemoryRail) registerProviderTools(agent agentinterfaces.BaseAge
 
 	// Python: schemas = self._provider.get_tool_schemas()
 	schemas := r.provider.GetToolSchemas()
-	resourceMgr := runner.GetResourceMgr()
 
 	for _, schema := range schemas {
 		toolName := schema.Name
@@ -618,43 +599,7 @@ func (r *ExternalMemoryRail) registerProviderTools(agent agentinterfaces.BaseAge
 
 		pt := newProviderTool(r.provider, schema)
 
-		// 注册到 resource_mgr
-		// Python: existing = Runner.resource_mgr.get_tool(tool_id)
-		//         if existing is None: add_result = Runner.resource_mgr.add_tool(local_func)
-		if resourceMgr != nil {
-			func(pt *providerTool) {
-				defer func() {
-					if rec := recover(); rec != nil {
-						logger.Warn(logComponent).
-							Str("event_type", "external_memory_rail_register_tools").
-							Str("tool_id", pt.Card().ID).
-							Msgf("failed to register tool to resource_mgr: %v", rec)
-					}
-				}()
-				existing, err := resourceMgr.GetTool([]string{pt.Card().ID})
-				if err != nil {
-					logger.Warn(logComponent).
-						Str("event_type", "external_memory_rail_register_tools").
-						Str("tool_id", pt.Card().ID).
-						Err(err).
-						Msg("failed to query existing tools in resource_mgr, skipping registration")
-				} else if len(existing) == 0 {
-					if addErr := resourceMgr.AddTool(pt); addErr != nil {
-						logger.Warn(logComponent).
-							Str("event_type", "external_memory_rail_register_tools").
-							Str("tool_id", pt.Card().ID).
-							Err(addErr).
-							Msg("failed to register tool with resource_mgr")
-					} else {
-						r.ownedToolIDs[pt.Card().ID] = struct{}{}
-					}
-				}
-			}(pt)
-		}
-
-		// 注册到 ability_manager
-		// Python: result = agent.ability_manager.add(tool_card)
-		//         if result.added: self._owned_tool_names.add(tool_name)
+		// 注册到 ability_manager（card + 资源统一入口，按 stateless 决定是否限定 id）
 		func(pt *providerTool) {
 			defer func() {
 				if rec := recover(); rec != nil {
@@ -664,9 +609,9 @@ func (r *ExternalMemoryRail) registerProviderTools(agent agentinterfaces.BaseAge
 						Msgf("failed to register tool to ability_manager: %v", rec)
 				}
 			}()
-			result := am.Add(pt.Card())
+			result := am.AddAbility(pt.Card(), pt)
 			if result.Added {
-				r.ownedToolNames[pt.Card().Name] = struct{}{}
+				r.ownedToolNames[pt.Card().Name] = pt.Card()
 				logger.Info(logComponent).
 					Str("event_type", "external_memory_rail_register_tools").
 					Str("tool_name", pt.Card().Name).
@@ -674,6 +619,7 @@ func (r *ExternalMemoryRail) registerProviderTools(agent agentinterfaces.BaseAge
 			}
 		}(pt)
 	}
+
 }
 
 // injectMemoryContext 将记忆上下文注入系统提示词（有管理器时投递为附件）。

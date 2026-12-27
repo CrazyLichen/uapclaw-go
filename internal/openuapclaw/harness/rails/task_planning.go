@@ -10,7 +10,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/tool"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner"
 	cb "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner/callback"
 	sessioninterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/interfaces"
 	agentinterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
@@ -250,8 +249,6 @@ func (r *TaskPlanningRail) Init(_ context.Context, agent agentinterfaces.BaseAge
 	allTools, todoToolBase := todo.CreateTodosToolWithCardBuilder(workspaceDir, fsOp.Fs(), language, agentID, r.todoCardBuilder, r.todoModifyFactory)
 	r.todoTool = &todoToolBase
 
-	resourceMgr := runner.GetResourceMgr()
-
 	// Python: L124-131: 只注册尚未存在的工具，已有的保留
 	var registeredTools []tool.Tool
 	for i, t := range allTools {
@@ -264,11 +261,8 @@ func (r *TaskPlanningRail) Init(_ context.Context, agent agentinterfaces.BaseAge
 			registeredTools = append(registeredTools, t)
 			continue
 		}
-		// 不存在，注册新工具
-		am.Add(t.Card())
-		if resourceMgr != nil {
-			_ = resourceMgr.AddTool(t)
-		}
+		// 不存在，注册新工具（Python: add_ability）
+		am.AddAbility(t.Card(), t)
 		registeredTools = append(registeredTools, t)
 	}
 	r.tools = registeredTools
@@ -290,7 +284,6 @@ func (r *TaskPlanningRail) Uninit(agent agentinterfaces.BaseAgent) error {
 	// Python: L140-148: 从 ability_manager 和 resource_mgr 移除工具
 	// Python: try/except：添加 recover 保护，防止注销工具时 panic
 	am := agent.AbilityManager()
-	resourceMgr := runner.GetResourceMgr()
 	if am != nil && len(r.tools) > 0 {
 		for _, t := range r.tools {
 			func(t tool.Tool) {
@@ -308,10 +301,7 @@ func (r *TaskPlanningRail) Uninit(agent agentinterfaces.BaseAgent) error {
 					}
 				}()
 				if t != nil && t.Card() != nil {
-					am.Remove(t.Card().Name)
-					if resourceMgr != nil {
-						_, _ = resourceMgr.RemoveTool([]string{t.Card().ID})
-					}
+					am.RemoveAbility(t.Card().Name)
 				}
 			}(t)
 		}

@@ -477,3 +477,6 @@ func TestRailPriority(t *testing.T) {
 
 // TeardownTools 测试替身空实现（对齐 AbilityManagerInterface 扩张）。
 func (f *railAbilityManager) TeardownTools() {}
+
+// RemoveAbility 测试替身空实现（对齐 AbilityManagerInterface 扩张）。
+func (f *railAbilityManager) RemoveAbility(names ...string) {}

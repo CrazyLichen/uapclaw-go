@@ -379,12 +379,15 @@ type fakeAbilityMgrForCustomizer struct {
 	abilities []cschema.Ability
 }
 
-// AddAbility 空实现（接口扩张后补齐，规则 10）。
-func (f *fakeAbilityMgrForCustomizer) AddAbility(card *tool.ToolCard, _ tool.Tool) agentschema.AddAbilityResult {
+// AddAbility 测试替身：复用 Add 语义并模拟 ResourceMgr 注册。
+func (f *fakeAbilityMgrForCustomizer) AddAbility(card *tool.ToolCard, resource tool.Tool) agentschema.AddAbilityResult {
 	if card == nil {
 		return agentschema.AddAbilityResult{Added: false, Reason: "nil_card"}
 	}
-	return agentschema.AddAbilityResult{Name: card.Name, Added: true}
+	if rm := runner.GetResourceMgr(); rm != nil && resource != nil {
+		_ = rm.AddTool(resource)
+	}
+	return f.Add(card)
 }
 
 func (f *fakeAbilityMgrForCustomizer) Add(a cschema.Ability) agentschema.AddAbilityResult {
@@ -648,3 +651,15 @@ func TestGetSwarmEnrichedTeamSpec_演进开关记账(t *testing.T) {
 
 // TeardownTools 测试替身空实现（对齐 AbilityManagerInterface 扩张）。
 func (f *fakeAbilityMgrForCustomizer) TeardownTools() {}
+
+// RemoveAbility 测试替身：按名移除登记卡并模拟资源摘除。
+func (f *fakeAbilityMgrForCustomizer) RemoveAbility(names ...string) {
+	for _, name := range names {
+		if card, ok := f.Get(name).(*tool.ToolCard); ok && card != nil && card.ID != "" {
+			if rm := runner.GetResourceMgr(); rm != nil {
+				_, _ = rm.RemoveTool([]string{card.ID})
+			}
+		}
+		f.Remove(name)
+	}
+}

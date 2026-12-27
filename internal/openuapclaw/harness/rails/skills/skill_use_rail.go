@@ -20,7 +20,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	tool "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/tool"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner"
 	cb "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner/callback"
 	sessioninterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/interfaces"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/state"
@@ -92,10 +91,8 @@ type SkillUseRail struct {
 	evolutionTexts map[string]string
 
 	// ── 工具跟踪 ──
-	// ownedToolNames 已注册到 AbilityManager 的工具名称
-	ownedToolNames map[string]struct{}
-	// ownedToolIDs 已注册到 ResourceMgr 的工具 ID
-	ownedToolIDs map[string]struct{}
+	// ownedToolNames 已注册到 AbilityManager 的工具卡片（name → card，供 uninit 判归属）
+	ownedToolNames map[string]*tool.ToolCard
 }
 
 // skillBaselineState 会话技能基线持久化结构
@@ -214,8 +211,7 @@ func NewSkillUseRail(skillsDir []string, opts ...SkillUseRailOption) *SkillUseRa
 		skillUpdateAt:  make(map[string]time.Time),
 		skillOrder:     make([]string, 0),
 		evolutionTexts: make(map[string]string),
-		ownedToolNames: make(map[string]struct{}),
-		ownedToolIDs:   make(map[string]struct{}),
+		ownedToolNames: make(map[string]*tool.ToolCard),
 		enabledSkills:  make(map[string]struct{}),
 		disabledSkills: make(map[string]struct{}),
 	}
@@ -477,31 +473,17 @@ func (r *SkillUseRail) Init(_ context.Context, agent agentinterfaces.BaseAgent) 
 	// Python: L296-306 单入口注册（add_ability），已由其他 rail 拥有的能力不抢注册——
 	// 对方的实例携带本 rail 无法复现的策略（只读模式、bash deny 规则、多模态覆盖）
 	am := agent.AbilityManager()
-	resourceMgr := runner.GetResourceMgr()
 	for _, t := range tools {
 		name := t.Card().Name
-		if am != nil && am.Get(name) != nil {
-			logger.Debug(logger.ComponentAgentCore).
-				Str("tool_name", name).
-				Msg("ability already owned by another rail, skip fallback registration")
-			continue
-		}
-		toolID := t.Card().ID
-		if resourceMgr != nil && toolID != "" {
-			if err := resourceMgr.AddTool(t); err != nil {
-				// 同 ID 可能已被占用（同 agent 重复 Init / 全局注册表残留）：
-				// 记录告警但不阻断能力注册，否则工具对模型不可见。
-				logger.Warn(logger.ComponentAgentCore).
-					Str("tool_id", toolID).
-					Err(err).
-					Msg("failed to add tool resource to resource_mgr")
-			} else {
-				r.ownedToolIDs[toolID] = struct{}{}
-			}
-		}
 		if am != nil {
-			if result := am.Add(t.Card()); result.Added {
-				r.ownedToolNames[name] = struct{}{}
+			if am.Get(name) != nil {
+				logger.Debug(logger.ComponentAgentCore).
+					Str("tool_name", name).
+					Msg("ability already owned by another rail, skip fallback registration")
+				continue
+			}
+			if result := am.AddAbility(t.Card(), t); result.Added {
+				r.ownedToolNames[name] = t.Card()
 			} else {
 				logger.Warn(logger.ComponentAgentCore).
 					Str("tool_name", name).
@@ -524,18 +506,16 @@ func (r *SkillUseRail) Init(_ context.Context, agent agentinterfaces.BaseAgent) 
 func (r *SkillUseRail) Uninit(agent agentinterfaces.BaseAgent) error {
 	am := agent.AbilityManager()
 	if am != nil {
-		for toolName := range r.ownedToolNames {
-			removed := am.Remove(toolName)
-			if removed == nil {
-				logger.Warn(logger.ComponentAgentCore).
-					Str("tool_name", toolName).
-					Msg("failed to unregister tool from AbilityManager, tool not found")
+		for toolName, toolCard := range r.ownedToolNames {
+			// 同名工具若已被其他 rail 重新注册（卡片指针变了），不再拆除
+			if am.Get(toolName) != toolCard {
+				continue
 			}
+			am.RemoveAbility(toolName)
 		}
 	}
 
-	r.ownedToolNames = make(map[string]struct{})
-	r.ownedToolIDs = make(map[string]struct{})
+	r.ownedToolNames = make(map[string]*tool.ToolCard)
 
 	return nil
 }

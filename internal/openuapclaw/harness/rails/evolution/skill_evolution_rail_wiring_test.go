@@ -96,6 +96,11 @@ func (f *fakeAbilityMgrForWiring) Remove(name string) schema.Ability {
 	return nil
 }
 
+// RemoveAbility 记录移除名（对齐 AbilityManager.remove_ability）。
+func (f *fakeAbilityMgrForWiring) RemoveAbility(names ...string) {
+	f.removedNames = append(f.removedNames, names...)
+}
+
 // fakeDeepAgentForWiring 接线测试用最小 DeepAgentInterface。
 type fakeDeepAgentForWiring struct {
 	harnessinterfaces.UnimplementedDeepAgentInteraction

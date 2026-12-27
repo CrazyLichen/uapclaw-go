@@ -1298,7 +1298,7 @@ func (d *DeepAdapter) UpdateAgentRails(ctx context.Context, sessionID, mode stri
 	d.lastMode = mode
 	d.ensureTaskPlanningRail(ctx)
 	d.ensureSubagentRail(ctx)
-	d.syncMultiSessionTools(sschema.IsPlanMode(mode))
+	d.removeLegacyMultiSessionTools()
 	d.handleMemoryRailByConfig(ctx, "agent")
 	d.handleExternalMemoryRailByConfig(ctx)
 	d.ensureContextAssembleRail(ctx)
@@ -1349,15 +1349,9 @@ func (d *DeepAdapter) ensureSubagentRail(ctx context.Context) {
 	logger.Info(logComponent).Msg("SubagentRail registered")
 }
 
-// syncMultiSessionTools 按模式同步 multi-session 工具可见性。
-// Python: _update_tools_for_mode（interface_deep.py:14138-14150）只清理临时协程工具；
-// Go 侧保留「plan 模式卸载 session_*、normal 由 updateToolsForMode 重新注册」的既有装配，
-// 保证两种模式的工具集合与原实现一致。
-func (d *DeepAdapter) syncMultiSessionTools(isPlan bool) {
-	if !isPlan {
-		// normal 模式的注册由 updateToolsForMode（步骤 7.4）负责，这里不重复处理
-		return
-	}
+// removeLegacyMultiSessionTools 清理历史遗留 multi-session 工具。
+// Python: _update_agent_rails 中的 session_new/session_cancel 清理段（interface_deep.py:13993-13997）。
+func (d *DeepAdapter) removeLegacyMultiSessionTools() {
 	if d.instance == nil {
 		return
 	}
@@ -1367,11 +1361,9 @@ func (d *DeepAdapter) syncMultiSessionTools(isPlan bool) {
 	}
 	for _, t := range am.List() {
 		name := t.AbilityName()
-		if strings.HasPrefix(name, "session_new") ||
-			strings.HasPrefix(name, "session_cancel") ||
-			strings.HasPrefix(name, "session_list") {
+		if name == "session_new" || name == "session_cancel" {
 			am.Remove(name)
-			logger.Info(logComponent).Str("tool_name", name).Msg("multi-session tool removed (plan mode)")
+			logger.Info(logComponent).Str("tool_name", name).Msg("legacy multi-session tool removed")
 		}
 	}
 }
