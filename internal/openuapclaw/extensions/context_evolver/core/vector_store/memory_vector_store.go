@@ -7,8 +7,14 @@ import (
 	"sort"
 	"sync"
 
+	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/extensions/context_evolver/core/schema"
 )
+
+// ──────────────────────────── 常量 ────────────────────────────
+
+// logComponent 日志组件标识
+const logComponent = logger.ComponentCommon
 
 // ──────────────────────────── 结构体 ────────────────────────────
 
@@ -26,6 +32,7 @@ type MemoryVectorStore struct {
 
 // NewMemoryVectorStore 创建空的内存向量库。
 func NewMemoryVectorStore() *MemoryVectorStore {
+	logger.Info(logComponent).Msg("Initialized MemoryVectorStore")
 	return &MemoryVectorStore{vectors: make(map[string]*schema.VectorNode)}
 }
 
@@ -39,6 +46,7 @@ func (s *MemoryVectorStore) Upsert(_ context.Context, node *schema.VectorNode) e
 	s.mu.Lock()
 	s.vectors[node.ID] = node
 	s.mu.Unlock()
+	logger.Debug(logComponent).Str("node_id", node.ID).Msg("Upserted vector: " + node.ID)
 	return nil
 }
 
@@ -52,7 +60,8 @@ func (s *MemoryVectorStore) Search(_ context.Context, embedding []float64, topK 
 	defer s.mu.RUnlock()
 
 	if len(s.vectors) == 0 {
-		return nil, nil
+		logger.Debug(logComponent).Msg("Vector store is empty")
+		return []*schema.VectorNode{}, nil
 	}
 
 	type scored struct {
@@ -72,17 +81,25 @@ func (s *MemoryVectorStore) Search(_ context.Context, embedding []float64, topK 
 		candidates = append(candidates, scored{node: node, similarity: sim})
 	}
 
+	if len(candidates) == 0 {
+		logger.Debug(logComponent).Msg("No vectors match filter")
+		return []*schema.VectorNode{}, nil
+	}
+
 	sort.Slice(candidates, func(i, j int) bool {
 		return candidates[i].similarity > candidates[j].similarity
 	})
 
 	if topK > len(candidates) {
 		topK = len(candidates)
+	} else if topK < 0 {
+		topK = 0
 	}
 	results := make([]*schema.VectorNode, topK)
 	for i := 0; i < topK; i++ {
 		results[i] = candidates[i].node
 	}
+	logger.Debug(logComponent).Int("count", len(results)).Msg("Found similar vectors")
 	return results, nil
 }
 
@@ -95,6 +112,9 @@ func (s *MemoryVectorStore) Delete(_ context.Context, nodeID string) (bool, erro
 		delete(s.vectors, nodeID)
 	}
 	s.mu.Unlock()
+	if exists {
+		logger.Debug(logComponent).Str("node_id", nodeID).Msg("Deleted vector: " + nodeID)
+	}
 	return exists, nil
 }
 
@@ -104,6 +124,7 @@ func (s *MemoryVectorStore) Clear() {
 	s.mu.Lock()
 	s.vectors = make(map[string]*schema.VectorNode)
 	s.mu.Unlock()
+	logger.Info(logComponent).Msg("Cleared all vectors")
 }
 
 // Count 获取向量数量。

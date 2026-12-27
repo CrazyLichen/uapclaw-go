@@ -1,7 +1,6 @@
 package harnessobservability
 
 import (
-	"os"
 	"sync"
 
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -9,7 +8,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/config"
 	"github.com/uapclaw/uapclaw-go/internal/common/hooks"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
-	"github.com/uapclaw/uapclaw-go/internal/common/workspace"
 	obs "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/observability"
 	extdemand "github.com/uapclaw/uapclaw-go/internal/openuapclaw/extensions/observability/demand"
 )
@@ -206,54 +204,7 @@ func syncAgentObservabilityLocked() {
 
 // BuildAgentObservabilityConfig 从 config.yaml 的 agent_observability 节装配
 // SDK 配置。Python: build_observability_config（observability_runtime.py:23-56，
-// dict.get 映射，backend 键告警移除）。
+// dict.get 映射，backend 键告警移除）；共享 builder 见 observability_config.go。
 func BuildAgentObservabilityConfig(cfgData map[string]any) *obs.ObservabilityConfig {
-	section := config.AgentObservabilityConfig(cfgData)
-	str := func(key, def string) string {
-		if v, ok := section[key].(string); ok && v != "" {
-			return v
-		}
-		return def
-	}
-	floatOf := func(key string, def float64) float64 {
-		if v, ok := section[key].(float64); ok {
-			return v
-		}
-		return def
-	}
-	boolOf := func(key string, def bool) bool {
-		if v, ok := section[key].(bool); ok {
-			return v
-		}
-		return def
-	}
-	intOf := func(key string, def int) int {
-		if v, ok := section[key].(float64); ok {
-			return int(v)
-		}
-		return def
-	}
-	// service_name 缺省：出厂配置 jiuwenswarm-agent（品牌值，非遥测键——
-	// 22.3 品牌改名保留原值，spec §8.4）。
-	tracesDir := str("traces_dir", "")
-	if tracesDir == "" {
-		tracesDir = workspace.WorkspaceDir() + string(os.PathSeparator) + ".trace"
-	}
-	return &obs.ObservabilityConfig{
-		// enabled 强制 true：开关判定在 syncAgentObservabilityLocked 的
-		// want_enabled 层（Python build_observability_config enabled=True 同款）。
-		Enabled:                 true,
-		ServiceName:             str("service_name", "jiuwenswarm-agent"),
-		Exporter:                str("exporter", "otlp_grpc"),
-		Endpoint:                str("endpoint", "http://localhost:4317"),
-		SampleRate:              floatOf("sample_rate", 1.0),
-		MaxAttributes:           intOf("max_attributes", 200),
-		RedactPrompts:           boolOf("redact_prompts", false),
-		RedactCompletions:       boolOf("redact_completions", false),
-		AttributeValueMaxLength: intOf("attribute_value_max_length", 10240),
-		LangfusePublicKey:       str("langfuse_public_key", ""),
-		LangfuseSecretKey:       str("langfuse_secret_key", ""),
-		TracesDir:               tracesDir,
-		FileRetentionDays:       intOf("file_retention_days", 7),
-	}
+	return buildObservabilityConfigFromSection(config.AgentObservabilityConfig(cfgData), "jiuwenswarm-agent")
 }

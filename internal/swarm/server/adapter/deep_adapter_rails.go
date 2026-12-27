@@ -33,6 +33,7 @@ import (
 	commmem "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/memory"
 	commrails "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/rails"
 	permowner "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/rails/permissions"
+	railsymphony "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/rails/symphony"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/recommendation"
 	swarmtools "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/tools"
 	e2aacp "github.com/uapclaw/uapclaw-go/internal/swarm/e2a/acp"
@@ -88,6 +89,17 @@ func (d *DeepAdapter) buildAgentRails(config map[string]any, configBase map[stri
 	if skill != nil {
 		d.skillRail = skill
 		railsList = append(railsList, skill)
+	}
+
+	// 步骤 3.5: Symphony rails — 对齐 Python interface_deep.py:11585-11596
+	// 位置在 skill_rail/skill_retrieval_prompt 之后、response_prompt 之前。
+	if sr := d.buildSymphonyOrchestrationRail(configBase); sr != nil {
+		d.symphonyOrchestrationRail = sr
+		railsList = append(railsList, sr)
+	}
+	if ger := d.buildSymphonyGraphEvolutionRail(); ger != nil {
+		d.symphonyGraphEvolutionRail = ger
+		railsList = append(railsList, ger)
 	}
 
 	// 步骤 4: responsePromptRail — Python: _response_prompt_rail
@@ -974,6 +986,14 @@ func (d *DeepAdapter) buildContextProcessorRail(reactCfg map[string]any) sainter
 			})
 		}
 	}
+
+	// 16.11b: Python interface_deep.py:1739 user_processors.append(
+	// symphony_retrieval_compact_processor_spec())——传 Config 实例（非空
+	// ConfigOverrides；工厂类型断言要求 *SymphonyRetrievalCompactProcessorConfig）。
+	userProcessors = append(userProcessors, ceiface.ProcessorSpec{
+		Type:   "SymphonyRetrievalCompactProcessor",
+		Config: &railsymphony.SymphonyRetrievalCompactProcessorConfig{},
+	})
 
 	opts := []cerails.ContextProcessorRailOption{cerails.WithUserProcessors(userProcessors)}
 	// session_memory 开关：对齐 Python _build_context_processor_rail 的

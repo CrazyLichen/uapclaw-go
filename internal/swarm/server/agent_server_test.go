@@ -297,3 +297,31 @@ func TestSendToGateway_非通道传输走Send(t *testing.T) {
 		t.Fatalf("Send 调用次数 = %d，want 1", ft.sent)
 	}
 }
+
+// panickingSendTransport Send 时 panic，用于验证 SendPush recover 与 stack 日志路径。
+type panickingSendTransport struct{}
+
+func (p *panickingSendTransport) Send(_ context.Context, _ []byte) error {
+	panic("send panic")
+}
+func (p *panickingSendTransport) Recv() (<-chan []byte, error) { return make(chan []byte), nil }
+func (p *panickingSendTransport) Close() error                 { return nil }
+
+// TestAgentServer_SendPush_recover不传播panic 验证 T-02：panic 被 recover 吞掉不崩溃。
+func TestAgentServer_SendPush_recover不传播panic(t *testing.T) {
+	s := &AgentServer{transport: &panickingSendTransport{}}
+	defer func() {
+		if r := recover(); r != nil {
+			t.Fatalf("SendPush 不应向外传播 panic: %v", r)
+		}
+	}()
+	if err := s.SendPush(context.Background(), map[string]any{"request_id": "r1"}); err != nil {
+		t.Fatalf("SendPush 应吞异常返回 nil，实际 %v", err)
+	}
+}
+
+// TestAgentServer_cancelAllTeamStreamTasks_不panic 验证 EV-M-02 接线后空/多 manager 场景安全。
+func TestAgentServer_cancelAllTeamStreamTasks_不panic(t *testing.T) {
+	s := &AgentServer{}
+	s.cancelAllTeamStreamTasks()
+}

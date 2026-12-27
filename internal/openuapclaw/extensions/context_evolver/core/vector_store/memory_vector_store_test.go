@@ -57,6 +57,7 @@ func TestMemoryVectorStore_Search_空库(t *testing.T) {
 	s := NewMemoryVectorStore()
 	results, err := s.Search(context.Background(), []float64{1, 0}, 5, nil)
 	require.NoError(t, err)
+	assert.NotNil(t, results, "空库应返回非 nil 空切片（对齐 Python []）")
 	assert.Empty(t, results)
 }
 

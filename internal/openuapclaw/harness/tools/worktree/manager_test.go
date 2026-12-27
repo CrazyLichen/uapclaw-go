@@ -275,8 +275,8 @@ func TestExit_Keep(t *testing.T) {
 	cfg := NewWorktreeConfig()
 	mgr := NewWorktreeManager(cfg, nil)
 
-	// 使用 manager 内部的 sessionState 注入 ctx，确保 Exit 清空的是同一个 state
-	ctx := WithWorktreeSessionState(context.Background(), mgr.SessionState())
+	// ctx 持有唯一 WorktreeSessionState（对齐 Python ContextVar）
+	ctx := WithWorktreeSessionState(context.Background(), InitWorktreeSessionState())
 
 	session := &WorktreeSession{
 		OriginalCWD:    "/home/user/project",
@@ -304,7 +304,7 @@ func TestExit_Remove无变更(t *testing.T) {
 	cfg := NewWorktreeConfig()
 	mgr := NewWorktreeManager(cfg, &fakeBackend{})
 	ctx := testManagerCtx(t)
-	ctx = WithWorktreeSessionState(ctx, mgr.SessionState())
+	ctx = WithWorktreeSessionState(ctx, InitWorktreeSessionState())
 
 	headSHA, _ := revParse(ctx, "HEAD", repoRoot)
 
@@ -332,7 +332,7 @@ func TestExit_Remove有变更拒绝(t *testing.T) {
 	cfg := NewWorktreeConfig()
 	mgr := NewWorktreeManager(cfg, &fakeBackend{})
 	ctx := testManagerCtx(t)
-	ctx = WithWorktreeSessionState(ctx, mgr.SessionState())
+	ctx = WithWorktreeSessionState(ctx, InitWorktreeSessionState())
 
 	// 创建变更
 	testFile := filepath.Join(repoRoot, "changed.txt")

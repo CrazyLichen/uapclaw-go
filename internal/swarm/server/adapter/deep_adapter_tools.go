@@ -733,6 +733,37 @@ func (d *DeepAdapter) getToolCards(agentID string) []*tool.ToolCard {
 		logger.Info(logComponent).Strs("tools", skillToolNames).Msg("getToolCards: SkillToolkit registered")
 	}
 
+	// ── 步骤 9.5: SymphonyToolkit ──
+	// Python: interface_deep.py:12635-12652（SymphonyToolkit.get_tools + 注册）
+	symphonyTools := d.safeCreateTools(func() []tool.Tool {
+		return d.createSymphonyTools(d.configBaseSnapshot())
+	}, "symphony tools")
+	if len(symphonyTools) > 0 {
+		symphonyNames := make([]string, 0, len(symphonyTools))
+		for _, st := range symphonyTools {
+			card := st.Card()
+			if card == nil {
+				continue
+			}
+			existing, _ := runner.GetResourceMgr().GetTool([]string{card.ID})
+			if len(existing) == 0 {
+				if err := runner.GetResourceMgr().AddTool(st); err != nil {
+					logger.Warn(logComponent).Err(err).Str("tool_name", card.Name).
+						Msg("getToolCards: failed to register symphony tool")
+				}
+			}
+			toolCards = append(toolCards, card)
+			symphonyNames = append(symphonyNames, card.Name)
+		}
+		d.symphonyTools = symphonyTools
+		d.symphonyToolsRegistered = len(symphonyTools) > 0
+		logger.Info(logComponent).Strs("tools", symphonyNames).
+			Msg("getToolCards: SymphonyToolkit registered")
+	} else {
+		d.symphonyTools = nil
+		d.symphonyToolsRegistered = false
+	}
+
 	// ── 步骤 10: acp_chat ──
 	// Python: acp_cfg = get_config().get("acp_agents")
 	// Python: if isinstance(acp_cfg, dict) and acp_cfg:

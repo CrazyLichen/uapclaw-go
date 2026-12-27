@@ -55,7 +55,7 @@ type PersistMemoryOp struct {
 // NewSummarizeMemoryOp 创建单轨迹推理策略提取操作。
 func NewSummarizeMemoryOp(sc *cecontext.ServiceContext) *SummarizeMemoryOp {
 	return &SummarizeMemoryOp{
-		OpBase:  *op.NewOpBase(sc),
+		OpBase:  *op.NewNamedOpBase(sc, "SummarizeMemoryOp", nil),
 		parser:  NewMemoryItemParser(),
 		prompts: defaultReasoningBankSummaryPrompt,
 	}
@@ -64,7 +64,7 @@ func NewSummarizeMemoryOp(sc *cecontext.ServiceContext) *SummarizeMemoryOp {
 // NewSummarizeMemoryParallelOp 创建多轨迹推理策略提取操作。
 func NewSummarizeMemoryParallelOp(sc *cecontext.ServiceContext) *SummarizeMemoryParallelOp {
 	return &SummarizeMemoryParallelOp{
-		OpBase:  *op.NewOpBase(sc),
+		OpBase:  *op.NewNamedOpBase(sc, "SummarizeMemoryParallelOp", nil),
 		parser:  NewMemoryItemParser(),
 		prompts: defaultReasoningBankSummaryPrompt,
 	}
@@ -72,20 +72,32 @@ func NewSummarizeMemoryParallelOp(sc *cecontext.ServiceContext) *SummarizeMemory
 
 // NewUpdateVectorStoreOp 创建记忆向量存储更新操作。
 func NewUpdateVectorStoreOp(sc *cecontext.ServiceContext) *UpdateVectorStoreOp {
-	return &UpdateVectorStoreOp{OpBase: *op.NewOpBase(sc)}
+	return &UpdateVectorStoreOp{OpBase: *op.NewNamedOpBase(sc, "UpdateVectorStoreOp", nil)}
 }
 
 // NewPersistMemoryOp 创建记忆持久化操作。
 func NewPersistMemoryOp(sc *cecontext.ServiceContext, helper *cepersistence.MemoryPersistenceHelper) *PersistMemoryOp {
+	params := map[string]any{
+		"persist_type": "auto", "persist_path": "./memories/{algo_name}/{user_id}.json",
+		"milvus_host": "localhost", "milvus_port": 19530, "milvus_collection": "vector_nodes",
+	}
+	if helper != nil {
+		params = map[string]any{
+			"persist_type": helper.PersistType(), "persist_path": helper.PersistPath(),
+			"milvus_host": helper.MilvusHost(), "milvus_port": helper.MilvusPort(),
+			"milvus_collection": helper.MilvusCollection(),
+		}
+	}
 	return &PersistMemoryOp{
-		OpBase: *op.NewOpBase(sc),
+		OpBase: *op.NewNamedOpBase(sc, "PersistMemoryOp", params),
 		helper: helper,
 	}
 }
 
 // Execute 执行单轨迹推理策略提取。
 // 对齐 Python SummarizeMemoryOp.async_execute。
-func (o *SummarizeMemoryOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) error {
+func (o *SummarizeMemoryOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) (err error) {
+	defer o.Trace(&err)()
 	// 检查 matts 参数
 	matts, _ := cecontext.GetTyped[string](rc, "matts")
 	if matts != "none" && matts != "sequential" {
@@ -174,7 +186,8 @@ func (o *SummarizeMemoryOp) Execute(ctx context.Context, rc *cecontext.RuntimeCo
 
 // Execute 执行多轨迹推理策略提取。
 // 对齐 Python SummarizeMemoryParallelOp.async_execute。
-func (o *SummarizeMemoryParallelOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) error {
+func (o *SummarizeMemoryParallelOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) (err error) {
+	defer o.Trace(&err)()
 	// 检查 matts 参数
 	matts, _ := cecontext.GetTyped[string](rc, "matts")
 	if matts != "parallel" && matts != "combined" {
@@ -235,7 +248,8 @@ func (o *SummarizeMemoryParallelOp) Execute(ctx context.Context, rc *cecontext.R
 
 // Execute 执行记忆向量存储更新。
 // 对齐 Python UpdateVectorStoreOp.async_execute。
-func (o *UpdateVectorStoreOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) error {
+func (o *UpdateVectorStoreOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) (err error) {
+	defer o.Trace(&err)()
 	memories, _ := cecontext.GetTyped[[]*ceschema.ReasoningBankMemory](rc, "memories")
 	userID, _ := cecontext.GetTyped[string](rc, "user_id")
 	if userID == "" {
@@ -302,7 +316,8 @@ func (o *UpdateVectorStoreOp) Execute(ctx context.Context, rc *cecontext.Runtime
 // Execute 执行记忆持久化。
 // algoName 固定为 "rb"。
 // 对齐 Python PersistMemoryOp.async_execute。
-func (o *PersistMemoryOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) error {
+func (o *PersistMemoryOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) (err error) {
+	defer o.Trace(&err)()
 	userID, _ := cecontext.GetTyped[string](rc, "user_id")
 	if userID == "" {
 		userID = "default"

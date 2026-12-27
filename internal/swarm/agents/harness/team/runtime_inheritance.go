@@ -20,6 +20,7 @@ import (
 	secrail "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/security"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/skills"
 	swarmrails "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/rails"
+	railsymphony "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/rails/symphony"
 	runtimeinheritance "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/team/runtimeinheritance"
 	swarmSchema "github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 	skillruntime "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/skill"
@@ -327,6 +328,12 @@ func BuildContextProcessorRail(config map[string]any) *ce.ContextProcessorRail {
 			})
 		}
 	}
+
+	// 16.11b: 对齐 Python team_runtime_inheritance.py:622
+	userProcessors = append(userProcessors, ceiface.ProcessorSpec{
+		Type:   "SymphonyRetrievalCompactProcessor",
+		Config: &railsymphony.SymphonyRetrievalCompactProcessorConfig{},
+	})
 
 	rail := ce.NewContextProcessorRail(
 		ce.WithPreset(true),

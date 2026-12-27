@@ -284,3 +284,24 @@ func TestTrajectoryBatch_JSON往返(t *testing.T) {
 		t.Errorf("Trajectories 长度 = %d, want 1", len(restored.Trajectories))
 	}
 }
+
+func TestTrajectoryBatch_JSON往返_含上下文与元数据(t *testing.T) {
+	original := TrajectoryBatch{
+		Trajectories: []Trajectory{
+			{Query: "q", Response: "r", Feedback: FeedbackHelpful, Context: map[string]any{"k": "v"}},
+		},
+		UserID:   "u1",
+		Metadata: map[string]any{"batch": 1},
+	}
+	raw, err := json.Marshal(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var restored TrajectoryBatch
+	if err := json.Unmarshal(raw, &restored); err != nil {
+		t.Fatal(err)
+	}
+	if len(restored.Trajectories) != 1 || restored.UserID != "u1" || restored.Metadata["batch"] != float64(1) {
+		t.Fatalf("TrajectoryBatch 往返失败: %+v", restored)
+	}
+}

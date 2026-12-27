@@ -559,9 +559,15 @@ func (c *AgentConfigurator) SetupTeamBackend(spec atschema.TeamAgentSpec, ctx at
 	}
 
 	// Python 步骤 1: team_name
-	teamName := "default"
-	if ctx.TeamSpec != nil && ctx.TeamSpec.TeamName != "" {
+	teamName := ""
+	if ctx.TeamSpec != nil {
 		teamName = ctx.TeamSpec.TeamName
+	}
+	if teamName == "" {
+		teamName = spec.TeamName
+	}
+	if teamName == "" {
+		teamName = "default"
 	}
 
 	// Python 步骤 2: db = get_shared_db(ctx.db_config)
@@ -683,9 +689,15 @@ func (c *AgentConfigurator) CreateWorkspaceManager(spec atschema.TeamAgentSpec, 
 	if wsConfig == nil {
 		return nil
 	}
-	teamName := "default"
-	if ctx.TeamSpec != nil && ctx.TeamSpec.TeamName != "" {
+	teamName := ""
+	if ctx.TeamSpec != nil {
 		teamName = ctx.TeamSpec.TeamName
+	}
+	if teamName == "" {
+		teamName = spec.TeamName
+	}
+	if teamName == "" {
+		teamName = "default"
 	}
 
 	// Python: ws_path = ws_config.root_path or str(team_home(team_name) / "team-workspace")
@@ -816,13 +828,17 @@ func (c *AgentConfigurator) BuildMemoryManager(spec atschema.TeamAgentSpec, ctx 
 		EnableAutoExtract:       autoExtract,
 		SharedMemory:            memCfg.SharedMemory,
 		TimezoneOffsetHours:     memCfg.TimezoneOffsetHours,
-		Workspace:               c.Harness().Workspace(),
-		SysOperation:            c.Harness().SysOperation(),
 		TeamMemoryDir:           teamMemoryDirPtr,
 		ReadOnlySourceWorkspace: readOnlySource,
 		DB:                      db,
 		TaskManager:             c.TaskManager(),
-		ExtractionModel:         c.Harness().Model(),
+	}
+	// Python: agent_workspace = self.harness.workspace if self.harness else None
+	//         sys_operation = self.harness.sys_operation if self.harness else None
+	if harness := c.Harness(); harness != nil {
+		params.Workspace = harness.Workspace()
+		params.SysOperation = harness.SysOperation()
+		params.ExtractionModel = harness.Model()
 	}
 	return memory.NewTeamMemoryManager(params)
 }

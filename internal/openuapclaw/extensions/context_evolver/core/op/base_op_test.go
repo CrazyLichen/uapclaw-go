@@ -2,6 +2,7 @@ package op
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -186,4 +187,33 @@ func TestOpBase_AgentFlow_已注册(t *testing.T) {
 	resp, err := result.Execute(context.Background(), "query", "session1")
 	require.NoError(t, err)
 	assert.Equal(t, "agent answer", resp.Answer)
+}
+
+func TestOpBase_String与Params(t *testing.T) {
+	b := NewNamedOpBase(nil, "RerankMemoryOp", map[string]any{
+		"llm_rerank":  true,
+		"topk_rerank": 5,
+	})
+	if b.String() != "RerankMemoryOp(llm_rerank=true, topk_rerank=5)" {
+		t.Fatalf("String = %q", b.String())
+	}
+	params := b.Params()
+	params["llm_rerank"] = false
+	if b.Params()["llm_rerank"] != true {
+		t.Fatal("Params 应返回副本，外部修改不得影响内部值")
+	}
+	empty := NewNamedOpBase(nil, "TrajectoryPreprocessOp", nil)
+	if empty.String() != "TrajectoryPreprocessOp()" {
+		t.Fatalf("empty String = %q", empty.String())
+	}
+}
+
+func TestOpBase_Trace无panic并记录结果(t *testing.T) {
+	b := NewNamedOpBase(nil, "DemoOp", nil)
+	var err error
+	done := b.Trace(&err)
+	done()
+	var failures error = fmt.Errorf("boom")
+	done2 := b.Trace(&failures)
+	done2()
 }

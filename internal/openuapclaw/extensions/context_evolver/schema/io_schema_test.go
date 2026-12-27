@@ -2,6 +2,7 @@ package schema
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 )
@@ -676,4 +677,37 @@ func TestReMeRetrieveRequest_默认值(t *testing.T) {
 	if req.TopKRerank != 5 {
 		t.Errorf("默认 TopKRerank = %d, want 5", req.TopKRerank)
 	}
+}
+
+func TestACESummarizeRequest_Feedback区分None与空列表(t *testing.T) {
+	rawNil, err := json.Marshal(ACESummarizeRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(rawNil), `"feedback":null`) {
+		t.Fatalf("nil Feedback 应序列化为 null, got %s", rawNil)
+	}
+	rawEmpty, err := json.Marshal(ACESummarizeRequest{Feedback: []string{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(rawEmpty), `"feedback":[]`) {
+		t.Fatalf("空 Feedback 应序列化为 [], got %s", rawEmpty)
+	}
+}
+
+func TestOurs类型别名与ReMe等价(t *testing.T) {
+	var m OursMemory = ReMeMemory{WhenToUse: "w"}
+	var resp OursRetrieveResponse = OursRetrieveResponse{Status: "ok"}
+	var req OursRetrieveRequest = OursRetrieveRequest{Query: "q"}
+	_ = m
+	_ = resp
+	_ = req
+	// 类型别名编译期互认
+	var _ ReMeMemory = OursMemory{WhenToUse: "alias"}
+	var _ ReMeSummarizeRequest = OursSummarizeRequest{}
+	var _ ReMeSummarizeResponse = OursSummarizeResponse{}
+	var _ ReMeRetrieveRequest = OursRetrieveRequest{}
+	var _ ReMeRetrieveResponse = OursRetrieveResponse{}
+	var _ ReMeRetrievedMemory = OursRetrievedMemory{}
 }

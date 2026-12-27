@@ -23,6 +23,8 @@
 //	├── context_window.go # 上下文窗口 token 解析：ParsePositiveTokens
 //	├── endpoint_profile.go # 端点档位覆盖：GetEndpointProfileOverrides
 //	├── permissions.go    # permissions 配置读写 11 函数（对齐 common/config.py L1199-1500）
+//	├── agent_observability.go # agent_observability 配置节读取
+//	├── team_observability.go  # team_observability 配置节读取（16.11b）
 //	├── doc.go            # 包文档
 //	└── testdata/         # 测试数据
 //	    ├── config.yaml       # 示例配置

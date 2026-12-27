@@ -13,6 +13,7 @@ package utils
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
@@ -30,6 +31,15 @@ func MarshalNoEscape(v any) ([]byte, error) {
 // 尾换行去掉（Python json.dumps 无尾换行；Encode 有）。
 func MarshalIndentNoEscape(v any) ([]byte, error) {
 	return marshalNoEscape(v, "  ")
+}
+
+// MarshalIndentNoEscapeWidth JSON 序列化（indent 个空格缩进、不转义 HTML 字符），
+// 对齐 Python json.dumps(v, ensure_ascii=False, indent=N)。
+func MarshalIndentNoEscapeWidth(v any, indent int) ([]byte, error) {
+	if indent <= 0 {
+		return MarshalNoEscape(v)
+	}
+	return marshalNoEscape(v, strings.Repeat(" ", indent))
 }
 
 // MarshalNoEscapeSpaced JSON 序列化（紧凑、不转义 HTML、默认分隔符带空格），

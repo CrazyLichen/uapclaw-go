@@ -26,6 +26,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/swarm/transport"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -492,7 +493,10 @@ func (s *AgentServer) SendPush(ctx context.Context, msg map[string]any) error {
 	// Python: try/except Exception — 捕获 panic 防止整个 goroutine 崩溃
 	defer func() {
 		if r := recover(); r != nil {
-			logger.Warn(logComponent).Any("error", r).Msg("SendPush failed")
+			logger.Warn(logComponent).
+				Any("error", r).
+				Str("stack", string(debug.Stack())).
+				Msg("SendPush failed")
 		}
 	}()
 
@@ -821,7 +825,8 @@ func (s *AgentServer) cancelAllInflightWork() {
 //   - 设置 self._scheduler = None
 //   - 记录日志："scheduler stopped"
 func (s *AgentServer) stopScheduler() {
-	// 未实现：等调度器实现后回填
+	// 依赖 10.6.11 AutoHarness scheduler_service，Go 侧尚未移植；记录并保持空操作。
+	logger.Debug(logComponent).Msg("stopScheduler deferred to 10.6.11 (AutoHarness scheduler_service absent)")
 }
 
 // cancelAllTeamStreamTasks 取消所有 team 流式任务。
@@ -835,7 +840,9 @@ func (s *AgentServer) stopScheduler() {
 //   - 等待所有 stream task 完成（asyncio.gather + return_exceptions=True）
 //   - 清空 _stream_tasks
 func (s *AgentServer) cancelAllTeamStreamTasks() {
-	// 未实现：等 Team 功能实现后回填
+	// Python: cancel_all_team_stream_tasks_across_managers(reason="server_shutdown")
+	teamharness.CancelAllTeamStreamTasksAcrossManagers("server_shutdown")
+	logger.Info(logComponent).Msg("all team stream tasks cancelled")
 }
 
 // PersonalContextHost 返回主动上下文宿主 API（24.3 装配面访问器；

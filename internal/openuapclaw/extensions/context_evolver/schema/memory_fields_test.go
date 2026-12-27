@@ -438,7 +438,8 @@ func TestMemoryFromVectorNode_跨算法回退(t *testing.T) {
 	assert.Equal(t, "C", reme.Content)
 	assert.Equal(t, 0.8, reme.Score)
 	assert.Equal(t, []string{"x"}, reme.Metadata.Tags)
-	assert.Equal(t, "manual", reme.Metadata.StepType)
+	require.NotNil(t, reme.Metadata.StepType)
+	assert.Equal(t, "manual", *reme.Metadata.StepType)
 }
 
 // TestVectorNodeToMemory_exp_memory 验证 exp_memory 分派到 Cognition。

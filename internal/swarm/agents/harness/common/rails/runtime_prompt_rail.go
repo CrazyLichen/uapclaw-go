@@ -1320,10 +1320,23 @@ func existingDir(path string) string {
 	return path
 }
 
-// samePath 大小写不敏感的路径相等比较。
+// samePath 按平台语义比较绝对路径是否相同。
 // Python: RuntimePromptRail._same_path(left, right)
+// os.path.normcase(os.path.abspath(left)) == os.path.normcase(os.path.abspath(right))
 func samePath(left, right string) bool {
-	return filepath.Clean(strings.ToLower(left)) == filepath.Clean(strings.ToLower(right))
+	return normalizePathForCompare(left) == normalizePathForCompare(right)
+}
+
+// normalizePathForCompare 先绝对化并清理路径；仅 Windows 归一化大小写（对齐 os.path.normcase）。
+func normalizePathForCompare(p string) string {
+	if abs, err := filepath.Abs(p); err == nil {
+		p = abs
+	}
+	p = filepath.Clean(p)
+	if runtime.GOOS == "windows" {
+		p = strings.ToLower(p)
+	}
+	return p
 }
 
 // runGit 在指定目录执行 git 命令，返回 stdout（5 秒超时）。

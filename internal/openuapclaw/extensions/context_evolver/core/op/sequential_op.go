@@ -23,12 +23,14 @@ type SequentialOp struct {
 // 对齐 Python SequentialOp.__rshift__(other)。
 // 如果 other 是 *SequentialOp，则扁平化追加其所有操作（对齐 Python 的 __rshift__ 扁平化）。
 func (s *SequentialOp) Then(other BaseOp) *SequentialOp {
+	newOps := make([]BaseOp, 0, len(s.ops)+1)
+	newOps = append(newOps, s.ops...)
 	if nested, ok := other.(*SequentialOp); ok {
-		s.ops = append(s.ops, nested.ops...)
+		newOps = append(newOps, nested.ops...)
 	} else {
-		s.ops = append(s.ops, other)
+		newOps = append(newOps, other)
 	}
-	return s
+	return &SequentialOp{ops: newOps}
 }
 
 // Execute 顺序执行所有操作。
@@ -36,7 +38,8 @@ func (s *SequentialOp) Then(other BaseOp) *SequentialOp {
 // 任一操作失败立即返回 error，后续操作不执行。
 // 如果 context 被取消，返回 context 错误。
 // Python 的 asyncio 顺序执行等价于 Go 的 for 循环。
-func (s *SequentialOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) error {
+func (s *SequentialOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) (err error) {
+	defer traceOperation("SequentialOp", &err)()
 	for _, op := range s.ops {
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("sequential op context cancelled: %w", err)

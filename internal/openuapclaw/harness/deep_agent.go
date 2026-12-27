@@ -221,7 +221,7 @@ type DeepAgent struct {
 	interactionSendMu sync.Mutex
 	// interactionControlMu 交互控制锁（相位、EventManager、租约、轮句柄）
 	interactionControlMu sync.Mutex
-	// worktreeSessionState 交互循环的 worktree 会话态 holder（每次 Start 新建）
+	// worktreeSessionState DeepAgent 唯一 worktree 会话态 holder（对齐 Python ContextVar）
 	// Python: init_session_state() 的 ContextVar holder（worktree/session.py）
 	worktreeSessionState *worktree.WorktreeSessionState
 	// activeAgentTemplate 当前热加载的 AgentTemplate（⤵️ #9.3 由 load_agent_template 赋值，今天恒 nil）
@@ -825,17 +825,27 @@ func (d *DeepAgent) attachRunContexts(ctx context.Context) context.Context {
 		}
 	}
 	// worktree 会话态：Python 用 ContextVar（init_session_state() 设置一次即全局可见），
-	// Go 必须逐入口挂载。交互循环在 Start 里新建 holder，其余路径（Invoke/Stream）
-	// 若已由 Start 建立则同样继承。
-	if worktree.WorktreeSessionStateFromCtx(ctx) == nil {
-		d.interactionControlMu.Lock()
-		state := d.worktreeSessionState
-		d.interactionControlMu.Unlock()
-		if state != nil {
-			ctx = worktree.WithWorktreeSessionState(ctx, state)
-		}
+	// Go 必须逐入口挂载。start 路径创建持有者，其余路径按单一状态源复用同一 holder。
+	return d.attachWorktreeSessionState(ctx)
+}
+
+// ensureWorktreeSessionState 确保 DeepAgent 唯一 worktree 会话 holder 已创建。
+// 对齐 Python init_session_state()/_get_state() 幂等语义。
+func (d *DeepAgent) ensureWorktreeSessionState() *worktree.WorktreeSessionState {
+	d.interactionControlMu.Lock()
+	defer d.interactionControlMu.Unlock()
+	if d.worktreeSessionState == nil {
+		d.worktreeSessionState = worktree.InitWorktreeSessionState()
 	}
-	return ctx
+	return d.worktreeSessionState
+}
+
+// attachWorktreeSessionState 把 DeepAgent 唯一 holder 挂到 ctx；调用方已有 holder 时不覆盖（子 agent 隔离）。
+func (d *DeepAgent) attachWorktreeSessionState(ctx context.Context) context.Context {
+	if worktree.WorktreeSessionStateFromCtx(ctx) != nil {
+		return ctx
+	}
+	return worktree.WithWorktreeSessionState(ctx, d.ensureWorktreeSessionState())
 }
 
 // AttachObservabilityContext 任务循环消费侧重建观测链路（DeepAgentInterface 实现）。
@@ -898,6 +908,8 @@ func (d *DeepAgent) ensureInitialized(ctx context.Context) (context.Context, err
 		d.configMu.Unlock()
 		ctx = observability.WithSpanState(ctx, spanState)
 	}
+	// worktree holder 必须在 rail Init 前挂到 ctx，供 WorktreeRail/工具共享同一状态源
+	ctx = d.attachWorktreeSessionState(ctx)
 
 	// 注册待处理的 MCP 服务器
 	d.registerPendingMCPs(ctx)
@@ -1646,6 +1658,7 @@ func (d *DeepAgent) RegisterRail(ctx context.Context, r agentinterfaces.AgentRai
 		}
 	}
 
+	ctx = d.attachWorktreeSessionState(ctx)
 	if err := r.Init(ctx, d); err != nil {
 		return err
 	}
@@ -2935,9 +2948,7 @@ func (d *DeepAgent) Start(ctx context.Context, sess *session.Session) error {
 	// 调用传播，故在 attachRunContexts 里逐入口重新挂载（等价 contextvar 全局可见）。
 	// 幂等语义对齐 init_session_state()：Python 的 _get_state() 是「已有则复用、没有才建」
 	// （session.py L40-45），不是每次 start 都换新 holder。
-	if d.worktreeSessionState == nil {
-		d.worktreeSessionState = worktree.InitWorktreeSessionState()
-	}
+	_ = d.ensureWorktreeSessionState()
 
 	if _, _, err := d.prepareInteractionTaskLoop(ctx, sess); err != nil {
 		return err

@@ -34,9 +34,6 @@ type WorktreeManager struct {
 	eventHandler WorktreeEventHandler
 	// lifecycleRails 生命周期 hook 列表
 	lifecycleRails []WorktreeLifecycleRail
-	// sessionState worktree 会话状态容器，tool 通过 manager 引用直接操作
-	// 对齐 Python: WorktreeSessionState（Go 用 context.Value 传播改为 manager 直接持有）
-	sessionState *WorktreeSessionState
 }
 
 // ──────────────────────────── 全局变量 ────────────────────────────
@@ -67,7 +64,6 @@ func NewWorktreeManager(config WorktreeConfig, backend WorktreeBackend, opts ...
 		backend:        backend,
 		eventHandler:   o.eventHandler,
 		lifecycleRails: o.lifecycleRails,
-		sessionState:   InitWorktreeSessionState(),
 	}
 }
 
@@ -75,12 +71,6 @@ func NewWorktreeManager(config WorktreeConfig, backend WorktreeBackend, opts ...
 // Python: WorktreeManager.backend property
 func (m *WorktreeManager) Backend() WorktreeBackend {
 	return m.backend
-}
-
-// SessionState 返回 worktree 会话状态容器。
-// tool 通过 manager 引用直接操作 session，绕开 ctx 传播限制。
-func (m *WorktreeManager) SessionState() *WorktreeSessionState {
-	return m.sessionState
 }
 
 // Config 返回配置访问器。
@@ -95,6 +85,9 @@ func (m *WorktreeManager) Config() WorktreeConfig {
 func (m *WorktreeManager) Enter(ctx context.Context, slug, memberName, teamName string) (*WorktreeSession, error) {
 	if err := ValidateSlug(slug); err != nil {
 		return nil, err
+	}
+	if WorktreeSessionStateFromCtx(ctx) == nil {
+		return nil, fmt.Errorf("WorktreeSessionState missing in context")
 	}
 
 	currentCwd, err := cwd.GetCwd(ctx)
@@ -150,12 +143,12 @@ func (m *WorktreeManager) Enter(ctx context.Context, slug, memberName, teamName 
 		MemberName:         memberName,
 		TeamName:           teamName,
 		HookBased:          result.HookBased,
-		LifecyclePolicy:    m.resolvePolicy(),
+		LifecyclePolicy:    WorktreeLifecyclePolicyAuto,
 		CreationDurationMs: durationMs,
 		UsedSparsePaths:    len(m.config.SparsePaths) > 0,
 	}
 
-	m.sessionState.SetCurrentSession(session)
+	SetCurrentSession(ctx, session)
 
 	// 对齐 Python: _fire_rail("after_worktree_create", ctx, session)
 	if len(m.lifecycleRails) > 0 {
@@ -172,13 +165,16 @@ func (m *WorktreeManager) Enter(ctx context.Context, slug, memberName, teamName 
 		Msg("entered worktree")
 
 	if m.eventHandler != nil {
-		_ = m.eventHandler(ctx, &WorktreeCreatedEvent{
+		if eventErr := m.eventHandler(ctx, &WorktreeCreatedEvent{
 			WorktreeName: slug,
 			WorktreePath: result.WorktreePath,
 			OwnerID:      memberName,
 			Tag:          teamName,
 			Existed:      result.Existed,
-		})
+		}); eventErr != nil {
+			logger.Warn(logComponent).Err(eventErr).Str("event", "WorktreeCreatedEvent").Msg("worktree event handler failed")
+			return session, fmt.Errorf("worktree event handler failed: %w", eventErr)
+		}
 	}
 
 	return session, nil
@@ -221,7 +217,12 @@ func (m *WorktreeManager) Exit(ctx context.Context, action string, discardChange
 		}
 	}
 
-	repoRoot, _ := findCanonicalGitRoot(ctx, session.OriginalCWD)
+	repoRoot, repoRootErr := findCanonicalGitRoot(ctx, session.OriginalCWD)
+	if repoRootErr != nil {
+		logger.Warn(logComponent).Err(repoRootErr).Str("original_cwd", session.OriginalCWD).
+			Msg("findCanonicalGitRoot failed during exit")
+		repoRoot = ""
+	}
 
 	// 对齐 Python: _fire_rail("before_worktree_exit", ctx, session, action)
 	if len(m.lifecycleRails) > 0 {
@@ -262,12 +263,15 @@ func (m *WorktreeManager) Exit(ctx context.Context, action string, discardChange
 	}
 
 	if m.eventHandler != nil {
-		_ = m.eventHandler(ctx, &WorktreeRemovedEvent{
+		if eventErr := m.eventHandler(ctx, &WorktreeRemovedEvent{
 			WorktreeName: session.WorktreeName,
 			WorktreePath: session.WorktreePath,
 			OwnerID:      session.MemberName,
 			Tag:          session.TeamName,
-		})
+		}); eventErr != nil {
+			logger.Warn(logComponent).Err(eventErr).Str("event", "WorktreeRemovedEvent").Msg("worktree event handler failed")
+			return nil, fmt.Errorf("worktree event handler failed: %w", eventErr)
+		}
 	}
 
 	logger.Info(logComponent).Str("worktree_name", session.WorktreeName).
@@ -545,7 +549,6 @@ func (m *WorktreeManager) WithBaseDir(baseDir string) (*WorktreeManager, error) 
 		backend:        m.backend,
 		eventHandler:   m.eventHandler,
 		lifecycleRails: m.lifecycleRails,
-		sessionState:   m.sessionState,
 	}, nil
 }
 
@@ -566,7 +569,6 @@ func (m *WorktreeManager) WithWorktreesDir(managedWorktreesDir string) (*Worktre
 		backend:        m.backend,
 		eventHandler:   m.eventHandler,
 		lifecycleRails: m.lifecycleRails,
-		sessionState:   m.sessionState,
 	}, nil
 }
 
@@ -811,7 +813,7 @@ func (m *WorktreeManager) configureHooksPath(ctx context.Context, repoRoot, work
 	}
 }
 
-// copyFile 拷贝单个文件，保留权限和修改时间。
+// copyFile 拷贝单个文件，保留权限、atime 和 mtime（对齐 Python shutil.copy2）。
 func copyFile(src, dst string) error {
 	info, err := os.Stat(src)
 	if err != nil {
@@ -834,6 +836,6 @@ func copyFile(src, dst string) error {
 		return err
 	}
 
-	// 恢复修改时间
-	return os.Chtimes(dst, info.ModTime(), info.ModTime())
+	// 恢复 atime 与 mtime
+	return os.Chtimes(dst, sourceAccessTime(info), info.ModTime())
 }

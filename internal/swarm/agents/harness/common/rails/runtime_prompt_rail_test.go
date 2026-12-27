@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -349,6 +350,17 @@ func TestExistingDir(t *testing.T) {
 func TestSamePath(t *testing.T) {
 	assert.True(t, samePath("/tmp/test", "/tmp/test"))
 	assert.False(t, samePath("/tmp/test", "/tmp/other"))
+	assert.True(t, samePath("relative/path", "./relative/path"), "相对路径应先转绝对再比较")
+}
+
+// TestSamePath_平台语义 对齐 Python os.path.normcase(os.path.abspath(...)) 的平台差异
+func TestSamePath_平台语义(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		assert.True(t, samePath(`C:\Users\Foo`, `c:\users\foo`))
+	} else {
+		assert.False(t, samePath("/tmp/Foo", "/tmp/foo"), "POSIX 大小写敏感，不能误判为同路径")
+	}
+	assert.True(t, samePath("/tmp/test/", "/tmp/test"))
 }
 
 // TestFirstNonEmpty 测试 FirstNonEmpty

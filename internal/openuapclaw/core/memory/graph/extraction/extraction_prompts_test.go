@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	graphobj "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/graph"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/memory/config"
@@ -572,5 +573,43 @@ func verifyResponseFormat(t *testing.T, outputFmt map[string]any, expectedName s
 	}
 	if schema["type"] != "object" {
 		t.Errorf("schema.type 应为 object，实际 %v", schema["type"])
+	}
+}
+
+func TestExtractRelationDeclaration_时间与tzInfo格式(t *testing.T) {
+	kwargs, _, _ := ExtractRelationDeclaration(
+		[]registry.RelationDef{*registry.DefaultRelation},
+		nil,
+		0,
+		map[string]any{"zone": "<UTC>", "name": "北京"},
+		"content", "", nil, "", "cn", 2,
+	)
+
+	ref, _ := kwargs["reference_time"].(string)
+	expectedRef := time.Unix(0, 0).Format("2006-01-02T15:04:05")
+	if ref != expectedRef {
+		t.Fatalf("reference_time = %q, want 本地无时区 ISO 秒精度 %q", ref, expectedRef)
+	}
+	if strings.ContainsAny(ref, "Z+") || (strings.Count(ref, "-") > 2) {
+		t.Fatalf("reference_time 不应带时区后缀: %q", ref)
+	}
+	tz, _ := kwargs["tz_info"].(string)
+	if !strings.Contains(tz, "<UTC>") || !strings.Contains(tz, "北京") {
+		t.Fatalf("tz_info 未保留原文/HTML 字符: %q", tz)
+	}
+	if !strings.Contains(tz, "\n  ") {
+		t.Fatalf("tz_info 未按 indent=2 缩进: %q", tz)
+	}
+	if strings.Contains(tz, `\u003c`) || strings.Contains(tz, `\u003e`) {
+		t.Fatalf("tz_info 不应 HTML 转义: %q", tz)
+	}
+	relTypes, _ := kwargs["relation_types"].(string)
+	if !strings.Contains(relTypes, "Entity") {
+		t.Fatalf("RelationDef LHS/RHS 实例应参与格式化: %q", relTypes)
+	}
+
+	kwargs2, _, _ := ExtractRelationDeclaration(nil, nil, 0, "UTC", "", "", nil, "", "cn", 2)
+	if kwargs2["tz_info"] != "UTC" {
+		t.Fatalf("标量 tz_info = %v, want UTC", kwargs2["tz_info"])
 	}
 }

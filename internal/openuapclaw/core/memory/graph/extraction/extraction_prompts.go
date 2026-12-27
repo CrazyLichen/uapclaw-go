@@ -9,6 +9,7 @@ import (
 	"time"
 
 	commonschema "github.com/uapclaw/uapclaw-go/internal/common/schema"
+	commonutils "github.com/uapclaw/uapclaw-go/internal/common/utils"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/prompt"
 	graphobj "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/graph"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/tool"
@@ -165,18 +166,21 @@ func ExtractRelationDeclaration(
 		withLanguage(language),
 	)
 
-	// Python: isinstance(tz_info, (dict, list)) → json.dumps; else str()
+	// Python: isinstance(tz_info, (dict, list)) → json.dumps(ensure_ascii=False, indent=indent); else str()
 	switch v := tzInfo.(type) {
 	case map[string]any, []any:
-		tzBytes, _ := json.MarshalIndent(v, "", strings.Repeat(" ", indent))
-		kwargs["tz_info"] = string(tzBytes)
+		if tzBytes, err := commonutils.MarshalIndentNoEscapeWidth(v, indent); err == nil {
+			kwargs["tz_info"] = string(tzBytes)
+		} else {
+			kwargs["tz_info"] = fmt.Sprintf("%v", tzInfo)
+		}
 	default:
 		kwargs["tz_info"] = fmt.Sprintf("%v", tzInfo)
 	}
 
 	kwargs["entities"] = formatNewEntities(entities, entityTypes, 1, language)
 	kwargs["relation_types"] = entity_extraction.FormatRelationDefinitions(relationTypes, language)
-	kwargs["reference_time"] = time.Unix(referenceTime, 0).Format("2006-01-02T15:04:05Z07:00")
+	kwargs["reference_time"] = time.Unix(referenceTime, 0).Format("2006-01-02T15:04:05")
 	kwargs["id_range"] = fmt.Sprintf("1-%d", len(entities))
 
 	return kwargs, prompts.GetTemplateManager().Get(templateName), multilingualResponseFormat(reflect.TypeOf(RelationExtraction{}), language)

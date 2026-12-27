@@ -56,7 +56,7 @@ type RewriteMemoryOp struct {
 // 对齐 Python RecallMemoryOp(service_context, top_k)。
 func NewRecallMemoryOp(sc *cecontext.ServiceContext, topK int) *RecallMemoryOp {
 	return &RecallMemoryOp{
-		OpBase: *op.NewOpBase(sc),
+		OpBase: *op.NewNamedOpBase(sc, "RecallMemoryOp", map[string]any{"topk_retrieval": topK}),
 		topK:   topK,
 	}
 }
@@ -65,7 +65,10 @@ func NewRecallMemoryOp(sc *cecontext.ServiceContext, topK int) *RecallMemoryOp {
 // 对齐 Python RerankMemoryOp(service_context, llm_rerank, topk_rerank)。
 func NewRerankMemoryOp(sc *cecontext.ServiceContext, llmRerank bool, topKRerank int) *RerankMemoryOp {
 	return &RerankMemoryOp{
-		OpBase:     *op.NewOpBase(sc),
+		OpBase: *op.NewNamedOpBase(sc, "RerankMemoryOp", map[string]any{
+			"llm_rerank":  llmRerank,
+			"topk_rerank": topKRerank,
+		}),
 		llmRerank:  llmRerank,
 		topKRerank: topKRerank,
 		prompts:    ReMeRetrieveDefaultPrompts,
@@ -76,7 +79,7 @@ func NewRerankMemoryOp(sc *cecontext.ServiceContext, llmRerank bool, topKRerank 
 // 对齐 Python RewriteMemoryOp(service_context, llm_rewrite)。
 func NewRewriteMemoryOp(sc *cecontext.ServiceContext, llmRewrite bool) *RewriteMemoryOp {
 	return &RewriteMemoryOp{
-		OpBase:     *op.NewOpBase(sc),
+		OpBase:     *op.NewNamedOpBase(sc, "RewriteMemoryOp", map[string]any{"llm_rewrite": llmRewrite}),
 		llmRewrite: llmRewrite,
 		prompts:    ReMeRetrieveDefaultPrompts,
 	}
@@ -84,7 +87,8 @@ func NewRewriteMemoryOp(sc *cecontext.ServiceContext, llmRewrite bool) *RewriteM
 
 // Execute 执行向量检索。
 // 对齐 Python RecallMemoryOp.__call__。
-func (o *RecallMemoryOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) error {
+func (o *RecallMemoryOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) (err error) {
+	defer o.Trace(&err)()
 	embeddingModel := o.EmbeddingModel()
 	if embeddingModel == nil {
 		return fmt.Errorf("embedding model not configured in ServiceContext")
@@ -105,6 +109,7 @@ func (o *RecallMemoryOp) Execute(ctx context.Context, rc *cecontext.RuntimeConte
 	}
 
 	// 生成 query 的 embedding
+	logger.Debug(logComponent).Msg("Generating query embedding...")
 	embedding, err := embeddingModel.Embed(ctx, query)
 	if err != nil {
 		logger.Error(logComponent).
@@ -122,6 +127,10 @@ func (o *RecallMemoryOp) Execute(ctx context.Context, rc *cecontext.RuntimeConte
 	}
 
 	// 向量相似度搜索
+	logger.Debug(logComponent).
+		Str("query", query).
+		Int("topk", o.topK).
+		Msg(fmt.Sprintf("Searching ReMe for top %d results...", o.topK))
 	nodes, err := vectorStore.Search(ctx, embedding, o.topK, metadataFilter)
 	if err != nil {
 		logger.Error(logComponent).
@@ -151,6 +160,11 @@ func (o *RecallMemoryOp) Execute(ctx context.Context, rc *cecontext.RuntimeConte
 	logger.Info(logComponent).
 		Str("query", query).
 		Int("retrieved_count", len(items)).
+		Msg(fmt.Sprintf("Retrieved %d ReMe from ReMe", len(items)))
+
+	logger.Info(logComponent).
+		Str("query", query).
+		Int("retrieved_count", len(items)).
 		Msg("Vector retrieval completed")
 
 	return nil
@@ -158,7 +172,8 @@ func (o *RecallMemoryOp) Execute(ctx context.Context, rc *cecontext.RuntimeConte
 
 // Execute 执行 LLM 重排序。
 // 对齐 Python RerankMemoryOp.__call__。
-func (o *RerankMemoryOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) error {
+func (o *RerankMemoryOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) (err error) {
+	defer o.Trace(&err)()
 	// llmRerank=false 时跳过重排序
 	if !o.llmRerank {
 		return nil
@@ -168,13 +183,14 @@ func (o *RerankMemoryOp) Execute(ctx context.Context, rc *cecontext.RuntimeConte
 	query, _ := cecontext.GetTyped[string](rc, "query")
 	memItems, ok := cecontext.GetTyped[[]ceschema.MemoryItem](rc, "retrieved_memories")
 	if !ok || len(memItems) == 0 {
-		// 无记忆，跳过
+		logger.Info(logComponent).Msg("No memories retrieved, skipping rerank")
 		return nil
 	}
 
 	// 从 MemoryItem 切片中提取 ReMeRetrievedMemory
 	retrieved := extractReMeRetrievedMemories(memItems)
 	if len(retrieved) == 0 {
+		logger.Info(logComponent).Msg("No memories retrieved, skipping rerank")
 		return nil
 	}
 
@@ -208,33 +224,32 @@ func (o *RerankMemoryOp) Execute(ctx context.Context, rc *cecontext.RuntimeConte
 
 	// 解析排序索引
 	indices := ParseJSONListResponse(response, "ranked_indices")
+	var reranked []ceschema.ReMeRetrievedMemory
 	if len(indices) == 0 {
-		logger.Warn(logComponent).
-			Msg("LLM rerank parse failed, keeping original order")
-		// 解析失败时保留原顺序
-		return nil
-	}
-
-	// 按索引重排
-	reranked := make([]ceschema.ReMeRetrievedMemory, 0, len(retrieved))
-	for _, idx := range indices {
-		if idx >= 0 && idx < len(retrieved) {
-			reranked = append(reranked, retrieved[idx])
+		logger.Warn(logComponent).Msg("LLM rerank parse failed, keeping original order")
+		reranked = retrieved
+	} else {
+		// 按索引重排
+		reranked = make([]ceschema.ReMeRetrievedMemory, 0, len(retrieved))
+		for _, idx := range indices {
+			if idx >= 0 && idx < len(retrieved) {
+				reranked = append(reranked, retrieved[idx])
+			}
 		}
-	}
-	// 补充未在索引中出现的候选项
-	indexSet := make(map[int]bool, len(indices))
-	for _, idx := range indices {
-		indexSet[idx] = true
-	}
-	for i, mem := range retrieved {
-		if !indexSet[i] {
-			reranked = append(reranked, mem)
+		// 补充未在索引中出现的候选项
+		indexSet := make(map[int]bool, len(indices))
+		for _, idx := range indices {
+			indexSet[idx] = true
+		}
+		for i, mem := range retrieved {
+			if !indexSet[i] {
+				reranked = append(reranked, mem)
+			}
 		}
 	}
 
-	// 截断到 topKRerank
-	if o.topKRerank > 0 && len(reranked) > o.topKRerank {
+	// 解析成功与失败统一截断到 topKRerank 后写回（对齐 Python 切片 [:topk_rerank]）
+	if o.topKRerank >= 0 && len(reranked) > o.topKRerank {
 		reranked = reranked[:o.topKRerank]
 	}
 
@@ -255,13 +270,15 @@ func (o *RerankMemoryOp) Execute(ctx context.Context, rc *cecontext.RuntimeConte
 
 // Execute 执行 LLM 改写。
 // 对齐 Python RewriteMemoryOp.__call__。
-func (o *RewriteMemoryOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) error {
+func (o *RewriteMemoryOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) (err error) {
+	defer o.Trace(&err)()
 	// 从 RuntimeContext 获取 query 和 retrieved_memories
 	query, _ := cecontext.GetTyped[string](rc, "query")
 	memItems, ok := cecontext.GetTyped[[]ceschema.MemoryItem](rc, "retrieved_memories")
 
 	// 无记忆时设置空字符串
 	if !ok || len(memItems) == 0 {
+		logger.Info(logComponent).Msg("No memories retrieved, skipping rewrite")
 		rc.Set("memory_string", "")
 		return nil
 	}
@@ -303,8 +320,8 @@ func (o *RewriteMemoryOp) Execute(ctx context.Context, rc *cecontext.RuntimeCont
 	}
 
 	// 解析改写结果
-	rewritten := ParseJSONField(response, "rewritten_context")
-	if rewritten == "" {
+	rewritten, parsed := ParseJSONField(response, "rewritten_context")
+	if !parsed {
 		logger.Warn(logComponent).
 			Msg("LLM rewrite parse failed, falling back to formatted original")
 		rc.Set("memory_string", originalContext)

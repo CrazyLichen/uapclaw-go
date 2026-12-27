@@ -106,7 +106,7 @@ type ACESummarizeRequest struct {
 	// GroundTruth 可选的参考答案
 	GroundTruth *string `json:"ground_truth,omitempty"`
 	// Feedback 可选的轨迹环境反馈
-	Feedback []string `json:"feedback,omitempty"`
+	Feedback []string `json:"feedback"`
 }
 
 // ACESummarizeResponse ACE 摘要响应。
@@ -362,6 +362,24 @@ func (r *ReMeRetrieveRequest) UnmarshalJSON(data []byte) error {
 	*r = ReMeRetrieveRequest(a)
 	return nil
 }
+
+// ──────────────────────────── 枚举 ────────────────────────────
+// Ours（对比实验命名）类型别名，空子类与 ReMe 完全等价。
+// 对齐 Python: schema/io_schema.py:904-940 Ours (Custom) Schemas。
+type (
+	// OursMemory 作者方法对比实验记忆类型（ReMe 空子类别名）
+	OursMemory = ReMeMemory
+	// OursSummarizeRequest 作者方法摘要请求
+	OursSummarizeRequest = ReMeSummarizeRequest
+	// OursSummarizeResponse 作者方法摘要响应
+	OursSummarizeResponse = ReMeSummarizeResponse
+	// OursRetrieveRequest 作者方法检索请求
+	OursRetrieveRequest = ReMeRetrieveRequest
+	// OursRetrievedMemory 作者方法检索记忆条目
+	OursRetrievedMemory = ReMeRetrievedMemory
+	// OursRetrieveResponse 作者方法检索响应
+	OursRetrieveResponse = ReMeRetrieveResponse
+)
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 

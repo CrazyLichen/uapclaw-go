@@ -905,3 +905,74 @@ func TestExtractAnySliceFromPayload(t *testing.T) {
 		})
 	}
 }
+
+// TestParseStreamChunk_chatSymphonyStatus 原样展开 payload
+// （Python: interface_deep.py:21374-21380）。
+func TestParseStreamChunk_chatSymphonyStatus(t *testing.T) {
+	output := makeOutput("chat.symphony_status", map[string]any{
+		"success": true, "graph_status": map[string]any{"exists": false},
+	})
+	result := ParseStreamChunk(output, nil, nil, nil, false)
+	if result == nil || result["event_type"] != "chat.symphony_status" {
+		t.Fatalf("应输出 chat.symphony_status，实际 %v", result)
+	}
+	if result["success"] != true {
+		t.Fatalf("success 应保留: %v", result)
+	}
+	if _, ok := result["graph_status"].(map[string]any); !ok {
+		t.Fatalf("graph_status 应展开: %v", result)
+	}
+}
+
+// TestParseStreamChunk_toolResult_Symphony字段 Python interface_deep.py:21239-21285
+// 与 stream_utils.py:460-490 的字段并集应全部透传，raw_output 保持原载体。
+func TestParseStreamChunk_toolResult_Symphony字段(t *testing.T) {
+	resultInfo := map[string]any{
+		"result":            "ok",
+		"tool_name":         "symphony_compose_graph",
+		"tool_call_id":      "call-1",
+		"raw_output":        map[string]any{"planned_graph": map[string]any{"graph": map[string]any{"type": "planned_graph"}}},
+		"rendered_result":   "rendered",
+		"success":           true,
+		"status":            "ready",
+		"is_error":          false,
+		"error":             "",
+		"summary":           "summary",
+		"reviewer_metadata": map[string]any{"k": "v"},
+		"graph_status":      map[string]any{"exists": true},
+		"graph_build":       map[string]any{"rebuilt": true},
+		"direct_display":    true,
+		"display_format":    "mermaid",
+		"mermaid":           "graph TD",
+	}
+	output := makeOutput("tool_result", map[string]any{"tool_result": resultInfo})
+	result := ParseStreamChunk(output, nil, nil, nil, false)
+	if result == nil || result["event_type"] != "chat.tool_result" {
+		t.Fatalf("应输出 chat.tool_result，实际 %v", result)
+	}
+	for _, key := range []string{
+		"rendered_result", "error", "reviewer_metadata", "graph_status",
+		"graph_build", "direct_display", "display_format", "mermaid",
+		"success", "status", "is_error", "summary", "raw_output",
+		"tool_name", "tool_call_id", "result",
+	} {
+		if _, exists := result[key]; !exists {
+			t.Errorf("tool_result 缺字段 %q: %v", key, result)
+		}
+	}
+}
+
+// TestParseStreamChunk_toolResult_不含planned_graph顶层 planned_graph 维持 raw_output 载体。
+func TestParseStreamChunk_toolResult_不含planned_graph顶层(t *testing.T) {
+	output := makeOutput("tool_result", map[string]any{"tool_result": map[string]any{
+		"result":     "ok",
+		"raw_output": map[string]any{"planned_graph": map[string]any{"graph": map[string]any{"type": "planned_graph"}}},
+	}})
+	result := ParseStreamChunk(output, nil, nil, nil, false)
+	if _, exists := result["planned_graph"]; exists {
+		t.Fatalf("不应新增 planned_graph 顶层字段: %v", result)
+	}
+	if result["raw_output"] == nil {
+		t.Fatal("raw_output 应保留")
+	}
+}

@@ -33,14 +33,15 @@ const (
 // 对齐 Python RecallMemoryOp(service_context)。
 func NewACERecallMemoryOp(sc *cecontext.ServiceContext) *ACERecallMemoryOp {
 	return &ACERecallMemoryOp{
-		OpBase: *op.NewOpBase(sc),
+		OpBase: *op.NewNamedOpBase(sc, "ACERecallMemoryOp", nil),
 	}
 }
 
 // Execute 执行 ACE 记忆检索。
 // 对齐 Python RecallMemoryOp.async_execute：
 // 从 RuntimeContext 获取 user_id → dummy embedding + metadata filter → Search → 转为 []ACEMemory。
-func (o *ACERecallMemoryOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) error {
+func (o *ACERecallMemoryOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) (err error) {
+	defer o.Trace(&err)()
 	vectorStore := o.VectorStore()
 	if vectorStore == nil {
 		return fmt.Errorf("vector store not configured in ServiceContext")

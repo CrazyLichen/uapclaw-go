@@ -177,3 +177,15 @@ func (s *SyncAgentObservabilitySuite) Test出厂默认不采集() {
 	SyncAgentObservability()
 	s.False(syncActive)
 }
+
+// TestSymphony演进开关兜底拉起 symphony.evolution.flow.enabled=true 单独拉起
+// （对齐 team_manager.py:164-166 / agent_observability.py:159-168 的 OR 门）。
+func (s *SyncAgentObservabilitySuite) TestSymphony演进开关兜底拉起() {
+	s.write([]byte("symphony:\n  enabled: true\n  evolution:\n    flow:\n      enabled: true\nagent_observability:\n  enabled: false\n"))
+	SyncAgentObservability()
+	s.True(syncActive, "symphony evolution 开应兜底拉起")
+
+	s.write([]byte("agent_observability:\n  enabled: false\n"))
+	SyncAgentObservability()
+	s.False(syncActive)
+}

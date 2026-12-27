@@ -2,9 +2,18 @@ package op
 
 import (
 	"context"
+	"fmt"
+	"sort"
+	"strings"
 
+	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	cecontext "github.com/uapclaw/uapclaw-go/internal/openuapclaw/extensions/context_evolver/core/context"
 )
+
+// ──────────────────────────── 常量 ────────────────────────────
+
+// logComponent 日志组件标识
+const logComponent = logger.ComponentCommon
 
 // ──────────────────────────── 结构体 ────────────────────────────
 
@@ -26,6 +35,10 @@ type BaseOp interface {
 type OpBase struct {
 	// sc 服务上下文引用，构造时注入
 	sc *cecontext.ServiceContext
+	// opName 具体 Op 类名（用于执行日志与 String，对齐 Python self.__class__.__name__）
+	opName string
+	// params 构造参数（对齐 Python BaseOp._params，仅用于 repr/调试）
+	params map[string]any
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
@@ -45,6 +58,76 @@ func Par(op BaseOp) *ParallelOp {
 // NewOpBase 创建操作基类。
 func NewOpBase(sc *cecontext.ServiceContext) *OpBase {
 	return &OpBase{sc: sc}
+}
+
+// NewNamedOpBase 创建带类名与构造参数的 OpBase。
+// 对齐 Python BaseOp.__init__(**kwargs)：params 仅用于 String()/调试输出。
+func NewNamedOpBase(sc *cecontext.ServiceContext, name string, params map[string]any) *OpBase {
+	copied := make(map[string]any, len(params))
+	for k, v := range params {
+		copied[k] = v
+	}
+	return &OpBase{sc: sc, opName: name, params: copied}
+}
+
+// Params 返回构造参数快照（测试/调试用）。
+func (b *OpBase) Params() map[string]any {
+	out := make(map[string]any, len(b.params))
+	for k, v := range b.params {
+		out[k] = v
+	}
+	return out
+}
+
+// String 实现 Stringer 接口。
+// 对齐 Python BaseOp.__repr__()：ClassName(k=v, ...)。
+func (b *OpBase) String() string {
+	name := b.opName
+	if name == "" {
+		name = "OpBase"
+	}
+	if len(b.params) == 0 {
+		return name + "()"
+	}
+	keys := make([]string, 0, len(b.params))
+	for k := range b.params {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		parts = append(parts, fmt.Sprintf("%s=%v", k, b.params[k]))
+	}
+	return fmt.Sprintf("%s(%s)", name, strings.Join(parts, ", "))
+}
+
+// Trace 记录 Execute 开始/成功/失败日志，返回供 defer 调用的收尾函数。
+// 对齐 Python BaseOp.__call__ 的 debug/error 日志。
+func (b *OpBase) Trace(errp *error) func() {
+	name := b.opName
+	if name == "" {
+		name = "OpBase"
+	}
+	return traceOperation(name, errp)
+}
+
+// traceOperation 包级执行日志包装（供无 OpBase 嵌入的 SequentialOp/ParallelOp 使用）。
+func traceOperation(name string, errp *error) func() {
+	logger.Debug(logComponent).
+		Str("op_name", name).
+		Msg("Executing operation: " + name)
+	return func() {
+		if errp != nil && *errp != nil {
+			logger.Error(logComponent).
+				Str("op_name", name).
+				Err(*errp).
+				Msg("Operation " + name + " failed: " + (*errp).Error())
+			return
+		}
+		logger.Debug(logComponent).
+			Str("op_name", name).
+			Msg("Operation " + name + " completed successfully")
+	}
 }
 
 // ServiceContext 返回操作持有的服务上下文。

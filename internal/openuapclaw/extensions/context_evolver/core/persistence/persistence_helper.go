@@ -27,6 +27,18 @@ type MilvusConnector interface {
 	Delete(ctx context.Context, namespace string) bool
 	// Ping 探测 Milvus 连接可达性（用于 auto 模式后端探测）
 	Ping(ctx context.Context) bool
+	// Search 按 namespace 检索相似向量（对齐 Python MilvusConnector.search）
+	Search(ctx context.Context, namespace string, embedding []float32, topK int, metric string) ([]map[string]any, error)
+	// DeleteNodes 按节点 ID 删除指定命名空间数据（对齐 Python delete_nodes）
+	DeleteNodes(ctx context.Context, namespace string, nodeIDs []string) bool
+	// ListNamespaces 列出全部命名空间（对齐 Python list_namespaces）
+	ListNamespaces(ctx context.Context) []string
+	// Count 统计命名空间节点数，namespace 为空时统计全集合（对齐 Python count）
+	Count(ctx context.Context, namespace string) int
+	// Flush 刷新集合持久化（对齐 Python flush）
+	Flush(ctx context.Context)
+	// Close 关闭客户端连接（对齐 Python close）
+	Close(ctx context.Context)
 }
 
 // MemoryPersistenceHelper 记忆持久化助手。

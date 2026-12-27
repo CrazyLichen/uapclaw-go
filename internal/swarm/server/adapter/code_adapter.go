@@ -308,6 +308,10 @@ func (c *CodeAdapter) CreateInstance(ctx context.Context, config map[string]any,
 	// Python: tool_cards = await self._get_tool_cards(agent_card.id)
 	toolCards := c.getToolCards(agentCard.ID)
 	c.deep.toolCards = toolCards
+	// 16.11b: 对齐 interface_code.py:1182——Code 工具配置在 modes.code.tools 之外
+	// 仍同步 Symphony 工具，并合并进 ToolCards 传给 CreateDeepAgent。
+	c.deep.syncSymphonyToolsForRuntime(configBase)
+	toolCards = c.deep.toolCards
 
 	// 步骤 16: rails_list = _build_agent_rails(config, configBase, mode="code")
 	// CodeAdapter 完全重写 buildAgentRails，对齐 Python 固定 rails + 动态 rails
@@ -457,6 +461,9 @@ func (c *CodeAdapter) ReloadAgentConfig(ctx context.Context, configBase map[stri
 	if err := c.deep.ReloadAgentConfig(ctx, configBase, envOverrides, targetSessionID, reloadScopes); err != nil {
 		return err
 	}
+
+	// 16.11b: 对齐 interface_code.py:1789（幂等，guard 已注册/已移除）
+	c.deep.syncSymphonyToolsForRuntime(configBase)
 
 	// Python: _get_current_agent_rails() 覆写中追加 CodeAgentRail
 	if c.codeAgentRail != nil {
@@ -1232,6 +1239,12 @@ func (c *CodeAdapter) buildCodeAgentRails(config map[string]any, configBase map[
 		railsList = append(railsList, resp)
 	}
 
+	// 2.5: SymphonyOrchestrationRail（Python: interface_code.py:1879-1880）
+	if sr := c.deep.buildSymphonyOrchestrationRail(configBase); sr != nil {
+		c.deep.symphonyOrchestrationRail = sr
+		railsList = append(railsList, sr)
+	}
+
 	// 3: 权限 rail 组 —— 队列 + 三个 root rail（9.90c 五文件的装配点）
 	// Python: permission_rail_group.build_permission_group(...) → PermissionRailGroup
 	//
@@ -1308,7 +1321,7 @@ func (c *CodeAdapter) buildCodeAgentRails(config map[string]any, configBase map[
 	railsList = append(railsList, c.codingMemoryRail)
 
 	// 10: AgentModeRail（Agent 模式护栏）
-	am := c.deep.buildAgentModeRail(nil)
+	am := c.deep.buildAgentModeRail(codePlanAllowedTools)
 	if am != nil {
 		railsList = append(railsList, am)
 	}

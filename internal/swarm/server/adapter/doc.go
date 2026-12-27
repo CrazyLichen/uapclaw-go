@@ -55,6 +55,7 @@
 //	├── deep_adapter_process_cli.go     # configureProcessCliRun + ProcessCliRunOptions（20.2 R-10）
 //	├── deep_adapter_goal.go            # Goal 控制 RPC 分发（dispatchGoalControl + 记录 payload 组装）
 //	├── deep_adapter_goal_history.go     # Goal 目标历史延迟落库（pendingGoalHistory + flush）
+//	├── deep_adapter_symphony.go     # 16.11b：Symphony 工具/rail/请求模型接线（Deep/Code）
 //	├── deep_adapter_interaction.go      # 交互会话生命周期（StartInteraction + 输出交接 handoff）
 //	├── goal_events.go                   # Goal 事件常量与工具定义（59 行）
 //	├── person_drove_turn.go             # 判定本轮是否由真人用户驱动（personDroveTurn + 终态归因）
@@ -70,6 +71,7 @@
 //	├── ctime_windows.go               # fileCTimeMs（Windows 回退 mtime）
 //	├── workspace_panel_adapter.go     # 27-A B2：_handle_workspace 四方法分发
 //	├── code_adapter.go           # CodeAdapter Code 模式适配器 + 可选接口委托
+//	├── code_adapter_symphony.go  # 16.11b：Code plan 白名单（_CODE_PLAN_ALLOWED_TOOLS）
 //	├── session_input.go          # 补充输入适配面（QueuedSessionInput/EnqueueBoundSessionInput/两守卫 rail/账本；Python agent_adapter/session_input.py）
 //
 // 对应 Python 代码：jiuwenswarm/server/runtime/agent_adapter/interface_deep.py

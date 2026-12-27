@@ -265,6 +265,8 @@ func (r *ProjectMemoryRail) BeforeModelCall(ctx context.Context, cbc *agentinter
 // Python: ProjectMemoryRail.after_tool_call(ctx)
 func (r *ProjectMemoryRail) AfterToolCall(_ context.Context, cbc *agentinterfaces.AgentCallbackContext) error {
 	// Python: tool_name = str(getattr(ctx.inputs, "tool_name", "") or "").strip()
+	// after_tool_call 回调契约：框架统一传入 *interfaces.ToolCallInputs（ability_manager 构造），
+	// 其余类型按空工具名跳过，避免非常规输入 panic。
 	if cbc == nil || cbc.Inputs() == nil {
 		return nil
 	}

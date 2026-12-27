@@ -15,6 +15,8 @@
 //	├── lock.go         # repo_lock 仓库锁（进程内 + 跨进程双层，Python lock.py）
 //	├── flock_unix.go   # flock 跨进程锁 POSIX 侧（build tag !windows）
 //	├── flock_windows.go# flock 跨进程锁 Windows 侧（LockFileEx）
+//	├── filetime_unix.go   # 源文件 atime 读取（Unix）
+//	├── filetime_windows.go# 源文件 atime 读取（Windows）
 //	├── backend.go       # WorktreeBackend 接口 + GitBackend + 注册表
 //	├── manager.go       # WorktreeManager 核心逻辑
 //	├── notice.go        # BuildWorktreeNotice 上下文提示

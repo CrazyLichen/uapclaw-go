@@ -323,3 +323,22 @@ func TestGetSetSwarmSymphonyService(t *testing.T) {
 		t.Fatal("重置后应懒建新实例")
 	}
 }
+
+// TestSymphonyToolkit_GetTools_卡片ID稳定为工具名 Python make_tool 使用
+// ToolCard(id=name, name=name)；Go 必须稳定，供冷/热注册按 ID 幂等判重。
+func TestSymphonyToolkit_GetTools_卡片ID稳定为工具名(t *testing.T) {
+	tk := &SymphonyToolkit{}
+	cfg := map[string]any{"symphony": map[string]any{"enabled": true}}
+	first := tk.GetTools(context.Background(), cfg)
+	second := tk.GetTools(context.Background(), cfg)
+	if len(first) != 3 || len(second) != 3 {
+		t.Fatalf("应三工具: first=%d second=%d", len(first), len(second))
+	}
+	for i := range first {
+		want := first[i].Card().Name
+		if first[i].Card().ID != want || second[i].Card().ID != want {
+			t.Fatalf("卡片 ID 应稳定为 %q，实际 first=%q second=%q",
+				want, first[i].Card().ID, second[i].Card().ID)
+		}
+	}
+}

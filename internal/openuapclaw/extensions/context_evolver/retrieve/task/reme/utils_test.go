@@ -61,26 +61,32 @@ func TestParseJSONListResponse_InvalidJSON(t *testing.T) {
 // TestParseJSONField_JSONBlock 测试从 JSON 代码块解析字段
 func TestParseJSONField_JSONBlock(t *testing.T) {
 	response := "Here is the result:\n```json\n{\"rewritten_context\": \"Some rewritten text here\"}\n```"
-	result := ParseJSONField(response, "rewritten_context")
-	if result != "Some rewritten text here" {
-		t.Fatalf("期望 'Some rewritten text here'，实际 '%s'", result)
+	result, ok := ParseJSONField(response, "rewritten_context")
+	if !ok || result != "Some rewritten text here" {
+		t.Fatalf("期望 ok=true, 'Some rewritten text here'，实际 ok=%v,'%s'", ok, result)
 	}
 }
 
-// TestParseJSONField_PlainJSON 测试从纯 JSON 解析字段
 func TestParseJSONField_PlainJSON(t *testing.T) {
 	response := `{"rewritten_context": "Another rewritten text"}`
-	result := ParseJSONField(response, "rewritten_context")
-	if result != "Another rewritten text" {
-		t.Fatalf("期望 'Another rewritten text'，实际 '%s'", result)
+	result, ok := ParseJSONField(response, "rewritten_context")
+	if !ok || result != "Another rewritten text" {
+		t.Fatalf("期望 ok=true, 'Another rewritten text'，实际 ok=%v,'%s'", ok, result)
 	}
 }
 
-// TestParseJSONField_NotFound 测试字段不存在
 func TestParseJSONField_NotFound(t *testing.T) {
 	response := "```json\n{\"other_field\": \"value\"}\n```"
-	result := ParseJSONField(response, "rewritten_context")
-	if result != "" {
-		t.Fatalf("期望空字符串，实际 '%s'", result)
+	result, ok := ParseJSONField(response, "rewritten_context")
+	if ok || result != "" {
+		t.Fatalf("期望 ok=false, 空字符串，实际 ok=%v,'%s'", ok, result)
+	}
+}
+
+func TestParseJSONField_合法空字符串(t *testing.T) {
+	response := `{"rewritten_context": ""}`
+	result, ok := ParseJSONField(response, "rewritten_context")
+	if !ok || result != "" {
+		t.Fatalf("合法空串应返回 ok=true, ''，实际 ok=%v,'%s'", ok, result)
 	}
 }

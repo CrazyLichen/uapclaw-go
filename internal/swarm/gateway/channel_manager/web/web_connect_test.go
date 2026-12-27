@@ -191,6 +191,7 @@ func TestIsFullPayloadEvent_已知事件(t *testing.T) {
 	assert.True(t, isFullPayloadEvent("chat.interrupt_result"))
 	assert.True(t, isFullPayloadEvent("chat.error"))
 	assert.True(t, isFullPayloadEvent("chat.session_result"))
+	assert.True(t, isFullPayloadEvent("chat.symphony_status"))
 }
 
 func TestIsFullPayloadEvent_通配符前缀(t *testing.T) {

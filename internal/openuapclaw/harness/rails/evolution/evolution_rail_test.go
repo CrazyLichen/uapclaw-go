@@ -123,6 +123,17 @@ func TestBeforeInvoke_创建采集订阅(t *testing.T) {
 	assert.NotNil(t, rail.currentCapture.subscription)
 }
 
+func TestBeforeInvoke_缺少sessionID返回错误(t *testing.T) {
+	rail := NewEvolutionRail(noOpExtension{})
+	cbc := &agentinterfaces.AgentCallbackContext{}
+	cbc.SetInputs(&agentinterfaces.InvokeInputs{})
+
+	err := rail.BeforeInvoke(context.Background(), cbc)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "trajectory session_id is required")
+	assert.Nil(t, rail.currentCapture, "校验失败前不应创建采集")
+}
+
 func TestBeforeInvoke_每次invoke新订阅(t *testing.T) {
 	rail := NewEvolutionRail(noOpExtension{})
 	cbc := &agentinterfaces.AgentCallbackContext{}

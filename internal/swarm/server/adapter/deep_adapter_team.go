@@ -567,6 +567,22 @@ func (d *DeepAdapter) processTeamMessageStream(ctx context.Context, req *agentsc
 		return d.processTeamAttachOnlyStream(ctx, req, sessionID, channelID, teamManager)
 	}
 
+	// 16.11b: 对齐 Python team_helpers._start_team_stream_round:2804 ——
+	// 流开始前按当前配置同步团队观测 provider（enabled/evolution/trajectory_ui）。
+	if syncErr := team.SyncTeamObservability(); syncErr != nil {
+		logger.Error(logComponent).Err(syncErr).
+			Str("session_id", sessionID).Str("channel_id", channelID).
+			Msg("processTeamMessageStream: SyncTeamObservability failed")
+		ch <- &agentschema.AgentResponseChunk{
+			RequestID: req.RequestID, ChannelID: channelID,
+			Payload:    map[string]any{"event_type": "chat.error", "error": syncErr.Error()},
+			IsComplete: false,
+		}
+		ch <- &agentschema.AgentResponseChunk{RequestID: req.RequestID, ChannelID: channelID, IsComplete: true}
+		close(ch)
+		return ch, nil
+	}
+
 	// 步骤 3: S-04——等待该 session 的 pending shutdown 清理完成（最多 15s）。
 	// 对齐 Python team_helpers.py L624-635：前一个 team session 全员 shutdown 后
 	// 清理（远程成员 bootstrap 清理）未完成时，等待其结束再继续，避免新请求

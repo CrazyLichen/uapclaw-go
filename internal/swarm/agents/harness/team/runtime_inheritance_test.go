@@ -19,6 +19,7 @@ import (
 	saprompt "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/prompts"
 	agentschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/schema"
 	hinterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/interfaces"
+	ce "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/context_engineer"
 	hschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/schema"
 )
 
@@ -406,6 +407,18 @@ func TestFilterInheritableAbilityCards_白名单过滤(t *testing.T) {
 }
 
 // TestBuildContextProcessorRail_四段配置 按序构造 ProcessorSpec。
+func hasProcessorType(rail *ce.ContextProcessorRail, typeName string) bool {
+	if rail == nil {
+		return false
+	}
+	for _, name := range rail.UserProcessorTypes() {
+		if name == typeName {
+			return true
+		}
+	}
+	return false
+}
+
 func TestBuildContextProcessorRail_四段配置(t *testing.T) {
 	cfg := map[string]any{"react": map[string]any{"context_engine_config": map[string]any{
 		"message_summary_offloader_config": map[string]any{"threshold": 10},
@@ -415,7 +428,9 @@ func TestBuildContextProcessorRail_四段配置(t *testing.T) {
 	if rail == nil {
 		t.Fatalf("rail should not be nil")
 	}
-	// 内部 userProcessors 无法直接断言，通过日志路径覆盖；此处验证不 panic 且返回实例
+	if !hasProcessorType(rail, "SymphonyRetrievalCompactProcessor") {
+		t.Fatalf("应包含 SymphonyRetrievalCompactProcessor，实际 %v", rail.UserProcessorTypes())
+	}
 }
 
 // TestBuildContextProcessorRail_空配置 preset 实例。
@@ -423,6 +438,9 @@ func TestBuildContextProcessorRail_空配置(t *testing.T) {
 	rail := BuildContextProcessorRail(nil)
 	if rail == nil {
 		t.Fatalf("rail should not be nil for nil config")
+	}
+	if !hasProcessorType(rail, "SymphonyRetrievalCompactProcessor") {
+		t.Fatalf("应包含 SymphonyRetrievalCompactProcessor，实际 %v", rail.UserProcessorTypes())
 	}
 }
 

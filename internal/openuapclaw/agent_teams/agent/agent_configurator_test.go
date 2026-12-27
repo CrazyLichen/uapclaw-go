@@ -2,16 +2,20 @@ package agent
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	agentteams "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams"
 	harness "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/harness"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/messager"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/models"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/rails"
 	atschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/schema"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/team_workspace"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/tools"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/tools/database"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/tracker"
@@ -498,6 +502,38 @@ func TestAgentConfigurator_CreateWorkspaceManager(t *testing.T) {
 	c := NewAgentConfigurator(card)
 	result := c.CreateWorkspaceManager(atschema.NewTeamAgentSpec(), atschema.TeamRuntimeContext{})
 	assert.Nil(t, result)
+}
+
+func TestAgentConfigurator_CreateWorkspaceManager_TeamName兜底spec(t *testing.T) {
+	teamName := "cfg-workspace-name-fallback-test"
+	c := NewAgentConfigurator(agentschema.NewAgentCard())
+	spec := atschema.NewTeamAgentSpec()
+	spec.TeamName = teamName
+	spec.Workspace = &team_workspace.TeamWorkspaceConfig{Enabled: true}
+	_ = os.RemoveAll(agentteams.TeamHome(teamName))
+	t.Cleanup(func() { _ = os.RemoveAll(agentteams.TeamHome(teamName)) })
+
+	manager := c.CreateWorkspaceManager(spec, atschema.TeamRuntimeContext{})
+	require.NotNil(t, manager)
+	expected := filepath.Join(agentteams.TeamHome(teamName), "team-workspace")
+	assert.Equal(t, expected, manager.WorkspacePath())
+	if _, err := os.Stat(expected); err != nil {
+		t.Fatalf("应按 spec.TeamName 创建目录 %s: %v", expected, err)
+	}
+}
+
+func TestAgentConfigurator_BuildMemoryManager_NilHarness不panic(t *testing.T) {
+	c := NewAgentConfigurator(agentschema.NewAgentCard())
+	spec := atschema.NewTeamAgentSpec()
+	memCfg := atschema.NewTeamMemoryConfig()
+	memCfg.Enabled = true
+	spec.Memory = &memCfg
+
+	var mgr any
+	require.NotPanics(t, func() {
+		mgr = c.BuildMemoryManager(spec, atschema.TeamRuntimeContext{}, atschema.DeepAgentSpec{}, "en", "member-1")
+	})
+	assert.NotNil(t, mgr)
 }
 
 // TestAgentConfigurator_CreateWorktreeManager 测试无 panic

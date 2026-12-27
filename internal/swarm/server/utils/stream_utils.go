@@ -201,6 +201,16 @@ func ParseStreamChunk(output *stream.OutputSchema, usage *UsageAccumulator, emit
 		}
 		return map[string]any{"event_type": "chat.final", "content": content}
 
+	case "chat.symphony_status":
+		// Python: interface_deep.py:21374-21380 原样展开 payload；
+		// Go PayloadToMapChecked 已把非法 payload 在入口丢弃并记日志。
+		statusResult := map[string]any{"event_type": "chat.symphony_status"}
+		for k, v := range payload {
+			statusResult[k] = SerializeValue(v)
+		}
+		statusResult["event_type"] = "chat.symphony_status"
+		return statusResult
+
 	case "tool_call":
 		// Python: L5068-5072
 		toolInfo := payload
@@ -274,8 +284,13 @@ func ParseStreamChunk(output *stream.OutputSchema, usage *UsageAccumulator, emit
 		} else if ro2, ok := resultInfo["rawOutput"]; ok {
 			result["raw_output"] = ro2
 		}
-		// success/status/is_error/summary 字段提取
-		for _, key := range []string{"success", "status", "is_error", "summary"} {
+		// 字段并集：interface_deep.py:21239-21285（含 error/reviewer_metadata）
+		// + stream_utils.py:460-490；raw_output 已保留（planned_graph 在其内）。
+		for _, key := range []string{
+			"rendered_result", "success", "status", "is_error", "error",
+			"summary", "reviewer_metadata", "graph_status", "graph_build",
+			"direct_display", "display_format", "mermaid",
+		} {
 			if v, exists := resultInfo[key]; exists {
 				result[key] = v
 			}

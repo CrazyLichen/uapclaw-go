@@ -86,14 +86,14 @@ const (
 
 // NewLoadPlaybookOp 创建 playbook 加载操作。
 func NewLoadPlaybookOp(sc *cecontext.ServiceContext) *LoadPlaybookOp {
-	return &LoadPlaybookOp{OpBase: *op.NewOpBase(sc)}
+	return &LoadPlaybookOp{OpBase: *op.NewNamedOpBase(sc, "LoadPlaybookOp", nil)}
 }
 
 // NewReflectOp 创建单轨迹反思操作。
 // 对齐 Python ReflectOp(use_ground_truth)。
 func NewReflectOp(sc *cecontext.ServiceContext, useGroundTruth bool) *ReflectOp {
 	return &ReflectOp{
-		OpBase:         *op.NewOpBase(sc),
+		OpBase:         *op.NewNamedOpBase(sc, "ReflectOp", map[string]any{"use_ground_truth": useGroundTruth}),
 		useGroundTruth: useGroundTruth,
 	}
 }
@@ -102,19 +102,19 @@ func NewReflectOp(sc *cecontext.ServiceContext, useGroundTruth bool) *ReflectOp 
 // 对齐 Python ParallelReflectOp(use_ground_truth)。
 func NewParallelReflectOp(sc *cecontext.ServiceContext, useGroundTruth bool) *ParallelReflectOp {
 	return &ParallelReflectOp{
-		OpBase:         *op.NewOpBase(sc),
+		OpBase:         *op.NewNamedOpBase(sc, "ParallelReflectOp", map[string]any{"use_ground_truth": useGroundTruth}),
 		useGroundTruth: useGroundTruth,
 	}
 }
 
 // NewCurateOp 创建单轨迹策展操作。
 func NewCurateOp(sc *cecontext.ServiceContext) *CurateOp {
-	return &CurateOp{OpBase: *op.NewOpBase(sc)}
+	return &CurateOp{OpBase: *op.NewNamedOpBase(sc, "CurateOp", nil)}
 }
 
 // NewParallelCurateOp 创建多轨迹策展操作。
 func NewParallelCurateOp(sc *cecontext.ServiceContext) *ParallelCurateOp {
-	return &ParallelCurateOp{OpBase: *op.NewOpBase(sc)}
+	return &ParallelCurateOp{OpBase: *op.NewNamedOpBase(sc, "ParallelCurateOp", nil)}
 }
 
 // NewApplyDeltaOp 应用 playbook 变更操作。
@@ -124,7 +124,7 @@ func NewApplyDeltaOp(sc *cecontext.ServiceContext, maxBullets int) *ApplyDeltaOp
 		maxBullets = 50
 	}
 	return &ApplyDeltaOp{
-		OpBase:     *op.NewOpBase(sc),
+		OpBase:     *op.NewNamedOpBase(sc, "ApplyDeltaOp", map[string]any{"max_bullets": maxBullets}),
 		maxBullets: maxBullets,
 	}
 }
@@ -132,15 +132,27 @@ func NewApplyDeltaOp(sc *cecontext.ServiceContext, maxBullets int) *ApplyDeltaOp
 // NewPersistMemoryOp 创建 ACE 记忆持久化操作。
 // 对齐 Python PersistMemoryOp(persist_type, persist_path, milvus_host, milvus_port, milvus_collection)。
 func NewPersistMemoryOp(sc *cecontext.ServiceContext, helper *cepersistence.MemoryPersistenceHelper) *PersistMemoryOp {
+	params := map[string]any{
+		"persist_type": "auto", "persist_path": "./memories/{algo_name}/{user_id}.json",
+		"milvus_host": "localhost", "milvus_port": 19530, "milvus_collection": "vector_nodes",
+	}
+	if helper != nil {
+		params = map[string]any{
+			"persist_type": helper.PersistType(), "persist_path": helper.PersistPath(),
+			"milvus_host": helper.MilvusHost(), "milvus_port": helper.MilvusPort(),
+			"milvus_collection": helper.MilvusCollection(),
+		}
+	}
 	return &PersistMemoryOp{
-		OpBase: *op.NewOpBase(sc),
+		OpBase: *op.NewNamedOpBase(sc, "PersistMemoryOp", params),
 		helper: helper,
 	}
 }
 
 // Execute 执行 playbook 加载。
 // 对齐 Python LoadPlaybookOp.async_execute(context)。
-func (o *LoadPlaybookOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) error {
+func (o *LoadPlaybookOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) (err error) {
+	defer o.Trace(&err)()
 	vectorStore := o.VectorStore()
 	if vectorStore == nil {
 		return fmt.Errorf("vector store not configured in ServiceContext")
@@ -214,7 +226,8 @@ func (o *LoadPlaybookOp) Execute(ctx context.Context, rc *cecontext.RuntimeConte
 
 // Execute 执行单轨迹反思。
 // 对齐 Python ReflectOp.async_execute(context)。
-func (o *ReflectOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) error {
+func (o *ReflectOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) (err error) {
+	defer o.Trace(&err)()
 	// 对齐 Python: 检查 matts 值，非 none/sequential 时跳过
 	matts, _ := cecontext.GetTyped[string](rc, "matts")
 	if matts != "none" && matts != "sequential" {
@@ -299,7 +312,8 @@ func (o *ReflectOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) e
 
 // Execute 执行多轨迹反思。
 // 对齐 Python ParallelReflectOp.async_execute(context)。
-func (o *ParallelReflectOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) error {
+func (o *ParallelReflectOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) (err error) {
+	defer o.Trace(&err)()
 	// 对齐 Python: 检查 matts 值，非 parallel/combined 时跳过
 	matts, _ := cecontext.GetTyped[string](rc, "matts")
 	if matts != "parallel" && matts != "combined" {
@@ -393,7 +407,8 @@ func (o *ParallelReflectOp) Execute(ctx context.Context, rc *cecontext.RuntimeCo
 
 // Execute 执行单轨迹策展。
 // 对齐 Python CurateOp.async_execute(context)。
-func (o *CurateOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) error {
+func (o *CurateOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) (err error) {
+	defer o.Trace(&err)()
 	// 对齐 Python: 检查 matts 值，非 none/sequential 时跳过
 	matts, _ := cecontext.GetTyped[string](rc, "matts")
 	if matts != "none" && matts != "sequential" {
@@ -474,7 +489,8 @@ func (o *CurateOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) er
 
 // Execute 执行多轨迹策展。
 // 对齐 Python ParallelCurateOp.async_execute(context)。
-func (o *ParallelCurateOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) error {
+func (o *ParallelCurateOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) (err error) {
+	defer o.Trace(&err)()
 	// 对齐 Python: 检查 matts 值，非 parallel/combined 时跳过
 	matts, _ := cecontext.GetTyped[string](rc, "matts")
 	if matts != "parallel" && matts != "combined" {
@@ -564,7 +580,8 @@ func (o *ParallelCurateOp) Execute(ctx context.Context, rc *cecontext.RuntimeCon
 
 // Execute 执行 playbook 变更应用。
 // 对齐 Python ApplyDeltaOp.async_execute(context)。
-func (o *ApplyDeltaOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) error {
+func (o *ApplyDeltaOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) (err error) {
+	defer o.Trace(&err)()
 	delta, _ := rc.Get("delta").(*DeltaBatch)
 	playbook, playbookOK := rc.Get("playbook").(*Playbook)
 	if !playbookOK && rc.Get("playbook") != nil {
@@ -768,7 +785,8 @@ func (o *ApplyDeltaOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext
 
 // Execute 执行 ACE 记忆持久化。
 // 对齐 Python PersistMemoryOp.async_execute(context)。
-func (o *PersistMemoryOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) error {
+func (o *PersistMemoryOp) Execute(ctx context.Context, rc *cecontext.RuntimeContext) (err error) {
+	defer o.Trace(&err)()
 	userID, _ := cecontext.GetTyped[string](rc, "user_id")
 	if userID == "" {
 		userID = "default"

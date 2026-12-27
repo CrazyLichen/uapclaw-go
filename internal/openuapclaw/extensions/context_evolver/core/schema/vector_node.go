@@ -16,7 +16,7 @@ type VectorNode struct {
 	// Content 文本内容（用于 embedding）
 	Content string `json:"content"`
 	// Embedding 向量嵌入
-	Embedding []float64 `json:"embedding,omitempty"`
+	Embedding []float64 `json:"embedding"`
 	// Metadata 附加元数据
 	Metadata map[string]any `json:"metadata"`
 }
@@ -84,14 +84,16 @@ func VectorNodeFromDict(data map[string]any) (*VectorNode, error) {
 
 // ToDict 转换为字典。
 // 对齐 Python VectorNode.to_dict()，调用 Pydantic model_dump()。
-// embedding 和 metadata 为空时不输出对应字段。
+// embedding 始终输出（nil→null，空切片→[]）。
 func (n *VectorNode) ToDict() map[string]any {
-	dict := map[string]any{
-		"id":      n.ID,
-		"content": n.Content,
-	}
+	var embedding any
 	if n.Embedding != nil {
-		dict["embedding"] = n.Embedding
+		embedding = n.Embedding
+	}
+	dict := map[string]any{
+		"id":        n.ID,
+		"content":   n.Content,
+		"embedding": embedding,
 	}
 	if n.Metadata != nil {
 		dict["metadata"] = n.Metadata

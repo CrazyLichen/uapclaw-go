@@ -333,6 +333,35 @@ func TestRerankMemoryOp_解析失败用原顺序(t *testing.T) {
 
 // ──────────────────────────── RewriteMemoryOp 测试 ────────────────────────────
 
+// TestRerankMemoryOp_解析失败仍截断 测试解析失败保留原顺序并截断到 topKRerank
+func TestRerankMemoryOp_解析失败仍截断(t *testing.T) {
+	llmResponse := "This is not valid JSON for reranking"
+	sc := newTestServiceContextWithLLM(llmResponse)
+	op := NewRerankMemoryOp(sc, true, 1)
+	rc := cecontext.NewRuntimeContext()
+	rc.Set("query", "test query")
+	rc.Set("retrieved_memories", []ceschema.MemoryItem{
+		ceschema.ReMeRetrievedMemory{WhenToUse: "when A", Content: "content A"},
+		ceschema.ReMeRetrievedMemory{WhenToUse: "when B", Content: "content B"},
+		ceschema.ReMeRetrievedMemory{WhenToUse: "when C", Content: "content C"},
+	})
+
+	if err := op.Execute(context.Background(), rc); err != nil {
+		t.Fatalf("执行失败: %v", err)
+	}
+	retrieved, ok := cecontext.GetTyped[[]ceschema.MemoryItem](rc, "retrieved_memories")
+	if !ok {
+		t.Fatal("retrieved_memories 未设置")
+	}
+	if len(retrieved) != 1 {
+		t.Fatalf("解析失败也应截断到 topKRerank=1，实际 %d", len(retrieved))
+	}
+	first, ok := retrieved[0].(ceschema.ReMeRetrievedMemory)
+	if !ok || first.WhenToUse != "when A" {
+		t.Fatalf("应保留原顺序第一条，实际 %+v", retrieved[0])
+	}
+}
+
 // TestRewriteMemoryOp_正常改写 测试正常 LLM 改写
 func TestRewriteMemoryOp_正常改写(t *testing.T) {
 	llmResponse := "```json\n{\"rewritten_context\": \"A cohesive rewritten guidance\"}\n```"
@@ -356,6 +385,29 @@ func TestRewriteMemoryOp_正常改写(t *testing.T) {
 	}
 	if memStr != "A cohesive rewritten guidance" {
 		t.Fatalf("期望 'A cohesive rewritten guidance'，实际 '%s'", memStr)
+	}
+}
+
+// TestRewriteMemoryOp_合法空字符串 测试解析到空字符串时不回退原文
+func TestRewriteMemoryOp_合法空字符串(t *testing.T) {
+	llmResponse := `{"rewritten_context": ""}`
+	sc := newTestServiceContextWithLLM(llmResponse)
+	op := NewRewriteMemoryOp(sc, true)
+	rc := cecontext.NewRuntimeContext()
+	rc.Set("query", "test query")
+	rc.Set("retrieved_memories", []ceschema.MemoryItem{
+		ceschema.ReMeRetrievedMemory{WhenToUse: "when A", Content: "content A"},
+	})
+
+	if err := op.Execute(context.Background(), rc); err != nil {
+		t.Fatalf("执行失败: %v", err)
+	}
+	memStr, ok := cecontext.GetTyped[string](rc, "memory_string")
+	if !ok {
+		t.Fatal("memory_string 未设置")
+	}
+	if memStr != "" {
+		t.Fatalf("合法空串应写回空字符串，实际 %q", memStr)
 	}
 }
 

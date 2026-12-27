@@ -44,6 +44,7 @@ import (
 	commmem "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/memory"
 	commonprompt "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/prompt"
 	commrails "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/rails"
+	symphonyrails "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/rails/symphony"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/recommendation"
 	swarmtools "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/tools"
 	cronbridge "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/tools/cron"
@@ -292,6 +293,14 @@ type DeepAdapter struct {
 	// subagentRail 子代理护栏
 	// ✅ 已回填：SubagentRail（对齐 Python: _subagent_rail: SubagentRail | None）
 	subagentRail *subagent.SubagentRail
+	// symphonyTools Symphony 三编排工具实例（Python: interface_deep.py:2142）
+	symphonyTools []tool.Tool
+	// symphonyToolsRegistered 三工具是否已注册（热同步判重，Python :2143）
+	symphonyToolsRegistered bool
+	// symphonyOrchestrationRail Symphony 编排 rail（Python :2146）
+	symphonyOrchestrationRail *symphonyrails.SymphonyOrchestrationRail
+	// symphonyGraphEvolutionRail Symphony 执行图演进 rail（Python :2065）
+	symphonyGraphEvolutionRail *evolution.SymphonyGraphEvolutionRail
 	// permissionRail 权限护栏
 	// ✅ 已回填：PermissionInterruptRail（对齐 Python: _permission_rail: PermissionInterruptRail | None）
 	permissionRail sainterfaces.AgentRail
@@ -1233,6 +1242,8 @@ func (d *DeepAdapter) ReloadAgentConfig(ctx context.Context, configBase map[stri
 	// Python: self._sync_multimodal_tools_for_runtime() + self._sync_paid_search_tool_for_runtime()
 	d.syncMultimodalToolsForRuntime(ctx)
 	d.syncPaidSearchToolForRuntime()
+	// 16.11b: 对齐 Python interface_deep.py:13662 _sync_symphony_tools_for_runtime
+	d.syncSymphonyToolsForRuntime(configBase)
 
 	// 步骤 8.6: ACP filesystem rail 注销
 	// Python: if not self._filesystem_rail_enabled_for_profile() and self._filesystem_rail is not None:
@@ -1513,6 +1524,8 @@ func (d *DeepAdapter) ProcessMessageImpl(ctx context.Context, req *schema.AgentR
 	if mErr != nil {
 		return nil, mErr
 	}
+	// 16.11b: 请求级模型引用注入（Python: interface_deep.py:18361）
+	inputs = d.withSymphonyRequestModel(inputs, resolvedModel)
 	d.applyModelToReactAgent(resolvedModel)
 
 	// 步骤 14: mark_session_active
@@ -1935,6 +1948,8 @@ func (d *DeepAdapter) ProcessMessageStreamImpl(ctx context.Context, req *schema.
 	if mErr != nil {
 		return nil, mErr
 	}
+	// 16.11b: 请求级模型引用注入（Python: interface_deep.py:19615）
+	inputs = d.withSymphonyRequestModel(inputs, resolvedModelStream)
 	d.applyModelToReactAgent(resolvedModelStream)
 
 	// 步骤 15: mark_session_active
