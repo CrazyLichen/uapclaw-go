@@ -71,6 +71,7 @@
 //	├── ctime_windows.go               # fileCTimeMs（Windows 回退 mtime）
 //	├── workspace_panel_adapter.go     # 27-A B2：_handle_workspace 四方法分发
 //	├── code_adapter.go           # CodeAdapter Code 模式适配器 + 可选接口委托
+//	├── code_adapter_symphony.go  # 16.11b：Code plan 白名单（_CODE_PLAN_ALLOWED_TOOLS）
 //	├── session_input.go          # 补充输入适配面（QueuedSessionInput/EnqueueBoundSessionInput/两守卫 rail/账本；Python agent_adapter/session_input.py）
 //
 // 对应 Python 代码：jiuwenswarm/server/runtime/agent_adapter/interface_deep.py
