@@ -4,6 +4,11 @@ import (
 	"testing"
 
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/evolution"
+	symphonyrails "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/rails/symphony"
+	swarmtools "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/tools"
+	swarmcommon "github.com/uapclaw/uapclaw-go/internal/swarm/common"
+	swarmsymphony "github.com/uapclaw/uapclaw-go/internal/swarm/runtime/symphony"
 )
 
 // TestCreateSymphonyTools_启用三工具且Stateless 验证 Python
@@ -107,5 +112,100 @@ func TestGetToolCards_冷启动含Symphony(t *testing.T) {
 		if !seen[name] {
 			t.Fatalf("getToolCards 缺少 Stateless Symphony 工具 %q", name)
 		}
+	}
+}
+
+// TestBuildSymphonyGraphEvolutionRail_门控 验证 enabled + flow.enabled 双开关。
+func TestBuildSymphonyGraphEvolutionRail_门控(t *testing.T) {
+	d := NewDeepAdapter()
+	d.setConfigSnapshots(map[string]any{}, map[string]any{
+		"symphony": map[string]any{"enabled": false},
+	})
+	if rail := d.buildSymphonyGraphEvolutionRail(); rail != nil {
+		t.Fatal("symphony 关闭时不应构造演进 rail")
+	}
+	d.setConfigSnapshots(map[string]any{}, map[string]any{
+		"symphony": map[string]any{
+			"enabled":   true,
+			"evolution": map[string]any{"flow": map[string]any{"enabled": false}},
+		},
+	})
+	if rail := d.buildSymphonyGraphEvolutionRail(); rail != nil {
+		t.Fatal("flow 关闭时不应构造演进 rail")
+	}
+}
+
+// TestBuildSymphonyOrchestrationRail_可构造 验证编排 rail 构造及配置回调。
+func TestBuildSymphonyOrchestrationRail_可构造(t *testing.T) {
+	d := NewDeepAdapter()
+	cfg := map[string]any{"symphony": map[string]any{"enabled": true}}
+	d.setConfigSnapshots(cfg, cfg)
+	rail := d.buildSymphonyOrchestrationRail(cfg)
+	if rail == nil {
+		t.Fatal("编排 rail 不应为 nil")
+	}
+}
+
+// withSymphonyTestModelConfig 注入含默认模型的全局配置读取缝（RuntimeFor 需要）。
+func withSymphonyTestModelConfig(t *testing.T) {
+	t.Helper()
+	swarmcommon.SetSymphonyConfigLoader(func() (map[string]any, error) {
+		return map[string]any{"models": map[string]any{"defaults": []any{
+			map[string]any{
+				"is_default": true,
+				"model_client_config": map[string]any{
+					"client_provider": "llm_OpenAI", "api_key": "k", "api_base": "http://127.0.0.1:1",
+				},
+				"model_config_obj": map[string]any{"model_name": "fake-model"},
+			},
+		}}}, nil
+	})
+	t.Cleanup(func() { swarmcommon.SetSymphonyConfigLoader(nil) })
+}
+
+// TestBuildAgentRails_挂载Symphony两rail 验证 skill rail 后顺序挂载。
+func TestBuildAgentRails_挂载Symphony两rail(t *testing.T) {
+	withSymphonyTestModelConfig(t)
+	prev := swarmtools.GetSwarmSymphonyService()
+	t.Cleanup(func() { swarmtools.SetSwarmSymphonyService(prev) })
+
+	root := t.TempDir()
+	scfg := swarmcommon.DefaultSymphonyConfig()
+	scfg.Enabled = true
+	scfg.Paths.GraphDir = root + "/graph"
+	scfg.Paths.SkillsRoot = root + "/skills"
+	scfg.Evolution.Flow.Enabled = true
+	svc := swarmsymphony.NewSwarmSymphonyService()
+	svc.ConfigProvider = func() (*swarmcommon.SymphonyConfig, error) { return scfg, nil }
+	t.Cleanup(func() { _ = svc.Close() })
+	swarmtools.SetSwarmSymphonyService(svc)
+
+	d := NewDeepAdapter()
+	cfgBase := map[string]any{
+		"symphony": map[string]any{
+			"enabled":   true,
+			"paths":     map[string]any{"skills_root": scfg.Paths.SkillsRoot, "graph_dir": scfg.Paths.GraphDir},
+			"evolution": map[string]any{"flow": map[string]any{"enabled": true}},
+		},
+	}
+	d.setConfigSnapshots(map[string]any{}, cfgBase)
+	railsList := d.buildAgentRails(map[string]any{}, cfgBase, "agent.work.plan")
+	if d.symphonyOrchestrationRail == nil {
+		t.Fatal("buildAgentRails 应挂载 SymphonyOrchestrationRail")
+	}
+	if d.symphonyGraphEvolutionRail == nil {
+		t.Fatal("buildAgentRails 应挂载 SymphonyGraphEvolutionRail")
+	}
+	found := map[string]bool{}
+	for _, r := range railsList {
+		switch r.(type) {
+		case *symphonyrails.SymphonyOrchestrationRail:
+			found["orch"] = true
+		case *evolution.SymphonyGraphEvolutionRail:
+			found["evo"] = true
+		}
+	}
+	if !found["orch"] || !found["evo"] {
+		t.Fatalf("railsList 缺少 Symphony rail: %v", found)
 	}
 }

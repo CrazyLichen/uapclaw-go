@@ -89,6 +89,17 @@ func (d *DeepAdapter) buildAgentRails(config map[string]any, configBase map[stri
 		railsList = append(railsList, skill)
 	}
 
+	// 步骤 3.5: Symphony rails — 对齐 Python interface_deep.py:11585-11596
+	// 位置在 skill_rail/skill_retrieval_prompt 之后、response_prompt 之前。
+	if sr := d.buildSymphonyOrchestrationRail(configBase); sr != nil {
+		d.symphonyOrchestrationRail = sr
+		railsList = append(railsList, sr)
+	}
+	if ger := d.buildSymphonyGraphEvolutionRail(); ger != nil {
+		d.symphonyGraphEvolutionRail = ger
+		railsList = append(railsList, ger)
+	}
+
 	// 步骤 4: responsePromptRail — Python: _response_prompt_rail
 	resp := d.buildResponsePromptRail()
 	if resp != nil {

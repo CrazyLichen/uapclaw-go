@@ -9,8 +9,11 @@ import (
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/tool"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/evolution"
+	symphonyrails "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/rails/symphony"
 	swarmtools "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/tools"
 	swarmcommon "github.com/uapclaw/uapclaw-go/internal/swarm/common"
+	swarmsymphony "github.com/uapclaw/uapclaw-go/internal/swarm/runtime/symphony"
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
@@ -44,4 +47,35 @@ func (d *DeepAdapter) syncSymphonyToolsForRuntime(configBase map[string]any) {
 		func() []tool.Tool { return d.createSymphonyTools(configBase) },
 		"symphony tools",
 	)
+}
+
+// buildSymphonyOrchestrationRail 构建 Symphony 编排 rail
+// （Python: _build_symphony_orchestration_rail，interface_deep.py:11283-11296）。
+func (d *DeepAdapter) buildSymphonyOrchestrationRail(configBase map[string]any) *symphonyrails.SymphonyOrchestrationRail {
+	return symphonyrails.NewSymphonyOrchestrationRail(configBase, d.configBaseSnapshot)
+}
+
+// buildSymphonyGraphEvolutionRail 构建单 Agent 执行图演进 rail
+// （Python: _build_symphony_graph_evolution_rail，interface_deep.py:11298-11318）。
+func (d *DeepAdapter) buildSymphonyGraphEvolutionRail() *evolution.SymphonyGraphEvolutionRail {
+	cfg, err := swarmcommon.LoadSymphonyConfig(d.configBaseSnapshot())
+	if err != nil {
+		logger.Warn(logComponent).Err(err).Msg("SymphonyGraphEvolutionRail config load failed")
+		return nil
+	}
+	if cfg == nil || !cfg.Enabled || !cfg.Evolution.Flow.Enabled {
+		return nil
+	}
+	rail, buildErr := swarmsymphony.BuildGraphEvolutionRail(context.Background(), swarmsymphony.GraphEvolutionRailParams{
+		Service:     swarmtools.GetSwarmSymphonyService(),
+		GraphDir:    cfg.Paths.GraphDir,
+		CaptureMode: "agent",
+		Model:       d.modelSnapshot(),
+		ChannelID:   func() string { return d.channelID },
+	})
+	if buildErr != nil {
+		logger.Warn(logComponent).Err(buildErr).Msg("SymphonyGraphEvolutionRail create failed")
+		return nil
+	}
+	return rail
 }
