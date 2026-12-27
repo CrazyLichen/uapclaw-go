@@ -295,12 +295,28 @@ func (d *DeepAdapter) GenerateRecap(ctx context.Context, sessionID string) (map[
 //  4. 审批事件 → 推送 approval + "end"，清理后返回
 //  5. outcome 事件 → hidden terminal 映射 + start/end，清理后返回
 //  6. 空闲超时 → 推送 "end" hidden timeout 消息，清理后返回
-func (d *DeepAdapter) watchEvolutionAndPush(ctx context.Context, sessionID string, channelID string, requestID string) error {
-	if d.skillEvolutionRail == nil {
+func (d *DeepAdapter) watchEvolutionAndPush(ctx context.Context, sessionID string, channelID string, requestID string) (err error) {
+	// M-02：入口取一次快照，全程用局部变量（字段可能在模式切换时被置 nil，
+	// 判空与解引用之间被改就是 nil 解引用；后台 goroutine panic 会终止进程）。
+	rail := d.skillEvolutionRailSnapshot()
+	if rail == nil {
 		return nil
 	}
+	// 后台 goroutine 兜底 recover：任何残留 panic 只记日志、不杀进程
+	// （对齐 Python asyncio task 异常只记在 task 上）
+	defer func() {
+		if r := recover(); r != nil {
+			logger.Error(logComponent).
+				Str("event_type", "evolution_watcher_panic").
+				Str("session_id", sessionID).
+				Str("request_id", requestID).
+				Str("panic", fmt.Sprint(r)).
+				Msg("evolution watcher panicked")
+			err = fmt.Errorf("evolution watcher panic: %v", r)
+		}
+	}()
 	// Python: if not getattr(self._skill_evolution_rail, "auto_scan", True): return
-	if !d.skillEvolutionRail.SignalTrigger() {
+	if !rail.SignalTrigger() {
 		return nil
 	}
 
@@ -329,10 +345,10 @@ func (d *DeepAdapter) watchEvolutionAndPush(ctx context.Context, sessionID strin
 
 	// 清理后台任务（对齐 Python: _cleanup_evolution_rail）
 	cleanupEvolutionRail := func() {
-		if d.skillEvolutionRail == nil {
+		if rail == nil {
 			return
 		}
-		if err := d.skillEvolutionRail.CleanupBackgroundTasks(); err != nil {
+		if err := rail.CleanupBackgroundTasks(); err != nil {
 			logger.Warn(logComponent).Err(err).Str("request_id", requestID).Str("session_id", sessionID).
 				Msg("evolution cleanup failed")
 		}
@@ -341,7 +357,7 @@ func (d *DeepAdapter) watchEvolutionAndPush(ctx context.Context, sessionID strin
 	active := false
 	lastEventAt := time.Now()
 	// Python: event_timeout_sec = resolve_evolution_event_timeout_sec(rail, fallback_sec=TEAM_EVOLUTION_EVENT_TIMEOUT_SEC)
-	eventTimeoutSec := d.skillEvolutionRail.GetEvolutionTotalTimeoutSecs()
+	eventTimeoutSec := rail.GetEvolutionTotalTimeoutSecs()
 	if eventTimeoutSec <= 0 {
 		eventTimeoutSec = evolutionlogic.TeamEvolutionEventTimeoutSec
 	} else {
@@ -353,11 +369,12 @@ func (d *DeepAdapter) watchEvolutionAndPush(ctx context.Context, sessionID strin
 
 	for {
 		// Python: if self._skill_evolution_rail is None: return
-		if d.skillEvolutionRail == nil {
+		// M-02：用入口快照（局部变量），不重读字段
+		if rail == nil {
 			return nil
 		}
 		// Python: if not getattr(..., "auto_scan", True): if active → push end hidden; cleanup; return
-		if !d.skillEvolutionRail.SignalTrigger() {
+		if !rail.SignalTrigger() {
 			if active {
 				pushStatus("end", evolutionlogic.TeamEvolutionHiddenStage, "")
 			}
@@ -374,7 +391,7 @@ func (d *DeepAdapter) watchEvolutionAndPush(ctx context.Context, sessionID strin
 		}
 
 		// S-03: 对齐 Python wait=False 非阻塞 drain
-		events := d.skillEvolutionRail.DrainPendingApprovalEvents(false, nil)
+		events := rail.DrainPendingApprovalEvents(false, nil)
 		if len(events) == 0 {
 			idleFor := time.Since(lastEventAt).Seconds()
 			if idleFor >= eventTimeoutSec {
@@ -553,7 +570,8 @@ func buildRecapPrompt(memory string) string {
 // ✅ 已回填（对齐 Python: _handle_evolution_approval()）
 // 根据 request_id 前缀路由到 SkillEvolutionRail.ApproveRecord / RejectRecord
 func (d *DeepAdapter) handleEvolutionApproval(ctx context.Context, requestID string, answers []ApprovalAnswer) bool {
-	if d.skillEvolutionRail == nil {
+	rail := d.skillEvolutionRailSnapshot()
+	if rail == nil {
 		logger.Warn(logComponent).Str("request_id", requestID).Msg("handleEvolutionApproval: SkillEvolutionRail not initialized")
 		return false
 	}
@@ -568,7 +586,7 @@ func (d *DeepAdapter) handleEvolutionApproval(ctx context.Context, requestID str
 		// 前端不感知 record_id：host 按索引映射回 record_id 后逐条回传；
 		// 无映射时保持 all-or-nothing（ApproveRecord variadic 空参 = None 语义）。
 		var approvedRecordIDs []string
-		recordIDs := d.skillEvolutionRail.PendingChangeRecordIDs(requestID)
+		recordIDs := rail.PendingChangeRecordIDs(requestID)
 		if recordIDs != nil {
 			selected := make([][]string, len(answers))
 			for i, ans := range answers {
@@ -579,7 +597,7 @@ func (d *DeepAdapter) handleEvolutionApproval(ctx context.Context, requestID str
 				approvedRecordIDs = ids
 			}
 		}
-		err := d.skillEvolutionRail.ApproveRecord(ctx, requestID, approvedRecordIDs...)
+		err := rail.ApproveRecord(ctx, requestID, approvedRecordIDs...)
 		if err != nil {
 			logger.Error(logComponent).Err(err).Str("request_id", requestID).Msg("handleEvolutionApproval: ApproveRecord failed")
 			return false
@@ -588,7 +606,7 @@ func (d *DeepAdapter) handleEvolutionApproval(ctx context.Context, requestID str
 		return true
 	}
 
-	err := d.skillEvolutionRail.RejectRecord(ctx, requestID)
+	err := rail.RejectRecord(ctx, requestID)
 	if err != nil {
 		logger.Error(logComponent).Err(err).Str("request_id", requestID).Msg("handleEvolutionApproval: RejectRecord failed")
 		return false

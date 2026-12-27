@@ -514,12 +514,13 @@ func (d *DeepAdapter) resolveSkillMode() string {
 // 只换 LLM 与 auto_save（读 react.evolution.auto_save）；signal_trigger 恒为
 // False 不从配置读取（Python 新版个人 rail 构造恒 False，无热更新点）。
 func (d *DeepAdapter) updateSkillEvolutionRail(configBase map[string]any) {
-	if d.skillEvolutionRail == nil {
+	rail := d.skillEvolutionRailSnapshot()
+	if rail == nil {
 		return
 	}
-	d.skillEvolutionRail.UpdateLLM(d.modelSnapshot(), d.defaultModelName)
+	rail.UpdateLLM(d.modelSnapshot(), d.defaultModelName)
 	autoSave := config.EvolutionAutoSaveEnabled(configBase)
-	d.skillEvolutionRail.SetAutoSave(autoSave)
+	rail.SetAutoSave(autoSave)
 	logger.Info(logComponent).
 		Str("model", d.defaultModelName).
 		Bool("auto_save", autoSave).
@@ -1748,7 +1749,7 @@ func (d *DeepAdapter) buildDynamicRail(methodName string, configBase map[string]
 		// 动态路径（code 模式 rails 配置点名）只负责构建并登记字段；
 		// 注册由本次 CreateDeepAgent 装配完成，装配后不变量成立。
 		if rail != nil {
-			d.skillEvolutionRail = rail
+			d.setSkillEvolutionRail(rail)
 		}
 		return rail
 	case "buildWorktreeRail":

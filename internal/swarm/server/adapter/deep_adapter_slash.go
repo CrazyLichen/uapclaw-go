@@ -45,9 +45,9 @@ func (d *DeepAdapter) handleSlashCommand(
 		// 生产 rail 的 store 根目录即 AgentSkillsDir（ensure/build 同源），
 		// 已挂 rail 时直接复用其根目录（测试替身注入自定义根目录也因此生效）。
 		skillsDir := workspace.AgentSkillsDir()
-		if d.skillEvolutionRail != nil && d.skillEvolutionRail.EvolutionStore() != nil &&
-			len(d.skillEvolutionRail.EvolutionStore().BaseDirs()) > 0 {
-			skillsDir = d.skillEvolutionRail.EvolutionStore().BaseDirs()[0]
+		if rail := d.skillEvolutionRailSnapshot(); rail != nil && rail.EvolutionStore() != nil &&
+			len(rail.EvolutionStore().BaseDirs()) > 0 {
+			skillsDir = rail.EvolutionStore().BaseDirs()[0]
 		}
 		result := HandleEvolutionSlashCommand(ctx, stripped, EvolutionSlashContext{
 			Mode:             mode,
@@ -91,7 +91,7 @@ func (d *DeepAdapter) ensureEvolutionRailForSlash(ctx context.Context, mode stri
 	// Python: 3. 配置并注册演进 rail 栈（含审查子 agent 重挂与引用刷新）
 	d.ensureActiveEvolutionRailsRegistered(ctx)
 	// Python: 4.
-	if d.skillEvolutionRail == nil {
+	if d.skillEvolutionRailSnapshot() == nil {
 		return "演进功能初始化失败。"
 	}
 	// Python: 5. skill_create rail 懒构建
@@ -159,14 +159,14 @@ func formatArchiveTimestamp(archive string) string {
 // ✅ 已回填（对齐 Python: _handle_governance_approval()）
 // 根据 request_id 前缀路由到 OnApproveSimplify / OnRejectSimplify
 func (d *DeepAdapter) handleGovernanceApproval(ctx context.Context, requestID string, answers []ApprovalAnswer, approvalType string) bool {
-	if d.skillEvolutionRail == nil {
+	if d.skillEvolutionRailSnapshot() == nil {
 		logger.Warn(logComponent).Str("request_id", requestID).Msg("handleGovernanceApproval: SkillEvolutionRail not initialized")
 		return false
 	}
 
 	switch approvalType {
 	case "approve":
-		result, err := d.skillEvolutionRail.OnApproveSimplify(ctx, requestID)
+		result, err := d.skillEvolutionRailSnapshot().OnApproveSimplify(ctx, requestID)
 		if err != nil {
 			logger.Error(logComponent).Err(err).Str("request_id", requestID).Msg("handleGovernanceApproval: OnApproveSimplify failed")
 			return false
@@ -176,7 +176,7 @@ func (d *DeepAdapter) handleGovernanceApproval(ctx context.Context, requestID st
 		}
 		return true
 	case "reject":
-		d.skillEvolutionRail.OnRejectSimplify(requestID)
+		d.skillEvolutionRailSnapshot().OnRejectSimplify(requestID)
 		logger.Info(logComponent).Str("request_id", requestID).Msg("handleGovernanceApproval: simplify rejected")
 		return true
 	default:
