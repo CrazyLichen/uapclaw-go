@@ -2,6 +2,7 @@ package evolution
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"testing"
 
@@ -12,6 +13,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/trajectory"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/stream"
 	agentinterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
 )
 
@@ -192,4 +194,124 @@ func TestDemand_并发同实例(t *testing.T) {
 func TestScopeProcessor_Demand懒构造(t *testing.T) {
 	rail := NewEvolutionRail(noOpExtension{})
 	assert.False(t, rail.scopeProcessor() == nil)
+}
+
+// TestSharedRail_并发会话采集隔离 共享 rail 两个会话并发 invoke 时，
+// 回调按 cbc 的 invoke 采集标记/会话定位各自的 capture 与 scope 窗口，
+// 一个会话收口不影响另一会话（对齐 Python _resolve_capture / ContextVar 隔离）。
+func TestSharedRail_并发会话采集隔离(t *testing.T) {
+	rail := NewEvolutionRail(noOpExtension{})
+	ctx := context.Background()
+	cbcA := agentinterfaces.NewAgentCallbackContext(nil,
+		&agentinterfaces.InvokeInputs{ConversationID: "sess-a"},
+		&fakeSessionFacade{sessionID: "sess-a"})
+	cbcB := agentinterfaces.NewAgentCallbackContext(nil,
+		&agentinterfaces.InvokeInputs{ConversationID: "sess-b"},
+		&fakeSessionFacade{sessionID: "sess-b"})
+
+	require.NoError(t, rail.BeforeInvoke(ctx, cbcA))
+	require.NoError(t, rail.BeforeInvoke(ctx, cbcB))
+	captureA := rail.captureForCallback(cbcA)
+	captureB := rail.captureForCallback(cbcB)
+	require.NotNil(t, captureA)
+	require.NotNil(t, captureB)
+	assert.NotSame(t, captureA, captureB)
+	assert.Equal(t, "sess-a", captureA.sessionID)
+	assert.Equal(t, "sess-b", captureB.sessionID)
+
+	trajA, err := trajectory.NewTestTrajectory("sess-a", map[string]any{},
+		[]trajectory.TestStep{{Kind: "tool", ToolName: "tool-a", CallResult: "ok"}})
+	require.NoError(t, err)
+	trajB, err := trajectory.NewTestTrajectory("sess-b", map[string]any{},
+		[]trajectory.TestStep{{Kind: "tool", ToolName: "tool-b", CallResult: "ok"}})
+	require.NoError(t, err)
+	require.NoError(t, func() error {
+		_, err := rail.mergeIncrement(captureA, trajA)
+		return err
+	}())
+	require.NoError(t, func() error {
+		_, err := rail.mergeIncrement(captureB, trajB)
+		return err
+	}())
+
+	windowA, err := rail.GetTrajectory("sess-a", "", "")
+	require.NoError(t, err)
+	require.NotNil(t, windowA)
+	windowB, err := rail.GetTrajectory("sess-b", "", "")
+	require.NoError(t, err)
+	require.NotNil(t, windowB)
+	assert.Len(t, trajectory.IterSpans(windowA), 1)
+	assert.Len(t, trajectory.IterSpans(windowB), 1)
+
+	// 会话 A 收口只释放 A 的采集，B 仍可解析且窗口不受影响。
+	require.NoError(t, rail.AfterInvoke(ctx, cbcA))
+	assert.Nil(t, rail.captureForCallback(cbcA))
+	assert.Same(t, captureB, rail.captureForCallback(cbcB))
+	windowB, err = rail.GetTrajectory("sess-b", "", "")
+	require.NoError(t, err)
+	require.NotNil(t, windowB)
+	assert.Len(t, trajectory.IterSpans(windowB), 1)
+
+	require.NoError(t, rail.AfterInvoke(ctx, cbcB))
+	assert.Nil(t, rail.currentCaptureSnapshot())
+}
+
+// TestSharedRail_并发多会话无串位 多会话并发 BeforeInvoke/合并/读取/收口
+// 不交叉污染（-race 下同时覆盖 activeCaptures/currentCapture/scopeWindows 锁）。
+func TestSharedRail_并发多会话无串位(t *testing.T) {
+	rail := NewEvolutionRail(noOpExtension{})
+	const sessions = 8
+	ctx := context.Background()
+	var started sync.WaitGroup
+	started.Add(sessions)
+	errCh := make(chan error, sessions)
+	var wg sync.WaitGroup
+	for i := 0; i < sessions; i++ {
+		sid := fmt.Sprintf("sess-conc-%d", i)
+		wg.Add(1)
+		go func(idx int, sessionID string) {
+			defer wg.Done()
+			cbc := agentinterfaces.NewAgentCallbackContext(nil,
+				&agentinterfaces.InvokeInputs{ConversationID: sessionID},
+				&fakeSessionFacade{sessionID: sessionID})
+			if err := rail.BeforeInvoke(ctx, cbc); err != nil {
+				started.Done()
+				errCh <- err
+				return
+			}
+			started.Done()
+			started.Wait()
+			capture := rail.captureForCallback(cbc)
+			if capture == nil || capture.sessionID != sessionID {
+				errCh <- fmt.Errorf("session %s resolved wrong capture: %+v", sessionID, capture)
+				return
+			}
+			traj, err := trajectory.NewTestTrajectory(sessionID, map[string]any{},
+				[]trajectory.TestStep{{Kind: "tool", ToolName: "tool-" + sessionID, CallResult: "ok"}})
+			if err != nil {
+				errCh <- err
+				return
+			}
+			if _, err := rail.mergeIncrement(capture, traj); err != nil {
+				errCh <- err
+				return
+			}
+			window, err := rail.GetTrajectory(sessionID, "", "")
+			if err != nil || window == nil || len(trajectory.IterSpans(window)) != 1 {
+				errCh <- fmt.Errorf("session %s window isolation failed err=%v window=%v", sessionID, err, window)
+				return
+			}
+			rail.EmitHostEvent(&stream.OutputSchema{Type: "test", Index: 0, Payload: map[string]any{"session": sessionID}})
+			if err := rail.AfterInvoke(ctx, cbc); err != nil {
+				errCh <- err
+				return
+			}
+		}(i, sid)
+	}
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		require.NoError(t, err)
+	}
+	_ = rail.DrainPendingHostEvents(false, nil)
 }

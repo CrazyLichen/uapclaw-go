@@ -11,7 +11,7 @@
 // NewEvolutionRail 缺省 InMemoryTrajectoryStore（既有拍板），不强制注入。
 // ②Python 子类覆写 _record_execution_increment/_on_after_invoke/uninit；
 // Go Final 回调设计下经 ext 包装（archiveExtension）+ 可选接口
-// ExecutionIncrementRecorder 分派（与 EvolutionRail ext 设计同源）。
+// executionIncrementRecorder 分派（与 EvolutionRail ext 设计同源）。
 
 package evolution
 
@@ -46,7 +46,7 @@ type archiveExtension struct {
 }
 
 var _ EvolutionExtension = (*archiveExtension)(nil)
-var _ ExecutionIncrementRecorder = (*archiveExtension)(nil)
+var _ executionIncrementRecorder = (*archiveExtension)(nil)
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 
@@ -69,22 +69,18 @@ func NewTrajectoryRail(opts ...EvolutionRailOption) *TrajectoryRail {
 // Python: TrajectoryRail.priority = 10
 func (r *TrajectoryRail) Priority() int { return 10 }
 
-// RecordExecutionIncrement 归档累积：选择本流未归档过的 spans 并累积。
-// Python: trajectory_rail.py:59 _record_execution_increment +
-// :69 _select_new_execution_spans（调用方持有 _execution_lock，检查与预留
-// 在并发 Agent invoke / Team run 下原子）。
-func (r *TrajectoryRail) RecordExecutionIncrement(increment *trajectory.Trajectory) {
-	if increment == nil {
+// recordExecutionIncrement 归档累积：选择本流未归档过的 spans 并累积。
+// Python: trajectory_rail.py:59 _record_execution_increment + :69
+// _select_new_execution_spans（调用方持有 _execution_lock，检查与预留在并发
+// Agent invoke / Team run 下原子；capture 由 drainForHook 显式传入）。
+func (r *TrajectoryRail) recordExecutionIncrement(capture *invokeCapture, increment *trajectory.Trajectory) {
+	if increment == nil || capture == nil {
 		return
 	}
 	r.executionMu.Lock()
 	defer r.executionMu.Unlock()
 	selected := r.selectNewExecutionSpans(increment)
 	if selected == nil {
-		return
-	}
-	capture := r.currentCapture
-	if capture == nil {
 		return
 	}
 	previous := r.executionAccumulators[capture]
@@ -184,8 +180,8 @@ func (r *TrajectoryRail) saveExecutionArchive(archive *trajectory.Trajectory, ca
 
 // archiveBeforeInvoke 清当前采集的归档累积器。
 // Python: trajectory_rail.py:51 before_invoke——pop(capture.subscription)。
-func (r *TrajectoryRail) archiveBeforeInvoke() {
-	capture := r.currentCapture
+func (r *TrajectoryRail) archiveBeforeInvoke(cbc *agentinterfaces.AgentCallbackContext) {
+	capture := r.captureForCallback(cbc)
 	if capture == nil {
 		return
 	}
@@ -196,8 +192,8 @@ func (r *TrajectoryRail) archiveBeforeInvoke() {
 
 // archiveAfterInvoke 弹出累积器并同步落盘（无累积器即无归档）。
 // Python: trajectory_rail.py:80 _on_after_invoke。
-func (r *TrajectoryRail) archiveAfterInvoke() {
-	capture := r.currentCapture
+func (r *TrajectoryRail) archiveAfterInvoke(cbc *agentinterfaces.AgentCallbackContext) {
+	capture := r.captureForCallback(cbc)
 	if capture == nil {
 		return
 	}
@@ -216,14 +212,14 @@ func (r *TrajectoryRail) archiveAfterInvoke() {
 // OnBeforeInvoke 清归档累积器后委托内层。
 // Python: trajectory_rail.py:51 before_invoke。
 func (e *archiveExtension) OnBeforeInvoke(ctx context.Context, cbc *agentinterfaces.AgentCallbackContext) error {
-	e.rail.archiveBeforeInvoke()
+	e.rail.archiveBeforeInvoke(cbc)
 	return e.inner.OnBeforeInvoke(ctx, cbc)
 }
 
-// RecordExecutionIncrement 归档累积委托（可选接口 ExecutionIncrementRecorder，
+// archiveExecutionIncrement 归档累积委托（可选接口 executionIncrementRecorder，
 // 经 ext 包装分派——Python _record_execution_increment 覆写等价物）。
-func (e *archiveExtension) RecordExecutionIncrement(increment *trajectory.Trajectory) {
-	e.rail.RecordExecutionIncrement(increment)
+func (e *archiveExtension) archiveExecutionIncrement(capture *invokeCapture, increment *trajectory.Trajectory) {
+	e.rail.recordExecutionIncrement(capture, increment)
 }
 
 // OnAfterModelCall 委托内层。
@@ -244,7 +240,7 @@ func (e *archiveExtension) OnAfterTaskIteration(ctx context.Context, cbc *agenti
 // OnAfterInvoke 同步落盘归档后委托内层。
 // Python: trajectory_rail.py:80 _on_after_invoke。
 func (e *archiveExtension) OnAfterInvoke(ctx context.Context, cbc *agentinterfaces.AgentCallbackContext) error {
-	e.rail.archiveAfterInvoke()
+	e.rail.archiveAfterInvoke(cbc)
 	return e.inner.OnAfterInvoke(ctx, cbc)
 }
 

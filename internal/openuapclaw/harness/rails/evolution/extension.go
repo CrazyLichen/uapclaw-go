@@ -58,14 +58,17 @@ type EvolutionExtension interface {
 	GetEvolutionTotalTimeoutSecs() float64
 }
 
-// ExecutionIncrementRecorder 可选扩展：执行增量归档记录。
+// executionIncrementRecorder 可选扩展：执行增量归档记录。
 // Python: evolution_rail.py:816 _record_execution_increment 覆写点——基类空
 // 实现，TrajectoryRail 覆写做归档累积。Go Final 回调设计下经可选接口断言
-// 分派（与 ext 接口同源偏差），实现方按需挂载。
-type ExecutionIncrementRecorder interface {
-	// RecordExecutionIncrement 收到一次增量轨迹（含带质量问题的增量，
-	// Python 注释：receives every normalizable increment）。
-	RecordExecutionIncrement(increment *trajectory.Trajectory)
+// 分派（与 ext 接口同源偏差），实现方按需挂载；capture 由 drainForHook
+// 解析后显式传入（对齐 Python _record_execution_increment(capture, increment)）。
+type executionIncrementRecorder interface {
+	// archiveExecutionIncrement 收到一次增量轨迹（含带质量问题的增量，
+	// Python 注释：receives every normalizable increment）。方法名不复用
+	// EvolutionRail.recordExecutionIncrement，避免嵌入基类的其他 rail 被
+	// 类型断言命中造成递归分派（Go 嵌入方法提升陷阱）。
+	archiveExecutionIncrement(capture *invokeCapture, increment *trajectory.Trajectory)
 }
 
 // CaptureIssueObserver 可选扩展：采集质量问题观察。

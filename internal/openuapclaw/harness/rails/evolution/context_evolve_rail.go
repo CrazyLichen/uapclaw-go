@@ -390,13 +390,7 @@ func (r *ContextEvolveRail) Close() {
 	}
 	pending := []*utils.BackgroundTask{}
 	if r.EvolutionRail != nil {
-		for task := range r.bgTasks {
-			select {
-			case <-task.Done():
-			default:
-				pending = append(pending, task)
-			}
-		}
+		pending = r.pendingBackgroundTasks()
 	}
 	if len(pending) == 0 {
 		r.releaseWriterSlot()

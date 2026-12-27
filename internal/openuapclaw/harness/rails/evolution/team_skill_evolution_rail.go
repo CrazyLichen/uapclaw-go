@@ -1439,17 +1439,18 @@ func (r *TeamSkillEvolutionRail) isActiveRequestSubject(ctx context.Context, ski
 // 无源引用（Python 全文 grep 0 命中），会话 ID 改经 currentCapture 承载
 // （before_invoke 登记的 scope 定位符）。
 func (r *TeamSkillEvolutionRail) currentBuilderSessionID() string {
-	if r.currentCapture == nil {
+	capture := r.currentCaptureSnapshot()
+	if capture == nil {
 		return ""
 	}
-	return r.currentCapture.sessionID
+	return capture.sessionID
 }
 
 // buildTrajectory 返回当前 scope 窗口投影。
 // 2026-12-20 22.8 采集面回收：窗口轨迹由 scope_windows 累积订阅增量承载
 // （Python: _project_window），builder 面同批删除。
 func (r *TeamSkillEvolutionRail) buildTrajectory() *trajectory.Trajectory {
-	traj, err := r.projectScopeWindow(r.currentCapture)
+	traj, err := r.projectScopeWindow(r.currentCaptureSnapshot())
 	if err != nil {
 		logger.Warn(logComponent).Err(err).Msg("[TeamSkillEvolutionRail] trajectory build failed")
 		return nil

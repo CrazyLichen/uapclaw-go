@@ -551,7 +551,7 @@ func (r *SymphonyGraphEvolutionRail) lifecycleCapture(
 	cbc *agentinterfaces.AgentCallbackContext,
 	routedCapture *invokeCapture,
 ) *invokeCapture {
-	current := r.currentCapture
+	current := r.currentCaptureSnapshot()
 	if r.symphonyActiveCapture(current) {
 		return current
 	}
@@ -582,7 +582,7 @@ func (r *SymphonyGraphEvolutionRail) lifecycleCapture(
 
 // cleanupSeed 无读回调对象地定位清理目标（Python _cleanup_seed）。
 func (r *SymphonyGraphEvolutionRail) cleanupSeed() *invokeCapture {
-	current := r.currentCapture
+	current := r.currentCaptureSnapshot()
 	if r.symphonyActiveCapture(current) {
 		return current
 	}
@@ -591,7 +591,7 @@ func (r *SymphonyGraphEvolutionRail) cleanupSeed() *invokeCapture {
 
 // OnBeforeInvoke ext 扩展点：建态 + 两 snapshot 冻结（Python _on_before_invoke）。
 func (r *SymphonyGraphEvolutionRail) OnBeforeInvoke(ctx context.Context, cbc *agentinterfaces.AgentCallbackContext) error {
-	capture := r.currentCapture
+	capture := r.captureForCallback(cbc)
 	if capture == nil || !r.symphonyActiveCapture(capture) {
 		return nil
 	}
@@ -1973,12 +1973,16 @@ func (r *SymphonyGraphEvolutionRail) OnAfterEvolutionTriggered(
 
 // CurrentCaptureSubscription 当前采集订阅句柄（集成装配只读面）。
 func (r *SymphonyGraphEvolutionRail) CurrentCaptureSubscription() *trajectory.SubscriptionHandle {
-	return r.currentCapture.subscription
+	capture := r.currentCaptureSnapshot()
+	if capture == nil {
+		return nil
+	}
+	return capture.subscription
 }
 
 // CurrentSymphonyState 当前采集 Symphony 状态（集成装配只读面）。
 func (r *SymphonyGraphEvolutionRail) CurrentSymphonyState() *symphonyInvokeState {
-	return r.symphonyState(r.currentCapture)
+	return r.symphonyState(r.currentCaptureSnapshot())
 }
 
 // SetMemberIDForTest 成员身份设置（测试/装配诊断用）。

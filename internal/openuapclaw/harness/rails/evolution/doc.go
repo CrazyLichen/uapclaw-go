@@ -23,7 +23,7 @@
 //	├── contracts.go                    # 契约类型 + ApprovalManager 接口
 //	├── approval_events.go              # 审批事件构建函数（7 导出 + 1 非导出）
 //	├── approval_runtime.go             # EvolutionApprovalRuntime 结构体 + 4 方法
-//	├── extension.go                    # EvolutionExtension 接口（10 方法）+ ExecutionIncrementRecorder 可选接口 + noOpExtension 默认实现 + EvolutionTriggerPoint 枚举
+//	├── extension.go                    # EvolutionExtension 接口（10 方法）+ executionIncrementRecorder 可选接口 + noOpExtension 默认实现 + EvolutionTriggerPoint 枚举
 //	├── evolution_rail.go               # EvolutionRail 基类 + 构造选项 + 回调注册 + drainForHook（quality gate/missing_required_span/recordExecutionIncrement）+ 异步演化
 //	├── rail_scope.go                   # scope 窗口/订阅机械（订阅创建/退订 + mergeIncrement 窗口合并 + drainForHook 增量源=processor.Drain，22.8 采集面回收）
 //	├── context_evolution_rail.go       # ContextEvolutionRail 上下文演化轨道（Priority=50+记忆注入+自动总结）

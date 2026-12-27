@@ -623,6 +623,9 @@ func (c *AgentCallbackContext) SetExtra(key string, value any) {
 	mu := c.extraLock()
 	mu.Lock()
 	defer mu.Unlock()
+	if c.extra == nil {
+		c.extra = make(map[string]any)
+	}
 	c.extra[key] = value
 }
 
