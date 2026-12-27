@@ -82,6 +82,11 @@ func (m *mockRetrievedMemory) FormatMemoryString() string {
 	return m.text
 }
 
+// MemoryFields 实现 MemoryItem 统一字段视图。
+func (m *mockRetrievedMemory) MemoryFields() ceschema.MemoryFields {
+	return ceschema.MemoryFields{Content: m.text}
+}
+
 // ──────────────────────────── 构造测试 ────────────────────────────
 
 func TestNewContextEvolutionRail_默认值(t *testing.T) {

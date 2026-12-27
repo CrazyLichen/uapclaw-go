@@ -79,12 +79,12 @@ func MemoryFieldsFromEntry(entry MemoryInterface) MemoryFields {
 			return MemoryFields{}
 		}
 		return MemoryFields{
-			ID: m.ID, Content: strings.Join(m.Experience, "; "), Title: m.Description,
+			ID: m.ID, Content: joinNonEmptyExperience(m.Experience), Title: m.Description,
 			Query: m.Query, Experience: append([]string(nil), m.Experience...),
 		}
 	case CognitionMemory:
 		return MemoryFields{
-			ID: m.ID, Content: strings.Join(m.Experience, "; "), Title: m.Description,
+			ID: m.ID, Content: joinNonEmptyExperience(m.Experience), Title: m.Description,
 			Query: m.Query, Experience: append([]string(nil), m.Experience...),
 		}
 	default:
@@ -506,7 +506,7 @@ func (r *CognitionRetrieveRequest) UnmarshalJSON(data []byte) error {
 func (m CognitionRetrievedMemory) MemoryFields() MemoryFields {
 	return MemoryFields{
 		ID: m.ID, Title: m.Description, Query: m.Query,
-		Content: strings.Join(m.Experience, "; "), Experience: append([]string(nil), m.Experience...),
+		Content: joinNonEmptyExperience(m.Experience), Experience: append([]string(nil), m.Experience...),
 	}
 }
 
@@ -514,6 +514,17 @@ func (m CognitionRetrievedMemory) MemoryFields() MemoryFields {
 // Python: RetrieveResponse memory_string 构建口径
 func (m CognitionRetrievedMemory) FormatMemoryString() string {
 	return fmt.Sprintf("Query: %s\nDescription: %s\nExperience: %s", m.Query, m.Description, strings.Join(m.Experience, "; "))
+}
+
+// joinNonEmptyExperience 拼接非空 experience 条目（对齐 Python "; ".join(e for e in experience if e)）。
+func joinNonEmptyExperience(experience []string) string {
+	parts := make([]string, 0, len(experience))
+	for _, item := range experience {
+		if item != "" {
+			parts = append(parts, item)
+		}
+	}
+	return strings.Join(parts, "; ")
 }
 
 // ToVectorNode 将 CognitionMemory 转为 VectorNode。

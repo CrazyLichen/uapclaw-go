@@ -347,6 +347,10 @@ type TaskIterationInputs struct {
 	Result map[string]any
 	// Query 本次迭代的有效查询（before_task_iteration 钩子可修改）
 	Query string
+	// TaskStatus 可选的任务状态（resolved/failed/unknown）。
+	// Python TaskIterationInputs 无此声明字段，调用方可动态 setattr，TeamContextEvolutionRail
+	// 以 getattr(ctx.inputs, "task_status", None) 读取；Go 用显式字段承接同一语义。
+	TaskStatus string
 	// RetrievalQuery 专用检索查询，优先于 Query 用于记忆检索。
 	// Python: getattr(ctx.inputs, "retrieval_query", None) or query
 	// 由 trajectory_generator 在 self_refine 场景设置
