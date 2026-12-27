@@ -1,14 +1,15 @@
 package symphony
 
-// service_web_payload.go Web 图谱载荷（一比一对齐 service.py:1280 _web_graph_payload；
-// pack 段（pack_nodes/pack_edges/contains 边）依赖 server/runtime/skill/skillpack.py
-// 864 行——2026-12-20 拍板 ⤴️16.6b/skill 域，本批空数组承载，载荷形状不变）。
+// service_web_payload.go Web 图谱载荷（一比一对齐 service.py:1280 _web_graph_payload）。
+// 16.11c 回填 pack 段：扫描已安装 SkillPack 生成 pack_nodes / pack_edges（contains 边），
+// 成员不在主图时补成员技能节点（对齐 service.py:1355-1425）。
 
 import (
-	"sort"
+	"path/filepath"
 	"strings"
 
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/shared"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/skill/skillpack"
 )
 
 // WebGraphPayload 将公开能力图谱适配为 Skill Graph 面板消费形态
@@ -91,11 +92,65 @@ func WebGraphPayload(
 
 	graph := map[string]any{"nodes": nodes, "edges": edges}
 
-	// ⤴️16.6b/skill 域：pack 扫描段（service.py:1350-1405）依赖 skillpack.py
-	// 864 行（2026-12-20 拍板缓落）——pack_nodes/pack_edges 空数组承载
+	// 扫描已安装 SkillPack：图谱、技能页、执行禁用检查读取同一来源（service.py:1355-1425）
 	packNodes := []map[string]any{}
 	packEdges := []map[string]any{}
 	packMemberNodes := []map[string]any{}
+	skillsDir := skillsRoot
+	if skillsDir == "" {
+		skillsDir = filepath.Join(filepath.Dir(filepath.Dir(graphDir)), "skills")
+	}
+	for _, definition := range skillpack.ScanSkillpacks(skillsDir) {
+		packID := definition.Name
+		memberIDs := append([]string(nil), definition.Members...)
+		packNodeID := "pack:" + packID
+		description := definition.Description
+		if description == "" {
+			description = packID
+		}
+		labelSource := packID
+		if definition.DisplayName != nil && strings.TrimSpace(*definition.DisplayName) != "" {
+			labelSource = strings.TrimSpace(*definition.DisplayName)
+		}
+		label := labelSource
+		if runes := []rune(labelSource); len(runes) > 50 {
+			label = string(runes[:50]) + "..."
+		}
+		packDir := filepath.Join(skillsDir, packID)
+		packNodes = append(packNodes, map[string]any{
+			"id":    packNodeID,
+			"type":  "skill_pack",
+			"label": label,
+			"properties": map[string]any{
+				"pack_id":             packID,
+				"member_ids":          memberIDs,
+				"description":         description,
+				"task_description":    description,
+				"execution_narrative": skillpack.ReadSkillpackSection(packDir, "Execution Process"),
+			},
+		})
+		for _, memberID := range memberIDs {
+			memberRef := webNodeRefs[memberID]
+			if memberRef == "" {
+				memberRef = "skill:" + memberID
+				packMemberNodes = append(packMemberNodes, map[string]any{
+					"id":    memberRef,
+					"type":  "skill",
+					"label": memberID,
+					"properties": map[string]any{
+						"id":   memberID,
+						"name": memberID,
+					},
+				})
+			}
+			packEdges = append(packEdges, map[string]any{
+				"source":     packNodeID,
+				"target":     memberRef,
+				"type":       "contains",
+				"confidence": 1.0,
+			})
+		}
+	}
 
 	resultGraph := graph
 	existingNodeIDs := map[string]bool{}
@@ -109,6 +164,7 @@ func WebGraphPayload(
 			nodes = append(nodes, memberNode)
 		}
 	}
+	resultGraph["nodes"] = nodes
 	resultGraph["pack_nodes"] = packNodes
 	resultGraph["pack_edges"] = packEdges
 
@@ -142,6 +198,3 @@ func CapabilityIDOf(value any) string {
 func NormalizeCapabilityRef(value any) string {
 	return shared.NormalizeNameKey(CapabilityIDOf(value))
 }
-
-// sortedKeys 保留（诊断投影排序锚）。
-var _ = sort.Strings
