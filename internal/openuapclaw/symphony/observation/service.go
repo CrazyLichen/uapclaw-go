@@ -3,7 +3,9 @@ package observation
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"io/fs"
 	"sort"
 	"strings"
 	"sync"
@@ -59,10 +61,9 @@ type GraphObservationService struct {
 	closing      bool
 	workerWG     sync.WaitGroup
 
-	aggregateMu     sync.Mutex
-	staticIndexMu   sync.Mutex
-	staticIndexes   map[string]*StaticGraphIndex
-	staticClosingMu sync.Mutex
+	aggregateMu   sync.Mutex
+	staticIndexMu sync.Mutex
+	staticIndexes map[string]*StaticGraphIndex
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
@@ -97,7 +98,11 @@ func (s *GraphObservationService) Submit(value *GraphEvolutionInput) (*Observati
 		if currentErr != nil {
 			return nil, currentErr
 		}
-		_, reason, normalized = s.qualify(value, currentRevision, currentIndex)
+		var qualifyErr error
+		_, reason, normalized, qualifyErr = s.qualify(value, currentRevision, currentIndex)
+		if qualifyErr != nil {
+			return nil, qualifyErr
+		}
 		eligible = false
 		if reason == "" {
 			reason = "unknown_static_revision"
@@ -105,7 +110,11 @@ func (s *GraphObservationService) Submit(value *GraphEvolutionInput) (*Observati
 			reason = "unknown_static_revision," + reason
 		}
 	} else {
-		eligible, reason, normalized = s.qualify(value, value.GraphSnapshot.StaticRevision, staticIndex)
+		var qualifyErr error
+		eligible, reason, normalized, qualifyErr = s.qualify(value, value.GraphSnapshot.StaticRevision, staticIndex)
+		if qualifyErr != nil {
+			return nil, qualifyErr
+		}
 	}
 	appendResult, err := s.evidenceStore.Append(
 		value.GraphScopeID,
@@ -119,7 +128,9 @@ func (s *GraphObservationService) Submit(value *GraphEvolutionInput) (*Observati
 		return nil, err
 	}
 	if !appendResult.Duplicate {
-		s.schedule(value.GraphScopeID)
+		if err := s.schedule(value.GraphScopeID); err != nil {
+			return nil, err
+		}
 	}
 	status := "audit_only"
 	if appendResult.Duplicate {
@@ -353,21 +364,24 @@ func (s *GraphObservationService) removeTask(target *aggregateTask) {
 	}
 }
 
-func (s *GraphObservationService) schedule(scope string) {
+func (s *GraphObservationService) schedule(scope string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closing {
-		return
+		// Python: close() 后 executor.shutdown，submit 抛 RuntimeError
+		//（"cannot schedule new futures after shutdown"）。
+		return fmt.Errorf("cannot schedule new futures after shutdown: Symphony observation worker closed")
 	}
 	s.dirty[scope] = true
 	if s.scheduled[scope] {
-		return
+		return nil
 	}
 	s.scheduled[scope] = true
 	task := &aggregateTask{done: make(chan struct{})}
 	s.tasks = append(s.tasks, task)
 	s.queue = append(s.queue, queuedScope{scope: scope, task: task})
 	s.cond.Signal()
+	return nil
 }
 
 func (s *GraphObservationService) aggregate(graphScopeID string) (*GraphSnapshot, error) {
@@ -416,7 +430,7 @@ func (s *GraphObservationService) aggregate(graphScopeID string) (*GraphSnapshot
 	)
 }
 
-func (s *GraphObservationService) qualify(value *GraphEvolutionInput, staticRevision string, staticIndex *StaticGraphIndex) (bool, string, NormalizedEvidence) {
+func (s *GraphObservationService) qualify(value *GraphEvolutionInput, staticRevision string, staticIndex *StaticGraphIndex) (bool, string, NormalizedEvidence, error) {
 	reasons := []string{}
 	if value.Trace.Truncated {
 		reasons = append(reasons, "truncated_trace")
@@ -434,7 +448,9 @@ func (s *GraphObservationService) qualify(value *GraphEvolutionInput, staticRevi
 	if !staticIndex.ValidatesNodes(nodeIDs) {
 		reasons = append(reasons, "capability_identity_mismatch")
 	}
-	if snapshotReason := s.snapshotReferenceReason(value); snapshotReason != "" {
+	if snapshotReason, err := s.snapshotReferenceReason(value); err != nil {
+		return false, "", NormalizedEvidence{}, err
+	} else if snapshotReason != "" {
 		reasons = append(reasons, snapshotReason)
 	}
 	normalizedEdges := make([]NormalizedEdge, 0, len(value.ExecutionGraph.Edges))
@@ -502,24 +518,32 @@ func (s *GraphObservationService) qualify(value *GraphEvolutionInput, staticRevi
 		TaskClusterID:    value.Task.TaskClusterID,
 		Edges:            normalizedEdges,
 	}
-	return len(reasons) == 0, strings.Join(reasons, ","), normalized
+	return len(reasons) == 0, strings.Join(reasons, ","), normalized, nil
 }
 
-func (s *GraphObservationService) snapshotReferenceReason(value *GraphEvolutionInput) string {
+func (s *GraphObservationService) snapshotReferenceReason(value *GraphEvolutionInput) (string, error) {
 	if value.GraphSnapshot.MergedRevision == nil {
-		return ""
+		return "", nil
 	}
 	snapshot, err := s.revisionStore.ReadSnapshot(value.GraphScopeID, *value.GraphSnapshot.MergedRevision)
-	if err != nil || snapshot == nil {
-		return "unknown_merged_revision"
+	if err != nil {
+		// Python: 只吞 FileNotFoundError（service.py:314-322 `except FileNotFoundError`），
+		// 其余异常上抛。Go 的 ReadSnapshot 在 manifest 不存在时包装 fs.ErrNotExist。
+		if errors.Is(err, fs.ErrNotExist) {
+			return "unknown_merged_revision", nil
+		}
+		return "", err
+	}
+	if snapshot == nil {
+		return "unknown_merged_revision", nil
 	}
 	if snapshot.StaticRevision != value.GraphSnapshot.StaticRevision {
-		return "merged_static_revision_mismatch"
+		return "merged_static_revision_mismatch", nil
 	}
 	if snapshot.ObservationRevision != value.GraphSnapshot.ObservationRevision {
-		return "merged_observation_revision_mismatch"
+		return "merged_observation_revision_mismatch", nil
 	}
-	return ""
+	return "", nil
 }
 
 func edgeOutcome(value *GraphEvolutionInput, edgeSuccess *bool, edgeFailureDomain *FailureDomain) string {

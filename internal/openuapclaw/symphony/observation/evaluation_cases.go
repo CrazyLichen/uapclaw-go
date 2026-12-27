@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	"github.com/uapclaw/uapclaw-go/internal/common/utils"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/models"
 )
 
@@ -50,7 +51,7 @@ func (s *EvaluationCaseStore) Append(cases []models.EvaluationCase) error {
 	}
 	defer func() { _ = file.Close() }()
 	for i := range cases {
-		encoded, encodeErr := json.Marshal(cases[i])
+		encoded, encodeErr := utils.MarshalNoEscape(cases[i])
 		if encodeErr != nil {
 			return encodeErr
 		}

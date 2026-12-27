@@ -412,7 +412,10 @@ func (s *RevisionStore) ReadSnapshot(graphScopeID, mergedRevision string) (*Grap
 	if mergedRevision != "" {
 		manifestPath := filepath.Join(scopeRoot, "merged", mergedRevision, "manifest.json")
 		if info, statErr := os.Stat(manifestPath); statErr != nil || info.IsDir() {
-			return nil, fmt.Errorf("Unknown Symphony merged revision: %s", mergedRevision)
+			// 包装 fs.ErrNotExist 对齐 Python manifest_path.is_file() 为假时抛
+			// FileNotFoundError（service.py:184-185）；上层据此区分「版本不存在」
+			// 与其它读错误（见 snapshotReferenceReason）。
+			return nil, fmt.Errorf("Unknown Symphony merged revision: %s: %w", mergedRevision, fs.ErrNotExist)
 		}
 		pointer, err = readRevisionPointer(manifestPath)
 		if err != nil {
