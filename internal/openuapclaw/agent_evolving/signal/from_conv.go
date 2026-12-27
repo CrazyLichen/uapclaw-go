@@ -148,6 +148,7 @@ var dataFetchTools = map[string]bool{
 	"search": true, "web_search": true, "google_search": true, "bing_search": true,
 	"view_file": true, "read_file": true, "cat_file": true,
 	"list_directory": true, "ls": true, "get_url": true, "curl": true, "wget": true,
+	"ttse_consult": true,
 }
 
 // codeExecTools 代码执行工具集合。
@@ -473,6 +474,77 @@ func (d *ConversationSignalDetector) skilllessPatternFallback(text string) []*Ev
 	return []*EvolutionSignal{d.makeUserFeedbackSignal(text, "")}
 }
 
+// IsToolExecutionFailure 若工具输出匹配执行失败规则，返回摘录与 true。
+// 数据获取类工具跳过；命中失败词但为工具 schema dump 也跳过。
+// Python: from_conv.py:174-189 is_tool_execution_failure
+func IsToolExecutionFailure(content, toolName string) (string, bool) {
+	name := strings.ToLower(toolName)
+	if dataFetchTools[name] {
+		return "", false
+	}
+	match := findFailureKeywordIndex(content)
+	if match == nil {
+		return "", false
+	}
+	if toolSchemaPattern.MatchString(content) {
+		return "", false
+	}
+	return extractAroundMatch(content, match[0], match[1], 300, 300), true
+}
+
+// DetectToolErrorSignals 扫描消息列表中的工具 execution_failure 信号。
+// 当 tool 消息仅带 tool_call_id 时，从 assistant tool_calls 映射工具名。
+// Python: from_conv.py:192-226 detect_tool_error_signals
+func DetectToolErrorSignals(messages []map[string]any) []*EvolutionSignal {
+	signals := make([]*EvolutionSignal, 0)
+	toolCallIDToName := map[string]string{}
+	for _, msg := range messages {
+		role := getField[string](msg, "role", "")
+		toolCalls := getToolCalls(msg)
+		if role == "assistant" && len(toolCalls) > 0 {
+			for _, tc := range toolCalls {
+				tcID := fmt.Sprint(trajectory.ToolCallID(tc))
+				tcName := fmt.Sprint(trajectory.ToolCallName(tc))
+				if tcID == "<nil>" {
+					tcID = ""
+				}
+				if tcName == "<nil>" {
+					tcName = ""
+				}
+				if tcID != "" && tcName != "" {
+					toolCallIDToName[tcID] = tcName
+				}
+			}
+			continue
+		}
+		if role != "tool" && role != "function" {
+			continue
+		}
+		toolName := getField[string](msg, "name", "")
+		if toolName == "" {
+			toolName = getField[string](msg, "tool_name", "")
+		}
+		toolCallID := getField[string](msg, "tool_call_id", "")
+		if toolName == "" && toolCallID != "" {
+			toolName = toolCallIDToName[toolCallID]
+		}
+		content := fmt.Sprint(getField[any](msg, "content", ""))
+		if content == "<nil>" {
+			content = ""
+		}
+		excerpt, ok := IsToolExecutionFailure(content, toolName)
+		if !ok {
+			continue
+		}
+		opts := []SignalOption{WithSource("passive_conversation")}
+		if toolName != "" {
+			opts = append(opts, WithToolName(toolName))
+		}
+		signals = append(signals, MakeEvolutionSignal("execution_failure", "Troubleshooting", excerpt, opts...))
+	}
+	return signals
+}
+
 // MatchFailureKeywords 检查 content 是否包含失败关键词。
 // 导出此函数供 sharing 包的 ShareStager 使用，
 // 因为 Go 无法跨包访问非导出变量 failureKeywords。
@@ -685,20 +757,14 @@ func (d *ConversationSignalDetector) detectFromMessages(messages []map[string]an
 				}
 			}
 
-			// 跳过数据获取工具
+			// 跳过数据获取工具（由 IsToolExecutionFailure 统一判定）
 			if dataFetchTools[strings.ToLower(toolName)] {
 				continue
 			}
 
-			// 执行失败检测
+			// 执行失败检测（单源化：IsToolExecutionFailure）
 			if content != "" {
-				match := findFailureKeywordIndex(content)
-				if match != nil {
-					// 跳过工具 schema 输出
-					if toolSchemaPattern.MatchString(content) {
-						continue
-					}
-					excerpt := extractAroundMatch(content, match[0], match[1], 300, 300)
+				if excerpt, ok := IsToolExecutionFailure(content, toolName); ok {
 					opts := []SignalOption{
 						WithSkillName(activeSkill),
 						WithSource("passive_conversation"),
