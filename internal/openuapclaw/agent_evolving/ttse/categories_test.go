@@ -49,8 +49,8 @@ func TestNormalizeCategory(t *testing.T) {
 	if got := NormalizeCategory("bogus"); got != OtherCategory {
 		t.Errorf("未知类目应归 other: %q", got)
 	}
-	if got := NormalizeCategory(nil); got != OtherCategory {
-		t.Errorf("nil 应归 other: %q", got)
+	if got := NormalizeCategory(""); got != OtherCategory {
+		t.Errorf("空串应归 other: %q", got)
 	}
 	if got := NormalizeCategory("custom", "custom", "x"); got != "custom" {
 		t.Errorf("自定义 valid 白名单未生效: %q", got)

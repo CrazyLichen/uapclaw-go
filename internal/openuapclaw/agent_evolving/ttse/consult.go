@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"regexp"
-	"strconv"
 	"strings"
 	"unicode"
 )
@@ -51,7 +50,7 @@ const (
 
 // ClampTopK 解析并钳制 top_k（非法/<=0 回落 default，超过 maxRules 截断）。
 // Python: consult.py:38-57 clamp_top_k
-func ClampTopK(value any, defaultVal, maxRules int) int {
+func ClampTopK(value, defaultVal, maxRules int) int {
 	fallback := DefaultConsultTopK
 	if defaultVal > 0 {
 		fallback = defaultVal
@@ -60,15 +59,7 @@ func ClampTopK(value any, defaultVal, maxRules int) int {
 	if maxRules > 0 {
 		capValue = maxRules
 	}
-	parsed := fallback
-	if value != nil {
-		text := strings.TrimSpace(anyToString(value))
-		if text != "" && text != "<nil>" {
-			if n, err := strconv.Atoi(text); err == nil {
-				parsed = n
-			}
-		}
-	}
+	parsed := value
 	if parsed <= 0 {
 		parsed = fallback
 	}
@@ -80,47 +71,28 @@ func ClampTopK(value any, defaultVal, maxRules int) int {
 
 // ParseConsultQuery 归一 query 参数。
 // Python: consult.py:81-84 parse_consult_query
-func ParseConsultQuery(query any) string {
-	if query == nil {
-		return ""
-	}
-	return strings.TrimSpace(anyToString(query))
+func ParseConsultQuery(query string) string {
+	return strings.TrimSpace(query)
 }
 
 // ParseConsultCategories 将 category 参数切分为去重保序 token 列表。
 // Python: consult.py:98-116 parse_consult_categories
-func ParseConsultCategories(category any) []string {
-	if category == nil {
-		return nil
-	}
-	switch value := category.(type) {
-	case []string:
-		parts := make([]string, 0, len(value))
-		for _, item := range value {
-			part := strings.Trim(strings.TrimSpace(item), "`")
-			if part != "" {
-				parts = append(parts, part)
-			}
-		}
-		return dedupeStrings(parts)
-	case []any:
-		parts := make([]string, 0, len(value))
-		for _, item := range value {
-			part := strings.Trim(strings.TrimSpace(anyToString(item)), "`")
-			if part != "" {
-				parts = append(parts, part)
-			}
-		}
-		return dedupeStrings(parts)
-	}
-	raw := strings.TrimSpace(anyToString(category))
+func ParseConsultCategories(category string) []string {
+	raw := strings.TrimSpace(category)
 	if raw == "" {
 		return nil
 	}
 	if strings.HasPrefix(raw, "[") {
-		var parsed []any
+		var parsed []string
 		if err := json.Unmarshal([]byte(raw), &parsed); err == nil {
-			return ParseConsultCategories(parsed)
+			parts := make([]string, 0, len(parsed))
+			for _, item := range parsed {
+				part := strings.Trim(strings.TrimSpace(item), "`")
+				if part != "" {
+					parts = append(parts, part)
+				}
+			}
+			return dedupeStrings(parts)
 		}
 	}
 	rawParts := consultSplitIDsRe.Split(raw, -1)
@@ -136,7 +108,7 @@ func ParseConsultCategories(category any) []string {
 
 // ParseConsultCategory 返回单 token 类目；多个/缺失返回空串。
 // Python: consult.py:119-122 parse_consult_category
-func ParseConsultCategory(category any) string {
+func ParseConsultCategory(category string) string {
 	parts := ParseConsultCategories(category)
 	if len(parts) == 1 {
 		return parts[0]
@@ -146,7 +118,7 @@ func ParseConsultCategory(category any) string {
 
 // ConsultArgErrors 返回 consult 参数校验错误/提示行。
 // Python: consult.py:196-211 consult_arg_errors
-func ConsultArgErrors(category, query any) []string {
+func ConsultArgErrors(category, query string) []string {
 	var errors []string
 	queryText := ParseConsultQuery(query)
 	if queryText == "" {
@@ -165,7 +137,7 @@ func ConsultArgErrors(category, query any) []string {
 
 // RenderConsultResult 仅校验参数并返回提示摘要（同步版本，不检索）。
 // Python: consult.py:322-345 render_consult_result
-func RenderConsultResult(store *TTSERecordStore, category, query any, maxChars, maxRules int) string {
+func RenderConsultResult(store *TTSERecordStore, category, query string, maxChars, maxRules int) string {
 	_ = store
 	_ = maxRules
 	errors := ConsultArgErrors(category, query)
@@ -195,8 +167,8 @@ func RenderConsultResult(store *TTSERecordStore, category, query any, maxChars, 
 func RenderConsultResultAsync(
 	ctx context.Context,
 	store *TTSERecordStore,
-	category, query any,
-	topK any,
+	category, query string,
+	topK *int,
 	maxChars, maxRules, defaultTopK, rrfK int,
 	markInjected bool,
 ) string {
@@ -250,19 +222,20 @@ func (s consultScope) shouldFail(errors []string, queryText string) bool {
 
 // effectiveTopK 取显式 top_k 或 store 配置默认值并钳制。
 // Python: consult.py:60-71 _effective_top_k
-func effectiveTopK(store *TTSERecordStore, topK any, defaultVal, maxRules int) int {
-	value := topK
-	if value == nil || value == "" {
-		if store != nil && store.Config() != nil {
-			value = store.Config().ConsultTopK
-		}
+func effectiveTopK(store *TTSERecordStore, topK *int, defaultVal, maxRules int) int {
+	if topK != nil {
+		return ClampTopK(*topK, defaultVal, maxRules)
+	}
+	value := 0
+	if store != nil && store.Config() != nil {
+		value = store.Config().ConsultTopK
 	}
 	return ClampTopK(value, defaultVal, maxRules)
 }
 
 // resolveCategories 解析 category 参数为 scope。
 // Python: consult.py:161-193 _resolve_categories
-func resolveCategories(category any) consultScope {
+func resolveCategories(category string) consultScope {
 	tokens := ParseConsultCategories(category)
 	if len(tokens) == 0 {
 		return consultScope{

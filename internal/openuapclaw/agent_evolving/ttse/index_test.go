@@ -95,7 +95,7 @@ func TestTTSEIndex_Sidecar持久化与Align(t *testing.T) {
 	facts := []map[string]any{{"text": "alpha beta", "count": 1, "category": "other"}}
 	tips := []map[string]any{{"text": "When x: use bash to run", "count": 1, "category": "other"}}
 	idx3 := NewTTSEIndex(root)
-	catFn := func(r map[string]any) string { return NormalizeCategory(r["category"]) }
+	catFn := func(r map[string]any) string { return NormalizeCategory(getString(r, "category")) }
 	idx3.Align(facts, tips, catFn)
 	if _, err := os.Stat(stale); err == nil {
 		t.Fatalf("stale sidecar 未清理")

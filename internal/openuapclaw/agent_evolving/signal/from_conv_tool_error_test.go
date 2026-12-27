@@ -3,6 +3,7 @@ package signal
 import (
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestIsToolExecutionFailure_规则(t *testing.T) {
@@ -36,6 +37,12 @@ func TestIsToolExecutionFailure_规则(t *testing.T) {
 	excerpt, ok := IsToolExecutionFailure(strings.Repeat("a", 100)+"permission denied"+strings.Repeat("b", 100), "bash")
 	if !ok || !strings.Contains(excerpt, "permission denied") {
 		t.Fatalf("摘录不含命中词: %q", excerpt)
+	}
+	// 中文上下文按字符窗口截取，结果必须为合法 UTF-8 且包含命中词。
+	zhContent := strings.Repeat("前", 400) + "执行失败：字体缺失" + strings.Repeat("后", 400)
+	zhExcerpt, ok := IsToolExecutionFailure(zhContent, "bash")
+	if !ok || !utf8.ValidString(zhExcerpt) || !strings.Contains(zhExcerpt, "执行失败") {
+		t.Fatalf("中文摘录无效: valid=%v excerpt=%q", utf8.ValidString(zhExcerpt), zhExcerpt)
 	}
 }
 

@@ -7,17 +7,15 @@ import (
 
 func TestNormalizeConsultRetrieveMode(t *testing.T) {
 	cases := []struct {
-		value any
+		value string
 		want  ConsultRetrieveMode
 	}{
 		{"hybrid", ConsultRetrieveHybrid},
 		{"HYBRID", ConsultRetrieveHybrid},
 		{" embed ", ConsultRetrieveEmbed},
 		{"bm25", ConsultRetrieveBM25},
-		{nil, ConsultRetrieveHybrid},
 		{"", ConsultRetrieveHybrid},
 		{"bogus", ConsultRetrieveHybrid},
-		{42, ConsultRetrieveHybrid},
 	}
 	for _, tc := range cases {
 		if got := NormalizeConsultRetrieveMode(tc.value); got != tc.want {

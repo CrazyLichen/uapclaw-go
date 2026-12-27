@@ -459,7 +459,7 @@ func (s *TTSERecordStore) RecordCategory(record map[string]any) string {
 	if record == nil {
 		return OtherCategory
 	}
-	return NormalizeCategory(record["category"])
+	return NormalizeCategory(getString(record, "category"))
 }
 
 // CatalogCounts 返回按类目统计的 FACT+TIP 条数（含 other）。

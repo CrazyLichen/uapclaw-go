@@ -3,6 +3,7 @@ package ttse
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -69,7 +70,11 @@ func ParseAssignments(text string, items []RuleEntry, valid []string) []Category
 		if err != nil {
 			continue
 		}
-		byIndex[idx] = strings.TrimSpace(anyToString(value))
+		if value == nil {
+			byIndex[idx] = ""
+		} else {
+			byIndex[idx] = strings.TrimSpace(fmt.Sprint(value))
+		}
 	}
 	out := make([]CategoryAssignment, 0, len(items))
 	for i, item := range items {

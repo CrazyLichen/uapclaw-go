@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/schema"
@@ -677,15 +678,39 @@ func responseToText(resp *llmschema.AssistantMessage) string {
 // extractAroundMatch 返回匹配位置前后的摘录。
 // Python: _extract_around_match(content, match, before, after)
 func extractAroundMatch(content string, matchStart, matchEnd, before, after int) string {
-	start := matchStart - before
-	if start < 0 {
-		start = 0
+	if content == "" {
+		return ""
 	}
-	end := matchEnd + after
-	if end > len(content) {
-		end = len(content)
+	if matchStart < 0 {
+		matchStart = 0
 	}
-	return content[start:end]
+	if matchStart > len(content) {
+		matchStart = len(content)
+	}
+	if matchEnd < matchStart {
+		matchEnd = matchStart
+	}
+	if matchEnd > len(content) {
+		matchEnd = len(content)
+	}
+	// Python 按字符（码点）计算前后窗口；Go 正则偏移为字节，这里换算为 rune
+	// 索引，避免在中文/多字节上下文中切断 UTF-8 字符。
+	runes := []rune(content)
+	startRune := utf8.RuneCountInString(content[:matchStart]) - before
+	if startRune < 0 {
+		startRune = 0
+	}
+	endRune := utf8.RuneCountInString(content[:matchEnd]) + after
+	if endRune > len(runes) {
+		endRune = len(runes)
+	}
+	if startRune > len(runes) {
+		startRune = len(runes)
+	}
+	if endRune < startRune {
+		endRune = startRune
+	}
+	return string(runes[startRune:endRune])
 }
 
 // detectFromMessages 扫描消息列表，返回检测到的信号。

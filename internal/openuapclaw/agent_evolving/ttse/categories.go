@@ -193,7 +193,7 @@ func CategoryByID(categories []Category) map[string]Category {
 
 // NormalizeCategory 把任意值映射到闭集类目；未知值归 other。
 // Python: categories.py:214-221 normalize_category
-func NormalizeCategory(value any, valid ...string) string {
+func NormalizeCategory(value string, valid ...string) string {
 	allowed := map[string]bool{}
 	if len(valid) > 0 && valid[0] != "" {
 		// 兼容调用方传单个逗号? Python valid 是 Iterable[str]；Go 侧约定 valid 为复
@@ -209,7 +209,7 @@ func NormalizeCategory(value any, valid ...string) string {
 		}
 	}
 	allowed[OtherCategory] = true
-	cid := strings.TrimSpace(anyToString(value))
+	cid := strings.TrimSpace(value)
 	if allowed[cid] {
 		return cid
 	}

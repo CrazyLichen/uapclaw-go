@@ -8,18 +8,14 @@ import (
 
 func TestClampTopK与Parse参数(t *testing.T) {
 	cases := []struct {
-		value      any
+		value      int
 		defaultVal int
 		maxRules   int
 		want       int
 	}{
-		{nil, 8, 40, 8},
-		{"", 8, 40, 8},
 		{0, 8, 40, 8},
 		{-1, 8, 40, 8},
-		{"abc", 8, 40, 8},
 		{5, 8, 40, 5},
-		{"5", 8, 40, 5},
 		{100, 8, 40, 40},
 		{3, 0, 40, 3},
 		{50, 8, 0, 8},
@@ -29,7 +25,7 @@ func TestClampTopK与Parse参数(t *testing.T) {
 			t.Errorf("ClampTopK(%v,%d,%d)=%d want %d", tc.value, tc.defaultVal, tc.maxRules, got, tc.want)
 		}
 	}
-	if ParseConsultQuery(nil) != "" || ParseConsultQuery("  q  ") != "q" {
+	if ParseConsultQuery("") != "" || ParseConsultQuery("  q  ") != "q" {
 		t.Errorf("ParseConsultQuery 不符")
 	}
 	gotCats := ParseConsultCategories(" a, b;c|d `e` a ")
@@ -42,28 +38,22 @@ func TestClampTopK与Parse参数(t *testing.T) {
 			t.Fatalf("categories[%d]=%q want %q", i, gotCats[i], want[i])
 		}
 	}
-	if got := ParseConsultCategories([]any{"`x`", "y", "x", ""}); len(got) != 2 || got[0] != "x" || got[1] != "y" {
-		t.Fatalf("[]any 解析=%v", got)
-	}
-	if got := ParseConsultCategories([]string{"x", "x"}); len(got) != 1 || got[0] != "x" {
-		t.Fatalf("[]string 解析=%v", got)
-	}
 	if got := ParseConsultCategories(`["a","b"]`); len(got) != 2 || got[1] != "b" {
 		t.Fatalf("JSON 数组解析=%v", got)
 	}
 	if got := ParseConsultCategories("[not-json]"); len(got) != 1 || got[0] != "[not-json]" {
 		t.Fatalf("坏 JSON 数组应按分隔符拆: %v", got)
 	}
-	if got := ParseConsultCategories(nil); got != nil {
-		t.Fatalf("nil 应 nil")
+	if got := ParseConsultCategories(""); got != nil {
+		t.Fatalf("空串应 nil")
 	}
-	if ParseConsultCategory("a") != "a" || ParseConsultCategory("a,b") != "" || ParseConsultCategory(nil) != "" {
+	if ParseConsultCategory("a") != "a" || ParseConsultCategory("a,b") != "" || ParseConsultCategory("") != "" {
 		t.Errorf("ParseConsultCategory 不符")
 	}
 }
 
 func TestConsultArgErrors与Scope(t *testing.T) {
-	errs := ConsultArgErrors(nil, nil)
+	errs := ConsultArgErrors("", "")
 	if len(errs) != 2 || !strings.Contains(errs[0], "query is required") || !strings.Contains(errs[1], "category is required") {
 		t.Fatalf("空参数 errors=%v", errs)
 	}
@@ -113,7 +103,7 @@ func TestRenderConsultResultAsync_空库与错误(t *testing.T) {
 	if out != "No FACT/TIP rules matched the query.\n" {
 		t.Fatalf("all 空输出不符: %q", out)
 	}
-	out = RenderConsultResultAsync(ctx, store, nil, "q", nil, 8000, 40, 8, 60, true)
+	out = RenderConsultResultAsync(ctx, store, "", "q", nil, 8000, 40, 8, 60, true)
 	if !strings.HasPrefix(out, "category is required.") {
 		t.Fatalf("缺 category 输出不符: %q", out)
 	}
@@ -173,7 +163,7 @@ func TestRenderConsultResultAsync_命中渲染与截断与时钟(t *testing.T) {
 	// top_k=1 且两条 FACT 走 BM25 排序。
 	store.AddFact("python requests 超时重试")
 	store.SetCategories([]CategoryAssignment{{Text: "python requests 超时重试", RType: "fact", Category: "data-analytics-and-visualization"}})
-	out = RenderConsultResultAsync(ctx, store, "data-analytics-and-visualization", "python requests", 1, 8000, 40, 8, 60, false)
+	out = RenderConsultResultAsync(ctx, store, "data-analytics-and-visualization", "python requests", intPtrForTest(1), 8000, 40, 8, 60, false)
 	if strings.Contains(out, "matplotlib 中文图需要设置字体") || !strings.Contains(out, "python requests 超时重试") {
 		t.Fatalf("top_k/BM25 排序不符: %q", out)
 	}
@@ -191,8 +181,10 @@ func TestRenderConsultResult_同步摘要(t *testing.T) {
 	if !strings.Contains(out, "Unknown category `unk`.") || !strings.Contains(out, "arguments look valid for: `data-analytics-and-visualization`.") {
 		t.Fatalf("同步 known+unknown=%q", out)
 	}
-	out = RenderConsultResult(store, nil, nil, 8000, 40)
+	out = RenderConsultResult(store, "", "", 8000, 40)
 	if !strings.Contains(out, "query is required") {
 		t.Fatalf("同步错误=%q", out)
 	}
 }
+
+func intPtrForTest(value int) *int { return &value }

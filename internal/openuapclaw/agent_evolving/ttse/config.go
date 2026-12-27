@@ -2,7 +2,6 @@ package ttse
 
 import (
 	"context"
-	"fmt"
 	"path/filepath"
 	"strings"
 
@@ -182,8 +181,8 @@ func NewTTSEConfig() *TTSEConfig {
 // NormalizeConsultRetrieveMode 把 yaml/配置文本归一为 consult 检索模式。
 // 未知/空值回落 hybrid。
 // Python: config.py:29-34 normalize_consult_retrieve_mode
-func NormalizeConsultRetrieveMode(value any) ConsultRetrieveMode {
-	raw := strings.ToLower(strings.TrimSpace(anyToString(value)))
+func NormalizeConsultRetrieveMode(value string) ConsultRetrieveMode {
+	raw := strings.ToLower(strings.TrimSpace(value))
 	switch ConsultRetrieveMode(raw) {
 	case ConsultRetrieveHybrid:
 		return ConsultRetrieveHybrid
@@ -244,15 +243,4 @@ func defaultDetectLLMPolicy() llm_resilience.LLMInvokePolicy {
 		BackoffBaseSecs:    1.0,
 		RetryEmptyResponse: true,
 	}
-}
-
-// anyToString 模拟 Python str(value or "") 的宽松字符串化（仅配置标量使用）。
-func anyToString(value any) string {
-	if value == nil {
-		return ""
-	}
-	if text, ok := value.(string); ok {
-		return text
-	}
-	return fmt.Sprint(value)
 }
