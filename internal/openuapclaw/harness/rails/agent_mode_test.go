@@ -208,6 +208,8 @@ func TestHiddenInPlan(t *testing.T) {
 	// 不应包含 plan 模式工具
 	assert.NotContains(t, hiddenInPlan, "enter_plan_mode")
 	assert.NotContains(t, hiddenInPlan, "exit_plan_mode")
+	// 回归（M-16）：只读的 todo_get 不在 Python _TODO_TOOL_NAMES 里，不应被隐藏
+	assert.NotContains(t, hiddenInPlan, "todo_get")
 }
 
 // TestHiddenInNormal 验证普通模式下隐藏的工具集合

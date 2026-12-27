@@ -3,6 +3,7 @@ package utils
 import (
 	"encoding/json"
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -197,5 +198,16 @@ func TestPyFloatStr(t *testing.T) {
 		if got := PyFloatStr(c.in); got != c.want {
 			t.Errorf("PyFloatStr(%v) = %q, want %q", c.in, got, c.want)
 		}
+	}
+}
+
+// TestPyText_不转义HTML 回归（M-17）：工具结果里的 < > & 不得被转成 \u003c 等。
+func TestPyText_不转义HTML(t *testing.T) {
+	got := PyText(map[string]any{"html": "<div>a & b</div>"})
+	if strings.Contains(got, `\u003c`) || strings.Contains(got, `\u0026`) {
+		t.Fatalf("PyText 不应转义 HTML 字符，实际: %s", got)
+	}
+	if !strings.Contains(got, "<div>") {
+		t.Fatalf("应保留原始 HTML 字符，实际: %s", got)
 	}
 }

@@ -76,9 +76,10 @@ const (
 var _ agentinterfaces.AgentRail = (*AgentModeRail)(nil)
 
 // todoToolNames todo 工具名称集合
-// Python: L44: _TODO_TOOL_NAMES
+// Python: L48: _TODO_TOOL_NAMES = {"todo_create", "todo_list", "todo_modify"}
+// （只读的 todo_get 不隐藏：Python 集合里没有它，M-16）
 var todoToolNames = map[string]struct{}{
-	"todo_create": {}, "todo_list": {}, "todo_get": {}, "todo_modify": {},
+	"todo_create": {}, "todo_list": {}, "todo_modify": {},
 }
 
 // sessionToolNames session 工具名称集合
