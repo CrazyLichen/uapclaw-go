@@ -20,7 +20,7 @@ await build({
   platform: 'node',
   format: 'esm',
   outfile: 'node_modules/.cache/tool-group-display/ToolGroupDisplay.mjs',
-  define: { 'import.meta.env.DEV': 'false' },
+  define: { 'import.meta.env': '{"DEV":false}' },
   loader: { '.css': 'empty', '.svg': 'dataurl', '.png': 'dataurl' },
   plugins: [
     {
