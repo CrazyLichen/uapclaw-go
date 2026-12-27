@@ -83,6 +83,7 @@ var (
 	knowledgeTitleAttrRE = regexp.MustCompile(`(?i)\bknowledge_title\s*=\s*"([^"]*)"`)
 )
 
+// registerLegacyToolReferences 从旧版工具输出中登记引用来源。
 func (r *sourceRegistry) registerLegacyToolReferences(text string, evidence bool) {
 	if r == nil || text == "" {
 		return
@@ -149,6 +150,7 @@ func withJSONCitationEscaping(rewrite func(string) string) func(string) string {
 	}
 }
 
+// publicAttr 读取标签中指定公开属性的值。
 func publicAttr(expression *regexp.Regexp, tag string) string {
 	match := expression.FindStringSubmatch(tag)
 	if len(match) != 2 {
@@ -233,6 +235,7 @@ func (r *sourceRegistry) citationTag(handle string) string {
 	return ""
 }
 
+// escapeAttr 对属性值做转义。
 func escapeAttr(value string) string { return html.EscapeString(value) }
 
 // citationStreamExpander 阻止半截的私有 <ref/> 标签进入 SSE，
@@ -242,10 +245,12 @@ type citationStreamExpander struct {
 	pending  string
 }
 
+// newCitationStreamExpander 创建引用流式展开器。
 func newCitationStreamExpander(registry *sourceRegistry) *citationStreamExpander {
 	return &citationStreamExpander{registry: registry}
 }
 
+// Feed 推入一段流式文本，返回可安全输出的部分，半截标签暂存。
 func (d *citationStreamExpander) Feed(chunk string) string {
 	if d == nil || d.registry == nil {
 		return chunk
@@ -292,10 +297,12 @@ func (d *citationStreamExpander) Feed(chunk string) string {
 	return out.String()
 }
 
+// isRefTagStart 判断文本是否以 <ref 标签开头。
 func isRefTagStart(value string) bool {
 	return isNamedTagStart(value, "ref")
 }
 
+// isNamedTagStart 判断文本是否以指定名称的标签开头。
 func isNamedTagStart(value, name string) bool {
 	prefix := "<" + name
 	if !strings.HasPrefix(value, prefix) {
@@ -308,6 +315,7 @@ func isNamedTagStart(value, name string) bool {
 	return next == ' ' || next == '\t' || next == '\r' || next == '\n' || next == '>'
 }
 
+// isSourceTagPending 判断文本是否可能是未闭合的来源标签。
 func isSourceTagPending(value string) bool {
 	for _, name := range []string{"ref", "kb", "web"} {
 		prefix := "<" + name
@@ -318,6 +326,7 @@ func isSourceTagPending(value string) bool {
 	return false
 }
 
+// Flush 输出流结束时剩余内容，丢弃未闭合的来源标签。
 func (d *citationStreamExpander) Flush() string {
 	if d == nil {
 		return ""
@@ -374,6 +383,7 @@ func keepLiteralRef(tag string) bool {
 	return true
 }
 
+// citedRefID 从 ref 标签中提取引用 ID。
 func citedRefID(tag string) (string, bool) {
 	if match := refIDAttrRE.FindStringSubmatch(tag); len(match) == 2 {
 		return html.UnescapeString(match[1]), true

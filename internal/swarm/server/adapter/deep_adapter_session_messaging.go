@@ -10,7 +10,6 @@ import (
 	buildctx "github.com/uapclaw/uapclaw-go/internal/swarm/agents/swarm/buildctx"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner"
 	sessionmtools "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/tools"
 	sschema "github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 )
@@ -89,27 +88,57 @@ func (d *DeepAdapter) sessionMessagingEligible(config *runtimeConfig, port sessi
 	return true
 }
 
+// sessionMessagingProductToolNames 产品会话消息工具名集合（顺序同 Python :14268-14280）。
+var sessionMessagingProductToolNames = []string{
+	"session_list",
+	"session_send_message",
+	"session_message_list",
+	"session_message_resolve",
+	"session_continue_queued",
+	"session_read",
+}
+
 // ensureSessionMessageToolsRegistered 按资格注册/摘除跨会话消息工具。
 // Python: _ensure_session_messaging_tools_registered (interface_deep.py:14230-14304)
 func (d *DeepAdapter) ensureSessionMessageToolsRegistered(ctx context.Context, config *runtimeConfig) {
 	port := d.currentSessionMessageServicePort()
+	eligible := d.sessionMessagingEligible(config, port)
 	// rail set_service（:14254-14256）
 	if d.sessionMessagingRouteRail != nil {
-		if d.sessionMessagingEligible(config, port) {
+		if eligible {
 			d.sessionMessagingRouteRail.SetService(port)
 		} else {
 			d.sessionMessagingRouteRail.SetService(nil)
 		}
 	}
-	if !d.sessionMessagingEligible(config, port) {
+	if !eligible {
 		// 非 eligible：移除已注册工具（:14257-14280）
 		if d.sessionMessagingToolkit != nil {
 			d.removeSessionMessagingTools()
+		}
+		if d.instance != nil {
+			if am := d.instance.AbilityManager(); am != nil {
+				registered := d.registeredToolNames()
+				for _, name := range sessionMessagingProductToolNames {
+					if _, hit := registered[name]; hit {
+						am.RemoveAbility(name)
+					}
+				}
+			}
 		}
 		return
 	}
 	// toolkit 懒建/SetService（:14286-14300）
 	if d.sessionMessagingToolkit == nil {
+		// 恢复出的旧 adapter 可能仍带 retired multi-session session_list：
+		// 首次注册产品工具时按身份替换一次（:14288-14292）。
+		if d.instance != nil {
+			if am := d.instance.AbilityManager(); am != nil {
+				if _, hit := d.registeredToolNames()["session_list"]; hit {
+					am.RemoveAbility("session_list")
+				}
+			}
+		}
 		d.sessionMessagingToolkit = sessionmtools.NewSessionMessagingToolkit(port)
 	} else {
 		d.sessionMessagingToolkit.SetService(port)
@@ -124,22 +153,16 @@ func (d *DeepAdapter) ensureSessionMessageToolsRegistered(ctx context.Context, c
 			Msg("[DeepAdapter] instance not initialized, session messaging tools registration skipped")
 		return
 	}
-	resourceMgr := runner.GetResourceMgr()
+	abilityMgr := d.instance.AbilityManager()
+	if abilityMgr == nil {
+		return
+	}
 	for _, t := range d.sessionMessagingToolkit.GetTools() {
 		card := t.Card()
 		if _, hit := registered[card.Name]; hit {
 			continue
 		}
-		if existing, gerr := resourceMgr.GetTool([]string{card.ID}); gerr != nil || len(existing) == 0 {
-			if aerr := resourceMgr.AddTool(t); aerr != nil {
-				logger.Error(logComponent).
-					Err(aerr).
-					Str("tool_id", card.ID).
-					Msg("[DeepAdapter] session messaging tool registration failed")
-				continue
-			}
-		}
-		d.instance.AbilityManager().Add(card)
+		abilityMgr.AddAbility(card, t)
 		registered[card.Name] = struct{}{}
 	}
 }
@@ -149,12 +172,13 @@ func (d *DeepAdapter) ensureSessionMessageToolsRegistered(ctx context.Context, c
 func (d *DeepAdapter) removeSessionMessagingTools() {
 	registered := d.registeredToolNames()
 	removed := false
+	am := d.instance.AbilityManager()
 	for _, t := range d.sessionMessagingToolkit.GetTools() {
-		if _, hit := registered[t.Card().Name]; !hit {
+		name := t.Card().Name
+		if _, hit := registered[name]; !hit {
 			continue
 		}
-		d.instance.AbilityManager().Remove(t.Card().Name)
-		_, _ = runner.GetResourceMgr().RemoveTool([]string{t.Card().ID})
+		am.RemoveAbility(name)
 		removed = true
 	}
 	if removed {

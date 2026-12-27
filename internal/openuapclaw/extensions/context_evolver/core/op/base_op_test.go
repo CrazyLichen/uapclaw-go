@@ -213,7 +213,7 @@ func TestOpBase_Trace无panic并记录结果(t *testing.T) {
 	var err error
 	done := b.Trace(&err)
 	done()
-	var failures error = fmt.Errorf("boom")
+	var failures = fmt.Errorf("boom")
 	done2 := b.Trace(&failures)
 	done2()
 }

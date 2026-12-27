@@ -187,6 +187,13 @@ func TestMemberSkillToolkitRail_InitUninit(t *testing.T) {
 // TeardownTools 测试替身空实现（对齐 AbilityManagerInterface 扩张）。
 func (f *fakeAbilityMgrForFilter) TeardownTools() {}
 
+// RemoveAbility 测试替身：按名移除登记卡。
+func (f *fakeAbilityMgrForFilter) RemoveAbility(names ...string) {
+	for _, name := range names {
+		f.Remove(name)
+	}
+}
+
 // TestTeamWorkspaceReportPathRail_项目与Projectless分支 对齐 Python deliverables 三分支。
 func TestTeamWorkspaceReportPathRail_项目与Projectless分支(t *testing.T) {
 	root := t.TempDir()

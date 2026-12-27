@@ -13,7 +13,6 @@ import (
 	ceinterface "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/interface"
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/tool"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner"
 	cb "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner/callback"
 	sessioninterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/interfaces"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/state"
@@ -192,7 +191,8 @@ func (r *ProgressiveToolRail) Init(_ context.Context, agent agentinterfaces.Base
 	r.attachmentManager = prompts.ManagerFor(agent)
 	r.mu.Unlock()
 
-	for _, card := range []*tool.ToolCard{searchTool.Card(), callTool.Card()} {
+	for _, t := range []tool.Tool{searchTool, callTool} {
+		card := t.Card()
 		// 元工具始终直接可调用，防止被渐进策略误藏
 		card.Exposure = tool.ToolExposureDirect
 		card.SetExposureDeclared(true)
@@ -200,7 +200,8 @@ func (r *ProgressiveToolRail) Init(_ context.Context, agent agentinterfaces.Base
 		if abilityManager == nil {
 			continue
 		}
-		if result := abilityManager.Add(card); result.Added {
+		// Python: ability_manager.add_ability(tool.card, tool)
+		if result := abilityManager.AddAbility(card, t); result.Added {
 			owned[card.Name] = card
 		}
 	}
@@ -210,7 +211,6 @@ func (r *ProgressiveToolRail) Init(_ context.Context, agent agentinterfaces.Base
 	r.ownedToolCards = owned
 	r.mu.Unlock()
 
-	r.registerToolResources(searchTool, callTool)
 	notifyToolInstances(searchTool, callTool)
 	return nil
 }
@@ -254,7 +254,7 @@ func (r *ProgressiveToolRail) Uninit(agent agentinterfaces.BaseAgent) error {
 			if current != nil && current.AbilityID() != card.ID {
 				continue
 			}
-			abilityManager.Remove(name)
+			abilityManager.RemoveAbility(name)
 		}
 	}
 
@@ -664,27 +664,6 @@ func toolNameOf(cbc *agentinterfaces.AgentCallbackContext) string {
 		return inputs.ToolCall.Name
 	}
 	return ""
-}
-
-// registerToolResources 把元工具实例注册到进程级 ResourceMgr。
-func (r *ProgressiveToolRail) registerToolResources(tools ...tool.Tool) {
-	resourceMgr := runner.GetResourceMgr()
-	if resourceMgr == nil {
-		return
-	}
-	for _, candidate := range tools {
-		card := candidate.Card()
-		if existing, err := resourceMgr.GetTool([]string{card.ID}); err == nil && len(existing) > 0 {
-			continue
-		}
-		if err := resourceMgr.AddTool(candidate); err != nil {
-			logger.Warn(logComponent).
-				Str("event_type", "progressive_rail_init").
-				Str("tool_id", card.ID).
-				Err(err).
-				Msg("failed to register tool to resource_mgr")
-		}
-	}
 }
 
 // getDiscoveredTools 读取已授权工具名。

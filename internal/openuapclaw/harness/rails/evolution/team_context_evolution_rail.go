@@ -485,7 +485,7 @@ func (r *TeamContextEvolutionRail) AfterTaskIteration(ctx context.Context, cbc *
 		}
 	}
 
-	if !(r.autoSummarize && r.currentQuery != "") {
+	if !r.autoSummarize || r.currentQuery == "" {
 		return nil
 	}
 

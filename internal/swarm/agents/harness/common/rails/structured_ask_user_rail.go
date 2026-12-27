@@ -111,14 +111,13 @@ func (r *StructuredAskUserRail) Init(_ context.Context, agent agentinterfaces.Ba
 	}
 	r.structuredTools = []tool.Tool{askUserTool}
 
-	// 注册到 AbilityManager + ResourceMgr（对齐 Python: Runner.resource_mgr.add_tool + agent.ability_manager.add）
+	// 注册统一走 add_ability（对齐 Python）
 	am := agent.AbilityManager()
 	resourceMgr := runner.GetResourceMgr()
 	for _, t := range r.structuredTools {
 		if am != nil {
-			am.Add(t.Card())
-		}
-		if resourceMgr != nil {
+			am.AddAbility(t.Card(), t)
+		} else if resourceMgr != nil {
 			_ = resourceMgr.AddTool(t)
 		}
 	}
@@ -139,7 +138,6 @@ func (r *StructuredAskUserRail) Uninit(agent agentinterfaces.BaseAgent) error {
 	}
 
 	am := agent.AbilityManager()
-	resourceMgr := runner.GetResourceMgr()
 	for _, t := range r.structuredTools {
 		func(t tool.Tool) {
 			defer func() {
@@ -151,10 +149,7 @@ func (r *StructuredAskUserRail) Uninit(agent agentinterfaces.BaseAgent) error {
 				}
 			}()
 			if am != nil {
-				am.Remove(t.Card().Name)
-			}
-			if resourceMgr != nil {
-				_, _ = resourceMgr.RemoveTool([]string{t.Card().ID})
+				am.RemoveAbility(t.Card().Name)
 			}
 		}(t)
 	}

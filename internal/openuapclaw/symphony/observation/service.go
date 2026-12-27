@@ -69,6 +69,7 @@ type GraphObservationService struct {
 // ──────────────────────────── 导出函数 ────────────────────────────
 
 // NewGraphObservationService 构造观测服务并启动单 worker 聚合器。
+// NewGraphObservationService 按图产物根目录创建观测服务。
 func NewGraphObservationService(graphArtifactRoot string) *GraphObservationService {
 	service := &GraphObservationService{
 		staticStore:   artifactstore.NewGraphArtifactStore(graphArtifactRoot),
@@ -85,6 +86,7 @@ func NewGraphObservationService(graphArtifactRoot string) *GraphObservationServi
 }
 
 // Submit 追加一条规范观测证据并异步聚合（对齐 service.py:55）。
+// Submit 提交一条图演化输入并返回观测回执。
 func (s *GraphObservationService) Submit(value *GraphEvolutionInput) (*ObservationReceipt, error) {
 	if value == nil {
 		return nil, fmt.Errorf("value must be a GraphEvolutionInput")
@@ -146,6 +148,7 @@ func (s *GraphObservationService) Submit(value *GraphEvolutionInput) (*Observati
 }
 
 // GetSnapshot 返回绑定当前静态版本的快照（对齐 service.py:92）。
+// GetSnapshot 按图作用域与合并版本读取快照。
 func (s *GraphObservationService) GetSnapshot(graphScopeID, mergedRevision string) (*GraphSnapshot, error) {
 	staticRevision, _, err := s.currentStaticIndex()
 	if err != nil {
@@ -177,6 +180,7 @@ func (s *GraphObservationService) GetSnapshot(graphScopeID, mergedRevision strin
 }
 
 // Flush 等待已提交观测聚合完成（对齐 service.py:121；timeout<=0 表示不设超时）。
+// Flush 等待后台聚合在超时内处理完成。
 func (s *GraphObservationService) Flush(timeout time.Duration) error {
 	s.mu.Lock()
 	tasks := append([]*aggregateTask{}, s.tasks...)
@@ -218,6 +222,7 @@ func (s *GraphObservationService) Flush(timeout time.Duration) error {
 }
 
 // Reproject 在静态图切换后重绑定累积观测（对齐 service.py:137）。
+// Reproject 重新投影指定图作用域的快照。
 func (s *GraphObservationService) Reproject(graphScopeID string) (*GraphSnapshot, error) {
 	s.aggregateMu.Lock()
 	defer s.aggregateMu.Unlock()
@@ -225,6 +230,7 @@ func (s *GraphObservationService) Reproject(graphScopeID string) (*GraphSnapshot
 }
 
 // ReprojectAll 重投影全部已知 scope（对齐 service.py:143）。
+// ReprojectAll 重新投影全部图作用域的快照。
 func (s *GraphObservationService) ReprojectAll() ([]*GraphSnapshot, error) {
 	if err := s.Flush(30 * time.Second); err != nil {
 		return nil, err
@@ -248,6 +254,7 @@ func (s *GraphObservationService) ReprojectAll() ([]*GraphSnapshot, error) {
 }
 
 // ReprojectAllSafely 重投影所有 scope，失败逐 scope 发布中性回退（对齐 service.py:150）。
+// ReprojectAllSafely 安全重投影全部图作用域，单点失败不影响其余。
 func (s *GraphObservationService) ReprojectAllSafely() ([]*GraphSnapshot, error) {
 	if err := s.Flush(30 * time.Second); err != nil {
 		logger.Warn(logComponent).Err(err).
@@ -279,6 +286,7 @@ func (s *GraphObservationService) ReprojectAllSafely() ([]*GraphSnapshot, error)
 }
 
 // PublishSafeFallback 绑定当前静态版本到空的可重试 overlay（对齐 service.py:170）。
+// PublishSafeFallback 在异常时发布带原因的兜底快照。
 func (s *GraphObservationService) PublishSafeFallback(graphScopeID, reason string) (*GraphSnapshot, error) {
 	staticRevision, _, err := s.currentStaticIndex()
 	if err != nil {
@@ -296,6 +304,7 @@ func (s *GraphObservationService) PublishSafeFallback(graphScopeID, reason strin
 }
 
 // Close 等待并停止观测 worker（对齐 service.py:184）。
+// Close 停止后台工作协程并释放资源。
 func (s *GraphObservationService) Close() error {
 	s.mu.Lock()
 	if !s.closing {
@@ -309,6 +318,7 @@ func (s *GraphObservationService) Close() error {
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
+// workerLoop 后台循环消费聚合任务。
 func (s *GraphObservationService) workerLoop() {
 	defer s.workerWG.Done()
 	for {
@@ -327,6 +337,7 @@ func (s *GraphObservationService) workerLoop() {
 	}
 }
 
+// drainScope 排空指定作用域待处理的聚合任务。
 func (s *GraphObservationService) drainScope(scope string, task *aggregateTask) {
 	for {
 		s.mu.Lock()
@@ -355,6 +366,7 @@ func (s *GraphObservationService) drainScope(scope string, task *aggregateTask) 
 	}
 }
 
+// removeTask 从待处理任务映射中移除指定任务。
 func (s *GraphObservationService) removeTask(target *aggregateTask) {
 	for i, task := range s.tasks {
 		if task == target {
@@ -364,6 +376,7 @@ func (s *GraphObservationService) removeTask(target *aggregateTask) {
 	}
 }
 
+// schedule 为指定作用域安排一次聚合。
 func (s *GraphObservationService) schedule(scope string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -384,6 +397,7 @@ func (s *GraphObservationService) schedule(scope string) error {
 	return nil
 }
 
+// aggregate 聚合指定作用域的证据并生成快照。
 func (s *GraphObservationService) aggregate(graphScopeID string) (*GraphSnapshot, error) {
 	release, err := s.revisionStore.ProjectionLock(graphScopeID)
 	if err != nil {
@@ -430,6 +444,7 @@ func (s *GraphObservationService) aggregate(graphScopeID string) (*GraphSnapshot
 	)
 }
 
+// qualify 判断输入是否可进入聚合，并返回判定原因与归一化证据。
 func (s *GraphObservationService) qualify(value *GraphEvolutionInput, staticRevision string, staticIndex *StaticGraphIndex) (bool, string, NormalizedEvidence, error) {
 	reasons := []string{}
 	if value.Trace.Truncated {
@@ -521,6 +536,7 @@ func (s *GraphObservationService) qualify(value *GraphEvolutionInput, staticRevi
 	return len(reasons) == 0, strings.Join(reasons, ","), normalized, nil
 }
 
+// snapshotReferenceReason 校验输入引用的快照是否有效。
 func (s *GraphObservationService) snapshotReferenceReason(value *GraphEvolutionInput) (string, error) {
 	if value.GraphSnapshot.MergedRevision == nil {
 		return "", nil
@@ -546,6 +562,7 @@ func (s *GraphObservationService) snapshotReferenceReason(value *GraphEvolutionI
 	return "", nil
 }
 
+// edgeOutcome 根据成功/失败标记给出边的结果分类。
 func edgeOutcome(value *GraphEvolutionInput, edgeSuccess *bool, edgeFailureDomain *FailureDomain) string {
 	if value.Task.Outcome.Label == TaskOutcomeVerifiedSuccess {
 		if edgeSuccess != nil && *edgeSuccess {
@@ -568,6 +585,7 @@ func edgeOutcome(value *GraphEvolutionInput, edgeSuccess *bool, edgeFailureDomai
 	return ""
 }
 
+// applyEvidence 将归一化证据累加到边统计。
 func applyEvidence(edges map[string]*EdgeStats, payload NormalizedEvidence, staticIndex *StaticGraphIndex) {
 	if payload.SchemaVersion != GraphEvolutionInputSchema {
 		return
@@ -650,6 +668,7 @@ func applyEvidence(edges map[string]*EdgeStats, payload NormalizedEvidence, stat
 	}
 }
 
+// rebind 将统计边重新绑定到最新静态索引。
 func rebind(stats *EdgeStats, staticIndex *StaticGraphIndex) {
 	switch {
 	case stats.IdentitySchema != PointEdgeIdentitySchema:
@@ -679,6 +698,7 @@ func rebind(stats *EdgeStats, staticIndex *StaticGraphIndex) {
 	stats.RuntimeWeight = 1.0 + adjustment
 }
 
+// runtimeAdjustment 计算运行时对边权重的修正量。
 func runtimeAdjustment(stats *EdgeStats) float64 {
 	raw := runtimeAdjustmentStep * float64(stats.SuccessCount-stats.FailureCount)
 	if raw < minRuntimeAdjustment {
@@ -690,6 +710,7 @@ func runtimeAdjustment(stats *EdgeStats) float64 {
 	return raw
 }
 
+// appendUniqueValue 追加不重复的字符串元素。
 func appendUniqueValue(values *[]string, value string) {
 	if value == "" {
 		return
@@ -701,11 +722,13 @@ func appendUniqueValue(values *[]string, value string) {
 	sort.Strings(*values)
 }
 
+// privateHash 计算字符串的私有哈希值。
 func privateHash(value string) string {
 	sum := sha256.Sum256([]byte(value))
 	return hex.EncodeToString(sum[:])
 }
 
+// currentStaticIndex 返回当前静态索引及其修订号。
 func (s *GraphObservationService) currentStaticIndex() (string, *StaticGraphIndex, error) {
 	revision, err := s.staticStore.CurrentVersion()
 	if err != nil {
@@ -721,6 +744,7 @@ func (s *GraphObservationService) currentStaticIndex() (string, *StaticGraphInde
 	return revision, index, nil
 }
 
+// staticIndex 按修订号加载静态索引。
 func (s *GraphObservationService) staticIndex(revision string) (*StaticGraphIndex, error) {
 	s.staticIndexMu.Lock()
 	if cached, ok := s.staticIndexes[revision]; ok {
@@ -741,6 +765,7 @@ func (s *GraphObservationService) staticIndex(revision string) (*StaticGraphInde
 
 // ──────────────────────────── 通用辅助 ────────────────────────────
 
+// toAnySlice 将字符串切片转为 []any。
 func toAnySlice(values []string) []any {
 	out := make([]any, len(values))
 	for i := range values {

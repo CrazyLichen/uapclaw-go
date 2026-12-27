@@ -79,16 +79,13 @@ func (r *McpRail) Init(_ context.Context, agent agentinterfaces.BaseAgent) error
 		mcptools.NewReadMcpResourceTool(language, agentID),
 	}
 
-	// Python: L32-35: Runner.resource_mgr.add_tool(self.tools)
-	//                     for tool in self.tools: agent.ability_manager.add(tool.card)
+	// Python: McpRail.init 对每个工具统一走 add_ability
 	am := agent.AbilityManager()
-	resourceMgr := runner.GetResourceMgr()
 	for _, t := range r.tools {
 		if am != nil {
-			am.Add(t.Card())
-		}
-		if resourceMgr != nil {
-			_ = resourceMgr.AddTool(t)
+			am.AddAbility(t.Card(), t)
+		} else if rm := runner.GetResourceMgr(); rm != nil {
+			_ = rm.AddTool(t)
 		}
 	}
 
@@ -110,7 +107,6 @@ func (r *McpRail) Uninit(agent agentinterfaces.BaseAgent) error {
 	//   Python: name = tool.card.name; ability_manager.remove(name)
 	//   Python: tool_id = tool.card.id; Runner.resource_mgr.remove_tool(tool_id)
 	am := agent.AbilityManager()
-	resourceMgr := runner.GetResourceMgr()
 	for _, t := range r.tools {
 		func(t tool.Tool) {
 			defer func() {
@@ -122,10 +118,7 @@ func (r *McpRail) Uninit(agent agentinterfaces.BaseAgent) error {
 				}
 			}()
 			if am != nil {
-				am.Remove(t.Card().Name)
-			}
-			if resourceMgr != nil {
-				_, _ = resourceMgr.RemoveTool([]string{t.Card().ID})
+				am.RemoveAbility(t.Card().Name)
 			}
 		}(t)
 	}

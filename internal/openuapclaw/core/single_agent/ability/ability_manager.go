@@ -152,7 +152,9 @@ func (am *AbilityManager) SetContextEngine(ce iface.ContextEngine) {
 	am.contextEngine = ce
 }
 
-// Add 添加单个能力。重复 name 时保留已有的，记录 Warn 日志，返回 Added=false。
+// Add 添加单个能力（对齐 Python AbilityManager.add，ability_manager.py:650-790）。
+// 工具同 name 不同 id → 保留已有、返回 duplicate_tool；同 name 同 id 属于重绑，
+// 刷新卡片返回 refreshed_tool；不改写 card.ID（owner 限定只在 AddAbility 做）。
 func (am *AbilityManager) Add(ability schema.Ability) agentschema.AddAbilityResult {
 	am.mu.Lock()
 	defer am.mu.Unlock()
@@ -160,7 +162,7 @@ func (am *AbilityManager) Add(ability schema.Ability) agentschema.AddAbilityResu
 	switch a := ability.(type) {
 	case *tool.ToolCard:
 		existing, ok := am.tools[a.Name]
-		if ok {
+		if ok && existing.ID != a.ID {
 			logger.Warn(logComponent).
 				Str("ability_name", a.Name).
 				Str("existing_id", existing.ID).
@@ -168,17 +170,19 @@ func (am *AbilityManager) Add(ability schema.Ability) agentschema.AddAbilityResu
 				Msg("duplicate tool ability detected, keeping existing, skipping add")
 			return agentschema.AddAbilityResult{Name: a.Name, Added: false, Reason: "duplicate_tool"}
 		}
-		// 有状态工具 id 限定为本 owner（无状态共享单例保持裸 id）
-		// Python: add_ability 里 `if self._owner_id: card.id = self.qualify_tool_id(...)`
-		// (ability_manager.py:837-838)
-		// 注意：rails 常先 runner.resource_mgr.add_tool(t) 再 am.Add(t.Card())
-		// （如 SysOperationRail），若资源已按当前 id 注册，改写 id 会让
-		// executeTool 按新 id 查不到实例（工具实例未找到）；此时保留原 id 与
-		// 资源管理器同键。
-		if !a.Stateless && am.ownerID != "" && !am.resourceByIDExists(a.ID) {
-			QualifyToolID(a, am.ownerID)
-		}
+		// Python: AbilityManager.add 不改写 card.id（owner 限定只在 add_ability 做）。
 		am.applyToolExposurePolicy(a)
+		if ok && existing.ID == a.ID {
+			// 同 name 同 id 属于同一逻辑工具的重绑/re-register：刷新卡片。
+			// Python: ability_manager.py add_single_ability same-id refreshed_tool
+			logger.Debug(logComponent).
+				Str("ability_name", a.Name).
+				Str("tool_id", a.ID).
+				Msg("tool ability re-registered, refreshing card")
+			am.tools[a.Name] = a
+			am.registryRevision++
+			return agentschema.AddAbilityResult{Name: a.Name, Added: true, Reason: "refreshed_tool"}
+		}
 		am.tools[a.Name] = a
 		am.registryRevision++
 		return agentschema.AddAbilityResult{Name: a.Name, Added: true, Reason: "added_tool"}
@@ -308,22 +312,25 @@ func (am *AbilityManager) AddAbility(card *tool.ToolCard, resource tool.Tool) ag
 	if card == nil {
 		return agentschema.AddAbilityResult{Added: false, Reason: "nil_card"}
 	}
-	if am.resourceMgr != nil {
-		if card.Stateless {
+	if card.Stateless {
+		if am.resourceMgr != nil {
 			// 共享单例：保留已有注册，本次 add 幂等跳过
 			if err := am.resourceMgr.AddTool(resource, resourcesmanager.WithSkipIfExists()); err != nil {
 				logger.Debug(logComponent).Err(err).Str("tool_name", card.Name).
 					Msg("add_ability: resource_mgr.add_tool(skip_if_exists) failed")
 			}
-		} else {
-			// 有状态：先限定 id，再以 refresh 重绑（顺序与上游一致）
-			if am.ownerID != "" {
-				QualifyToolID(card, am.ownerID)
-			}
-			if err := am.resourceMgr.AddTool(resource, resourcesmanager.WithRefresh()); err != nil {
-				logger.Debug(logComponent).Err(err).Str("tool_name", card.Name).
-					Msg("add_ability: resource_mgr.add_tool(refresh) failed")
-			}
+		}
+		return am.Add(card)
+	}
+	// 有状态：先限定 id，再以 refresh 重绑（顺序与上游一致；与 resourceMgr
+	// 是否可用无关，卡片 id 语义必须一致）
+	if am.ownerID != "" {
+		QualifyToolID(card, am.ownerID)
+	}
+	if am.resourceMgr != nil {
+		if err := am.resourceMgr.AddTool(resource, resourcesmanager.WithRefresh()); err != nil {
+			logger.Debug(logComponent).Err(err).Str("tool_name", card.Name).
+				Msg("add_ability: resource_mgr.add_tool(refresh) failed")
 		}
 	}
 	return am.Add(card)
@@ -371,6 +378,26 @@ func (am *AbilityManager) TeardownTools() {
 	// 再摘资源管理器（锁外，避免与 ResourceMgr 内部锁交叉）
 	if len(ids) > 0 && am.resourceMgr != nil {
 		_, _ = am.resourceMgr.RemoveTool(ids)
+	}
+}
+
+// RemoveAbility 按名称移除工具能力，并同步从资源管理器摘除有状态工具。
+//
+// 对齐 Python AbilityManager.remove_ability：有状态工具按 agent 限定的 card.ID
+// 一并从资源管理器移除；无状态（共享）工具只从本管理器移除，保留资源管理器中的
+// 共享单例给其他 agent 使用。
+//
+// Python: AbilityManager.remove_ability (ability_manager.py:842-860)
+func (am *AbilityManager) RemoveAbility(names ...string) {
+	for _, name := range names {
+		am.mu.RLock()
+		card := am.tools[name]
+		am.mu.RUnlock()
+		am.Remove(name)
+		if card == nil || card.Stateless || card.ID == "" || am.resourceMgr == nil {
+			continue
+		}
+		_, _ = am.resourceMgr.RemoveTool([]string{card.ID})
 	}
 }
 
@@ -755,16 +782,6 @@ func (am *AbilityManager) Execute(
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
-// resourceByIDExists 资源管理器是否已按该 id 注册了工具实例。
-// Add 在决定是否改写 card.ID（owner 限定）前用它避免与既有注册键错位。
-func (am *AbilityManager) resourceByIDExists(id string) bool {
-	if am.resourceMgr == nil || id == "" {
-		return false
-	}
-	tools, err := am.resourceMgr.GetTool([]string{id})
-	return err == nil && len(tools) > 0
-}
 
 // runToolCallSafely 在独立 goroutine 中执行单个工具调用，并兜底恢复 panic。
 // 这是工具调用线程的唯一 panic 出口：

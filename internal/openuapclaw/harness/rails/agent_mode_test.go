@@ -1554,3 +1554,6 @@ func (f *fakeToolForSync) Stream(_ context.Context, _ map[string]any, _ ...tool.
 
 // TeardownTools 测试替身空实现（对齐 AbilityManagerInterface 扩张）。
 func (f *fakeAbilityManager) TeardownTools() {}
+
+// RemoveAbility 测试替身空实现（对齐 AbilityManagerInterface 扩张）。
+func (f *fakeAbilityManager) RemoveAbility(names ...string) {}

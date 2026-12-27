@@ -240,7 +240,7 @@ func (r *ToolRetrievalPromptRail) Uninit(agent agentinterfaces.BaseAgent) error 
 		if abilityManager != nil {
 			// Ability 即卡片具体形态；跳过其他所有者重新注册的名字。
 			if current, ok := abilityManager.Get(toolName).(*tool.ToolCard); ok && current == toolCard {
-				_ = abilityManager.Remove(toolName)
+				abilityManager.RemoveAbility(toolName)
 			}
 		}
 	}

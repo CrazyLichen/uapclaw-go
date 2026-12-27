@@ -80,14 +80,17 @@ func (r *MemberSkillToolkitRail) Init(ctx context.Context, agent agentinterfaces
 
 	// Python: Runner.resource_mgr.add_tool(list(tools)) + agent.ability_manager.add(tool.card)
 	resourceMgr := runner.GetResourceMgr()
-	for _, t := range tools {
-		if err := resourceMgr.AddTool(t); err != nil {
-			logger.Warn(logComponent).Err(err).Str("tool", t.Card().Name).
-				Msg("[MemberSkillToolkitRail] add_tool failed")
+	if abilityMgr != nil {
+		for _, t := range tools {
+			abilityMgr.AddAbility(t.Card(), t)
 		}
-	}
-	for _, t := range tools {
-		abilityMgr.Add(t.Card())
+	} else if resourceMgr != nil {
+		for _, t := range tools {
+			if err := resourceMgr.AddTool(t); err != nil {
+				logger.Warn(logComponent).Err(err).Str("tool", t.Card().Name).
+					Msg("[MemberSkillToolkitRail] add_tool failed")
+			}
+		}
 	}
 
 	r.tools = tools
@@ -107,12 +110,9 @@ func (r *MemberSkillToolkitRail) Uninit(agent agentinterfaces.BaseAgent) error {
 	}
 	if agent != nil {
 		abilityMgr := agent.AbilityManager()
-		resourceMgr := runner.GetResourceMgr()
 		for _, t := range r.tools {
-			abilityMgr.Remove(t.Card().Name)
-			if _, err := resourceMgr.RemoveTool([]string{t.Card().ID}); err != nil {
-				logger.Debug(logComponent).Err(err).Str("tool", t.Card().ID).
-					Msg("[MemberSkillToolkitRail] remove_tool failed")
+			if abilityMgr != nil {
+				abilityMgr.RemoveAbility(t.Card().Name)
 			}
 		}
 	}

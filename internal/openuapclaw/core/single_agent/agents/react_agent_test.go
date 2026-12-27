@@ -3286,6 +3286,9 @@ func TestBuildMultimodal_缺source兜底tool(t *testing.T) {
 // TeardownTools 测试替身空实现（对齐 AbilityManagerInterface 扩张）。
 func (f *stubAbilityManager) TeardownTools() {}
 
+// RemoveAbility 测试替身空实现（对齐 AbilityManagerInterface 扩张）。
+func (f *stubAbilityManager) RemoveAbility(names ...string) {}
+
 // TestInvoke_ResumeContinuation不追加用户消息 验证续跑轮不把 query 写成新 user turn。
 // Python: react_agent.py L2976-2977 / L3081（_resume_continuation 跳过 _admit_user_message）
 func TestInvoke_ResumeContinuation不追加用户消息(t *testing.T) {

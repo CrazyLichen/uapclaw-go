@@ -259,7 +259,6 @@ func (c *SkillDevContext) RegisterTools(agent *agents.ReActAgent, toolNames []st
 		return fmt.Errorf("阶段 Agent 为 nil")
 	}
 
-	rm := runner.GetResourceMgr()
 	for _, raw := range toolNames {
 		toolName := resolveStageToolName(raw)
 		if toolName == "" {
@@ -283,16 +282,9 @@ func (c *SkillDevContext) RegisterTools(agent *agents.ReActAgent, toolNames []st
 			return err
 		}
 
-		if rm != nil {
-			if addErr := rm.AddTool(stageTool); addErr != nil {
-				// 工具 ID 已存在时复用已有实例（同进程多阶段共用同名工具）
-				logger.Debug(logComponent).
-					Str("tool", toolName).
-					Err(addErr).
-					Msg("[SkillDevContext] tool already registered, reusing existing instance")
-			}
+		if am := agent.AbilityManager(); am != nil {
+			am.AddAbility(stageTool.Card(), stageTool)
 		}
-		agent.AbilityManager().Add(stageTool.Card())
 
 		logger.Debug(logComponent).
 			Str("task_id", c.TaskID).

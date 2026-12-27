@@ -191,15 +191,13 @@ func (r *AgentModeRail) Init(_ context.Context, agent agentinterfaces.BaseAgent)
 	// 通知权限层登记这三个工具的具体类型（偏差 V-18 的装配期登记）
 	notifyToolInstances(r.tools...)
 
-	// Python: L120-122: 注册每个工具的 Card 到 AbilityManager 和 ResourceMgr
+	// Python: AgentModeRail.init 走 add_ability
 	am := agent.AbilityManager()
-	resourceMgr := runner.GetResourceMgr()
 	for _, t := range r.tools {
 		if am != nil {
-			am.Add(t.Card())
-		}
-		if resourceMgr != nil {
-			_ = resourceMgr.AddTool(t)
+			am.AddAbility(t.Card(), t)
+		} else if rm := runner.GetResourceMgr(); rm != nil {
+			_ = rm.AddTool(t)
 		}
 	}
 
@@ -214,7 +212,6 @@ func (r *AgentModeRail) Init(_ context.Context, agent agentinterfaces.BaseAgent)
 // Python: AgentModeRail.uninit() L132-150
 func (r *AgentModeRail) Uninit(agent agentinterfaces.BaseAgent) error {
 	am := agent.AbilityManager()
-	resourceMgr := runner.GetResourceMgr()
 
 	// Python: L138-145: 移除 3 个模式切换工具
 	for _, t := range r.tools {
@@ -228,10 +225,7 @@ func (r *AgentModeRail) Uninit(agent agentinterfaces.BaseAgent) error {
 				}
 			}()
 			if am != nil {
-				am.Remove(t.Card().Name)
-			}
-			if resourceMgr != nil {
-				_, _ = resourceMgr.RemoveTool([]string{t.Card().ID})
+				am.RemoveAbility(t.Card().Name)
 			}
 		}(t)
 	}
@@ -653,15 +647,13 @@ func (r *AgentModeRail) registerTaskTool(agent agentinterfaces.BaseAgent) {
 		r.ownedTaskToolNames[t.Card().Name] = struct{}{}
 	}
 
-	// Python: L383-385: 注册到 ResourceMgr 和 AbilityManager
-	resourceMgr := runner.GetResourceMgr()
+	// Python: L383-385: 统一走 add_ability
 	am := agent.AbilityManager()
 	for _, t := range taskTools {
-		if resourceMgr != nil {
-			_ = resourceMgr.AddTool(t)
-		}
 		if am != nil {
-			am.Add(t.Card())
+			am.AddAbility(t.Card(), t)
+		} else if rm := runner.GetResourceMgr(); rm != nil {
+			_ = rm.AddTool(t)
 		}
 	}
 
@@ -683,7 +675,6 @@ func (r *AgentModeRail) unregisterTaskTool(agent agentinterfaces.BaseAgent) {
 	}
 
 	am := agent.AbilityManager()
-	resourceMgr := runner.GetResourceMgr()
 
 	for _, t := range r.taskTools {
 		func(t tool.Tool) {
@@ -696,10 +687,7 @@ func (r *AgentModeRail) unregisterTaskTool(agent agentinterfaces.BaseAgent) {
 				}
 			}()
 			if am != nil {
-				am.Remove(t.Card().Name)
-			}
-			if resourceMgr != nil {
-				_, _ = resourceMgr.RemoveTool([]string{t.Card().ID})
+				am.RemoveAbility(t.Card().Name)
 			}
 			logger.Info(logComponent).
 				Str("event_type", "agent_mode_unregistered_task_tool").
@@ -721,11 +709,11 @@ func (r *AgentModeRail) isTaskToolRegistered() bool {
 	}
 	// Python: Runner.resource_mgr.get_tool()
 	// 通过 ResourceMgr 查找，与 Python 的查找路径一致
-	resourceMgr := runner.GetResourceMgr()
-	if resourceMgr == nil {
+	rm := runner.GetResourceMgr()
+	if rm == nil {
 		return false
 	}
-	tools, err := resourceMgr.GetTool([]string{"task_tool"})
+	tools, err := rm.GetTool([]string{"task_tool"})
 	if err != nil {
 		return false
 	}

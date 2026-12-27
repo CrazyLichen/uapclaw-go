@@ -96,15 +96,13 @@ func (r *AskUserRail) Init(_ context.Context, agent agentinterfaces.BaseAgent) e
 	}
 	r.tools = []tool.Tool{askUserTool}
 
-	// 注册到 AbilityManager + ResourceMgr
+	// Python: AskUserRail.init 走 add_ability
 	am := agent.AbilityManager()
-	resourceMgr := runner.GetResourceMgr()
 	for _, t := range r.tools {
 		if am != nil {
-			am.Add(t.Card())
-		}
-		if resourceMgr != nil {
-			_ = resourceMgr.AddTool(t)
+			am.AddAbility(t.Card(), t)
+		} else if rm := runner.GetResourceMgr(); rm != nil {
+			_ = rm.AddTool(t)
 		}
 	}
 
@@ -123,7 +121,6 @@ func (r *AskUserRail) Uninit(agent agentinterfaces.BaseAgent) error {
 	}
 
 	am := agent.AbilityManager()
-	resourceMgr := runner.GetResourceMgr()
 	for _, t := range r.tools {
 		func(t tool.Tool) {
 			defer func() {
@@ -135,10 +132,7 @@ func (r *AskUserRail) Uninit(agent agentinterfaces.BaseAgent) error {
 				}
 			}()
 			if am != nil {
-				am.Remove(t.Card().Name)
-			}
-			if resourceMgr != nil {
-				_, _ = resourceMgr.RemoveTool([]string{t.Card().ID})
+				am.RemoveAbility(t.Card().Name)
 			}
 		}(t)
 	}

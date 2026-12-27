@@ -27,9 +27,7 @@ func SafeJSONLoads(response string) map[string]any {
 	} else if strings.HasPrefix(text, "```") {
 		text = text[3:]
 	}
-	if strings.HasSuffix(text, "```") {
-		text = text[:len(text)-3]
-	}
+	text = strings.TrimSuffix(text, "```")
 	text = strings.TrimSpace(text)
 	var result map[string]any
 	if err := json.Unmarshal([]byte(text), &result); err == nil {

@@ -10,7 +10,6 @@ import (
 	agentteamsmodels "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/models"
 	atschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner"
-	resourcesmanager "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner/resources_manager"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/interfaces"
 	agentcron "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/tools/cron"
 	swarmtools "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/tools"
@@ -223,19 +222,14 @@ func (m *TeamManager) RegisterMemberRuntimeTools(
 	// Python L505-517: try/except 包裹 build_tools + 注册循环
 	tools := cronRuntime.BuildTools(cronCtx, agentID, language)
 	registeredCount := 0
-	resourceMgr := runner.GetResourceMgr()
 	abilityMgr := agent.AbilityManager()
 	for _, cronTool := range tools {
 		card := cronTool.Card()
-		// Python L512: if not Runner.resource_mgr.get_tool(cron_tool.card.id): add_tool
-		if existing, gerr := resourceMgr.GetTool([]string{card.ID}); gerr != nil || len(existing) == 0 {
-			if err := resourceMgr.AddTool(cronTool); err != nil {
-				logger.Warn(logComponent).Err(err).Str("tool", card.Name).
-					Msg("[TeamManager] cron tool add to resource manager failed")
-				continue
-			}
+		if abilityMgr != nil {
+			abilityMgr.AddAbility(card, cronTool)
+		} else if rm := runner.GetResourceMgr(); rm != nil {
+			_ = rm.AddTool(cronTool)
 		}
-		abilityMgr.Add(card)
 		registeredCount++
 	}
 	logger.Info(logComponent).
@@ -303,23 +297,14 @@ func (m *TeamManager) RegisterMemberRuntimeTools(
 		abilityMgr := agent.AbilityManager()
 		for _, existing := range abilityMgr.List() {
 			if strings.HasPrefix(existing.AbilityName(), "send_file_to_user") {
-				abilityMgr.Remove(existing.AbilityName())
+				abilityMgr.RemoveAbility(existing.AbilityName())
 			}
 		}
 
-		// Python L544-552: 新建 toolkit 注册
-		// 有意偏差（spec 偏差 #2）：WithRefresh() 显式替换旧实例——
-		// Python add_tool 重复注册静默丢弃异常（旧 toolkit 残留 ResourceMgr），
-		// Go 侧修正为显式替换，语义对齐"每次请求重新注册"
+		// Python L544-552: 新建 toolkit 注册（add_ability 对有状态工具 refresh 替换旧实例）
 		toolkit := swarmtools.NewSendFileToolkit(*requestID, sessionID, *channelID, swarmtools.SendFileRuntimeContext{Metadata: requestMetadata})
-		resourceMgr := runner.GetResourceMgr()
 		for _, sfTool := range toolkit.GetTools() {
-			if err := resourceMgr.AddTool(sfTool, resourcesmanager.WithRefresh()); err != nil {
-				logger.Warn(logComponent).Err(err).
-					Str("tool", sfTool.Card().Name).
-					Msg("[TeamManager] send_file tool add failed")
-			}
-			abilityMgr.Add(sfTool.Card())
+			abilityMgr.AddAbility(sfTool.Card(), sfTool)
 		}
 		logger.Info(logComponent).
 			Str("channel_id", *channelID).

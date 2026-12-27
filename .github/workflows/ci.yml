@@ -243,21 +243,16 @@ jobs:
     needs: [build]
     runs-on: ubuntu-24.04
     # T-01：集成测试里 Pulsar 用例需真实 broker（原 internal 包内的用例因
-    # CI 不跑该路径 + 未设 PULSAR_URL 而永不执行）。用 services 起 standalone，
-    # 由下面的「等待 Pulsar 就绪」步骤轮询 6650 端口确保用例开始前已可连。
-    services:
-      pulsar:
-        image: apachepulsar/pulsar:3.3.2
-        ports:
-          - 6650:6650
-        options: >-
-          --health-cmd "curl -sf http://localhost:8080/admin/v2/brokers/health || exit 1"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 18
+    # CI 不跑该路径 + 未设 PULSAR_URL 而永不执行）。
+    # ⚠️ 不用 GitHub Actions 的 services 起 pulsar：services 容器只能给 image +
+    # options（拼在镜像名之前的 docker create 参数），无法覆盖默认 Cmd；而
+    # apachepulsar/pulsar 镜像默认 Cmd=/bin/sh（不启动任何服务），容器秒退、
+    # healthcheck 必 unhealthy（run 52143110555 实证）。改为 step 里 docker run
+    # 显式指定 command 启动 standalone broker；「等待 Pulsar 就绪」步骤轮询
+    # 8080 管理 API health 端点确保用例开始前 broker 已完成初始化。
     env:
       CGO_LDFLAGS: "-lz -lm -lopenjp2 -ljbig2dec -ljpeg -lfreetype -lgumbo -lmujs -lharfbuzz"
-      # 真实 Pulsar broker 地址（services 容器映射到 runner 本机 6650）
+      # 真实 Pulsar broker 地址（容器映射到 runner 本机 6650）
       PULSAR_URL: "pulsar://127.0.0.1:6650"
     steps:
       - name: Checkout 代码
@@ -348,18 +343,33 @@ jobs:
           fi
           which chromium chromium-browser || true
 
-      # T-01：Pulsar 容器 healthcheck 通过不等于 6650 端口可达（health 走 8080
-      # 管理 API）。这里轮询 6650 直到可连，超时即显式报错（勿静默让用例 Skip）。
+      # T-01：用 docker run 显式指定 command 起 Pulsar standalone broker
+      # （services 无法覆盖镜像默认 Cmd=/bin/sh，见 job 注释）。
+      - name: 启动 Pulsar broker
+        run: |
+          docker rm -f pulsar >/dev/null 2>&1 || true
+          docker run -d --name pulsar -p 6650:6650 apachepulsar/pulsar:3.3.2 \
+            bin/pulsar standalone
+          docker ps --filter name=pulsar --format '{{.Status}} {{.Command}}'
+
+      # T-01：Pulsar 容器启动不等于 broker 就绪（6650 端口早于 broker 完成
+      # 初始化即开始监听，直接连会失败）。用容器内 8080 管理 API 的 health
+      # 端点作为就绪判据（与之前 service healthcheck 同款），超时显式报错。
       - name: 等待 Pulsar 就绪
         run: |
           ok=0
           for i in $(seq 1 60); do
-            if (echo > /dev/tcp/127.0.0.1/6650) 2>/dev/null; then ok=1; break; fi
-            echo "Pulsar 6650 尚未就绪（第 $i 次），等待 3s..."
+            if docker exec pulsar curl -sf http://localhost:8080/admin/v2/brokers/health >/dev/null 2>&1; then
+              ok=1
+              break
+            fi
+            echo "Pulsar broker 尚未就绪（第 $i 次），等待 3s..."
             sleep 3
           done
           if [ "$ok" != 1 ]; then
-            echo "::error::Pulsar broker (6650) 在 180s 内未就绪，无法运行消息队列集成测试"
+            echo "---- pulsar 容器日志（尾 50 行）----"
+            docker logs --tail 50 pulsar || true
+            echo "::error::Pulsar broker 在 180s 内未就绪，无法运行消息队列集成测试"
             exit 1
           fi
           echo "Pulsar broker 已就绪（127.0.0.1:6650）"

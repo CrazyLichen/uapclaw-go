@@ -254,12 +254,12 @@ type fakeAbilityMgrForFilter struct {
 	abilities []cschema.Ability
 }
 
-// AddAbility 空实现（接口扩张后补齐，规则 10）。
+// AddAbility 测试替身：复用 Add 语义（登记工具卡）。
 func (f *fakeAbilityMgrForFilter) AddAbility(card *tool.ToolCard, _ tool.Tool) agentschema.AddAbilityResult {
 	if card == nil {
 		return agentschema.AddAbilityResult{Added: false, Reason: "nil_card"}
 	}
-	return agentschema.AddAbilityResult{Name: card.Name, Added: true}
+	return f.Add(card)
 }
 
 func (f *fakeAbilityMgrForFilter) Add(a cschema.Ability) agentschema.AddAbilityResult {

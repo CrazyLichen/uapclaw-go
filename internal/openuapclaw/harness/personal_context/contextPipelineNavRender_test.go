@@ -124,10 +124,12 @@ func TestValidateNewContextPathSegmentsList_拒绝(t *testing.T) {
 
 func TestSplitMarkdownDestination_形态(t *testing.T) {
 	destination, suffix, bracketed, ok := splitMarkdownDestination("<a.md> \"标题\"")
+	require.True(t, ok)
 	require.True(t, bracketed)
 	require.Equal(t, "a.md", destination)
 	require.Equal(t, " \"标题\"", suffix)
 	destination, suffix, bracketed, ok = splitMarkdownDestination("a.md")
+	require.True(t, ok)
 	require.False(t, bracketed)
 	require.Equal(t, "a.md", destination)
 	require.Equal(t, "", suffix)

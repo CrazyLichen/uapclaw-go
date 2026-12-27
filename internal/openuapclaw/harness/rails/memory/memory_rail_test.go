@@ -1,6 +1,7 @@
 package memory
 
 import (
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/tool"
 	"testing"
 
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/embedding"
@@ -31,9 +32,6 @@ func TestNewMemoryRail_默认值(t *testing.T) {
 	if len(rail.ownedToolNames) != 0 {
 		t.Error("ownedToolNames 应为空")
 	}
-	if len(rail.ownedToolIDs) != 0 {
-		t.Error("ownedToolIDs 应为空")
-	}
 }
 
 // TestNewMemoryRail_非主动模式 测试非主动模式
@@ -52,9 +50,9 @@ func TestMemoryRail_Priority(t *testing.T) {
 	}
 }
 
-// TestMemoryRailSetToSortedSlice 测试 set 到排序切片的转换
+// TestMemoryRailSetToSortedSlice 测试工具卡片表到排序名称切片的转换
 func TestMemoryRailSetToSortedSlice(t *testing.T) {
-	s := map[string]struct{}{
+	s := map[string]*tool.ToolCard{
 		"memory_search": {},
 		"memory_get":    {},
 		"memory_write":  {},

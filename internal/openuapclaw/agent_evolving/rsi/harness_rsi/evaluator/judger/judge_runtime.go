@@ -318,25 +318,9 @@ func (r *JudgeReadOnlyRail) Init(ctx context.Context, agent agentinterfaces.Base
 	}
 
 	// Python: for tool in self.tools: agent.ability_manager.add_ability(tool.card, tool)
-	// Go 双登记等价：ResourceMgr 幂等注册（执行面）+ AbilityManager 卡片（schema 面），
-	// 与基类 SysOperationRail.Init 尾部注册行为一致。
-	resourceMgr := runner.GetResourceMgr()
-	for _, t := range r.tools {
-		toolID := t.Card().ID
-		if resourceMgr != nil && toolID != "" {
-			if existing, err := resourceMgr.GetTool([]string{toolID}); err == nil && len(existing) > 0 {
-				_, _ = resourceMgr.RemoveTool([]string{toolID})
-			}
-		}
-	}
-	if resourceMgr != nil {
-		for _, t := range r.tools {
-			_ = resourceMgr.AddTool(t)
-		}
-	}
 	if am := agent.AbilityManager(); am != nil {
 		for _, t := range r.tools {
-			am.Add(t.Card())
+			am.AddAbility(t.Card(), t)
 		}
 	}
 
@@ -354,14 +338,13 @@ func (r *JudgeReadOnlyRail) Uninit(agent agentinterfaces.BaseAgent) error {
 	if len(r.tools) == 0 {
 		return nil
 	}
-	if resourceMgr := runner.GetResourceMgr(); resourceMgr != nil {
-		ids := make([]string, 0, len(r.tools))
+	// Python: SysOperationRail.uninit 逐工具 remove_ability
+	if am := agent.AbilityManager(); am != nil {
 		for _, t := range r.tools {
-			if id := t.Card().ID; id != "" {
-				ids = append(ids, id)
+			if card := t.Card(); card != nil && card.Name != "" {
+				am.RemoveAbility(card.Name)
 			}
 		}
-		_, _ = resourceMgr.RemoveTool(ids)
 	}
 	r.tools = nil
 	return nil

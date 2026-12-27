@@ -117,25 +117,13 @@ func (r *CodeAgentRail) Init(_ context.Context, agent sainterfaces.BaseAgent) er
 	// 步骤 4: 创建 AgentTool 实例
 	r.agentTool = NewAgentTool(card, agent, customAgents)
 
-	// 步骤 5: 幂等注册到 ResourceMgr
-	// Python: Runner.resource_mgr.add_tool([self._agent_tool]) (code_agent_rail.py L387)
-	resourceMgr := runner.GetResourceMgr()
-	if resourceMgr != nil {
-		toolID := r.agentTool.Card().ID
-		if toolID != "" {
-			existing, err := resourceMgr.GetTool([]string{toolID})
-			if err == nil && len(existing) > 0 {
-				_, _ = resourceMgr.RemoveTool([]string{toolID})
-			}
-		}
-		_ = resourceMgr.AddTool(r.agentTool)
-	}
-
-	// 步骤 6: 注册到 AbilityManager
-	// Python: self._agent.ability_manager.add(self._agent_tool.card) (code_agent_rail.py L388)
+	// 步骤 5-6: 统一走 add_ability（限定有状态工具 id 并绑定到 resource_mgr）
+	// Python: self._agent.ability_manager.add_ability(self._agent_tool.card, self._agent_tool)
 	am := agent.AbilityManager()
 	if am != nil {
-		am.Add(r.agentTool.Card())
+		am.AddAbility(r.agentTool.Card(), r.agentTool)
+	} else if rm := runner.GetResourceMgr(); rm != nil {
+		_ = rm.AddTool(r.agentTool)
 	}
 
 	names := make([]string, 0, len(customAgents))
@@ -165,10 +153,9 @@ func (r *CodeAgentRail) Uninit(agent sainterfaces.BaseAgent) error {
 	}
 
 	am := agent.AbilityManager()
-	resourceMgr := runner.GetResourceMgr()
 
-	// 步骤 2: 从 AbilityManager 移除
-	// Python: agent.ability_manager.remove(name) (code_agent_rail.py L400-404)
+	// 步骤 2-3: 统一走 remove_ability（同时摘除有状态工具的 resource 条目）
+	// Python: agent.ability_manager.remove_ability(name) (code_agent_rail.py L425-437)
 	name := r.agentTool.Card().Name
 	if name != "" && am != nil {
 		func() {
@@ -180,24 +167,7 @@ func (r *CodeAgentRail) Uninit(agent sainterfaces.BaseAgent) error {
 						Msg("failed to remove from ability_manager")
 				}
 			}()
-			am.Remove(name)
-		}()
-	}
-
-	// 步骤 3: 从 ResourceMgr 移除
-	// Python: Runner.resource_mgr.remove_tool(tool_id) (code_agent_rail.py L405-410)
-	toolID := r.agentTool.Card().ID
-	if toolID != "" && resourceMgr != nil {
-		func() {
-			defer func() {
-				if rec := recover(); rec != nil {
-					logger.Debug(logComponent).
-						Str("tool_id", toolID).
-						Any("recover", rec).
-						Msg("failed to remove from resource_mgr")
-				}
-			}()
-			_, _ = resourceMgr.RemoveTool([]string{toolID})
+			am.RemoveAbility(name)
 		}()
 	}
 

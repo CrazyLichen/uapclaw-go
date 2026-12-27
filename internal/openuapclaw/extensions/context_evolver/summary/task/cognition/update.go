@@ -318,6 +318,7 @@ func (o *PersistMemoryOp) Execute(ctx context.Context, rc *cecontext.RuntimeCont
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
+// sortedKeys 返回排序后的 map 键列表。
 func sortedKeys(m map[string]any) []string {
 	keys := make([]string, 0, len(m))
 	for k := range m {
@@ -327,6 +328,7 @@ func sortedKeys(m map[string]any) []string {
 	return keys
 }
 
+// jsonText 将值序列化为紧凑 JSON 文本。
 func jsonText(v any) string {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
@@ -337,6 +339,7 @@ func jsonText(v any) string {
 	return strings.TrimSuffix(buf.String(), "\n")
 }
 
+// jsonTextIndent 将值序列化为带缩进的 JSON 文本。
 func jsonTextIndent(v any) string {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
@@ -348,6 +351,7 @@ func jsonTextIndent(v any) string {
 	return strings.TrimSuffix(buf.String(), "\n")
 }
 
+// stringAnyMapFromContext 从运行时上下文读取 map[string]any 值。
 func stringAnyMapFromContext(rc *cecontext.RuntimeContext, key string) map[string]any {
 	if m, ok := cecontext.GetTyped[map[string]any](rc, key); ok && m != nil {
 		return m
@@ -355,6 +359,7 @@ func stringAnyMapFromContext(rc *cecontext.RuntimeContext, key string) map[strin
 	return map[string]any{}
 }
 
+// trajectoriesFromContext 从运行时上下文读取轨迹字符串列表。
 func trajectoriesFromContext(rc *cecontext.RuntimeContext) []string {
 	raw := rc.Get("trajectories")
 	switch v := raw.(type) {
@@ -377,6 +382,7 @@ func trajectoriesFromContext(rc *cecontext.RuntimeContext) []string {
 	}
 }
 
+// boolListFromContext 从运行时上下文读取布尔列表。
 func boolListFromContext(rc *cecontext.RuntimeContext, key string) []bool {
 	raw := rc.Get(key)
 	switch v := raw.(type) {
@@ -399,6 +405,7 @@ func boolListFromContext(rc *cecontext.RuntimeContext, key string) []bool {
 	}
 }
 
+// floatListFromContext 从运行时上下文读取浮点列表。
 func floatListFromContext(rc *cecontext.RuntimeContext, key string) []float64 {
 	raw := rc.Get(key)
 	switch v := raw.(type) {
@@ -434,6 +441,7 @@ func floatListFromContext(rc *cecontext.RuntimeContext, key string) []float64 {
 	}
 }
 
+// pyBoolRepr 按 Python 风格输出 bool/None 文本。
 func pyBoolRepr(v any) string {
 	switch val := v.(type) {
 	case nil:
@@ -448,6 +456,7 @@ func pyBoolRepr(v any) string {
 	}
 }
 
+// deepCopyAnyMap 深拷贝 map 中的嵌套容器。
 func deepCopyAnyMap(src map[string]any) map[string]any {
 	if src == nil {
 		return map[string]any{}

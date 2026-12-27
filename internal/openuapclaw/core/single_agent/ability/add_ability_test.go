@@ -71,12 +71,13 @@ func TestAddAbility_无状态保留裸ID且幂等(t *testing.T) {
 	require.True(t, am.AddAbility(card, tl).Added)
 	assert.Equal(t, "shared_tool", card.ID, "无状态工具应保留裸 id")
 
-	// 第二次：skip_if_exists 幂等（不报错、不覆盖）
+	// 第二次：skip_if_exists 幂等（资源不覆盖）；能力表同 name+id 重登记为 refreshed_tool
 	tl2 := newDemoTool(t, "shared_tool", "shared_tool")
 	card2 := tl2.Card()
 	card2.Stateless = true
-	// 第二次走 Add 会因重名被拒（duplicate_tool），这是能力表的既有语义
-	assert.False(t, am.AddAbility(card2, tl2).Added, "同名单例不应重复加入能力表")
+	res2 := am.AddAbility(card2, tl2)
+	assert.True(t, res2.Added, "同 name 同 id 应刷新能力卡")
+	assert.Equal(t, "refreshed_tool", res2.Reason)
 
 	// 资源管理器里仍是第一次那个实例，且只有一个
 	got, err := rm.GetTool([]string{"shared_tool"})
@@ -139,21 +140,29 @@ func TestAddAbility_资源注册失败仍入能力表(t *testing.T) {
 	assert.True(t, res.Added, "资源注册失败不应阻断能力表注册")
 }
 
-// TestAdd_资源已按原ID注册时保留原ID 验证 rails 先 add_tool 后 ability.add
-// 的顺序（如 SysOperationRail）不会因 owner 限定改写 card.ID 导致实例查不到。
-func TestAdd_资源已按原ID注册时保留原ID(t *testing.T) {
-	am, rm := newAddAbilityFixture("uapclaw")
-	tl := newDemoTool(t, "BashTool_uapclaw", "bash")
-	card := tl.Card()
-	require.NoError(t, rm.AddTool(tl))
+// TestAdd_不改写CardID Add 与 Python AbilityManager.add 一致，不改写 card.ID。
+func TestAdd_不改写CardID(t *testing.T) {
+	am, _ := newAddAbilityFixture("uapclaw")
+	card := tool.NewToolCardWithID("BashTool_uapclaw", "bash", "测试工具", nil, nil)
 
 	res := am.Add(card)
 	require.True(t, res.Added)
-	assert.Equal(t, "BashTool_uapclaw", card.ID, "资源已按原 id 注册时不得改写 card.ID")
+	assert.Equal(t, "BashTool_uapclaw", card.ID, "Add 不应改写 card.ID")
 	stored, ok := am.Get("bash").(*tool.ToolCard)
 	require.True(t, ok)
 	assert.Equal(t, "BashTool_uapclaw", stored.ID)
-	got, err := rm.GetTool([]string{stored.ID})
-	require.NoError(t, err)
-	assert.Len(t, got, 1, "按 ability card id 应能查到工具实例")
+}
+
+// TestAdd_同ID刷新 同 name 同 id 重登记应刷新卡片（Python refreshed_tool）。
+func TestAdd_同ID刷新(t *testing.T) {
+	am, _ := newAddAbilityFixture("uapclaw")
+	card1 := tool.NewToolCardWithID("same_id", "bash", "旧描述", nil, nil)
+	card2 := tool.NewToolCardWithID("same_id", "bash", "新描述", nil, nil)
+	require.True(t, am.Add(card1).Added)
+	res := am.Add(card2)
+	require.True(t, res.Added)
+	assert.Equal(t, "refreshed_tool", res.Reason)
+	got, ok := am.Get("bash").(*tool.ToolCard)
+	require.True(t, ok)
+	assert.Equal(t, "新描述", got.Description)
 }

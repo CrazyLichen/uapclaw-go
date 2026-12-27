@@ -12,7 +12,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/tool"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner"
 	cb "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner/callback"
 	agentinterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
 	saprompt "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/prompts"
@@ -259,11 +258,11 @@ func (r *TaskCompletionRail) Init(_ context.Context, agent agentinterfaces.BaseA
 
 	tools := []tool.Tool{submitTool, getTool}
 	am := agent.AbilityManager()
-	resourceMgr := runner.GetResourceMgr()
 	for _, t := range tools {
 		name := t.Card().Name
 		if am != nil {
-			if result := am.Add(t.Card()); result.Added {
+			result := am.AddAbility(t.Card(), t)
+			if result.Added {
 				r.goalTools = append(r.goalTools, t)
 			} else {
 				logger.Warn(logComponent).
@@ -271,18 +270,8 @@ func (r *TaskCompletionRail) Init(_ context.Context, agent agentinterfaces.BaseA
 					Msg("failed to add goal tool card to ability_manager")
 			}
 		} else {
-			// 无 ability_manager 时仅注册 ResourceMgr（对齐 Python 打 Warn 但不阻断）
 			r.goalTools = append(r.goalTools, t)
 			logger.Warn(logComponent).Msg("agent has no ability_manager; goal tools not registered")
-		}
-		toolID := t.Card().ID
-		if resourceMgr != nil && toolID != "" {
-			if err := resourceMgr.AddTool(t); err != nil {
-				logger.Warn(logComponent).
-					Str("tool_id", toolID).
-					Err(err).
-					Msg("failed to add goal tool resource to resource_mgr")
-			}
 		}
 	}
 	logger.Info(logComponent).Msg("TaskCompletionRail: registered submit_goal_report and get_current_goal tools")
@@ -299,7 +288,7 @@ func (r *TaskCompletionRail) Uninit(agent agentinterfaces.BaseAgent) error {
 			if name == "" {
 				continue
 			}
-			am.Remove(name)
+			am.RemoveAbility(name)
 		}
 	}
 	r.goalTools = nil

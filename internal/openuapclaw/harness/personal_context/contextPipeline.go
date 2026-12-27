@@ -17056,10 +17056,7 @@ func assignAgentReclusterGroups(
 				name := path.Base(relative)
 				target = path.Join(prefix, name)
 				suffixLength := 6
-				for {
-					if target == relative {
-						break
-					}
+				for target != relative {
 					if !pipelinePathExists(filepath.Join(contextRoot, filepath.FromSlash(target))) {
 						break
 					}

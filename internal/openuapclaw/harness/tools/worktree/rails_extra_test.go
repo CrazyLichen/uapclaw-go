@@ -58,6 +58,13 @@ func (m *stubAbilityManager) Remove(name string) commonschema.Ability {
 	return nil
 }
 
+// RemoveAbility 记录移除（对齐 AbilityManager.remove_ability）。
+func (m *stubAbilityManager) RemoveAbility(names ...string) {
+	for _, name := range names {
+		m.Remove(name)
+	}
+}
+
 // RemoveMany 批量移除。
 func (m *stubAbilityManager) RemoveMany(names []string) []commonschema.Ability {
 	for _, n := range names {

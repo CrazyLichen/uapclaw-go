@@ -23,6 +23,13 @@ func newCard(name string, stateless bool) *tool.ToolCard {
 	return card
 }
 
+// newOwnedCard 构造已带 owner 限定 id 的测试工具卡。
+func newOwnedCard(name, owner string) *tool.ToolCard {
+	card := newCard(name, false)
+	card.ID = name + "_" + owner
+	return card
+}
+
 // newTestManager 构造带 owner 的 AbilityManager。
 func newTestManager(t *testing.T, ownerID string) *ability.AbilityManager {
 	t.Helper()
@@ -94,10 +101,8 @@ func TestQualifyToolID_nil安全(t *testing.T) {
 
 // ──────────────────────────── Add 时的限定 ────────────────────────────
 
-// TestAdd_有状态工具id被限定 注册有状态工具时自动限定 id。
-//
-// Python: add_ability 里 `if self._owner_id: card.id = self.qualify_tool_id(...)`（:837-838）
-func TestAdd_有状态工具id被限定(t *testing.T) {
+// TestAdd_有状态工具id不被改写 Add 不改写 card.id（Python AbilityManager.add 语义）。
+func TestAdd_有状态工具id不被改写(t *testing.T) {
 	mgr := newTestManager(t, "alice")
 	card := newCard("bash", false)
 
@@ -108,7 +113,7 @@ func TestAdd_有状态工具id被限定(t *testing.T) {
 	require.NotNil(t, stored)
 	card, ok := stored.(*tool.ToolCard)
 	require.True(t, ok, "Get 应返回 *ToolCard")
-	assert.Equal(t, "bash_alice", card.ID, "有状态工具注册后 id 应被限定")
+	assert.Equal(t, "bash", card.ID, "Add 不应改写 id")
 }
 
 // TestAdd_无状态工具id保持裸 无状态共享单例保持裸 id。
@@ -148,8 +153,8 @@ func TestAdd_无owner不限定(t *testing.T) {
 // Python: teardown_tools (ability_manager.py:860-883)
 func TestTeardownTools_只删owner限定有状态工具(t *testing.T) {
 	mgr := newTestManager(t, "alice")
-	mgr.Add(newCard("bash", false))
-	mgr.Add(newCard("read_file", false))
+	mgr.Add(newOwnedCard("bash", "alice"))
+	mgr.Add(newOwnedCard("read_file", "alice"))
 
 	require.NotNil(t, mgr.Get("bash"))
 
@@ -165,7 +170,7 @@ func TestTeardownTools_只删owner限定有状态工具(t *testing.T) {
 func TestTeardownTools_无状态共享单例保留(t *testing.T) {
 	mgr := newTestManager(t, "alice")
 	mgr.Add(newCard("shared", true))
-	mgr.Add(newCard("bash", false))
+	mgr.Add(newOwnedCard("bash", "alice"))
 
 	mgr.TeardownTools()
 
@@ -182,8 +187,8 @@ func TestTeardownTools_别的owner的工具不动(t *testing.T) {
 	aliceMgr := ability.NewAbilityManagerWithOwner(rm, "alice")
 	bobMgr := ability.NewAbilityManagerWithOwner(rm, "bob")
 
-	aliceMgr.Add(newCard("bash", false))
-	bobMgr.Add(newCard("bash", false))
+	aliceMgr.Add(newOwnedCard("bash", "alice"))
+	bobMgr.Add(newOwnedCard("bash", "bob"))
 
 	aliceCard, ok := aliceMgr.Get("bash").(*tool.ToolCard)
 	require.True(t, ok)
@@ -214,7 +219,7 @@ func TestTeardownTools_owner为空时noop(t *testing.T) {
 // TestTeardownTools_重复调用安全 多次调用不 panic。
 func TestTeardownTools_重复调用安全(t *testing.T) {
 	mgr := newTestManager(t, "alice")
-	mgr.Add(newCard("bash", false))
+	mgr.Add(newOwnedCard("bash", "alice"))
 
 	mgr.TeardownTools()
 	mgr.TeardownTools()
@@ -229,7 +234,7 @@ func TestTeardownTools_重复调用安全(t *testing.T) {
 func TestTeardownTools_同步从ResourceMgr摘除(t *testing.T) {
 	rm := resources_manager.NewResourceMgr()
 	mgr := ability.NewAbilityManagerWithOwner(rm, "alice")
-	mgr.Add(newCard("bash", false))
+	mgr.Add(newOwnedCard("bash", "alice"))
 
 	// 注册一个真实工具实例到资源管理器（id 与 Add 后限定的 id 一致）
 	resourceCard := newCard("bash", false)

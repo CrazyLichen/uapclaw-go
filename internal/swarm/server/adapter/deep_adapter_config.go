@@ -12,8 +12,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/tool"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner"
-	saconfig "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/config"
 	agentschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/schema"
 	sysop "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/sys_operation"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/prompts"
@@ -445,49 +443,32 @@ func (d *DeepAdapter) resolveRuntimeLanguage() string {
 	return prompts.ResolveLanguage(d.resolvePromptLanguage())
 }
 
-// updateToolsForMode 按 mode 注册/卸载 multi-session 工具。
-// Python: _update_tools_for_mode (interface_deep.py L2935-2964)。
-func (d *DeepAdapter) updateToolsForMode(ctx context.Context, config *runtimeConfig) {
-	if config == nil || config.Mode != "agent.work.normal" {
-		return // Python L2939: if mode != "agent.work.normal": return
-	}
-	if config.RequestID == "" || config.SessionID == "" || d.modelClientConfig == nil {
-		return // Python L2941: if not (request_id and session_id and self._model_client_config is not None)
-	}
-	// Python L2944-2948: 移除旧 session_* 工具卡（startswith 元组）
+// updateToolsForMode 清理历史遗留 multi-session 工具。
+// Python: _update_tools_for_mode (interface_deep.py:14119-14137)
+//
+// plan / fast 合并为单一 agent 模式后，旧的临时协程工具
+// （session_new / session_cancel）不再注册；产品会话使用独立的
+// SessionMessagingToolkit 工具（session_list / session_send_* 等）。
+func (d *DeepAdapter) updateToolsForMode(_ context.Context, _ *runtimeConfig) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			logger.Debug(logComponent).Any("recover", rec).
+				Msg("[DeepAdapter] 清理 multi-session 工具失败")
+		}
+	}()
 	if d.instance == nil {
-		return // Python ability_manager 访问异常 → except 降级
+		return
 	}
 	abilityMgr := d.instance.AbilityManager()
+	if abilityMgr == nil {
+		return
+	}
 	for _, existing := range abilityMgr.List() {
 		name := existing.AbilityName()
-		if strings.HasPrefix(name, "session_new") ||
-			strings.HasPrefix(name, "session_cancel") ||
-			strings.HasPrefix(name, "session_list") {
+		if name == "session_new" || name == "session_cancel" {
 			abilityMgr.Remove(name)
 		}
 	}
-	// channel 对齐 Python _CRON_TOOL_CHANNEL_ID.get()（default "web"）
-	channel := "web"
-	if rcc := cronbridge.FromRuntimeCronContext(ctx); rcc != nil && rcc.ChannelID != "" {
-		channel = rcc.ChannelID
-	}
-	subAgentConfig := &saconfig.ReActAgentConfig{
-		ModelClientConfig:  d.modelClientConfig,
-		ModelRequestConfig: d.modelRequestConfig,
-	}
-	toolkit := swarmtools.NewMultiSessionToolkit(config.SessionID, channel, config.RequestID, subAgentConfig)
-	for _, msTool := range toolkit.GetTools() {
-		// 25.6：session_list 已由产品会话消息工具族（SessionMessagingToolkit）接管
-		// （上游新版 _update_tools_for_mode 只保留 legacy session_new/session_cancel）。
-		if msTool.Card().Name == "session_list" {
-			continue
-		}
-		// Python L2960 裸调 add_tool（重复静默失败）——err 忽略
-		_ = runner.GetResourceMgr().AddTool(msTool)
-		abilityMgr.Add(msTool.Card())
-	}
-	logger.Info(logComponent).Msg("[DeepAdapter] MultiSessionToolkit registered for agent mode")
 }
 
 // updateSessionTools 注册 cron 和 send_file 工具（与 mode 无关，每次请求刷新）。
@@ -551,20 +532,10 @@ func (d *DeepAdapter) registerSessionCronTools(ctx context.Context, config *runt
 			Msg("[DeepAdapter] instance not initialized, cron tools registration skipped")
 		return
 	}
-	resourceMgr := runner.GetResourceMgr()
+	am := d.instance.AbilityManager()
 	for _, cronTool := range tools {
-		// Python L2979: if not Runner.resource_mgr.get_tool(cron_tool.card.id)
-		card := cronTool.Card()
-		if existing, gerr := resourceMgr.GetTool([]string{card.ID}); gerr != nil || len(existing) == 0 {
-			if aerr := resourceMgr.AddTool(cronTool); aerr != nil {
-				logger.Error(logComponent).
-					Err(aerr).
-					Str("tool_id", card.ID).
-					Msg("[DeepAdapter] cron tool registration failed")
-				continue
-			}
-		}
-		d.instance.AbilityManager().Add(card)
+		// Python: _register_agent_owned_tool + ability_manager.add（有状态工具按 owner 限定 id 并 refresh）
+		am.AddAbility(cronTool.Card(), cronTool)
 	}
 	logger.Info(logComponent).Msg("[DeepAdapter] Cron tools registered successfully")
 }
@@ -650,15 +621,9 @@ func (d *DeepAdapter) updateSendFileTools(ctx context.Context, config *runtimeCo
 				ProjectDir:                    d.projectDir,
 				RequireExecutionAuthorization: &requireSendAuthorization,
 			})
-		resourceMgr := runner.GetResourceMgr()
 		for _, sfTool := range d.sendFileToolkit.GetTools() {
-			// Python 直调 add_tool 不查重（重复注册异常仅日志降级）
-			if err := resourceMgr.AddTool(sfTool); err != nil {
-				logger.Warn(logComponent).Err(err).
-					Str("tool", sfTool.Card().Name).
-					Msg("[DeepAdapter] send_file tool add failed")
-			}
-			abilityMgr.Add(sfTool.Card())
+			// Python: _register_agent_owned_tool + ability_manager.add
+			abilityMgr.AddAbility(sfTool.Card(), sfTool)
 		}
 		logger.Info(logComponent).Msg("[DeepAdapter] send_file tool registered")
 	} else if d.sendFileToolkit != nil {

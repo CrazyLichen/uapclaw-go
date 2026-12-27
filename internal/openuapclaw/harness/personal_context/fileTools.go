@@ -366,22 +366,25 @@ func directorySnapshot(sandbox, directory string, maxPagesPerDirectory, maxSubdi
 	var guidance string
 	if resolved == contextRoot {
 		parts := []string{contextRootGuide}
-		if subdirectoryState == "full" {
+		switch subdirectoryState {
+		case "full":
 			parts = append(parts, "根目录的子目录数已达到上限，请选择已有目录或先重新分组。")
-		} else if subdirectoryState == "near_limit" {
+		case "near_limit":
 			parts = append(parts, "根目录的子目录数接近上限，优先使用已有目录或拆分层级。")
 		}
 		guidance = strings.Join(parts, "")
 	} else if withinRoot(resolved, contextRoot) {
 		var parts []string
-		if pageState == "full" {
+		switch pageState {
+		case "full":
 			parts = append(parts, contextAtGuide)
-		} else if pageState == "near_limit" {
+		case "near_limit":
 			parts = append(parts, contextNearGuide)
 		}
-		if subdirectoryState == "full" {
+		switch subdirectoryState {
+		case "full":
 			parts = append(parts, "该目录的子目录数已达到上限，请选择其他父目录或先重新分组。")
-		} else if subdirectoryState == "near_limit" {
+		case "near_limit":
 			parts = append(parts, "该目录的子目录数接近上限，优先使用其他父目录或拆分层级。")
 		}
 		guidance = strings.Join(parts, "")

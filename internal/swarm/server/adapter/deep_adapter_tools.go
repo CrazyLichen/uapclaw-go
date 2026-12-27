@@ -88,15 +88,15 @@ func (d *DeepAdapter) syncToolGroup(
 		rm := runner.GetResourceMgr()
 		am := d.getAbilityManager()
 		for _, t := range newTools {
-			if rm != nil {
+			if am != nil {
+				// Python: register_tool(tool, owner_id) + ability_manager.add(tool.card)
+				am.AddAbility(t.Card(), t)
+			} else if rm != nil {
 				if err := rm.AddTool(t); err != nil {
 					logger.Warn(logComponent).Err(err).Str("warn_label", warnLabel).Msg("syncToolGroup: add tool to ResourceMgr failed")
 				}
 			}
 			d.appendToolCard([]*tool.ToolCard{t.Card()})
-			if am != nil {
-				am.Add(t.Card())
-			}
 		}
 		return newTools, len(newTools) > 0
 	}
@@ -130,15 +130,20 @@ func (d *DeepAdapter) removeRegisteredTools(tools []tool.Tool) {
 
 	for _, t := range tools {
 		card := t.Card()
-		// Python: Runner.resource_mgr.remove_tool(tool.card.id)
-		if rm != nil {
+		if card == nil {
+			continue
+		}
+		if am != nil {
+			// Python: unregister_tool(tool) + ability_manager.remove(tool.card.name)；
+			// remove_ability 合并两步：非无状态工具同时摘除资源管理器条目
+			am.RemoveAbility(card.Name)
+			continue
+		}
+		// Python: unregister_tool 不动无状态共享工具的共享资源条目
+		if rm != nil && !card.Stateless {
 			if _, err := rm.RemoveTool([]string{card.ID}); err != nil {
 				logger.Warn(logComponent).Err(err).Str("card_id", card.ID).Msg("failed to remove tool from ResourceMgr")
 			}
-		}
-		// Python: self._instance.ability_manager.remove(tool.card.name)
-		if am != nil {
-			am.Remove(card.Name)
 		}
 	}
 
@@ -813,34 +818,51 @@ func (d *DeepAdapter) getAbilityManager() sainterfaces.AbilityManagerInterface {
 // toolCards 用于 AbilityManager.Add（需要 schema.Ability），
 // toolInstances 用于 ResourceMgr.AddTool（需要 tool.Tool）。
 func (d *DeepAdapter) syncToolsToManager(ctx context.Context, toolCards []*tool.ToolCard, toolInstances []tool.Tool, toRemove []string, tag string) {
+	_ = ctx
 	am := d.getAbilityManager()
 	rm := runner.GetResourceMgr()
 
-	// 添加工具卡片到 AbilityManager
-	for _, tc := range toolCards {
+	// 注册工具：有实例对时走 AddAbility（card + 资源统一入口，对齐 register_tool + add）；
+	// 仅有卡片时保持 am.Add
+	for i, t := range toolInstances {
+		if t == nil {
+			continue
+		}
+		card := t.Card()
+		if card == nil && i < len(toolCards) {
+			card = toolCards[i]
+		}
+		if card == nil {
+			continue
+		}
 		if am != nil {
-			am.Add(tc)
+			am.AddAbility(card, t)
+			continue
+		}
+		if rm != nil {
+			if tag != "" {
+				_ = rm.AddTool(t, resources_manager.WithTag(resources_manager.Tag(tag)))
+			} else {
+				_ = rm.AddTool(t)
+			}
 		}
 	}
-
-	// 添加工具实例到 ResourceMgr
-	for _, t := range toolInstances {
-		if tag != "" {
-			_ = rm.AddTool(t, resources_manager.WithTag(resources_manager.Tag(tag)))
-		} else {
-			_ = rm.AddTool(t)
+	for i := len(toolInstances); i < len(toolCards); i++ {
+		if tc := toolCards[i]; tc != nil && am != nil {
+			am.Add(tc)
 		}
 	}
 
 	// 移除工具
 	if len(toRemove) > 0 {
 		if am != nil {
-			am.RemoveMany(toRemove)
-		}
-		if tag != "" {
-			_, _ = rm.RemoveTool(toRemove, resources_manager.WithTag(resources_manager.Tag(tag)))
-		} else {
-			_, _ = rm.RemoveTool(toRemove)
+			am.RemoveAbility(toRemove...)
+		} else if rm != nil {
+			if tag != "" {
+				_, _ = rm.RemoveTool(toRemove, resources_manager.WithTag(resources_manager.Tag(tag)))
+			} else {
+				_, _ = rm.RemoveTool(toRemove)
+			}
 		}
 	}
 }

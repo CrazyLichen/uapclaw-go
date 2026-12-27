@@ -15,6 +15,7 @@ type streamHold struct {
 	flush   func(pending string) string  // 流结束时的处置
 }
 
+// Feed 推入一段流式文本，扣留可能是半截句柄的尾部并解码已释放部分。
 func (h *streamHold) Feed(chunk string) string {
 	combined := h.pending + chunk
 	h.pending = ""
@@ -28,6 +29,7 @@ func (h *streamHold) Feed(chunk string) string {
 	return h.emit(combined)
 }
 
+// Flush 流结束时输出扣留的尾部内容。
 func (h *streamHold) Flush() string {
 	pending := h.pending
 	h.pending = ""
@@ -41,6 +43,7 @@ type HandleStreamDecoder struct {
 	hold  streamHold
 }
 
+// NewHandleStreamDecoder 创建句柄流式解码器。
 func NewHandleStreamDecoder(table *HandleTable) *HandleStreamDecoder {
 	return &HandleStreamDecoder{table: table, hold: streamHold{
 		holdLen: func(combined string) int {
@@ -60,6 +63,7 @@ func NewHandleStreamDecoder(table *HandleTable) *HandleStreamDecoder {
 	}}
 }
 
+// Feed 推入一段流式文本并返回已释放部分。
 func (d *HandleStreamDecoder) Feed(chunk string) string {
 	if d == nil || d.table == nil {
 		return chunk
@@ -67,6 +71,7 @@ func (d *HandleStreamDecoder) Feed(chunk string) string {
 	return d.hold.Feed(chunk)
 }
 
+// Flush 流结束时输出剩余扣留内容。
 func (d *HandleStreamDecoder) Flush() string {
 	if d == nil || d.table == nil {
 		return ""
@@ -74,11 +79,13 @@ func (d *HandleStreamDecoder) Flush() string {
 	return d.hold.Flush()
 }
 
+// isHandleTokenByte 判断字节是否为句柄可用字符。
 func isHandleTokenByte(value byte) bool {
 	return value >= 'a' && value <= 'z' || value >= 'A' && value <= 'Z' ||
 		value >= '0' && value <= '9' || value == '-' || value == '_'
 }
 
+// couldBeNumericHandle 判断文本是否可能是以指定前缀开头的数字句柄。
 func couldBeNumericHandle(value, prefix string) bool {
 	if value == "" || prefix == "" {
 		return false
@@ -96,6 +103,8 @@ func couldBeNumericHandle(value, prefix string) bool {
 	}
 	return true
 }
+
+// allDigits 判断文本是否全部由数字组成。
 func allDigits(value string) bool {
 	if value == "" {
 		return false
@@ -118,6 +127,7 @@ type StreamDecoder struct {
 	// 七路级联的精简版）。
 }
 
+// Feed 依次通过各处理阶段后返回可安全输出的文本。
 func (d *StreamDecoder) Feed(chunk string) string {
 	if d == nil {
 		return chunk
@@ -131,6 +141,7 @@ func (d *StreamDecoder) Feed(chunk string) string {
 	return chunk
 }
 
+// Flush 依次冲洗各阶段剩余内容并保持阶段顺序。
 func (d *StreamDecoder) Flush() string {
 	if d == nil {
 		return ""

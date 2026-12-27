@@ -483,6 +483,9 @@ func TestTaskLoopController_EnqueueSteer(t *testing.T) {
 // TeardownTools 测试替身空实现（对齐 AbilityManagerInterface 扩张）。
 func (f *mockAbilityMgr) TeardownTools() {}
 
+// RemoveAbility 测试替身空实现（对齐 AbilityManagerInterface 扩张）。
+func (f *mockAbilityMgr) RemoveAbility(names ...string) {}
+
 // TestSubmitRound_WithInputParts 验证批量输入的原始批次写入 metadata（ON_USER_MESSAGE 接缝）。
 func TestSubmitRound_WithInputParts(t *testing.T) {
 	tc := NewTaskLoopController()

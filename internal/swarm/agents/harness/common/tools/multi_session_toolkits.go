@@ -129,13 +129,12 @@ func NewMultiSessionToolkit(sessionID, channelID, requestID string, subAgentConf
 	}
 }
 
-// GetTools 返回三工具（session_new/session_cancel/session_list）。
-// Python: get_tools()
+// GetTools 返回 legacy 两工具（session_new/session_cancel）。
+// Python: get_tools()；旧 session_list 已被产品 SessionMessagingToolkit 取代并删除。
 func (t *MultiSessionToolkit) GetTools() []tool.Tool {
 	return []tool.Tool{
 		t.newSessionNewTool(),
 		t.newSessionCancelTool(),
-		t.newSessionListTool(),
 	}
 }
 
@@ -219,25 +218,6 @@ func (t *MultiSessionToolkit) CancelSession(ctx context.Context, inputs map[stri
 	return map[string]any{"content": fmt.Sprintf("已取消 session_id=%s", sessionID)}, nil
 }
 
-// ListAllSessions 列出全部会话任务。
-// Python: list_all_sessions()
-func (t *MultiSessionToolkit) ListAllSessions(_ context.Context, _ map[string]any) (map[string]any, error) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	logger.Debug(logComponent).
-		Str("parent_session_id", t.sessionID).
-		Int("session_count", len(t.sessions)).
-		Msg("[MultiSessionToolkit] list_all_sessions")
-	if len(t.sessions) == 0 {
-		return map[string]any{"content": "暂无协程"}, nil
-	}
-	var lines []string
-	for _, st := range t.sessions {
-		lines = append(lines, fmt.Sprintf("%s | %s | %s | %s", st.SessionID, st.Description, st.Status, st.Result))
-	}
-	return map[string]any{"content": strings.Join(lines, "\n")}, nil
-}
-
 // ──────────────────────────── 非导出函数 ────────────────────────────
 // getSessionPushFunc 读注入的推送函数。
 func getSessionPushFunc() func(ctx context.Context, msg map[string]any) error {
@@ -279,18 +259,6 @@ func (t *MultiSessionToolkit) newSessionCancelTool() tool.Tool {
 		nil,
 	)
 	mf, _ := tool.NewMapFunction(card, t.CancelSession, nil)
-	return mf
-}
-
-// newSessionListTool 构造 session_list 工具。
-func (t *MultiSessionToolkit) newSessionListTool() tool.Tool {
-	card := tool.NewToolCard(
-		"session_list",
-		"查看所有协程列表及其状态（session_id | description | status | result）。",
-		[]*schema.Param{},
-		nil,
-	)
-	mf, _ := tool.NewMapFunction(card, t.ListAllSessions, nil)
 	return mf
 }
 
