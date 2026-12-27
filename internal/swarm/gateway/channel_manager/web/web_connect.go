@@ -731,14 +731,16 @@ func determineEventName(msg *schema.Message) string {
 func isFullPayloadEvent(eventName string) bool {
 	// full-payload 事件白名单
 	fullPayloadEvents := map[string]bool{
-		"connection.ack":            true,
-		"todo.updated":              true,
-		"chat.tool_call":            true,
-		"chat.tool_result":          true,
-		"chat.processing_status":    true,
-		"chat.interrupt_result":     true,
-		"chat.evolution_status":     true,
-		"chat.error":                true,
+		"connection.ack":         true,
+		"todo.updated":           true,
+		"chat.tool_call":         true,
+		"chat.tool_result":       true,
+		"chat.processing_status": true,
+		"chat.interrupt_result":  true,
+		"chat.evolution_status":  true,
+		"chat.symphony_status":   true,
+		"chat.error":             true,
+
 		"heartbeat.relay":           true,
 		"context.usage":             true,
 		"context.compression_state": true,
