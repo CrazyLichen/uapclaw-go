@@ -311,10 +311,35 @@ func TestResume_ColdRestoreVsColdTurn(t *testing.T) {
 		t.Fatal("coldTurn 未装入或 turn_id 错")
 	}
 	a.mu.Unlock()
+	// Resume 会立即启动监督协程异步消费 pending（Python 侧 create_task 后
+	// 事件循环不立刻调度，测试可直接读到入队态；Go 协程真并发，读快照时
+	// 监督协程可能已经取走 turn-1）。断言改为检验「入队顺序」在任意交错下
+	// 都成立：读取到的 pending 必须是 [turn-1,turn-2] 的后缀，且已开始的
+	// 活跃轮次只能是 turn-1，绝不能出现 turn-2 先于 turn-1 被取出。
 	got := a.pendingTurnIDsForTest()
-	want := []string{"turn-1", "turn-2"}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("pending 顺序 = %v, want %v", got, want)
+	if len(got) > 2 {
+		t.Fatalf("pending 顺序 = %v, 超过入队数 2", got)
+	}
+	// pending 只能是完整序列 [turn-1 turn-2]、被取走 turn-1 后的 [turn-2]，
+	// 或全部消费完后的空；任何以 turn-1 为尾（即 turn-1 排在 turn-2 之后）
+	// 或首元素不是 turn-1 的形态都意味着顺序被打乱。
+	allowed := [][]string{{"turn-1", "turn-2"}, {"turn-2"}, {}}
+	ok := false
+	for _, candidates := range allowed {
+		if reflect.DeepEqual(got, candidates) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		t.Fatalf("pending 顺序 = %v, 非法（应为入队序列的后缀）", got)
+	}
+	if len(got) == 1 && got[0] == "turn-2" {
+		// turn-1 已被监督协程取走：它要么正在执行（activeTurn），要么已经
+		// 执行完（activeTurn 已清）；两者都说明取走顺序是 turn-1 先于 turn-2。
+		if active := a.PendingActiveTurnIDForTest(); active != "turn-1" && active != "" {
+			t.Fatalf("turn-1 已被消费但 activeTurn = %q, 应为 turn-1", active)
+		}
 	}
 }
 
@@ -416,6 +441,15 @@ func (a *NativeHarnessProtocolAdapter) pendingTurnIDsForTest() []string {
 		out = append(out, t.TurnID)
 	}
 	return out
+}
+
+// PendingActiveTurnIDForTest 读取正在执行的轮次 id（测试助手，同包可见）。
+func (a *NativeHarnessProtocolAdapter) PendingActiveTurnIDForTest() string {
+	active := a.base.ActiveTurn()
+	if active == nil {
+		return ""
+	}
+	return active.TurnID
 }
 
 // TestOpenSession_CallOrder 用注入的 recordStep 断言装配顺序。

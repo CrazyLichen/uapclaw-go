@@ -519,16 +519,20 @@ func (e *SymphonyFlowEngine) scheduleDistillation() ([]CombinationCandidate, err
 func (e *SymphonyFlowEngine) drainDistillation() {
 	offeredKeys := map[string]struct{}{}
 	for {
+		// 「取队列 + 判空 + 退出」必须在同一临界区内原子完成：若拆成两个
+		// 临界区，scheduleDistillation 可能在取走 waiters 之后、置
+		// workerActive=false 之前把新 waiter 追加进 pendingWaiter，
+		// 该 waiter 既不会被本循环消费（下一次循环已退出）也不会有人再
+		// 启动 worker（workerActive 仍为 true），最终永久阻塞。
 		e.workerMux.Lock()
 		waiters := e.pendingWaiter
 		e.pendingWaiter = nil
-		e.workerMux.Unlock()
 		if len(waiters) == 0 {
-			e.workerMux.Lock()
 			e.workerActive = false
 			e.workerMux.Unlock()
 			return
 		}
+		e.workerMux.Unlock()
 		if !e.retryNeededSnapshot() && !e.evidenceChangedSinceDistillation() {
 			for _, waiter := range waiters {
 				waiter <- distillOutcome{}

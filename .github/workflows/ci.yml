@@ -250,6 +250,12 @@ jobs:
         image: apachepulsar/pulsar:3.3.2
         ports:
           - 6650:6650
+        # apachepulsar/pulsar 镜像默认 Cmd=/bin/sh（不启动任何服务），不覆盖
+        # command 的话容器秒退、healthcheck 必 unhealthy。用 args 传入
+        # standalone 启动 broker（工作目录 /pulsar 由 Dockerfile 设好）。
+        args:
+          - bin/pulsar
+          - standalone
         options: >-
           --health-cmd "curl -sf http://localhost:8080/admin/v2/brokers/health || exit 1"
           --health-interval 10s
