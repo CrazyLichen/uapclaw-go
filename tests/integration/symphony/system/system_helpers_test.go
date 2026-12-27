@@ -33,6 +33,16 @@ func writeSystemSkill(t *testing.T, root, dirName, name, description, body strin
 	return dir
 }
 
+// writeSystemSkillRaw 以给定 frontmatter 写技能目录（供 capability_id 重复等用例）。
+func writeSystemSkillRaw(t *testing.T, root, dirName, frontmatter, body string) string {
+	t.Helper()
+	dir := filepath.Join(root, dirName)
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	content := "---\n" + frontmatter + "---\n" + body + "\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(content), 0o644))
+	return dir
+}
+
 // writeBadSystemSkill 写一个 frontmatter 非法、应被隔离为诊断的技能。
 func writeBadSystemSkill(t *testing.T, root, dirName string) string {
 	t.Helper()
