@@ -880,6 +880,16 @@ func (s *RealServicePersonalContextSuite) TestRealLLM_全流程() {
 			pcsSearchSeen = true
 		}
 	}
+	if !answerFound {
+		for i, frame := range s.frames {
+			data, _ := json.Marshal(frame)
+			text := string(data)
+			if len(text) > 600 {
+				text = text[:600] + "..."
+			}
+			s.T().Logf("frame[%d]=%s", i, text)
+		}
+	}
 	s.Require().True(answerFound, "真 LLM 聊天回答应命中 fixture 事实（90 天轮换）")
 	s.T().Logf("real LLM e2e succeeded elapsed=%s pages=%d pcsSearchSeen=%v frames=%d model=%s",
 		time.Since(startedAt), len(pages), pcsSearchSeen, len(s.frames), os.Getenv("LLM_MODEL_NAME"))
@@ -916,21 +926,24 @@ func collectOrdinaryContextPages(root string) []string {
 
 func waitSessionIdle(s *RealServicePersonalContextSuite, sessionID, reqPrefix string, timeout time.Duration) {
 	s.T().Helper()
+	_ = reqPrefix
 	deadline := time.Now().Add(timeout)
-	idleStreak := 0
-	pollN := 0
 	for time.Now().Before(deadline) {
-		pollN++
-		meta := s.call("session.get_metadata", sessionID, nil)
-		if proc, _ := meta["is_processing"].(bool); !proc {
-			idleStreak++
-			if idleStreak >= 2 {
-				return
-			}
-		} else {
-			idleStreak = 0
+		frame := s.readFrame(time.Until(deadline))
+		if frame["type"] != "event" {
+			continue
 		}
-		time.Sleep(300 * time.Millisecond)
+		ev, _ := frame["event"].(string)
+		if ev != "chat.processing_status" {
+			continue
+		}
+		payload, _ := frame["payload"].(map[string]any)
+		if sid, _ := payload["session_id"].(string); sid != "" && sid != sessionID {
+			continue
+		}
+		if isProc, _ := payload["is_processing"].(bool); !isProc {
+			return
+		}
 	}
-	s.T().Fatalf("%s 内会话未空闲（poll=%d）", timeout, pollN)
+	s.T().Fatalf("%s 内未收到 chat.processing_status is_processing=false（%s）", timeout, sessionID)
 }
