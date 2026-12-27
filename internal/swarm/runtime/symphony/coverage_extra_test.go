@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/models"
-	coreorchestration "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration"
+	artifactstore "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration/artifacts"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/shared/fingerprint"
 	swarmcommon "github.com/uapclaw/uapclaw-go/internal/swarm/common"
 )
@@ -613,7 +613,7 @@ func TestBuildGraphEntry_日志记录链(t *testing.T) {
 	var stages []string
 	result, err := BuildGraphEntry(skillsRoot, graphDir, llmConfig, true, func(stage string, details map[string]any) {
 		stages = append(stages, stage)
-	}, config, nil, true)
+	}, config, nil, true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -651,8 +651,8 @@ func TestBuilderStatus_已构建Fresh链(t *testing.T) {
 	}
 }
 
-func NewGraphArtifactStoreShell(root string) *coreorchestration.GraphArtifactStore {
-	return coreorchestration.NewGraphArtifactStore(root)
+func NewGraphArtifactStoreShell(root string) *artifactstore.GraphArtifactStore {
+	return artifactstore.NewGraphArtifactStore(root)
 }
 
 func DefaultSymphonyConfigForTest() *swarmcommon.SymphonyConfig {
@@ -757,7 +757,7 @@ func TestBuilderInject缝与Resume分支(t *testing.T) {
 	var stages []string
 	_, buildErr := builder.Build(filepath.Join(root, "skills"), graphDir, nil, false, func(stage string, details map[string]any) {
 		stages = append(stages, stage)
-	}, nil, true)
+	}, nil, true, nil)
 	if buildErr == nil {
 		t.Fatal("无模型探测应失败")
 	}

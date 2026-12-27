@@ -4,7 +4,7 @@
 // → 真实 LLM（火山方舟 Coding Plan，env 注入不落盘）驱动 compose 编排
 // → 技能执行 → after_invoke 执行图捕获 rail
 // → 提交缝真链（16.8a：serviceEvolutionSubmitter→SubmitEvolutionAndNotify
-//   →runtime.SubmitEvolution→观测受理降级+flow 投影）
+//   →runtime.SubmitEvolution→16.10 观测入库/投影+flow 投影）
 // → 断言 flow store 落盘：evidence.jsonl 收到成功证据 + recipes 蒸馏产物。
 //
 // 运行方式（需真实 Key，不入库）：
@@ -391,17 +391,16 @@ func (s *SymphonyCaptureE2ESuite) TestSymphonyCaptureE2E_全链提交缝() {
 		s.T().Logf("attempt %d chat.send res ok=%v payload=%v", attempt, res["ok"], truncateJSON(res["payload"], 300))
 		record = s.awaitFlowEvidence(3 * time.Minute)
 	}
-	// 16.8a 新断言面：提交真链走通的两分支——
+	// 16.10 断言面：提交真链走通的两分支——
 	// ①outcome=success：flow ingest 落盘 evidence+蒸馏 recipe；
-	// ②outcome=partial（e2e leader 会话 invoke result 无 success 标记，
-	//   Python invoke_result_contract 同款判定）：flow 正确跳过 ingest，
-	//   以子进程日志的受理降级行（observation_submit_degraded）作真链证据。
+	// ②outcome=partial：flow 正确跳过 ingest；两分支观测层均真实入库。
 	s.readAppLog() // 刷新日志缓冲
 	if s.logContains("Symphony graph evolution submission failed") {
 		s.T().Fatalf("提交真链报错——runtime.SubmitEvolution 失败")
 	}
-	if !s.logContains("observation_submit_degraded") {
-		s.T().Fatalf("未观测到受理降级行——rail 提交未到达 SubmitEvolution")
+	evidencePath := filepath.Join(s.graphDir, "evolution", "evidence.sqlite3")
+	if _, statErr := os.Stat(evidencePath); statErr != nil {
+		s.T().Fatalf("未观测到观测证据库落盘（rail 提交未到达 SubmitEvolution）: %v", statErr)
 	}
 	if record != nil {
 		evidence, _ := record["graph"].(map[string]any)

@@ -2,6 +2,7 @@ package orchestration
 
 import (
 	"context"
+	artifactstore "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration/artifacts"
 	"strings"
 	"testing"
 )
@@ -21,7 +22,7 @@ func publishPlanFixture(t *testing.T, root string) {
 		"edges":  []any{map[string]any{"type": "can_feed", "source": "skill:a", "target": "skill:b", "confidence": 0.9}},
 		"lookup": map[string]any{},
 	}
-	store := NewGraphArtifactStore(root)
+	store := artifactstore.NewGraphArtifactStore(root)
 	if _, err := store.Publish(payload, "v1"); err != nil {
 		t.Fatalf("publish 失败: %v", err)
 	}
@@ -193,7 +194,7 @@ func TestServicePlan_NeedsInput计划(t *testing.T) {
 		"edges":  []any{},
 		"lookup": map[string]any{},
 	}
-	store := NewGraphArtifactStore(root)
+	store := artifactstore.NewGraphArtifactStore(root)
 	if _, err := store.Publish(payload, "v1"); err != nil {
 		t.Fatal(err)
 	}

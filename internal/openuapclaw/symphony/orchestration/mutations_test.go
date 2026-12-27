@@ -1,6 +1,7 @@
 package orchestration
 
 import (
+	artifactstore "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration/artifacts"
 	"strings"
 	"testing"
 
@@ -76,7 +77,7 @@ func TestMutationRequestDigest_顺序无关(t *testing.T) {
 
 // TestMutationJournal_幂等回放与digest冲突（真实 store + 临时目录）
 func TestMutationJournal_幂等回放与digest冲突(t *testing.T) {
-	store := NewGraphArtifactStore(t.TempDir())
+	store := artifactstore.NewGraphArtifactStore(t.TempDir())
 	journal := NewMutationJournal(store)
 	result, err := models.NewGraphMutationResult("r1", "update", "noop", "v0", "v0", "snap1",
 		[]string{"s1"}, models.GraphMutationDelta{}, nil)
@@ -104,7 +105,7 @@ func TestMutationJournal_幂等回放与digest冲突(t *testing.T) {
 // TestMutationJournal_当前工件mutation块回补台账
 func TestMutationJournal_当前工件mutation块回补台账(t *testing.T) {
 	root := t.TempDir()
-	store := NewGraphArtifactStore(root)
+	store := artifactstore.NewGraphArtifactStore(root)
 	payload := minimalGraphPayload("v1")
 	result, _ := models.NewGraphMutationResult("r9", "update", "published", "", "v1", "snap1",
 		[]string{"s1"}, models.GraphMutationDelta{}, nil)

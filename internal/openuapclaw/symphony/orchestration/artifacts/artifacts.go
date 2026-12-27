@@ -1,4 +1,4 @@
-package orchestration
+package artifacts
 
 import (
 	"encoding/json"
@@ -521,6 +521,12 @@ func (s *GraphArtifactStore) artifactPath(version string) (string, error) {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+// CurrentVersionOrEmpty 忽略读取错误的当前版本（对齐 Python self._store.current_version() 宽松取值）
+func (s *GraphArtifactStore) CurrentVersionOrEmpty() string {
+	version, _ := s.CurrentVersion()
+	return version
+}
+
 // filterLookup 递归裁剪 lookup 中指向 disabled 节点的键与列表项（对齐 artifacts.py:326）
 func filterLookup(value any, disabled map[string]bool) any {
 	switch v := value.(type) {

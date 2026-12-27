@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"math"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	agentteams "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams"
@@ -65,21 +66,19 @@ func (h *CheckpointHandler) OnCheckpointCreated(ctx context.Context, event types
 	if event.IsInner() || event.Transport == nil {
 		return
 	}
-	// Python: payload = event.get_payload()（pydantic 解码失败 debug 返回）
+	// Python: payload = event.get_payload()（pydantic CheckpointCreatedEvent 校验：
+	// name/message_count 必填、team_name 基类必填、description 默认 ""；失败
+	// 进 except → debug 日志直接 return，不投递）
 	em := event.Transport
-	name, _ := em.Payload["name"].(string)
-	if name == "" {
-		logger.Debug(logComponent).Msg("checkpoint_created payload decode failed: missing name")
+	payload, ok := decodeCheckpointCreatedPayload(em.Payload)
+	if !ok {
+		logger.Debug(logComponent).Msg("checkpoint_created payload decode failed")
 		return
 	}
-	memberName, _ := em.Payload["member_name"].(string)
-	count := 0
-	if v, ok := em.Payload["message_count"].(float64); ok {
-		count = int(v)
-	} else if v, ok := em.Payload["message_count"].(int); ok {
-		count = v
-	}
-	description, _ := em.Payload["description"].(string)
+	name := payload.Name
+	memberName := payload.MemberName
+	count := payload.MessageCount
+	description := payload.Description
 
 	// Python: body = t("checkpoint.created_body", name=..., member=..., count=..., description=...)
 	descriptionSuffix := ""
@@ -108,5 +107,80 @@ func (h *CheckpointHandler) OnCheckpointCreated(ctx context.Context, event types
 		logger.Warn(logComponent).Err(err).
 			Str("checkpoint", name).
 			Msg("checkpoint_created announcement delivery failed")
+	}
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+
+// decodeCheckpointCreatedPayload 按 CheckpointCreatedEvent schema 校验并解码
+// payload：team_name/name/message_count 必填，description 缺省 ""，
+// member_name 可选；任一形态不符返回 false（对应 pydantic 校验失败）。
+// Python: EventMessage.get_payload → CheckpointCreatedEvent.model_validate
+// (events.py:829-841, :193-200, :287-299)
+func decodeCheckpointCreatedPayload(payload map[string]any) (events.CheckpointCreatedEvent, bool) {
+	teamName, ok := payload["team_name"].(string)
+	if !ok {
+		return events.CheckpointCreatedEvent{}, false
+	}
+	name, ok := payload["name"].(string)
+	if !ok || name == "" {
+		return events.CheckpointCreatedEvent{}, false
+	}
+	var memberName string
+	if rawMember, exists := payload["member_name"]; exists && rawMember != nil {
+		member, ok := rawMember.(string)
+		if !ok {
+			return events.CheckpointCreatedEvent{}, false
+		}
+		memberName = member
+	}
+	rawCount, exists := payload["message_count"]
+	if !exists {
+		return events.CheckpointCreatedEvent{}, false
+	}
+	count, ok := checkpointPayloadInt(rawCount)
+	if !ok {
+		return events.CheckpointCreatedEvent{}, false
+	}
+	description := ""
+	if rawDesc, exists := payload["description"]; exists {
+		desc, ok := rawDesc.(string)
+		if !ok {
+			return events.CheckpointCreatedEvent{}, false
+		}
+		description = desc
+	}
+	return events.CheckpointCreatedEvent{
+		BaseEventMessage: events.BaseEventMessage{
+			TeamName:   teamName,
+			MemberName: memberName,
+		},
+		Name:         name,
+		MessageCount: count,
+		Description:  description,
+	}, true
+}
+
+// checkpointPayloadInt 校验 message_count 整数形态：进程内 int 与 JSON
+// 往返得到的整值 float64 均接受，非整数/其余类型拒绝。
+func checkpointPayloadInt(v any) (int, bool) {
+	switch n := v.(type) {
+	case int:
+		return n, true
+	case int8:
+		return int(n), true
+	case int16:
+		return int(n), true
+	case int32:
+		return int(n), true
+	case int64:
+		return int(n), true
+	case float64:
+		if math.IsNaN(n) || math.IsInf(n, 0) || n != math.Trunc(n) {
+			return 0, false
+		}
+		return int(n), true
+	default:
+		return 0, false
 	}
 }

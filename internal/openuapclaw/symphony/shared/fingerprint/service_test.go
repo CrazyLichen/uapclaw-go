@@ -9,7 +9,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/evaluation"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/interfaces"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/models"
 )
@@ -41,16 +43,20 @@ func (f *fakeProvider) SourceSnapshot(context.Context) (*models.SourceSnapshot, 
 
 // fakeEvaluator 套件替身（可记录调用）
 type fakeEvaluator struct {
-	calls    int
-	quality  *models.QualityResult
-	err      error
-	identity bool
+	calls      int
+	quality    *models.QualityResult
+	err        error
+	identity   bool
+	lastWindow *evaluation.EvaluationWindow
+	lastCases  []models.EvaluationCase
 }
 
 // Evaluate 实现 QualityEvaluator
 func (f *fakeEvaluator) Evaluate(_ context.Context, fingerprint *models.CapabilityFingerprint,
-	_ []models.EvaluationCase) (*models.QualityResult, error) {
+	cases []models.EvaluationCase, window *evaluation.EvaluationWindow) (*models.QualityResult, error) {
 	f.calls++
+	f.lastWindow = window
+	f.lastCases = cases
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -87,7 +93,7 @@ func TestFingerprintService_Build主链(t *testing.T) {
 	provider := &fakeProvider{descriptors: descriptors, snapID: "snap-1"}
 	evaluator := &fakeEvaluator{}
 	service := newTestService(t, provider, evaluator)
-	artifact, err := service.Build(context.Background(), false, nil, nil)
+	artifact, err := service.Build(context.Background(), false, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("build: %v", err)
 	}
@@ -134,7 +140,7 @@ func TestFingerprintService_配置校验(t *testing.T) {
 	settings.EnableLLMExtraction = true
 	settings.CacheEnabled = false
 	service, _ := NewFingerprintService(provider, root, nil, settings, nil, nil)
-	if _, err := service.Build(context.Background(), false, nil, nil); err == nil ||
+	if _, err := service.Build(context.Background(), false, nil, nil, nil); err == nil ||
 		!strings.Contains(err.Error(), "an LLM is required") {
 		t.Fatalf("LLM 缺失应报错: %v", err)
 	}
@@ -143,7 +149,7 @@ func TestFingerprintService_配置校验(t *testing.T) {
 	settings2.BatchSize = 0
 	settings2.CacheEnabled = false
 	service2, _ := NewFingerprintService(provider, root, nil, settings2, nil, nil)
-	if _, err := service2.Build(context.Background(), false, nil, nil); err == nil ||
+	if _, err := service2.Build(context.Background(), false, nil, nil, nil); err == nil ||
 		!strings.Contains(err.Error(), "positive integers") {
 		t.Fatalf("batch=0 应报错: %v", err)
 	}
@@ -157,7 +163,7 @@ func TestFingerprintService_并发构建拒绝(t *testing.T) {
 	service.cancelMutex.Lock()
 	service.locked = true
 	service.cancelMutex.Unlock()
-	_, err := service.Build(context.Background(), false, nil, nil)
+	_, err := service.Build(context.Background(), false, nil, nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "already running") {
 		t.Fatalf("并发构建应拒绝: %v", err)
 	}
@@ -184,14 +190,14 @@ func TestFingerprintService_清单校验(t *testing.T) {
 	// 提供方失败
 	failing := &fakeProvider{failSource: true}
 	service := newTestService(t, failing, nil)
-	if _, err := service.Build(context.Background(), false, nil, nil); err == nil ||
+	if _, err := service.Build(context.Background(), false, nil, nil, nil); err == nil ||
 		!strings.Contains(err.Error(), "capability provider failed") {
 		t.Fatalf("提供方失败: %v", err)
 	}
 	// 重复 ID
 	dupe := &fakeProvider{descriptors: []*models.CapabilityDescriptor{mustDesc(t, "same", "h"), mustDesc(t, "same", "h2")}, snapID: "s"}
 	service2 := newTestService(t, dupe, nil)
-	if _, err := service2.Build(context.Background(), false, nil, nil); err == nil ||
+	if _, err := service2.Build(context.Background(), false, nil, nil, nil); err == nil ||
 		!strings.Contains(err.Error(), "unique") {
 		t.Fatalf("重复 ID: %v", err)
 	}
@@ -200,7 +206,7 @@ func TestFingerprintService_清单校验(t *testing.T) {
 	badSnap, _ := models.NewSourceSnapshot("s", "skill-folder", "s", nil, &count, nil)
 	provider3 := &countMismatchProvider{snap: badSnap, descriptors: []*models.CapabilityDescriptor{mustDesc(t, "c1", "h")}}
 	service3 := newTestService(t, provider3, nil)
-	if _, err := service3.Build(context.Background(), false, nil, nil); err == nil ||
+	if _, err := service3.Build(context.Background(), false, nil, nil, nil); err == nil ||
 		!strings.Contains(err.Error(), "capability_count") {
 		t.Fatalf("计数不一致: %v", err)
 	}
@@ -208,7 +214,7 @@ func TestFingerprintService_清单校验(t *testing.T) {
 	alias, _ := models.NewCapabilityDescriptor("c1", "skills", "N", "", "", true, nil, nil, "", nil, "h", "", nil)
 	provider4 := &fakeProvider{descriptors: []*models.CapabilityDescriptor{alias}, snapID: "s"}
 	service4 := newTestService(t, provider4, nil)
-	artifact, err := service4.Build(context.Background(), false, nil, nil)
+	artifact, err := service4.Build(context.Background(), false, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("别名 build: %v", err)
 	}
@@ -239,7 +245,7 @@ func TestFingerprintService_评估降级(t *testing.T) {
 	provider := &fakeProvider{descriptors: []*models.CapabilityDescriptor{mustDesc(t, "c1", "h")}, snapID: "s"}
 	failing := &fakeEvaluator{err: os.ErrInvalid}
 	service := newTestService(t, provider, failing)
-	artifact, err := service.Build(context.Background(), false, nil, nil)
+	artifact, err := service.Build(context.Background(), false, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("build: %v", err)
 	}
@@ -261,7 +267,7 @@ func TestFingerprintService_评估降级(t *testing.T) {
 	// 身份不一致
 	mismatch := &fakeEvaluator{identity: true}
 	service2 := newTestService(t, provider, mismatch)
-	artifact2, err := service2.Build(context.Background(), false, nil, nil)
+	artifact2, err := service2.Build(context.Background(), false, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("build2: %v", err)
 	}
@@ -276,7 +282,7 @@ func TestFingerprintService_评估降级(t *testing.T) {
 	}
 	// 无套件 → 默认 EvaluationSuite 注入（16.9 回填 D-16-1-i）
 	service3 := newTestService(t, provider, nil)
-	artifact3, err := service3.Build(context.Background(), false, nil, nil)
+	artifact3, err := service3.Build(context.Background(), false, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("build3: %v", err)
 	}
@@ -320,7 +326,7 @@ func TestFingerprintService_缓存复用(t *testing.T) {
 	settings := DefaultFingerprintSettings()
 	settings.CacheEnabled = true
 	service, _ := NewFingerprintService(provider, root, nil, settings, evaluator, nil)
-	artifact1, err := service.Build(context.Background(), false, nil, nil)
+	artifact1, err := service.Build(context.Background(), false, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("build1: %v", err)
 	}
@@ -328,7 +334,7 @@ func TestFingerprintService_缓存复用(t *testing.T) {
 		t.Fatal("首次构建")
 	}
 	// 二次构建走缓存（评估命中或复用；至少不失败且等价）
-	artifact2, err := service.Build(context.Background(), false, nil, nil)
+	artifact2, err := service.Build(context.Background(), false, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("build2: %v", err)
 	}
@@ -343,7 +349,7 @@ func TestFingerprintService_取消(t *testing.T) {
 	// 进度回调内请求取消
 	service := newTestService(t, provider, nil)
 	progressCalled := false
-	_, err := service.Build(context.Background(), false, nil, func(event map[string]any) {
+	_, err := service.Build(context.Background(), false, nil, nil, func(event map[string]any) {
 		progressCalled = true
 		service.CancelBuild()
 	})
@@ -706,5 +712,40 @@ func TestExtractMany_进度与并发(t *testing.T) {
 	})
 	if count != 3 || len(outcomes) != 3 {
 		t.Fatalf("count=%d outcomes=%d", count, len(outcomes))
+	}
+}
+
+func TestFingerprintService_WindowForwardAndCacheSignature(t *testing.T) {
+	provider := &fakeProvider{descriptors: []*models.CapabilityDescriptor{mustDesc(t, "c1", "h1")}, snapID: "snap-1"}
+	evaluator := &fakeEvaluator{}
+	service := newTestService(t, provider, evaluator)
+	start := time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)
+	end := start.Add(24 * time.Hour)
+	window := &evaluation.EvaluationWindow{Start: &start, End: &end}
+	success := true
+	eventTime := "2026-08-02T00:00:00Z"
+	caseItem, err := models.NewEvaluationCase("case-1", "c1", "tool", "q", nil, nil,
+		[]map[string]any{{"role": "user", "content": "q"}}, nil, &success, nil, &eventTime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Build(context.Background(), false, []models.EvaluationCase{*caseItem}, window, nil); err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	if evaluator.lastWindow == nil || evaluator.lastWindow.Start == nil || !evaluator.lastWindow.Start.Equal(start) {
+		t.Fatalf("window not forwarded: %+v", evaluator.lastWindow)
+	}
+	if len(evaluator.lastCases) != 1 || evaluator.lastCases[0].CaseID != "case-1" {
+		t.Fatalf("cases not forwarded: %+v", evaluator.lastCases)
+	}
+	signature := "suite"
+	baseFP := &models.CapabilityFingerprint{CapabilityDescriptor: &models.CapabilityDescriptor{CapabilityID: "c1", CapabilityType: "tool"}}
+	nilSig := evaluationCacheSignature("proto", &signature, baseFP, []models.EvaluationCase{*caseItem}, nil)
+	windowSig := evaluationCacheSignature("proto", &signature, baseFP, []models.EvaluationCase{*caseItem}, window)
+	if nilSig == nil || windowSig == nil || *nilSig == *windowSig {
+		t.Fatalf("cache signature should vary with window: %v %v", nilSig, windowSig)
+	}
+	if *evaluationCacheSignature("proto", &signature, baseFP, []models.EvaluationCase{*caseItem}, window) != *windowSig {
+		t.Fatal("window cache signature not deterministic")
 	}
 }

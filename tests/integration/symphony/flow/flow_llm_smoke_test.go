@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 
+	artifactstore "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration/artifacts"
 	swarmcommon "github.com/uapclaw/uapclaw-go/internal/swarm/common"
 	swarmsymphony "github.com/uapclaw/uapclaw-go/internal/swarm/runtime/symphony"
 )
@@ -30,6 +31,15 @@ func TestLLMSmokeSuite(t *testing.T) {
 		t.Skip("真模型冒烟需 LLM_API_KEY/ARK_API_KEY")
 	}
 	suite.Run(t, new(LLMSmokeSuite))
+}
+
+// TearDownTest 关闭 runtime 的观测 worker，防止 TempDir 清理竞态。
+func (s *LLMSmokeSuite) TearDownTest() {
+	if s.svc != nil {
+		if rt, err := s.svc.RuntimeFor(context.Background()); err == nil && rt != nil {
+			_ = rt.Aclose()
+		}
+	}
 }
 
 // SetupTest 装配真模型 service。
@@ -60,6 +70,19 @@ func (s *LLMSmokeSuite) SetupTest() {
 		"evolution": map[string]any{"flow": map[string]any{"enabled": true}},
 	})
 	config.Enabled = true
+	// 16.10 观测门禁：静态图必须先发布（观察服务 currentStaticIndex 要求）
+	store := artifactstore.NewGraphArtifactStore(config.Paths.GraphDir)
+	if _, err := store.Publish(map[string]any{
+		"schema_version":  "1.0",
+		"generated_at":    "2026-08-25T00:00:00+00:00",
+		"source_snapshot": map[string]any{"snapshot_id": "1"},
+		"capabilities":    []any{},
+		"nodes":           []any{},
+		"edges":           []any{},
+		"lookup":          map[string]any{},
+	}, "1"); err != nil {
+		s.T().Fatalf("publish static graph: %v", err)
+	}
 	s.svc = swarmsymphony.NewSwarmSymphonyService()
 	s.svc.ConfigProvider = func() (*swarmcommon.SymphonyConfig, error) { return config, nil }
 	// 推送缝直吞（冒烟只验证候选产出，不验证卡片投递）
@@ -76,8 +99,8 @@ func (s *LLMSmokeSuite) executionPayload(traceID string) map[string]any {
 		"graph": map[string]any{
 			"id": "g-" + traceID, "type": "execution_graph", "directed": true,
 			"nodes": map[string]any{
-				"skill:docx": map[string]any{"label": "docx", "metadata": map[string]any{"version": "1.0", "capability_type": "skill", "skill_type": "skill", "description": "文档"}},
-				"skill:qr":   map[string]any{"label": "qr", "metadata": map[string]any{"version": "1.0", "capability_type": "skill", "skill_type": "skill", "description": "二维码"}},
+				"skill:docx": map[string]any{"label": "skill", "metadata": map[string]any{"version": "1.0", "capability_type": "skill", "skill_type": "skill", "description": "文档"}},
+				"skill:qr":   map[string]any{"label": "skill", "metadata": map[string]any{"version": "1.0", "capability_type": "skill", "skill_type": "skill", "description": "二维码"}},
 			},
 			"edges": []any{
 				map[string]any{"source": "skill:docx", "target": "skill:qr", "relation": "can_feed", "metadata": map[string]any{"success": true}},

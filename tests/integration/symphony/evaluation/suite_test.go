@@ -143,7 +143,7 @@ func (s *EvaluationChainSuite) TestEvaluationChain_DefaultSuiteFullChain() {
 	service, err := defaultChainService(root, llm)
 	s.Require().NoError(err)
 
-	artifact, err := service.Build(ctx, false, []models.EvaluationCase{chainCase()}, nil)
+	artifact, err := service.Build(ctx, false, []models.EvaluationCase{chainCase()}, nil, nil)
 	s.Require().NoError(err)
 	s.Require().Len(artifact.Fingerprints, 1)
 	fp := artifact.Fingerprints[0]
@@ -190,7 +190,7 @@ func (s *EvaluationChainSuite) TestEvaluationChain_DefaultSuiteFullChain() {
 	s.Contains(joined, `"reference_time_source":"evaluation_time"`)
 
 	// 二次构建：缓存复用（评估签名命中，LLM 不再被调用）
-	artifact2, err := service.Build(ctx, false, []models.EvaluationCase{chainCase()}, nil)
+	artifact2, err := service.Build(ctx, false, []models.EvaluationCase{chainCase()}, nil, nil)
 	s.Require().NoError(err)
 	llm.mu.Lock()
 	secondCalls := llm.calls

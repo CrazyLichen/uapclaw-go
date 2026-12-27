@@ -165,7 +165,10 @@ func (s *SwarmSymphonyService) graphStatusCacheIsFresh(cacheKey *GraphStatusCach
 }
 
 // invalidateGraphStatusCache 构建改变输入后丢弃缓存（对齐 service.py:307）。
+// 加 statusMu：后台构建 goroutine 与 CancelBuild 并发调用时保护状态缓存族字段。
 func (s *SwarmSymphonyService) invalidateGraphStatusCache() {
+	s.statusMu.Lock()
+	defer s.statusMu.Unlock()
 	s.statusGeneration++
 	s.statusCacheKey = nil
 	s.statusCachePayload = nil
@@ -652,7 +655,7 @@ func (s *SwarmSymphonyService) buildGraph(ctx context.Context, force bool, progr
 		return payload
 	default:
 	}
-	result, buildErr := BuildGraphEntry(skillsRoot, graphDir, llmConfig, force, buildLogger.Record, config, nil, true)
+	result, buildErr := BuildGraphEntry(skillsRoot, graphDir, llmConfig, force, buildLogger.Record, config, nil, true, nil)
 	if buildErr != nil {
 		errorText := strings.TrimSpace(buildErr.Error())
 		detail := fmt.Sprintf("Symphony 总谱构建失败: %s", errorText)

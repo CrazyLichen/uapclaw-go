@@ -2,6 +2,7 @@ package orchestration
 
 import (
 	"context"
+	artifactstore "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration/artifacts"
 	"sync"
 	"testing"
 
@@ -50,7 +51,7 @@ func testProtocolHash() string {
 // buildInitialArtifact 预置含完整变更元数据的初始工件
 func buildInitialArtifact(t *testing.T, root string, skills []string) {
 	t.Helper()
-	store := NewGraphArtifactStore(root)
+	store := artifactstore.NewGraphArtifactStore(root)
 	nodes := []any{}
 	hashes := map[string]any{}
 	graphHashes := map[string]any{}
@@ -86,7 +87,7 @@ func buildInitialArtifact(t *testing.T, root string, skills []string) {
 // newTestCoordinator 组装真实链协调器
 func newTestCoordinator(t *testing.T, root string, inv *fakeInventory, builder *fakeBuilder) *GraphMutationCoordinator {
 	t.Helper()
-	store := NewGraphArtifactStore(root)
+	store := artifactstore.NewGraphArtifactStore(root)
 	journal := NewMutationJournal(store)
 	return NewGraphMutationCoordinator(
 		store, journal, &sync.Mutex{}, true,
@@ -208,7 +209,7 @@ func TestGraphMutationCoordinator_buildProtocolHash变更要求全量重建(t *t
 	}
 	_ = newTestCoordinator(t, root, inv, builder)
 	// 替换工厂产出的构建协议 → 与激活工件 proto-1 不一致
-	store := NewGraphArtifactStore(root)
+	store := artifactstore.NewGraphArtifactStore(root)
 	journal := NewMutationJournal(store)
 	protoChanged := NewGraphMutationCoordinator(
 		store, journal, &sync.Mutex{}, true,
@@ -271,7 +272,7 @@ func TestGraphMutationCoordinator_无激活图要求全量重建(t *testing.T) {
 func TestGraphMutationCoordinator_模型不可用要求全量重建(t *testing.T) {
 	root := t.TempDir()
 	buildInitialArtifact(t, root, []string{"a"})
-	store := NewGraphArtifactStore(root)
+	store := artifactstore.NewGraphArtifactStore(root)
 	journal := NewMutationJournal(store)
 	inv := &fakeInventory{
 		caps:      fingerprintListFromIDs([]string{"a"}),
@@ -320,7 +321,7 @@ func TestGraphMutationCoordinator_activateIfCurrent并发冲突(t *testing.T) {
 		canonical: buildCanonicalFingerprints([]string{"a", "b"}),
 	}
 	// 构建期间他方推进版本：注入 SnapshotFactory 钩子中途 publish
-	store := NewGraphArtifactStore(root)
+	store := artifactstore.NewGraphArtifactStore(root)
 	journal := NewMutationJournal(store)
 	hijack := NewGraphMutationCoordinator(
 		store, journal, &sync.Mutex{}, true,

@@ -318,12 +318,14 @@ func newIdentityIndex(identities []CapabilityIdentity) *identityIndex {
 			recordsByID[capabilityID] = append(recordsByID[capabilityID], index)
 		}
 		if capabilityType != "" {
+			aliases := map[[2]string]bool{}
 			if capabilityName != "" {
-				alias := [2]string{capabilityType, capabilityName}
-				recordsByAlias[alias] = append(recordsByAlias[alias], index)
+				aliases[[2]string{capabilityType, capabilityName}] = true
 			}
 			if capabilityID != "" {
-				alias := [2]string{capabilityType, capabilityID}
+				aliases[[2]string{capabilityType, capabilityID}] = true
+			}
+			for alias := range aliases {
 				recordsByAlias[alias] = append(recordsByAlias[alias], index)
 			}
 		}

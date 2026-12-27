@@ -3,10 +3,12 @@ package tools
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/fsm"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/messager"
@@ -1789,5 +1791,51 @@ func TestTeamBackend_MarkConsumeForkOnSpawn(t *testing.T) {
 	info2 := tb.ConsumeForkOnSpawn("m2")
 	if info2 == nil || info2.Fork != true || info2.Source != "" {
 		t.Fatalf("fork=true 形态不符: %+v", info2)
+	}
+}
+
+// TestTeamBackend_ForkState并发读写 验证 pendingForks 与本地 checkpoints
+// 在 spawn 写入/成员回调消费、checkpoint 写/列并发下无数据竞争（-race 可见）。
+// Python: team.py 单线程共享 _pending_forks/_local_checkpoints；Go 需加锁。
+func TestTeamBackend_ForkState并发读写(t *testing.T) {
+	tb := newTestTeamBackend()
+	var wg sync.WaitGroup
+	for idx := 0; idx < 8; idx++ {
+		wg.Add(1)
+		go func(worker int) {
+			defer wg.Done()
+			member := fmt.Sprintf("mate-%d", worker%2)
+			for round := 0; round < 100; round++ {
+				tb.MarkForkOnSpawn(member, "code-ready", "leader", "before")
+				_ = tb.ConsumeForkOnSpawn(member)
+				tb.StoreCheckpoint(fmt.Sprintf("cp-%d-%d", worker, round), round, "d", "leader")
+				_ = tb.ListCheckpoints()
+			}
+		}(idx)
+	}
+	wg.Wait()
+	got := tb.ListCheckpoints()
+	if len(got) != 8*100 {
+		t.Fatalf("ListCheckpoints len = %d, want %d", len(got), 8*100)
+	}
+}
+
+// TestTeamBackend_Checkpoint回调锁外调用 验证注入回调在锁外调用——回调内
+// 重入 ListCheckpoints 不会自锁。
+func TestTeamBackend_Checkpoint回调锁外调用(t *testing.T) {
+	tb := newTestTeamBackend()
+	tb.SetStoreCheckpointFn(func(string, int, string, string) map[string]any {
+		_ = tb.ListCheckpoints()
+		return nil
+	})
+	done := make(chan struct{})
+	go func() {
+		tb.StoreCheckpoint("cp", 1, "", "leader")
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("StoreCheckpoint 回调内重入 ListCheckpoints 死锁")
 	}
 }

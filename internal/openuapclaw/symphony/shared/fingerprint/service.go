@@ -23,8 +23,8 @@ import (
 // QualityEvaluator 质量评估窄依赖（对齐 service.py:57 QualityEvaluationSuite Protocol）。
 // 实现方为 16.9 evaluation.EvaluationSuite（经 suiteQualityEvaluator 适配窄接口）。
 type QualityEvaluator interface {
-	// Evaluate 评估单个指纹及其显式提供的 trace 用例
-	Evaluate(ctx context.Context, fingerprint *models.CapabilityFingerprint, cases []models.EvaluationCase) (*models.QualityResult, error)
+	// Evaluate 评估单个指纹及其显式提供的 trace 用例与可选事件时间窗口
+	Evaluate(ctx context.Context, fingerprint *models.CapabilityFingerprint, cases []models.EvaluationCase, window *evaluation.EvaluationWindow) (*models.QualityResult, error)
 }
 
 // suiteQualityEvaluator 16.9 EvaluationSuite → QualityEvaluator 窄接口适配。
@@ -36,8 +36,8 @@ type suiteQualityEvaluator struct {
 
 // Evaluate 实现 QualityEvaluator
 func (s *suiteQualityEvaluator) Evaluate(ctx context.Context, fingerprint *models.CapabilityFingerprint,
-	cases []models.EvaluationCase) (*models.QualityResult, error) {
-	return s.suite.Evaluate(ctx, fingerprint, cases, nil, nil)
+	cases []models.EvaluationCase, window *evaluation.EvaluationWindow) (*models.QualityResult, error) {
+	return s.suite.Evaluate(ctx, fingerprint, cases, window, nil)
 }
 
 // CacheSignature 转发套件缓存签名（对齐 Python 直接持有 EvaluationSuite 的 cache_signature）
@@ -150,7 +150,7 @@ func (s *FingerprintService) CancelBuild() bool {
 // Build 构建并发布 fingerprint.json（对齐 service.py:104 build 主链，步骤一比一）。
 // traces/progressCallback 可为 nil。
 func (s *FingerprintService) Build(ctx context.Context, force bool, traces []models.EvaluationCase,
-	progressCallback func(map[string]any)) (*models.FingerprintArtifact, error) {
+	window *evaluation.EvaluationWindow, progressCallback func(map[string]any)) (*models.FingerprintArtifact, error) {
 	// 步骤 1：配置校验 + 并发守卫
 	if err := s.validateConfiguration(); err != nil {
 		return nil, err
@@ -236,7 +236,7 @@ func (s *FingerprintService) Build(ctx context.Context, force bool, traces []mod
 			return nil, err
 		}
 		capabilityCases := filterCases(cases, fingerprint)
-		evaluationSignature := evaluationCacheSignature(s.settings.EvaluationProtocolVersion, suiteSignature, fingerprint, capabilityCases)
+		evaluationSignature := evaluationCacheSignature(s.settings.EvaluationProtocolVersion, suiteSignature, fingerprint, capabilityCases, window)
 		evaluationSignatures[fingerprint.CapabilityID] = signatureAny(evaluationSignature)
 		cachedEvaluated := cachedEvaluatedFingerprint(cached[fingerprint.CapabilityID], fingerprint, evaluationSignature)
 		if cachedEvaluated != nil {
@@ -244,7 +244,7 @@ func (s *FingerprintService) Build(ctx context.Context, force bool, traces []mod
 			qualityReusedCount++
 			continue
 		}
-		quality := s.evaluateFingerprint(ctx, fingerprint, capabilityCases)
+		quality := s.evaluateFingerprint(ctx, fingerprint, capabilityCases, window)
 		evaluated = append(evaluated, withQuality(fingerprint, quality))
 	}
 	if err := s.raiseIfCancelled(); err != nil {
@@ -446,9 +446,9 @@ func (s *FingerprintService) extract(ctx context.Context, descriptors []*models.
 
 // evaluateFingerprint 评估单指纹（套件失败/身份不一致 → 错误降级；对齐 build 评估段）
 func (s *FingerprintService) evaluateFingerprint(ctx context.Context, fingerprint *models.CapabilityFingerprint,
-	cases []models.EvaluationCase) *models.QualityResult {
+	cases []models.EvaluationCase, window *evaluation.EvaluationWindow) *models.QualityResult {
 	var quality *models.QualityResult
-	raw, err := s.evaluation.Evaluate(ctx, fingerprint, cases)
+	raw, err := s.evaluation.Evaluate(ctx, fingerprint, cases, window)
 	if err != nil {
 		quality = evaluationErrorQuality(fingerprint, err, "")
 	} else {
@@ -766,7 +766,7 @@ func cachedEvaluatedFingerprint(entry map[string]any, fingerprint *models.Capabi
 
 // evaluationCacheSignature 评估缓存签名（对齐 _evaluation_cache_signature）
 func evaluationCacheSignature(protocol string, suiteSignature *string,
-	fingerprint *models.CapabilityFingerprint, cases []models.EvaluationCase) *string {
+	fingerprint *models.CapabilityFingerprint, cases []models.EvaluationCase, window *evaluation.EvaluationWindow) *string {
 	if suiteSignature == nil {
 		return nil
 	}
@@ -785,6 +785,9 @@ func evaluationCacheSignature(protocol string, suiteSignature *string,
 		"suite_signature": *suiteSignature,
 		"fingerprint":     fpMap,
 		"cases":           casesList,
+	}
+	if window != nil {
+		payload["window"] = window.Payload()
 	}
 	canonical, _ := json.Marshal(payload)
 	sum := sha256.Sum256(canonical)

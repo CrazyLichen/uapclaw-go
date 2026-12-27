@@ -16,7 +16,7 @@ import (
 	skillrails "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/skills"
 	hschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/schema"
 	symllm "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/interfaces"
-	coreorchestration "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/observation"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/swarmsnapshot"
 	swarmtools "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/tools"
 	buildctx "github.com/uapclaw/uapclaw-go/internal/swarm/agents/swarm/buildctx"
@@ -354,8 +354,7 @@ func buildMemberSkillEvolutionRail(params map[string]any, view *buildctx.SwarmBu
 // Python: build_symphony_graph_evolution_rail（evolution_rails.py:63-96 门控语义）。
 // 偏差 D-15.24c-4 见文件头；装配缝真身随 16.7 批落（D-16.7-5）：
 //   - 能力快照提供者：已发布图谱工件（ResolveGraphArtifactDir 平铺元数据目录）
-//   - 图谱快照提供者：CurrentArtifact 版本锚定（observation_revision 由 16.10
-//     观测域接管，本批以 "0" 占位）
+//   - 图谱快照提供者：运行时真实观测快照（CaptureGraphSnapshot，D-16.7-5 回填）
 //   - 边判决 LLM：evolution_model_config param（spec 构建期烘入，同 team skill
 //     evolution 形态；构建失败降级 nil → 判决 fail-closed，链路不中断）
 //   - 提交缝：进程内登记表（16.10 SymphonyRuntime 就位后替换）
@@ -374,18 +373,6 @@ func buildSymphonyGraphEvolutionRail(params map[string]any, view *buildctx.Swarm
 	// 能力快照：已发布工件的能力别名清单（执行图节点合法取值域）
 	capabilityProvider := evolution.NewPublishedCapabilitySnapshotProvider(
 		swarmsymphony.ResolveGraphArtifactDir(graphDir))
-	// 图谱快照：当前工件版本锚定（D-16.7-5：observation/merged 由 16.10 接管）
-	graphSnapshotProvider := func() map[string]any {
-		artifact, artifactErr := coreorchestration.NewGraphArtifactStore(graphDir).CurrentArtifact()
-		if artifactErr != nil || artifact == nil {
-			logger.Warn(logComponent).Err(artifactErr).Msg("[swarm.symphony_graph_evolution] graph snapshot unavailable")
-			return nil
-		}
-		return map[string]any{
-			"static_revision":      artifact.Version,
-			"observation_revision": "0",
-		}
-	}
 	// 边判决 LLM（构建失败降级 nil → 判决 fail-closed）
 	var evaluatorLLM symllm.SymphonyLLM
 	if evolutionModelConfig := mapAnyOrEmpty(mapAny(params, "evolution_model_config")); len(evolutionModelConfig) > 0 {
@@ -409,18 +396,44 @@ func buildSymphonyGraphEvolutionRail(params map[string]any, view *buildctx.Swarm
 	// service.runtime() 急切创建：runtime（含双门控下 flow 引擎）在 rail
 	// 装配期就绪——config/LLM 配置错误在此处暴露为 rail nil（try/except→None），
 	// 而非延迟到首次提交静默吞错（b2 懒建缓存形态的失败面对齐，2026-12-25 拍板）
-	if _, rtErr := service.RuntimeFor(context.Background()); rtErr != nil {
+	runtime, rtErr := service.RuntimeFor(context.Background())
+	if rtErr != nil {
 		logger.Warn(logComponent).Err(rtErr).Msg("[swarm.symphony_graph_evolution] runtime creation failed")
 		return nil, nil
 	}
+	graphSnapshotProvider := func() map[string]any {
+		snapshot, snapshotErr := runtime.CaptureGraphSnapshot()
+		if snapshotErr != nil {
+			logger.Warn(logComponent).Err(snapshotErr).Msg("[swarm.symphony_graph_evolution] graph snapshot unavailable")
+			return nil
+		}
+		return snapshot
+	}
 	submitter := newServiceEvolutionSubmitter(service, view.Channel)
+	// Go-only 评估轨迹写侧接线（D-16.10-8）：prepared 输入 → EvaluationCase → trace store；
+	// 写入失败仅 Warn，不影响 rail 正常提交/观测入库。
+	evaluationStore := observation.NewEvaluationCaseStore(graphDir)
+	var inputConsumer evolution.SymphonyInputConsumer = func(_ context.Context, prepared *evolution.SymphonyGraphEvolutionInput) {
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				logger.Warn(logComponent).Msg("[swarm.symphony_graph_evolution] evaluation trace consumer failed")
+			}
+		}()
+		cases := evolution.ProjectSymphonyEvaluationCases(prepared)
+		if len(cases) == 0 {
+			return
+		}
+		if appendErr := evaluationStore.Append(cases); appendErr != nil {
+			logger.Warn(logComponent).Err(appendErr).Msg("[swarm.symphony_graph_evolution] evaluation trace store append failed")
+		}
+	}
 	rail, railErr := evolution.NewSymphonyGraphEvolutionRail(
 		nil,
 		capabilityProvider,
 		graphSnapshotProvider,
 		evaluatorLLM,
 		submitter,
-		nil,
+		inputConsumer,
 		true,
 		3,
 		200,

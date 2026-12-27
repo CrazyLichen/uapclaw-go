@@ -26,7 +26,7 @@ import (
 	agentinterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
 	sym "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/interfaces"
-	symorch "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration"
+	symartifacts "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration/artifacts"
 	"regexp"
 	"sort"
 	"strings"
@@ -50,7 +50,7 @@ func NewPublishedCapabilitySnapshotProvider(graphDir string) *PublishedCapabilit
 // SnapshotCapabilities 返回 invoke-start 时可见的不可变身份集。
 // Python: snapshot_capabilities。
 func (p *PublishedCapabilitySnapshotProvider) SnapshotCapabilities() []CapabilityIdentity {
-	store := symorch.NewGraphArtifactStore(p.graphDir)
+	store := symartifacts.NewGraphArtifactStore(p.graphDir)
 	artifact, err := store.CurrentArtifact()
 	if err != nil || artifact == nil {
 		return nil
@@ -1957,7 +1957,7 @@ func rememberQuality(state *symphonyInvokeState, issues []map[string]any) {
 // 占位引用（基座绑定用；D-16.7-2 适配层引入）。
 var (
 	_ = corellm.Model{}
-	_ = symorch.NewGraphArtifactStore
+	_ = symartifacts.NewGraphArtifactStore
 	_ = isSpanlessFrameworkTool
 	_ = toolCallIDOf
 )
