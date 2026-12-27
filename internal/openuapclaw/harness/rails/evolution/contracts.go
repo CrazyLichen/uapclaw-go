@@ -54,6 +54,9 @@ type ContextEvolveFacts struct {
 	Outcome string
 	// EvolutionContext 检索阶段携带的算法私有上下文（如 selected_tip_ids）
 	EvolutionContext map[string]any
+	// invokeState 同 invoke 的读侧状态指针（后台演进成功后原地失效缓存，
+	// 对齐 Python ContextVar 在后台任务中继承同一状态对象的语义）
+	invokeState *contextEvolveInvokeState
 }
 
 type EvolutionSnapshot struct {

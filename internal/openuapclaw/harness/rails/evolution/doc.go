@@ -26,6 +26,8 @@
 //	├── evolution_rail.go               # EvolutionRail 基类 + 构造选项 + 回调注册 + drainForHook（quality gate/missing_required_span/recordExecutionIncrement）+ 异步演化
 //	├── rail_scope.go                   # scope 窗口/订阅机械（订阅创建/退订 + mergeIncrement 窗口合并 + drainForHook 增量源=processor.Drain，22.8 采集面回收）
 //	├── context_evolution_rail.go       # ContextEvolutionRail 上下文演化轨道（Priority=50+记忆注入+自动总结）
+//	├── context_evolve_rail.go          # ContextEvolveRail 算法无关语境演进 rail（读注入/写演进/单写者/并发状态）
+//	├── metis_context_evolve_rail.go    # MetisContextEvolveRail Metis 任务记忆装配（Manager 选择+Metis 演进）
 //	├── trajectory_rail.go              # TrajectoryRail 同步执行轨迹归档轨道（Priority=10，accumulator+身份去重+AfterInvoke 至多一次落盘）
 //	├── skill_evolution_rail.go         # SkillEvolutionRail 单 Agent 技能演进护栏（Priority=80）+ Sharing 集成
 //	├── team_skill_evolution_rail.go    # TeamSkillEvolutionRail 团队技能演进护栏（Priority=80）+ Slash 命令集成
