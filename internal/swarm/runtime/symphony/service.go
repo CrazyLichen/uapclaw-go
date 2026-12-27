@@ -240,10 +240,10 @@ func (s *SwarmSymphonyService) CancelBuild(ctx context.Context) map[string]any {
 	graphDir := config.Paths.GraphDir
 	s.buildGuard.Lock()
 	running := s.activeBuildID != ""
+	currentTask := s.activeBuildID
 	cancel := s.activeBuildCancel
 	done := s.activeBuildDone
 	if running {
-		s.activeBuildID = ""
 		s.invalidateGraphStatusCache()
 	}
 	s.buildGuard.Unlock()
@@ -260,19 +260,23 @@ func (s *SwarmSymphonyService) CancelBuild(ctx context.Context) map[string]any {
 		payload["build_status"] = "idle"
 		return payload
 	}
+	buildLogger := NewBuildProcessLogger(filepath.Join(graphDir, buildLogFilename), nil)
+	buildLogger.Record("update.cancel_requested", nil)
 	if cancel != nil {
 		cancel()
 	}
 	if done != nil {
 		<-done
 	}
-	buildLogger := NewBuildProcessLogger(filepath.Join(graphDir, buildLogFilename), nil)
-	buildLogger.Record("update.cancel_requested", nil)
-	buildLogger.Record("update.cancelled", nil)
+	// 取消等待期间 activeBuildID 保持占用，避免新构建插入后与本步骤清理交错；
+	// 落 update.cancelled 后仅当仍是本任务时释放槽位（buildGraph defer 可能已清理）。
 	s.buildGuard.Lock()
-	s.activeBuildID = ""
-	s.activeBuildCancel = nil
-	s.activeBuildDone = nil
+	buildLogger.Record("update.cancelled", nil)
+	if s.activeBuildID == currentTask {
+		s.activeBuildID = ""
+		s.activeBuildCancel = nil
+		s.activeBuildDone = nil
+	}
 	s.invalidateGraphStatusCache()
 	s.buildGuard.Unlock()
 	payload := map[string]any{
