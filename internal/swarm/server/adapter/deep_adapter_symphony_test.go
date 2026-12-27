@@ -3,6 +3,7 @@ package adapter
 import (
 	"testing"
 
+	corellm "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/evolution"
 	symphonyrails "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/rails/symphony"
@@ -207,5 +208,43 @@ func TestBuildAgentRails_挂载Symphony两rail(t *testing.T) {
 	}
 	if !found["orch"] || !found["evo"] {
 		t.Fatalf("railsList 缺少 Symphony rail: %v", found)
+	}
+}
+
+// TestWithSymphonyRequestModel_注入extra并保留既有键 对齐 Python
+// interface_deep.py:8808-8832 的 run.context.extra 置 ref 语义。
+func TestWithSymphonyRequestModel_注入extra并保留既有键(t *testing.T) {
+	d := NewDeepAdapter()
+	inputs := map[string]any{
+		"query": "hello",
+		"run": map[string]any{
+			"context": map[string]any{
+				"extra": map[string]any{"existing": "keep"},
+			},
+		},
+	}
+	out := d.withSymphonyRequestModel(inputs, &corellm.Model{})
+	run, ok := out["run"].(map[string]any)
+	if !ok {
+		t.Fatalf("run 应为 map: %v", out["run"])
+	}
+	if run["kind"] != "normal" {
+		t.Fatalf("缺省 kind 应为 normal，实际 %v", run["kind"])
+	}
+	ctxMap, _ := run["context"].(map[string]any)
+	extra, _ := ctxMap["extra"].(map[string]any)
+	if extra["existing"] != "keep" {
+		t.Fatalf("既有 extra 键被丢失: %v", extra)
+	}
+	ref, _ := extra[swarmtools.SymphonyRequestLLMRefExtraKey].(string)
+	if ref == "" {
+		t.Fatalf("应写入非密模型引用，extra=%v", extra)
+	}
+	// 不原地修改原输入
+	origRun := inputs["run"].(map[string]any)
+	origCtx := origRun["context"].(map[string]any)
+	origExtra := origCtx["extra"].(map[string]any)
+	if _, exists := origExtra[swarmtools.SymphonyRequestLLMRefExtraKey]; exists {
+		t.Fatal("不应原地修改调用方 inputs")
 	}
 }

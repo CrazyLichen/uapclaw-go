@@ -1522,6 +1522,8 @@ func (d *DeepAdapter) ProcessMessageImpl(ctx context.Context, req *schema.AgentR
 	if mErr != nil {
 		return nil, mErr
 	}
+	// 16.11b: 请求级模型引用注入（Python: interface_deep.py:18361）
+	inputs = d.withSymphonyRequestModel(inputs, resolvedModel)
 	d.applyModelToReactAgent(resolvedModel)
 
 	// 步骤 14: mark_session_active
@@ -1944,6 +1946,8 @@ func (d *DeepAdapter) ProcessMessageStreamImpl(ctx context.Context, req *schema.
 	if mErr != nil {
 		return nil, mErr
 	}
+	// 16.11b: 请求级模型引用注入（Python: interface_deep.py:19615）
+	inputs = d.withSymphonyRequestModel(inputs, resolvedModelStream)
 	d.applyModelToReactAgent(resolvedModelStream)
 
 	// 步骤 15: mark_session_active

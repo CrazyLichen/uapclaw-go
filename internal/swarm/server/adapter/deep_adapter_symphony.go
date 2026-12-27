@@ -8,6 +8,7 @@ import (
 	"context"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	corellm "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/tool"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/evolution"
 	symphonyrails "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/rails/symphony"
@@ -78,4 +79,42 @@ func (d *DeepAdapter) buildSymphonyGraphEvolutionRail() *evolution.SymphonyGraph
 		return nil
 	}
 	return rail
+}
+
+// withSymphonyRequestModel 把当前请求模型非密引用写入 run.context.extra
+// （Python: _with_symphony_request_model，interface_deep.py:8808-8832）。
+func (d *DeepAdapter) withSymphonyRequestModel(inputs map[string]any, model *corellm.Model) map[string]any {
+	if model == nil {
+		return inputs
+	}
+	if inputs == nil {
+		inputs = map[string]any{}
+	}
+	updated := make(map[string]any, len(inputs)+1)
+	for k, v := range inputs {
+		updated[k] = v
+	}
+	rawRun, _ := updated["run"].(map[string]any)
+	run := make(map[string]any, len(rawRun)+1)
+	for k, v := range rawRun {
+		run[k] = v
+	}
+	rawContext, _ := run["context"].(map[string]any)
+	contextMap := make(map[string]any, len(rawContext)+1)
+	for k, v := range rawContext {
+		contextMap[k] = v
+	}
+	rawExtra, _ := contextMap["extra"].(map[string]any)
+	extra := make(map[string]any, len(rawExtra)+1)
+	for k, v := range rawExtra {
+		extra[k] = v
+	}
+	extra[swarmtools.SymphonyRequestLLMRefExtraKey] = swarmsymphony.RegisterRequestModel(model)
+	contextMap["extra"] = extra
+	run["context"] = contextMap
+	if _, exists := run["kind"]; !exists {
+		run["kind"] = "normal"
+	}
+	updated["run"] = run
+	return updated
 }
