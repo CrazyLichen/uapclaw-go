@@ -1062,6 +1062,9 @@ func searchEntryOne(view *SkillDirectoryView, entries []DirectoryEntry, query, m
 	}
 	sort.SliceStable(matched, func(i, j int) bool {
 		a, b := matched[i], matched[j]
+		if a.rank != b.rank {
+			return a.rank < b.rank
+		}
 		la, lb := strings.ToLower(a.entry.Path), strings.ToLower(b.entry.Path)
 		if la != lb {
 			return la < lb

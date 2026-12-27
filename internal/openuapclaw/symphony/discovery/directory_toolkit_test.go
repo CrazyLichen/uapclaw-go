@@ -1139,3 +1139,37 @@ func TestDirectoryHelpers_CategoryFromPathNested(t *testing.T) {
 		t.Fatalf("回落不符: %q", got)
 	}
 }
+
+// TestDirectoryToolkit_SearchNameRankBeforePathOrder 对齐 Python
+// _search_entry_one 排序键 (rank, path.casefold(), path, kind)：
+// 精确命中排名优先于路径字典序，不能被更小路径的子串命中压后。
+func TestDirectoryToolkit_SearchNameRankBeforePathOrder(t *testing.T) {
+	root := t.TempDir()
+	makeSkillDir(t, root, "aaa-portal-extra", "name: aaa-portal-extra\ndescription: x\n", "body")
+	makeSkillDir(t, root, "zzz-exact", "name: portal\ndescription: x\n", "body")
+	settings := DefaultDiscoverySettings()
+	settings.UseExistingIndex = true
+	inv, err := ScanSkillDirectories([]string{root}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs, err := NewSkillFS(func() (SkillInventory, error) { return inv, nil },
+		SkillFSOptions{Settings: settings, ArtifactRoot: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tk, err := NewInstalledSkillsDirectoryToolkit(fs, "rank-order", 4000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := tk.SkillIndex(map[string]any{
+		"operation": "search", "query": []any{"portal"}, "match": "name",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := idsOf(res.ModelContent)
+	if len(got) != 2 || got[0] != "zzz-exact" {
+		t.Fatalf("精确名命中应排第一（rank 先于 path）: %v", got)
+	}
+}
