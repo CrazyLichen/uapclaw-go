@@ -84,6 +84,19 @@ func (s *SyncAgentObservabilitySuite) Test演进开关兜底拉起() {
 	s.False(syncActive)
 }
 
+// TestMetisEvolution兜底拉起 react.evolution.metis.enabled 单独拉起 OTel 采集
+// （Metis 演进轨迹依赖 LLM span 采集，主开关/其他演进关时仍须拉起）。
+func (s *SyncAgentObservabilitySuite) TestMetisEvolution兜底拉起() {
+	s.write([]byte("react:\n  evolution:\n    metis:\n      enabled: true\nagent_observability:\n  enabled: false\n"))
+	SyncAgentObservability()
+	s.True(syncActive, "metis.enabled 开应兜底拉起")
+
+	// 收尾复原 disabled。
+	s.write([]byte("react:\n  evolution:\n    metis:\n      enabled: false\nagent_observability:\n  enabled: false\n"))
+	SyncAgentObservability()
+	s.False(syncActive)
+}
+
 // Test装配缺省值 BuildAgentObservabilityConfig 的 dict.get 映射缺省。
 func (s *SyncAgentObservabilitySuite) Test装配缺省值() {
 	cfg := BuildAgentObservabilityConfig(map[string]any{})

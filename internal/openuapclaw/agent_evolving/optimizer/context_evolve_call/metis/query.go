@@ -92,7 +92,8 @@ func (s *MetisQueryService) Retrieve(ctx context.Context, scopeID string, query 
 		Int("tips", len(selectedTips)).
 		Int("tools", len(expanded)).
 		Int("via_closure", len(expanded)-len(selToolIDs)).
-		Msg("[MetisQueryService] scope=%s: tips/tools injected")
+		Msg(fmt.Sprintf("[MetisQueryService] scope=%s: %d tips, %d tools injected (%d via closure)",
+			scopeID, len(selectedTips), len(expanded), len(expanded)-len(selToolIDs)))
 	return contracts.NewContextRetrievalResult(
 		RenderMemoryString(selectedTips, expanded),
 		map[string]any{"selected_tip_ids": selectedTipIDsOut},

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/config"
 	hookscfg "github.com/uapclaw/uapclaw-go/internal/common/hooks"
@@ -288,8 +289,28 @@ func (d *DeepAdapter) buildAgentRails(config map[string]any, configBase map[stri
 	return railsList
 }
 
+// metisRailCacheMu 保护进程级 Metis rail 缓存。
+var (
+	metisRailCacheMu sync.Mutex
+	metisRailCache   = map[string]*evolution.MetisContextEvolveRail{}
+)
+
+// metisRailCacheKey 生成进程级 Metis rail 复用键（同 scope/配置共享单写者 rail）。
+func metisRailCacheKey(settings config.MetisEvolutionSettings, modelName string) string {
+	return strings.Join([]string{
+		settings.PersistDir, settings.UserID, modelName,
+		fmt.Sprintf("%d", settings.Threshold),
+		fmt.Sprintf("%t", settings.InjectMemories),
+		fmt.Sprintf("%t", settings.AutoEvolve),
+		fmt.Sprintf("%t", settings.AsyncEvolution),
+	}, "\x00")
+}
+
 // buildMetisContextEvolveRail 根据 react.evolution.metis 配置构建 Metis rail。
 // Go 侧 opt-in 装配缝（spec D-24.4-7）：默认关闭；启用时注入当前默认模型。
+// 进程内同 (persist_dir, user_id, model, ...) 复用同一 rail 实例：单写者注册表
+// 要求每个 (algorithm_id, scope_id) 进程内只有一个 live rail，而 web 服务会为
+// 每个会话/心跳创建独立 DeepAdapter 实例（同 user 共享记忆）。
 func (d *DeepAdapter) buildMetisContextEvolveRail(configBase map[string]any) *evolution.MetisContextEvolveRail {
 	settings := config.MetisEvolutionConfig(configBase)
 	if !settings.Enabled {
@@ -305,6 +326,18 @@ func (d *DeepAdapter) buildMetisContextEvolveRail(configBase map[string]any) *ev
 		modelName = "gpt-4"
 	}
 	persistDir := settings.PersistDir
+	cacheKey := metisRailCacheKey(settings, modelName)
+
+	metisRailCacheMu.Lock()
+	defer metisRailCacheMu.Unlock()
+	if cached := metisRailCache[cacheKey]; cached != nil {
+		logger.Info(logComponent).
+			Str("model", modelName).
+			Str("user_id", settings.UserID).
+			Str("persist_dir", persistDir).
+			Msg("MetisContextEvolveRail reused")
+		return cached
+	}
 	rail, err := evolution.NewMetisContextEvolveRail(evolution.MetisContextEvolveRailOptions{
 		LLM:                     model,
 		Model:                   modelName,
@@ -321,6 +354,7 @@ func (d *DeepAdapter) buildMetisContextEvolveRail(configBase map[string]any) *ev
 		logger.Warn(logComponent).Err(err).Str("user_id", settings.UserID).Msg("buildMetisContextEvolveRail failed, skipping")
 		return nil
 	}
+	metisRailCache[cacheKey] = rail
 	logger.Info(logComponent).
 		Str("model", modelName).
 		Str("user_id", settings.UserID).

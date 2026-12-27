@@ -128,6 +128,26 @@ react:
 	s.Require().NoError(os.WriteFile(filepath.Join(cfgDir, "config.yaml"), []byte(configYaml), 0o600))
 }
 
+// seedMetisSnapshot 预置最小 v2 快照（一条 environment tip），供检索日志与演进状态校验。
+func (s *RealServiceContextEvolveSuite) seedMetisSnapshot() {
+	s.T().Helper()
+	seed := map[string]any{
+		"version": 2,
+		"tips": []map[string]any{{
+			"id":              "seed_tip",
+			"category":        "environment",
+			"content":         "Seed tip for Metis real-service E2E retrieval.",
+			"source_task_ids": []string{"seed-task"},
+			"is_invalidated":  false,
+		}},
+		"tools":          []any{},
+		"recent_queries": []string{},
+	}
+	raw, err := json.Marshal(seed)
+	s.Require().NoError(err)
+	s.Require().NoError(os.WriteFile(filepath.Join(s.metisDir, "metis_real_e2e.json"), raw, 0o644))
+}
+
 func (s *RealServiceContextEvolveSuite) startAppProcess() {
 	s.wsPort = freePort(s.T())
 	cmd := exec.Command(s.binPath, "app",
@@ -227,6 +247,21 @@ func (s *RealServiceContextEvolveSuite) call(method, sessionID string, params ma
 	return payload
 }
 
+// createSession 通过 session.create 建会话（获取持久化元数据，供 chat.send 与 waitIdle 使用）。
+func (s *RealServiceContextEvolveSuite) createSession(title string) string {
+	s.T().Helper()
+	reqID := fmt.Sprintf("create-%d", len(s.frames))
+	s.sendReq(reqID, "session.create", "", map[string]any{
+		"title": title, "create_token": fmt.Sprintf("metis-e2e-%d", time.Now().UnixNano()),
+	})
+	res := s.awaitRes(reqID, 60*time.Second)
+	s.Require().Equal(true, res["ok"], "session.create 应成功: %v", res)
+	payload, _ := res["payload"].(map[string]any)
+	sessionID, _ := payload["session_id"].(string)
+	s.Require().NotEmpty(sessionID, "session.create 应返回 session_id: %v", payload)
+	return sessionID
+}
+
 func (s *RealServiceContextEvolveSuite) waitIdle(sessionID string, timeout time.Duration) {
 	deadline := time.Now().Add(timeout)
 	idleStreak := 0
@@ -282,9 +317,11 @@ func (s *RealServiceContextEvolveSuite) TestRealLLM_RunMetisRail() {
 	s.binPath = filepath.Join(s.T().TempDir(), "uapclaw")
 	s.buildUapclaw()
 	s.writeConfigWithEnvPlaceholders()
+	// 预置一条 seed tip 到快照：保证第二轮检索存在候选，ManagerSelect 走真实路径并产生检索日志
+	s.seedMetisSnapshot()
 	s.startAppProcess()
 	s.dialWS()
-	sessionID := "sess_metis_real_llm"
+	sessionID := s.createSession("metis_real_llm")
 
 	query1 := "Reply with the single word alpha."
 	s.sendChat(sessionID, query1)
@@ -294,12 +331,23 @@ func (s *RealServiceContextEvolveSuite) TestRealLLM_RunMetisRail() {
 	var snapshot map[string]any
 	for time.Now().Before(deadline) {
 		raw, err := os.ReadFile(snapshotPath)
-		if err == nil && json.Unmarshal(raw, &snapshot) == nil {
+		var candidate map[string]any
+		if err == nil && json.Unmarshal(raw, &candidate) == nil {
+			if recent, ok := candidate["recent_queries"].([]any); ok {
+				for _, q := range recent {
+					if text, ok := q.(string); ok && strings.Contains(text, query1) {
+						snapshot = candidate
+						break
+					}
+				}
+			}
+		}
+		if snapshot != nil {
 			break
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
-	s.Require().NotNil(snapshot, "Metis 快照 90s 内应落盘: %s", snapshotPath)
+	s.Require().NotNil(snapshot, "Metis 快照 90s 内应落盘并记录首轮 query: %s", snapshotPath)
 	s.Equal(float64(2), snapshot["version"])
 	recent, _ := snapshot["recent_queries"].([]any)
 	s.NotEmpty(recent, "recent_queries 应包含首轮 query")
