@@ -707,7 +707,9 @@ func NormalizeAlgoName(algo string) (string, error) {
 	}
 	return "", exception.NewBaseError(
 		exception.StatusToolchainEvolvingMemoryConfigInvalid,
-		exception.WithMsg(fmt.Sprintf("Unknown algorithm: %s", algo)),
+		exception.WithMsg(fmt.Sprintf(
+			"Invalid algorithm '%s'. Must be one of: ACE, ReasoningBank, ReMe, Cognition, RefCon, DivCon.", algo,
+		)),
 	)
 }
 
