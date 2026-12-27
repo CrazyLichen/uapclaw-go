@@ -46,10 +46,14 @@ type contextEngine struct {
 	pendingSpecs []iface.ProcessorSpec
 	// pendingFingerprint 待落地配置的内容指纹
 	pendingFingerprint string
-	// appliedFingerprint 已应用到上下文池的配置指纹
+	// appliedFingerprint 引擎已应用到的配置指纹（引擎级「最新已落地」标记）
 	appliedFingerprint string
 	// appliedSpecs 已应用到上下文池的处理器规格（诊断面；随 applyPending 推进）
 	appliedSpecs []iface.ProcessorSpec
+	// contextAppliedFingerprint 上下文级已应用指纹：key 同 contextPool。
+	// M-01：热重载落地改为「每会话自更新」—— 只有该会话自己的轮次入口
+	// （CreateContext 命中池内实例）才给它换处理器，不在别人的轮次里写它的字段。
+	contextAppliedFingerprint map[string]string
 }
 
 // runtimeConfigApplier 可选能力：接收热重载后的引擎配置与处理器实例。
@@ -88,10 +92,11 @@ const (
 func NewContextEngine(config schema.ContextEngineConfig, opts ...iface.ContextEngineOption) iface.ContextEngine {
 	opt := iface.NewContextEngineOptions(opts...)
 	return &contextEngine{
-		config:       config,
-		workspace:    opt.Workspace,
-		sysOperation: opt.SysOperation,
-		contextPool:  make(map[string]iface.ModelContext),
+		config:                    config,
+		workspace:                 opt.Workspace,
+		sysOperation:              opt.SysOperation,
+		contextPool:               make(map[string]iface.ModelContext),
+		contextAppliedFingerprint: make(map[string]string),
 	}
 }
 
@@ -154,9 +159,11 @@ func (ce *contextEngine) CreateContext(ctx context.Context, contextID string, se
 	// 全程使用写锁，消除 check-then-act 竞态条件
 	// Python 因 asyncio 单线程不存在此问题，Go 多 goroutine 需要全程写锁保证原子性
 	ce.mu.Lock()
-	// 热重载的配置在此落地（轮次入口），保证池内老上下文与新上下文口径一致
+	// 热重载的配置在此落地（轮次入口）。引擎级 config/specs 更新后，
+	// 命中池内实例时按该上下文自己的指纹决定是否刷新（M-01 每会话自更新）。
 	ce.applyPendingLocked()
 	if mc, ok := ce.contextPool[fullContextID]; ok {
+		ce.refreshContextIfStaleLocked(fullContextID, mc)
 		ce.mu.Unlock()
 		mc.SetSessionRef(sess)
 		opt := iface.NewCreateContextOptions(opts...)
@@ -208,6 +215,8 @@ func (ce *contextEngine) CreateContext(ctx context.Context, contextID string, se
 
 	// 存入池
 	ce.contextPool[fullContextID] = mc
+	// 新实例本就按当前引擎配置构建，记录已应用指纹（M-01）
+	ce.contextAppliedFingerprint[fullContextID] = ce.appliedFingerprint
 	ce.mu.Unlock()
 
 	// 触发 ContextRetrieved 事件（与缓存命中路径一致）
@@ -311,6 +320,7 @@ func (ce *contextEngine) ClearContext(ctx context.Context, opts ...iface.ClearCo
 		for _, cid := range deleteContextIDs {
 			fullContextID := opt.SessionID + "_" + processContextID(cid)
 			delete(ce.contextPool, fullContextID)
+			delete(ce.contextAppliedFingerprint, fullContextID)
 		}
 		clearedCount := len(deleteContextIDs)
 		ce.mu.Unlock()
@@ -336,6 +346,7 @@ func (ce *contextEngine) ClearContext(ctx context.Context, opts ...iface.ClearCo
 		return nil
 	}
 	delete(ce.contextPool, fullContextID)
+	delete(ce.contextAppliedFingerprint, fullContextID)
 	ce.mu.Unlock()
 	// 触发 ContextCleared 事件
 	callback.GetCallbackFramework().TriggerContext(ctx, &callback.ContextCallEventData{
@@ -466,19 +477,23 @@ func (ce *contextEngine) RecoverFromModelException(
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
-// applyPendingLocked 把暂存的热重载配置落地到引擎与池内全部上下文。
-// 调用方必须持有 ce.mu 写锁。任一处理器创建失败时整批放弃：不替换任何上下文、
-// 不推进 appliedFingerprint，下一次 CreateContext 会自动重试（指纹仍不一致），
-// 期间老上下文继续使用旧实例，不打断对话。
+// applyPendingLocked 把暂存的热重载配置落地到引擎本身（不碰任何既有上下文）。
+//
+// 调用方必须持有 ce.mu 写锁。任一处理器创建失败时整批放弃：不推进
+// appliedFingerprint，下一次 CreateContext 会自动重试（指纹仍不一致）。
+//
+// M-01：热重载落地是**每会话自更新** —— 这里只更新引擎级配置与规格；
+// 池内既有上下文各自由自己下一次的 CreateContext（轮次入口）比对
+// contextAppliedFingerprint 后刷新，不在别的会话的轮次里改它的字段
+// （既有实现遍历全池写字段，与另一会话并发读写上下文构成数据竞争）。
 func (ce *contextEngine) applyPendingLocked() {
 	if ce.pendingFingerprint == "" || ce.pendingFingerprint == ce.appliedFingerprint {
 		return
 	}
 
-	instances := make([]iface.ContextProcessor, 0, len(ce.pendingSpecs))
+	// 预检：先确认新 specs 能建出处理器（失败就整批放弃，不推进指纹）
 	for _, spec := range ce.pendingSpecs {
-		p, err := ce.createProcessor(spec.Type, spec.Config)
-		if err != nil {
+		if _, err := ce.createProcessor(spec.Type, spec.Config); err != nil {
 			logger.Warn(logComponent).
 				Str("event_type", "context_runtime_config_apply_failed").
 				Str("processor_type", spec.Type).
@@ -486,21 +501,10 @@ func (ce *contextEngine) applyPendingLocked() {
 				Msg("failed to rebuild context processors, keep previous instances")
 			return
 		}
-		instances = append(instances, p)
 	}
 
 	contextMaxBefore := cecontext.ResolveContextMax(
 		ce.config.ModelName, ce.config.ContextWindowTokens, ce.config.ModelContextWindowTokens)
-
-	refreshed := 0
-	for _, mc := range ce.contextPool {
-		applier, ok := mc.(runtimeConfigApplier)
-		if !ok {
-			continue
-		}
-		applier.ApplyRuntimeConfig(ce.pendingConfig, instances)
-		refreshed++
-	}
 
 	ce.config = ce.pendingConfig
 	ce.appliedSpecs = ce.pendingSpecs
@@ -511,12 +515,46 @@ func (ce *contextEngine) applyPendingLocked() {
 	logger.Info(logComponent).
 		Str("event_type", "context_runtime_config_applied").
 		Str("fingerprint", shortFingerprint(ce.appliedFingerprint)).
-		Int("processors", len(instances)).
-		Int("contexts", refreshed).
+		Int("contexts", len(ce.contextPool)).
 		Int("context_max_before", contextMaxBefore).
 		Int("context_max_after", contextMaxAfter).
 		Str("model_name", ce.config.ModelName).
 		Msg("context runtime config applied to existing contexts")
+}
+
+// refreshContextIfStaleLocked 给单个上下文按需刷新热重载配置（M-01）。
+//
+// 调用方必须持有 ce.mu 写锁。仅当该上下文的已应用指纹 != 引擎当前
+// appliedFingerprint 时，为它**单独**建一套处理器实例并 ApplyRuntimeConfig。
+// 这样热重载只在该会话自己的轮次入口生效（其他会话的轮次窗不受影响）。
+func (ce *contextEngine) refreshContextIfStaleLocked(fullContextID string, mc iface.ModelContext) {
+	if ce.appliedFingerprint == "" {
+		return
+	}
+	if ce.contextAppliedFingerprint[fullContextID] == ce.appliedFingerprint {
+		return
+	}
+	applier, ok := mc.(runtimeConfigApplier)
+	if !ok {
+		return
+	}
+
+	instances := make([]iface.ContextProcessor, 0, len(ce.appliedSpecs))
+	for _, spec := range ce.appliedSpecs {
+		p, err := ce.createProcessor(spec.Type, spec.Config)
+		if err != nil {
+			logger.Warn(logComponent).
+				Str("event_type", "context_runtime_config_refresh_failed").
+				Str("processor_type", spec.Type).
+				Str("context", fullContextID).
+				Err(err).
+				Msg("failed to rebuild context processors for one context, keep previous instances")
+			return
+		}
+		instances = append(instances, p)
+	}
+	applier.ApplyRuntimeConfig(ce.config, instances)
+	ce.contextAppliedFingerprint[fullContextID] = ce.appliedFingerprint
 }
 
 // runtimeConfigFingerprint 计算引擎配置与处理器规格的内容指纹。

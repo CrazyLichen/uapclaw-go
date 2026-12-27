@@ -1329,7 +1329,16 @@ func (m *memoryIndexManager) indexChunkWithTx(ctx context.Context, db dbExecutor
 
 	var embBlob []byte
 	emb, err := m.getEmbeddingWithTx(ctx, db, chunk.Text)
-	if err == nil && emb != nil {
+	if err != nil {
+		// 失败不能静默吞掉：该 chunk 将只有 FTS、没有向量，且 files.hash 照常提交
+		// （下次同步不再重试）—— 不留日志就完全看不到（M-13）。
+		// 对齐 Python manager.py:1189-1191 "Failed to get embedding: %s"。
+		logger.Error(logComponent).
+			Err(err).
+			Str("path", filePath).
+			Str("chunk_id", chunkID).
+			Msg("failed to get embedding, chunk will be indexed without vector")
+	} else if emb != nil {
 		embBlob = vectorToBlob(emb)
 	}
 
