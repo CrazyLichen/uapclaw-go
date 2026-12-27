@@ -415,9 +415,12 @@ func (h *AsyncProcessHandler) Invoke(ctx context.Context) (*InvokeData, error) {
 		} else {
 			data.Exception = waitErr
 		}
-	} else if waitErr != nil {
-		data.Exception = waitErr
 	}
+	// 非零退出码不是执行异常：只填 ExitCode（已由 ProcessState 覆盖），不设 Exception。
+	// 否则「命令正常跑完但退出码为 1」（grep 无匹配 / diff 有差异 / go test 失败）会被
+	// shell 层当成执行错误，bash 工具永远走失败分支、InterpretBashExitCode 成死代码。
+	// 对齐 Python shell_operation.py:523-547（非超时一律返回 SUCCESS + 真实 exit_code）
+	// 与本仓兄弟路径 code_operation.go:134-142（Exception 只置 exitCode=-1）。
 
 	return data, nil
 }

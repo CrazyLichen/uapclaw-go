@@ -51,7 +51,7 @@ func TestStart_幂等(t *testing.T) {
 	assert.Equal(t, 1, calls)
 	assert.NotNil(t, first)
 	assert.Same(t, first, q.client)
-	assert.True(t, q.running.Load())
+	assert.True(t, q.isRunning())
 }
 
 // TestStart_建client失败不置running 测试 SDK 建连失败的处理。
@@ -64,7 +64,7 @@ func TestStart_建client失败不置running(t *testing.T) {
 
 	q.Start()
 
-	assert.False(t, q.running.Load())
+	assert.False(t, q.isRunning())
 	assert.Nil(t, q.client)
 }
 
@@ -88,7 +88,7 @@ func TestStop_关闭client与producer(t *testing.T) {
 
 	assert.Equal(t, 1, client.closed)
 	assert.Equal(t, 1, client.producer.closed)
-	assert.False(t, q.running.Load())
+	assert.False(t, q.isRunning())
 }
 
 // TestSubscribe_未启动报错 测试错误码为 MESSAGE_QUEUE_TOPIC_SUBSCRIPTION_ERROR。
@@ -423,7 +423,7 @@ func TestConsumeLoop_接收错误继续循环(t *testing.T) {
 func newTestQueue(client pulsarClientAPI) *MessageQueuePulsar {
 	q := NewMessageQueuePulsar(config.NewPulsarConfig("pulsar://localhost:6650"))
 	q.client = client
-	q.running.Store(true)
+	q.running = true
 	return q
 }
 

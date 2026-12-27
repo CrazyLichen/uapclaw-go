@@ -27,7 +27,7 @@ func TestPulsarMessageQueue_真实收发(t *testing.T) {
 
 	q := NewMessageQueuePulsar(config.NewPulsarConfig(url))
 	q.Start()
-	require.True(t, q.running.Load(), "Pulsar 客户端启动失败，检查 PULSAR_URL 是否可达")
+	require.True(t, q.isRunning(), "Pulsar 客户端启动失败，检查 PULSAR_URL 是否可达")
 	defer func() {
 		if err := q.Stop(context.Background()); err != nil {
 			t.Logf("Stop 报错: %v", err)

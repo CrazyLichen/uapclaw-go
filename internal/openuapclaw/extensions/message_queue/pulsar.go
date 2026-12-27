@@ -45,10 +45,17 @@ type MessageQueuePulsar struct {
 	producerOrder *list.List
 	// subs topic → 订阅
 	subs map[string]*PulsarSubscription
-	// mu 保护 producers/producerOrder/subs（单锁，偏差 D2）
+	// mu 保护 client/running/producers/producerOrder/subs（单锁，偏差 D2）
+	//
+	// 纪律：client 与 running 一律在本锁内读写；任何使用 client 的临界区
+	// （Subscribe 建 consumer、getOrCreateProducer 建 producer）进入后必须重新判空，
+	// 不能依赖入口那一次 running 检查（检查与使用之间 Stop 可能已把 client 置 nil）。
 	mu sync.Mutex
-	// running 是否运行中
-	running atomic.Bool
+	// running 是否运行中（受 mu 保护，不再单独做原子变量）
+	running bool
+	// sendWG 在途 Send 计数：Stop 在关闭 client 前等待它们结束，
+	// 避免关闭期把在途发送断掉造成假失败（Python executor.shutdown(wait=True) 语义）。
+	sendWG sync.WaitGroup
 }
 
 // PulsarSubscription Pulsar topic 订阅。
@@ -121,10 +128,16 @@ func NewMessageQueuePulsar(cfg *config.PulsarConfig) *MessageQueuePulsar {
 // Start 启动消息队列。
 // Python: MessageQueuePulsar.start() L101-107
 // Go 侧 start 无返回值（接口约束），建客户端失败时记 Error 日志并保持未运行。
+//
+// 并发纪律：running 与 client 同锁读写；建客户端（可能阻塞）在锁外做，
+// 回到锁内后必须二次检查 running，避免两个 Start 并发时后建的 client 覆盖前者而泄漏。
 func (q *MessageQueuePulsar) Start() {
-	if q.running.Load() {
+	q.mu.Lock()
+	if q.running {
+		q.mu.Unlock()
 		return
 	}
+	q.mu.Unlock()
 
 	client, err := q.startClient(q.url)
 	if err != nil {
@@ -136,8 +149,17 @@ func (q *MessageQueuePulsar) Start() {
 		return
 	}
 
+	q.mu.Lock()
+	if q.running {
+		// 并发 Start：别的协程已先一步启动，自己建的 client 无人使用，在此关闭
+		q.mu.Unlock()
+		client.Close()
+		return
+	}
 	q.client = client
-	q.running.Store(true)
+	q.running = true
+	q.mu.Unlock()
+
 	logger.Info(logComponent).
 		Str("event_type", "mq_pulsar_started").
 		Str("url", q.url).
@@ -146,11 +168,21 @@ func (q *MessageQueuePulsar) Start() {
 
 // Stop 停止消息队列，关闭全部订阅与 producer。
 // Python: MessageQueuePulsar.stop() L109-124
+//
+// 并发纪律：先置 running=false（不接受新的 Produce/Subscribe），等全部在途 Send 结束，
+// 再关闭订阅、producer 与 client；全程与 Start 共用 q.mu 保护 client/running。
 func (q *MessageQueuePulsar) Stop(ctx context.Context) error {
-	if !q.running.Load() {
+	q.mu.Lock()
+	if !q.running {
+		q.mu.Unlock()
 		return nil
 	}
-	q.running.Store(false)
+	q.running = false
+	q.mu.Unlock()
+
+	// 等在途 Send 结束（Python executor.shutdown(wait=True) 语义），
+	// 免得 client 关闭时把在途发送断成假失败。
+	q.sendWG.Wait()
 
 	q.mu.Lock()
 	topics := make([]string, 0, len(q.subs))
@@ -202,8 +234,15 @@ func (q *MessageQueuePulsar) Stop(ctx context.Context) error {
 // Subscribe 创建 topic 订阅。
 // Python: MessageQueuePulsar.subscribe(topic) L126-139
 // Python 用 try/except 包住全部步骤（含 _validate_running），统一转成订阅错误。
+//
+// 并发纪律：查表与建 consumer 在同一临界区（持 q.mu）完成，杜绝「先查后建」竞态
+// 导致同 topic 建出两个 consumer（后写覆盖、先建的泄漏）。
+// 代价是 Subscribe 期间阻塞同队列的其它锁操作（建订阅相对低频，可接受）。
 func (q *MessageQueuePulsar) Subscribe(topic string) (message_queue.SubscriptionBase, error) {
-	if !q.running.Load() {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+
+	if !q.running || q.client == nil {
 		return nil, exception.BuildError(
 			exception.StatusMessageQueueTopicSubscriptionError,
 			exception.WithCause(errQueueNotRunning),
@@ -211,13 +250,9 @@ func (q *MessageQueuePulsar) Subscribe(topic string) (message_queue.Subscription
 			exception.WithParam("reason", errQueueNotRunning),
 		)
 	}
-
-	q.mu.Lock()
 	if sub, ok := q.subs[topic]; ok {
-		q.mu.Unlock()
 		return sub, nil
 	}
-	q.mu.Unlock()
 
 	consumer, err := q.client.Subscribe(topic, DefaultSubscriptionName)
 	if err != nil {
@@ -230,15 +265,20 @@ func (q *MessageQueuePulsar) Subscribe(topic string) (message_queue.Subscription
 	}
 
 	sub := newPulsarSubscription(topic, consumer)
-	q.mu.Lock()
 	q.subs[topic] = sub
-	q.mu.Unlock()
 
 	logger.Info(logComponent).
 		Str("event_type", "mq_pulsar_subscription_created").
 		Str("topic", topic).
 		Msg("create new subscription")
 	return sub, nil
+}
+
+// IsRunning 返回队列是否处于运行态（诊断与测试用）。
+func (q *MessageQueuePulsar) isRunning() bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.running
 }
 
 // Unsubscribe 取消 topic 订阅。
@@ -445,10 +485,22 @@ func (s *PulsarSubscription) callHandler(ctx context.Context, payload map[string
 }
 
 // produceMessage 发布消息的内部实现。
+//
+// 并发纪律：入口判 running 与真正使用 client 必须能在同一把锁下闭环 ——
+// 这里的 running 检查只是快速失败，真正保证「不拿 nil client」的是
+// getOrCreateProducer 里在 q.mu 内的二次判空（见该方法注释）。
+// 进入 Send 前 sendWG.Add(1)，Stop 在关闭 client 前 wait 它（Python executor 排空语义）。
 func (q *MessageQueuePulsar) produceMessage(ctx context.Context, topic string, msg message_queue.QueueMessageBase) error {
-	if !q.running.Load() {
+	q.mu.Lock()
+	if !q.running {
+		q.mu.Unlock()
 		return errQueueNotRunning
 	}
+	// 与 Stop 的「置 running=false → sendWG.Wait()」配对：在锁内 Add 保证
+	// Stop 开始等待后不会有新的 Send 漏进来。
+	q.sendWG.Add(1)
+	q.mu.Unlock()
+	defer q.sendWG.Done()
 
 	producer, err := q.getOrCreateProducer(topic)
 	if err != nil {
@@ -482,9 +534,17 @@ func (q *MessageQueuePulsar) produceMessage(ctx context.Context, topic string, m
 // Python: MessageQueuePulsar._get_or_create_producer(topic) L179-208
 // 单锁内完成全部判断与创建（偏差 D2：取消 Python 的双检快路径，
 // 因其无锁读 map 在 Go 属数据竞争）。
+//
+// 锁内必须重新判 client != nil：进入本函数前 running 检查可能通过，但随后
+// Stop 已在本锁内把 client 置 nil（running 同时翻 false）。不做二次判空会
+// 拿 nil 调 CreateProducer 直接 panic（S-07）。
 func (q *MessageQueuePulsar) getOrCreateProducer(topic string) (pulsarProducerAPI, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+
+	if q.client == nil {
+		return nil, errQueueNotRunning
+	}
 
 	if elem, ok := q.producers[topic]; ok {
 		q.producerOrder.MoveToBack(elem)

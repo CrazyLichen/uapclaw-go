@@ -83,10 +83,22 @@ func TestBashTool_工作目录不存在(t *testing.T) {
 
 // TestBashTool_非零退出码 失败命令标记为 error 并保留部分输出。
 func TestBashTool_非零退出码(t *testing.T) {
+	// S-06：非零退出是「执行成功 + 退出码非 0」，由 InterpretBashExitCode 决定语义，
+	// 不再直接上报 success:false（对齐 Python shell_operation.py:523-547）。
 	res := invokeBash(t, newBashTool(t), map[string]any{"command": "echo before-fail; exit 3"})
 	assert.Equal(t, false, res["success"])
 	text := fmt.Sprint(res["error"])
 	assert.Contains(t, text, "before-fail")
+}
+
+// TestBashTool_grep无匹配为成功 grep 无匹配（退出码 1）应返回 success:true（语义性非零退出不当失败）。
+// 回归（S-06）：非零退出曾被当成执行错误，InterpretBashExitCode 成为死代码。
+func TestBashTool_grep无匹配为成功(t *testing.T) {
+	res := invokeBash(t, newBashTool(t), map[string]any{"command": "grep no-such-pattern /dev/null"})
+	require.Equal(t, true, res["success"], fmt.Sprint(res["error"]))
+	// grep 无匹配没有 stdout，成功路径的 content 为空属正常（与 Python 一致）
+	_, hasError := res["error"]
+	assert.False(t, hasError, "不应带 error 字段")
 }
 
 // TestBashTool_输出截断 max_output_chars 生效时内容被裁剪。

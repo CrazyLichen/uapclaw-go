@@ -96,6 +96,8 @@ const (
 	helperLongLineBytes = 200000
 	// helperModeHang 无输出挂起模式
 	helperModeHang = "hang"
+	// helperModeExit1 输出后以退出码 1 结束（S-06：非零退出不是 Exception）
+	helperModeExit1 = "exit1"
 )
 
 // TestHelperProcess 子进程辅助入口（经典 os/exec helper 模式）：
@@ -126,6 +128,10 @@ func TestHelperProcess(t *testing.T) {
 	case helperModeHang:
 		// 长时间无输出：验证超时kill 链路
 		time.Sleep(5 * time.Second)
+	case helperModeExit1:
+		// 有输出但退出码 1：验证非零退出不算 Exception（S-06）
+		_, _ = os.Stdout.WriteString("no match\n")
+		os.Exit(1)
 	}
 	os.Exit(0)
 }

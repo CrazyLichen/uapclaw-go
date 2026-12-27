@@ -159,6 +159,27 @@ func TestInvoke_超时kill(t *testing.T) {
 	}
 }
 
+// TestInvoke_非零退出不是异常 退出码 1 只应体现在 ExitCode，不得设 Exception。
+// 回归（S-06）：曾把 *exec.ExitError 塞进 Exception，导致 shell_operation 将其判为
+// 执行错误、bash 工具永远走失败分支（InterpretBashExitCode 成死代码）。
+func TestInvoke_非零退出不是异常(t *testing.T) {
+	handler := NewAsyncProcessHandler(helperCommand(helperModeExit1), defaultChunkSize, "", 10)
+
+	data, err := handler.Invoke(t.Context())
+	if err != nil {
+		t.Fatalf("Invoke 失败: %v", err)
+	}
+	if data.ExitCode != 1 {
+		t.Fatalf("退出码 = %d，want 1", data.ExitCode)
+	}
+	if data.Exception != nil {
+		t.Fatalf("非零退出不应是 Exception，实际: %v", data.Exception)
+	}
+	if !strings.Contains(data.Stdout, "no match") {
+		t.Fatalf("应保留输出，stdout=%q", data.Stdout)
+	}
+}
+
 // TestStream_消费者放弃后收尾 无人消费 + ctx 取消时读者/收尾协程都必须退出。
 func TestStream_消费者放弃后收尾(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
