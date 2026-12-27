@@ -70,6 +70,12 @@ import (
 
 // ──────────────────────────── 结构体 ────────────────────────────
 
+// abilityOwnerIDSetter 可选 owner 设置能力（*ability.AbilityManager 实现）。
+type abilityOwnerIDSetter interface {
+	// SetOwnerID 设置 owner id，用于隔离有状态工具实例
+	SetOwnerID(ownerID string)
+}
+
 // DeepAgent 面向生产的高级 Agent 封装层。
 // 包装 ReActAgent + 任务循环 + Rails + 技能 + 子 Agent，
 // 实现两层架构：外层（DeepAgent）负责多轮任务编排，
@@ -1208,8 +1214,12 @@ func (d *DeepAgent) ConfigureDeepConfig(ctx context.Context, deepCfg *hschema.De
 	d.configMu.Lock()
 	d.filterDisabledTools(deepCfg)
 	if deepCfg.Card != nil {
-		if setter, ok := d.abilityManager.(interface{ SetOwnerID(string) }); ok {
+		if setter, ok := d.abilityManager.(abilityOwnerIDSetter); ok {
 			setter.SetOwnerID(deepCfg.Card.GetID())
+		} else {
+			logger.Warn(logComponent).
+				Str("owner_id", deepCfg.Card.GetID()).
+				Msg("ability manager does not support SetOwnerID; tool owner isolation skipped")
 		}
 	}
 

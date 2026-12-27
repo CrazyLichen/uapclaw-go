@@ -284,7 +284,11 @@ func safeRelativeDirectory(sandbox, directory string) string {
 	if err != nil {
 		root = resolvePathLoose(sandbox)
 	}
-	candidate := resolvePathLoose(directory)
+	candidate := directory
+	if !filepath.IsAbs(candidate) {
+		candidate = filepath.Join(root, candidate)
+	}
+	candidate = resolvePathLoose(candidate)
 	relative, relErr := filepath.Rel(root, candidate)
 	if relErr != nil {
 		return "."
@@ -305,7 +309,10 @@ func directorySnapshot(sandbox, directory string, maxPagesPerDirectory, maxSubdi
 	if err != nil {
 		return unavailable
 	}
-	candidate := resolvePathLoose(directory)
+	candidate := directory
+	if !filepath.IsAbs(candidate) {
+		candidate = filepath.Join(root, candidate)
+	}
 	if fileToolsPathIsLinkOrReparse(candidate) {
 		return unavailable
 	}
@@ -711,28 +718,28 @@ func readText(pathStr string) *string {
 	return &text
 }
 
-// pythonSplitLines 模拟 Python str.splitlines（仅覆盖常见换行）。
+// pythonSplitLines 对齐 Python str.splitlines 的行边界语义（含 Unicode 行分隔符）。
+// Python: str.splitlines() 识别 \n/\r/\r\n/\v/\f/\x1c-\x1e/\x85/U+2028/U+2029。
 func pythonSplitLines(text string) []string {
 	if text == "" {
 		return nil
 	}
+	runes := []rune(text)
 	var lines []string
 	start := 0
-	for i := 0; i < len(text); i++ {
-		switch text[i] {
-		case '\n':
-			lines = append(lines, text[start:i])
-			start = i + 1
-		case '\r':
-			lines = append(lines, text[start:i])
-			if i+1 < len(text) && text[i+1] == '\n' {
+	for i := 0; i < len(runes); i++ {
+		r := runes[i]
+		switch r {
+		case '\n', '\r', '\v', '\f', '\x1c', '\x1d', '\x1e', '\x85', '\u2028', '\u2029':
+			lines = append(lines, string(runes[start:i]))
+			if r == '\r' && i+1 < len(runes) && runes[i+1] == '\n' {
 				i++
 			}
 			start = i + 1
 		}
 	}
-	if start < len(text) {
-		lines = append(lines, text[start:])
+	if start < len(runes) {
+		lines = append(lines, string(runes[start:]))
 	}
 	return lines
 }

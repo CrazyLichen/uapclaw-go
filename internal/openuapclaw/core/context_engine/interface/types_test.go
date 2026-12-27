@@ -110,11 +110,14 @@ func TestNewCompressContextOptions(t *testing.T) {
 
 // TestNewCompressContextOptions_带选项 测试选项函数生效
 func TestNewCompressContextOptions_带选项(t *testing.T) {
+	toolInfo := schema.NewToolInfo("tool-a", "desc", nil)
 	o := NewCompressContextOptions(
 		WithProcessorTypes([]string{"compressor"}),
 		WithModelName("qwen-max"),
 		WithCompressSessionID("sess-1"),
 		WithReturnState(true),
+		WithCompressionTools([]schema.ToolInfoInterface{toolInfo}),
+		WithCompressionTrigger("personal_context_complete_react_iteration"),
 	)
 	if len(o.ProcessorTypes) != 1 || o.ProcessorTypes[0] != "compressor" {
 		t.Errorf("ProcessorTypes = %v, 期望 [compressor]", o.ProcessorTypes)
@@ -127,6 +130,12 @@ func TestNewCompressContextOptions_带选项(t *testing.T) {
 	}
 	if !o.ReturnState {
 		t.Errorf("ReturnState = %v, 期望 true", o.ReturnState)
+	}
+	if len(o.Tools) != 1 || o.Tools[0].GetName() != "tool-a" {
+		t.Errorf("Tools = %v, 期望 [tool-a]", o.Tools)
+	}
+	if o.CompressionTrigger != "personal_context_complete_react_iteration" {
+		t.Errorf("CompressionTrigger = %q", o.CompressionTrigger)
 	}
 }
 

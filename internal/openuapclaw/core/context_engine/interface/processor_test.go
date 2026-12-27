@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/uapclaw/uapclaw-go/internal/common/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
@@ -136,4 +137,19 @@ func (m *mockBaseModelClient) SupportsKVCacheAffinity() bool { return false }
 // BuildKVCacheAffinityInvokeKwargs 测试替身：返回空亲和参数。
 func (m *mockBaseModelClient) BuildKVCacheAffinityInvokeKwargs(_ any, _, _ string, _ int) map[string]any {
 	return map[string]any{}
+}
+
+// TestNewProcessorOption_压缩透传字段 验证 tools/compression_trigger 选项透传。
+func TestNewProcessorOption_压缩透传字段(t *testing.T) {
+	toolInfo := schema.NewToolInfo("tool-a", "desc", nil)
+	po := NewProcessorOption(
+		WithProcessorTools([]schema.ToolInfoInterface{toolInfo}),
+		WithProcessorCompressionTrigger("personal_context_complete_react_iteration"),
+	)
+	if len(po.Tools) != 1 || po.Tools[0].GetName() != "tool-a" {
+		t.Fatalf("Tools = %v", po.Tools)
+	}
+	if po.CompressionTrigger != "personal_context_complete_react_iteration" {
+		t.Fatalf("CompressionTrigger = %q", po.CompressionTrigger)
+	}
 }

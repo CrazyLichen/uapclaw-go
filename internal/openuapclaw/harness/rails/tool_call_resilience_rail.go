@@ -101,10 +101,18 @@ func NewToolCallResilienceRail(maxAttempts ...int) (*ToolCallResilienceRail, err
 func (r *ToolCallResilienceRail) GetCallbacks() map[agentinterfaces.AgentCallbackEvent]cb.PerAgentCallbackFunc {
 	callbacks := r.DeepAgentRail.GetCallbacks()
 	callbacks[agentinterfaces.CallbackBeforeToolCall] = func(ctx context.Context, railCtx any) error {
-		return r.BeforeToolCall(ctx, railCtx.(*agentinterfaces.AgentCallbackContext))
+		cbc, ok := railCtx.(*agentinterfaces.AgentCallbackContext)
+		if !ok || cbc == nil {
+			return nil
+		}
+		return r.BeforeToolCall(ctx, cbc)
 	}
 	callbacks[agentinterfaces.CallbackOnToolException] = func(ctx context.Context, railCtx any) error {
-		return r.OnToolException(ctx, railCtx.(*agentinterfaces.AgentCallbackContext))
+		cbc, ok := railCtx.(*agentinterfaces.AgentCallbackContext)
+		if !ok || cbc == nil {
+			return nil
+		}
+		return r.OnToolException(ctx, cbc)
 	}
 	return callbacks
 }

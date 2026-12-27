@@ -159,6 +159,10 @@ type CompressContextOptions struct {
 	SessionID string
 	// ReturnState 是否返回压缩状态详情，对齐 Python compress_context(return_state=True)
 	ReturnState bool
+	// Tools 工具定义列表（供压缩 token 估算/提示词使用），对齐 Python compress_context(tools=...)
+	Tools []schema.ToolInfoInterface
+	// CompressionTrigger 压缩触发来源标记，对齐 Python compress_context(compression_trigger=...)
+	CompressionTrigger string
 }
 
 // CompressContextResult CompressContext 返回值，对齐 Python compress_context(return_state=True) 的返回结构。
@@ -291,6 +295,16 @@ func WithCompressSessionID(sid string) CompressContextOption {
 // WithReturnState 设置是否返回压缩状态详情，对齐 Python compress_context(return_state=True)
 func WithReturnState(returnState bool) CompressContextOption {
 	return func(o *CompressContextOptions) { o.ReturnState = returnState }
+}
+
+// WithCompressionTools 设置压缩时透传的工具列表，对齐 Python compress_context(tools=...)
+func WithCompressionTools(tools []schema.ToolInfoInterface) CompressContextOption {
+	return func(o *CompressContextOptions) { o.Tools = tools }
+}
+
+// WithCompressionTrigger 设置压缩触发来源标记，对齐 Python compress_context(compression_trigger=...)
+func WithCompressionTrigger(trigger string) CompressContextOption {
+	return func(o *CompressContextOptions) { o.CompressionTrigger = trigger }
 }
 
 // WithSessionID 设置会话 ID（用于 ClearContext）

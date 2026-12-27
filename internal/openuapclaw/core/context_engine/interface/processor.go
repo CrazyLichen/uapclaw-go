@@ -3,6 +3,7 @@ package iface
 import (
 	"context"
 
+	"github.com/uapclaw/uapclaw-go/internal/common/schema"
 	llm "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	llm_schema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	sysop "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/sys_operation"
@@ -103,6 +104,10 @@ type ProcessorOption struct {
 	WindowSize int
 	// Extra 额外参数
 	Extra map[string]any
+	// Tools 压缩时透传的工具定义，对齐 Python: kwargs.get("tools")
+	Tools []schema.ToolInfoInterface
+	// CompressionTrigger 压缩触发来源标记，对齐 Python: kwargs.get("compression_trigger")
+	CompressionTrigger string
 }
 
 // Option 处理器选项函数类型
@@ -164,6 +169,16 @@ func WithProcessorModelName(name string) Option {
 // WithWindowSize 设置上下文窗口大小，对齐 Python: kwargs.update({"window_size": window_size})
 func WithWindowSize(windowSize int) Option {
 	return func(o *ProcessorOption) { o.WindowSize = windowSize }
+}
+
+// WithProcessorTools 设置处理器透传的工具列表，对齐 Python: kwargs.get("tools")
+func WithProcessorTools(tools []schema.ToolInfoInterface) Option {
+	return func(o *ProcessorOption) { o.Tools = tools }
+}
+
+// WithProcessorCompressionTrigger 设置处理器压缩触发来源标记，对齐 Python: kwargs.get("compression_trigger")
+func WithProcessorCompressionTrigger(trigger string) Option {
+	return func(o *ProcessorOption) { o.CompressionTrigger = trigger }
 }
 
 // WithExtra 设置额外参数

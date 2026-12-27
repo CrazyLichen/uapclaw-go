@@ -334,13 +334,14 @@ func (rlc *RoundLevelCompressor) TriggerAddMessagesDisabled() bool {
 // TriggerAddMessages 判断是否需要介入消息添加。
 // 触发条件：合并后的上下文 Token 数 > TriggerTotalTokens。
 // Python: RoundLevelCompressor.trigger_add_messages()
-func (rlc *RoundLevelCompressor) TriggerAddMessages(ctx context.Context, mc iface.ModelContext, messagesToAdd []llm_schema.BaseMessage, _ ...iface.Option) (bool, error) {
+func (rlc *RoundLevelCompressor) TriggerAddMessages(ctx context.Context, mc iface.ModelContext, messagesToAdd []llm_schema.BaseMessage, opts ...iface.Option) (bool, error) {
 	if rlc.TriggerAddMessagesDisabled() {
 		return false, nil
 	}
+	processorOpts := iface.NewProcessorOption(opts...)
 	allMsgs, _ := mc.GetMessages(0, true)
 	allMessages := append(allMsgs, messagesToAdd...)
-	totalTokens := rlc.countContextWindowTokens(nil, allMessages, nil, mc)
+	totalTokens := rlc.countContextWindowTokens(nil, allMessages, processorOpts.Tools, mc)
 	threshold := triggerThresholdByRatio(mc, rlc.triggerContextRatio)
 	if totalTokens >= threshold {
 		// 该判据只统计「缓冲区已有消息 + 本次待加入消息」，不含 system/tools；
@@ -361,7 +362,8 @@ func (rlc *RoundLevelCompressor) TriggerAddMessages(ctx context.Context, mc ifac
 
 // OnAddMessages 执行轮级压缩。
 // Python: RoundLevelCompressor.on_add_messages()
-func (rlc *RoundLevelCompressor) OnAddMessages(ctx context.Context, mc iface.ModelContext, messagesToAdd []llm_schema.BaseMessage, _ ...iface.Option) (*iface.ContextEvent, []llm_schema.BaseMessage, error) {
+func (rlc *RoundLevelCompressor) OnAddMessages(ctx context.Context, mc iface.ModelContext, messagesToAdd []llm_schema.BaseMessage, opts ...iface.Option) (*iface.ContextEvent, []llm_schema.BaseMessage, error) {
+	processorOpts := iface.NewProcessorOption(opts...)
 	allMsgs, _ := mc.GetMessages(0, true)
 	allMessages := append(allMsgs, messagesToAdd...)
 	rlc.ResetCompressionUsage()
@@ -369,7 +371,7 @@ func (rlc *RoundLevelCompressor) OnAddMessages(ctx context.Context, mc iface.Mod
 	if !rlc.compressibleAboveMinRatio(mc, allMessages) {
 		return nil, messagesToAdd, nil
 	}
-	compressedMessages, err := rlc.compressUntilTarget(ctx, allMessages, mc, nil, nil, rlc.keepRecentMessages, false)
+	compressedMessages, err := rlc.compressUntilTarget(ctx, allMessages, mc, nil, processorOpts.Tools, rlc.keepRecentMessages, false)
 	if err != nil {
 		// MODEL_CALL_FAILED 时降级跳过
 		if isModelCallFailedError(err) {

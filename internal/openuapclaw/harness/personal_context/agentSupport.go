@@ -37,10 +37,18 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails"
 	contextengineer "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/context_engineer"
 	securityrail "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/security"
+	harnesstools "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/tools"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/workspace"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
+
+// contextProcessorsProvider 上下文处理器列表可选能力（SessionModelContext 实现）。
+// 保持 ModelContext 主接口不扩张；未实现该能力的上下文不参与主动压缩回调。
+type contextProcessorsProvider interface {
+	// Processors 返回当前上下文已注册的处理器列表
+	Processors() []ceiface.ContextProcessor
+}
 
 // agentCallbackState PersonalContext agent 运行期回调状态。
 type agentCallbackState struct {
@@ -467,15 +475,13 @@ func toolResultAsMap(value any) (map[string]any, bool) {
 	if mapping, ok := value.(map[string]any); ok {
 		return mapping, true
 	}
-	if output, ok := value.(harnesstoolsToolOutput); ok {
+	if output, ok := value.(harnesstools.ToolOutput); ok {
+		return output.ToMap(), true
+	}
+	if output, ok := value.(*harnesstools.ToolOutput); ok && output != nil {
 		return output.ToMap(), true
 	}
 	return nil, false
-}
-
-// harnesstoolsToolOutput 占位接口匹配 harness/tools.ToolOutput 值/指针（避免额外 import 冲突）。
-type harnesstoolsToolOutput interface {
-	ToMap() map[string]any
 }
 
 // marshalJSONNoEscape JSON 编码（不转义 HTML，等价 Python ensure_ascii=False）。
@@ -511,9 +517,7 @@ func rememberContextCompressor(cbc *agentinterfaces.AgentCallbackContext, state 
 	if modelContext == nil {
 		return nil
 	}
-	provider, ok := modelContext.(interface {
-		Processors() []ceiface.ContextProcessor
-	})
+	provider, ok := modelContext.(contextProcessorsProvider)
 	if !ok {
 		return nil
 	}
@@ -584,8 +588,14 @@ func afterReactIterationContextCompression(ctx context.Context, cbc *agentinterf
 	if err := ValidatePersonalContextMessages(messages); err != nil {
 		return
 	}
+	lastTools := state.lastModelTools
+	if len(lastTools) == 0 {
+		lastTools = nil
+	}
 	result, compressErr := modelContext.CompressContext(ctx,
-		ceiface.WithProcessorTypes([]string{processor.ProcessorType()}))
+		ceiface.WithProcessorTypes([]string{processor.ProcessorType()}),
+		ceiface.WithCompressionTools(lastTools),
+		ceiface.WithCompressionTrigger("personal_context_complete_react_iteration"))
 	if compressErr != nil {
 		logger.Warn(logger.ComponentAgentCore).Err(compressErr).
 			Msg("PersonalContext complete-iteration compression failed")
@@ -1504,6 +1514,32 @@ func invokeWithLengthRecovery(ctx context.Context, agent *harness.DeepAgent, ses
 	}
 }
 
+// classifyInvokeFailure 将 invoke 失败映射为 Python _invoke_and_validate 的异常分支。
+// 返回 repairable=true 表示按可修复失败处理（原地修复/干净重做）；
+// 返回 finalErr!=nil 表示不可修复并直接返回该错误。
+// Python: agent_support.py:1110-1150（BaseError/OSError/CancelledError/RuntimeError/Exception）
+func classifyInvokeFailure(invokeErr error) (bool, error) {
+	if invokeErr == nil {
+		return false, nil
+	}
+	if errors.Is(invokeErr, context.Canceled) || errors.Is(invokeErr, context.DeadlineExceeded) {
+		return false, invokeErr
+	}
+	var baseErr *exception.BaseError
+	if errors.As(invokeErr, &baseErr) {
+		if !isRepairableInvokeError(invokeErr) {
+			return false, invokeErr
+		}
+		return true, nil
+	}
+	if isOSErrorCandidate(invokeErr) || hasOSErrorCause(invokeErr) {
+		return false, agentErrorWithCause("agent execution failed", invokeErr, false)
+	}
+	// Python RuntimeError/普通执行错误等价分支：非 BaseError、非 OSError、非取消
+	// 视为可修复失败（D-24.3c-14 对齐，见 Python agent_support.py:1136-1140）。
+	return true, nil
+}
+
 // invokeAndValidate 调用 agent 并执行结果校验（含错误修复分类）。
 // Python: agent_support.py:1110 _invoke_and_validate
 func invokeAndValidate(ctx context.Context, agent *harness.DeepAgent, sess *session.Session,
@@ -1522,18 +1558,14 @@ func invokeAndValidate(ctx context.Context, agent *harness.DeepAgent, sess *sess
 	sessionID := sess.GetSessionID()
 	result, lengthError, invokeErr := invokeWithLengthRecovery(ctx, agent, sess, sessionID, effectiveQuery)
 	if invokeErr != nil {
-		var baseErr *exception.BaseError
-		if errors.As(invokeErr, &baseErr) {
-			if !isRepairableInvokeError(invokeErr) {
-				return "", nil, false, invokeErr
-			}
+		repairable, finalErr := classifyInvokeFailure(invokeErr)
+		if finalErr != nil {
+			return "", nil, false, finalErr
+		}
+		if repairable {
 			return "", []string{"agent invocation failed"}, true, nil
 		}
-		if isOSErrorCandidate(invokeErr) || hasOSErrorCause(invokeErr) {
-			return "", nil, false, agentErrorWithCause("agent execution failed", invokeErr, false)
-		}
-		// Go RuntimeError 对应形态不可直接识别；未归类异常一律按不可回退处理（spec §4.3）。
-		return "", nil, false, agentErrorWithCause("agent execution failed", invokeErr, false)
+		return "", nil, false, invokeErr
 	}
 	if lengthError != "" {
 		return "", []string{lengthError}, true, nil

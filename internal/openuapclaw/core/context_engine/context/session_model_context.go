@@ -946,6 +946,11 @@ func (mc *SessionModelContext) CompressContext(ctx context.Context, opts ...ifac
 	// 记录压缩前的历史起点，用于 _build_active_compression_result 截取本次压缩产生的状态
 	// Python: history_start = len(self._processor_state_recorder.history())
 	historyStart := len(mc.stateRecorder.History())
+	compOpts := iface.NewCompressContextOptions(opts...)
+	compressionTrigger := compOpts.CompressionTrigger
+	if compressionTrigger == "" {
+		compressionTrigger = "manual"
+	}
 
 	// 尝试非阻塞获取锁
 	if !mc.processorLock.TryLock() {
@@ -959,7 +964,7 @@ func (mc *SessionModelContext) CompressContext(ctx context.Context, opts ...ifac
 			OperationID:    uuid.New().String(),
 			Status:         ceschema.CompressionSkipped,
 			Phase:          ceschema.PhaseActiveCompress,
-			Trigger:        "manual",
+			Trigger:        compressionTrigger,
 			Processor:      nil,
 			Reason:         "busy",
 			BeforeMessages: mc.messageBuffer.GetBack(0, true),
@@ -975,9 +980,6 @@ func (mc *SessionModelContext) CompressContext(ctx context.Context, opts ...ifac
 
 	mc.activeCompressionInProgress.Store(true)
 
-	// 解析选项
-	compOpts := iface.NewCompressContextOptions(opts...)
-
 	// 按 compressionOnly 过滤处理器
 	filteredProcessors := mc.selectProcessors(compOpts.ProcessorTypes, true)
 	if len(filteredProcessors) == 0 {
@@ -986,7 +988,7 @@ func (mc *SessionModelContext) CompressContext(ctx context.Context, opts ...ifac
 			OperationID:    uuid.New().String(),
 			Status:         ceschema.CompressionSkipped,
 			Phase:          ceschema.PhaseActiveCompress,
-			Trigger:        "manual",
+			Trigger:        compressionTrigger,
 			Processor:      nil,
 			Reason:         "no_matching_processor",
 			BeforeMessages: mc.messageBuffer.GetBack(0, true),
@@ -1006,14 +1008,20 @@ func (mc *SessionModelContext) CompressContext(ctx context.Context, opts ...ifac
 		return mc.buildActiveCompressionResult("noop", historyStart, opts...), nil
 	}
 
-	// 构建处理器选项，注入 sysOperation 和 trigger
-	processorOpts := []iface.Option{iface.WithSysOperation(compOpts.SysOperation)}
+	// 构建处理器选项，注入 sysOperation、trigger 与 tools
+	processorOpts := []iface.Option{
+		iface.WithSysOperation(compOpts.SysOperation),
+		iface.WithProcessorCompressionTrigger(compressionTrigger),
+	}
 	if compOpts.ModelName != "" {
 		processorOpts = append(processorOpts, iface.WithProcessorModelName(compOpts.ModelName))
 	}
+	if compOpts.Tools != nil {
+		processorOpts = append(processorOpts, iface.WithProcessorTools(compOpts.Tools))
+	}
 
-	// 执行处理器（force=true, phase=active_compress, trigger="manual"）
-	changed, _, err := mc.runAddProcessors(ctx, nil, true, compOpts.ProcessorTypes, true, ceschema.PhaseActiveCompress, "manual", processorOpts...)
+	// 执行处理器（force=true, phase=active_compress, trigger=compressionTrigger）
+	changed, _, err := mc.runAddProcessors(ctx, nil, true, compOpts.ProcessorTypes, true, ceschema.PhaseActiveCompress, compressionTrigger, processorOpts...)
 	if err != nil {
 		mc.activeCompressionInProgress.Store(false)
 		mc.processorLock.Unlock()
