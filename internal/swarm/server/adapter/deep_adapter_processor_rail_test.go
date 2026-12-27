@@ -32,7 +32,10 @@ func TestBuildContextProcessorRail_读取yaml六段(t *testing.T) {
 	}
 	names := ceRail.UserProcessorTypes()
 	sort.Strings(names)
-	want := []string{"DialogueCompressor", "FullCompactProcessor", "RoundLevelCompressor", "ToolResultBudgetProcessor"}
+	want := []string{
+		"DialogueCompressor", "FullCompactProcessor", "RoundLevelCompressor",
+		"SymphonyRetrievalCompactProcessor", "ToolResultBudgetProcessor",
+	}
 	if len(names) != len(want) {
 		t.Fatalf("应为 %v，实际 %v", want, names)
 	}
@@ -74,6 +77,7 @@ func TestBuildContextProcessorRail_出厂模板段全部接线(t *testing.T) {
 		"DialogueCompressor",
 		"MessageSummaryOffloader",
 		"RoundLevelCompressor",
+		"SymphonyRetrievalCompactProcessor",
 	}
 	if len(names) != len(want) {
 		t.Fatalf("模板段映射 = %v, want %v", names, want)
@@ -93,7 +97,8 @@ func TestBuildContextProcessorRail_无配置返回preset(t *testing.T) {
 	if !ok {
 		t.Fatalf("类型应为 *ContextProcessorRail，实际 %T", rail)
 	}
-	if got := ceRail.UserProcessorTypes(); len(got) != 0 {
-		t.Errorf("无 yaml 配置时不应有 user processors，实际 %v", got)
+	want := []string{"SymphonyRetrievalCompactProcessor"}
+	if got := ceRail.UserProcessorTypes(); len(got) != 1 || got[0] != want[0] {
+		t.Errorf("无 yaml 配置时应仅含 Symphony 压缩处理器，实际 %v", got)
 	}
 }

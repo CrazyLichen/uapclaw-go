@@ -32,6 +32,7 @@ import (
 	commmem "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/memory"
 	commrails "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/rails"
 	permowner "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/rails/permissions"
+	railsymphony "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/rails/symphony"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/recommendation"
 	swarmtools "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/tools"
 	e2aacp "github.com/uapclaw/uapclaw-go/internal/swarm/e2a/acp"
@@ -903,6 +904,14 @@ func (d *DeepAdapter) buildContextProcessorRail(reactCfg map[string]any) sainter
 			})
 		}
 	}
+
+	// 16.11b: Python interface_deep.py:1739 user_processors.append(
+	// symphony_retrieval_compact_processor_spec())——传 Config 实例（非空
+	// ConfigOverrides；工厂类型断言要求 *SymphonyRetrievalCompactProcessorConfig）。
+	userProcessors = append(userProcessors, ceiface.ProcessorSpec{
+		Type:   "SymphonyRetrievalCompactProcessor",
+		Config: &railsymphony.SymphonyRetrievalCompactProcessorConfig{},
+	})
 
 	opts := []cerails.ContextProcessorRailOption{cerails.WithUserProcessors(userProcessors)}
 	// session_memory 开关：对齐 Python _build_context_processor_rail 的

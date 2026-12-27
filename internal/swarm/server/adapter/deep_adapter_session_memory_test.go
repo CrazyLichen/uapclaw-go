@@ -94,8 +94,8 @@ func TestBuildContextProcessorRail_SessionMemory开关透传(t *testing.T) {
 	if rail.SessionMemoryEnabled() {
 		t.Error("模板未配置 session_memory 时不应启用")
 	}
-	if got := rail.UserProcessorTypes(); len(got) != 2 {
-		t.Errorf("用户处理器数量 = %d, want 2（%v）", len(got), got)
+	if got := rail.UserProcessorTypes(); len(got) != 3 {
+		t.Errorf("用户处理器数量 = %d, want 3（%v）", len(got), got)
 	}
 
 	reactCfg["context_engine_config"].(map[string]any)["session_memory_config"] = true
