@@ -196,7 +196,14 @@ func normalizeJSONText(text string) string {
 		if line == "" {
 			continue
 		}
-		lines = append(lines, normalizeJSONText(line))
+		if strings.HasPrefix(line, "{") {
+			var value any
+			if err := json.Unmarshal([]byte(line), &value); err == nil {
+				encoded, _ := json.Marshal(normalizeJSON(value))
+				line = string(encoded)
+			}
+		}
+		lines = append(lines, line)
 	}
 	sort.Strings(lines)
 	return strings.Join(lines, "\n")
@@ -243,12 +250,31 @@ func skillIDsFromIndex(content string) []string {
 	return ids
 }
 
+// skillDirsUnder 返回技能根下所有含 SKILL.md 的直接子目录（排序稳定）。
+func skillDirsUnder(t *testing.T, skillsRoot string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(skillsRoot)
+	require.NoError(t, err)
+	var out []string
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		dir := filepath.Join(skillsRoot, entry.Name())
+		if _, statErr := os.Stat(filepath.Join(dir, "SKILL.md")); statErr == nil {
+			out = append(out, dir)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 // buildFullTreeIndex 真实全量构建检索树索引。
 func buildFullTreeIndex(t *testing.T, skillsRoot, outDir string) {
 	t.Helper()
 	resolved, err := workflows.ResolveBuildConfig(workflows.NewBuildConfig(), nil)
 	require.NoError(t, err)
-	w, err := workflows.NewIndexBuildWorkflow([]string{skillsRoot}, outDir, resolved, "skill", nil, nil)
+	w, err := workflows.NewIndexBuildWorkflow(skillDirsUnder(t, skillsRoot), outDir, resolved, "skill", nil, nil)
 	require.NoError(t, err)
 	_, err = w.Build()
 	require.NoError(t, err)
@@ -260,10 +286,25 @@ func buildIncrementalTreeIndex(t *testing.T, skillsRoot, baseDir, outDir string,
 	resolved, err := workflows.ResolveBuildConfig(workflows.NewBuildConfig(), nil)
 	require.NoError(t, err)
 	w, err := workflows.NewIncrementalIndexBuildWorkflow(
-		[]string{skillsRoot}, outDir, resolved, baseDir, added, removed, "skill", nil, nil)
+		skillDirsUnder(t, skillsRoot), outDir, resolved, baseDir, added, removed, "skill", nil, nil)
 	require.NoError(t, err)
 	_, err = w.Build()
 	require.NoError(t, err)
+}
+
+// manifestSemantic 规范化 manifest 语义（忽略 mode 与时间字段）。
+func manifestSemantic(t *testing.T, dir string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+	require.NoError(t, err)
+	var value map[string]any
+	require.NoError(t, json.Unmarshal(raw, &value))
+	for _, key := range []string{"mode", "generated_at", "timestamp", "built_at"} {
+		delete(value, key)
+	}
+	encoded, err := json.Marshal(normalizeJSON(value))
+	require.NoError(t, err)
+	return string(encoded)
 }
 
 // readIndexArtifacts 读 catalog/tree/manifest 做语义规范化。
