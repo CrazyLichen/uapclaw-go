@@ -108,6 +108,7 @@ func newDeadlockGuardManager(t *testing.T) (MemoryIndexManager, string, func()) 
 		Workspace: ws,
 		Settings:  settings,
 		NodeName:  "coding_memory",
+		Ctx:       context.Background(),
 	})
 	if err != nil {
 		t.Fatalf("初始化 manager 失败: %v", err)
@@ -162,6 +163,7 @@ func TestStatus_报真实Provider而非配置值(t *testing.T) {
 		Settings:        settings,
 		EmbeddingConfig: nil,
 		NodeName:        "memory",
+		Ctx:             context.Background(),
 	})
 	if err != nil {
 		t.Fatalf("初始化 manager 失败: %v", err)

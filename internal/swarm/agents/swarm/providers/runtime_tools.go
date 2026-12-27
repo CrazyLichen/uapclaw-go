@@ -16,8 +16,8 @@ import (
 //
 // Python: jiuwenswarm/agents/swarm/providers/runtime_tools.py（333 行）。
 // 常量值由 registry.go 常量层承载。org 两工具（expert_org 域）基座缺
-// ⤴️15.20；session_messaging ⤴️25.6（F2）；cron（11.10 基座）与 send_file
-// （10.6.24b 基座）全量真实实现。
+// ⤴️15.20；session_messaging 已随 25.6 批一 T5 落地（原 ⤴️25.6 F2 回收）；
+// cron（11.10 基座）与 send_file（10.6.24b 基座）全量真实实现。
 
 // ──────────────────────────── 常量 ────────────────────────────
 

@@ -25,6 +25,7 @@ import (
 	"github.com/shirou/gopsutil/v3/process"
 	"github.com/uapclaw/uapclaw-go/internal/common/config"
 	"github.com/uapclaw/uapclaw-go/internal/common/crypto"
+	"github.com/uapclaw/uapclaw-go/internal/common/hooks"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	utils "github.com/uapclaw/uapclaw-go/internal/common/utils"
 	pathutil "github.com/uapclaw/uapclaw-go/internal/common/utils/path"
@@ -349,6 +350,29 @@ var currentPID = os.Getpid
 // systemVirtualMemory 采集系统内存（测试注入点）。
 var systemVirtualMemory = mem.VirtualMemory
 
+// hooksListPayload 构造 hooks.list 的响应 payload（测试注入点）。
+// 默认读取 config.yaml 的 hooks 段（对齐 Python handle_hooks_list：
+// {events, disable_all_hooks, source:"config.yaml"}，handlers/extensions.py:163-188）。
+var hooksListPayload = defaultHooksListPayload
+
+// defaultHooksListPayload 读取 config.yaml 的 hooks 配置并组装响应。
+// 对齐 Python handle_hooks_list（handlers/extensions.py:163-188）：
+// {events: <summary>, disable_all_hooks: <bool>, source: "config.yaml"}。
+func defaultHooksListPayload() (map[string]any, error) {
+	base := map[string]any{}
+	if cfg, err := config.New(""); err == nil {
+		if raw, rawErr := cfg.Raw(); rawErr == nil && raw != nil {
+			base = raw
+		}
+	}
+	hooksCfg := hooks.LoadHooksConfig(base)
+	return map[string]any{
+		"events":            hooksCfg.GetEventSummary(),
+		"disable_all_hooks": hooksCfg.DisableAllHooks,
+		"source":            "config.yaml",
+	}, nil
+}
+
 // externalCLIAgentKinds 返回内置 + 注册表自定义 agent 的种类列表。
 // Python: external_cli_agent_kinds (config_panel/external_cli_read.py:24-28)。
 // 15.16d：自定义 agent 注册表已落地（swarm/common/custom_agent.go），kinds
@@ -641,7 +665,7 @@ func RegisterWebHandlers(bind *WebHandlersBindParams) *WebChannel {
 	wc.registerMethod("path.select_file", pathSelectFile(wc), false)
 
 	// ─── 钩子 ───
-	wc.registerMethod("hooks.list", stubHandler(wc, map[string]any{"hooks": []any{}}), false)
+	wc.registerMethod("hooks.list", hooksList(wc), false)
 
 	// ─── 权限 ───
 	// Python: owner_scopes.get/set 在 web_handlers 中直接处理（不经 E2A / config_rpc）
@@ -2327,6 +2351,24 @@ func loadRawModelsDefaults() []map[string]any {
 	return result
 }
 
+// hooksList 处理 hooks.list 请求，返回 hooks 事件摘要（替代原 stub 桩）。
+// Python: handle_hooks_list (handlers/extensions.py:163-188)
+// payload: {events: <summary>, disable_all_hooks: <bool>, source: "config.yaml"}。
+func hooksList(wc *WebChannel) methodHandler {
+	return func(ws wsSender, reqID string, _ map[string]any, _ string) {
+		payload, err := hooksListPayload()
+		if err != nil {
+			logger.Warn(logComponent).
+				Err(err).
+				Str("method", "hooks.list").
+				Msg("hooks.list failed")
+			wc.sendResponse(ws, reqID, false, nil, err.Error(), WsErrInternalError)
+			return
+		}
+		wc.sendResponse(ws, reqID, true, payload, "", "")
+	}
+}
+
 // memoryCompute 处理 memory.compute 请求，返回进程与系统内存占用。
 // Python: _memory_compute (app_web_handlers.py L1414-1427)
 // 偏差：Python 计算了 mem.percent 却未放进 payload，此处补 used_percent 为超集
@@ -2354,6 +2396,10 @@ func memoryCompute(wc *WebChannel) methodHandler {
 // defaultCollectMemory 组合进程 RSS 与系统内存采集（psutil 等价物）。
 // Python: process = psutil.Process(); process.memory_info().rss; psutil.virtual_memory()
 // 错误原样透传，对齐 Python「psutil 异常直接冒到 register_method 包装层」语义。
+//
+// available 口径（M-15）：用 Total - Used（= Free + Buffers + Cached），与同帧
+// used_percent（gopsutil UsedPercent，扣缓存）自洽。原用 vm.Available（内核
+// MemAvailable，含可回收 slab）会与 used_percent 矛盾（Linux 实测差约 4 个百分点）。
 func defaultCollectMemory() (rssBytes, totalBytes, availableBytes uint64, usedPercent float64, err error) {
 	rssBytes, err = processRSSBytes()
 	if err != nil {
@@ -2363,7 +2409,11 @@ func defaultCollectMemory() (rssBytes, totalBytes, availableBytes uint64, usedPe
 	if err != nil {
 		return 0, 0, 0, 0, err
 	}
-	return rssBytes, vm.Total, vm.Available, vm.UsedPercent, nil
+	available := uint64(0)
+	if vm.Total > vm.Used {
+		available = vm.Total - vm.Used
+	}
+	return rssBytes, vm.Total, available, vm.UsedPercent, nil
 }
 
 // defaultProcessRSSBytes 读取本进程物理内存（RSS）。

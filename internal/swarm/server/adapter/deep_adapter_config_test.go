@@ -1039,15 +1039,18 @@ func TestUpdateToolsForMode_正常注册(t *testing.T) {
 	ctx := cronbridge.BindRuntimeCronContext(t.Context(), "web", "sess-ms", nil, "req-ms", "agent.work.normal")
 	d.updateToolsForMode(ctx, &runtimeConfig{Mode: "agent.work.normal", SessionID: "sess-ms", RequestID: "req-ms"})
 
-	// 三工具卡已注册到 AbilityManager
+	// 两工具卡已注册到 AbilityManager（session_list 归 25.6 SessionMessagingToolkit）
 	names := map[string]bool{}
 	for _, a := range d.instance.AbilityManager().List() {
 		names[a.AbilityName()] = true
 	}
-	for _, want := range []string{"session_new", "session_cancel", "session_list"} {
+	for _, want := range []string{"session_new", "session_cancel"} {
 		if !names[want] {
 			t.Errorf("ability %s not registered, got %v", want, names)
 		}
+	}
+	if names["session_list"] {
+		t.Errorf("legacy MultiSession session_list 不应注册，应由 SessionMessagingToolkit 提供")
 	}
 
 	// 幂等：二次调用移除旧卡再注册（不重复）

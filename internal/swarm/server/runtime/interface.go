@@ -298,8 +298,14 @@ func (uc *UapClawSwarm) runMessageDirect(ctx context.Context, request *schema.Ag
 	}
 	_, _ = coordinator.RegisterSession(sessionID, request.ChannelID,
 		swsession.SessionPersistencePolicyPersistent)
+	workKind := swsession.SessionWorkKindChatStream
+	if runtime := uc.currentAgentRuntime(); runtime != nil {
+		if kind := runtime.EffectiveSessionWorkKindOf(request); kind != nil {
+			workKind = *kind
+		}
+	}
 	result, err := coordinator.RunUnary(ctx, sessionID, request.RequestID,
-		swsession.SessionWorkKindChatStream,
+		workKind,
 		func(taskCtx context.Context) (any, error) {
 			return a.ProcessMessageImpl(taskCtx, request, inputs)
 		},
@@ -388,23 +394,24 @@ func (uc *UapClawSwarm) processMessageStreamInternal(
 			return out, nil
 		}
 	}
-	if !scheduleSession || uc.sessionManager == nil {
-		return uc.runMessageStreamDirect(ctx, request)
-	}
 	sessionID := session.GetSessionID(request.SessionID)
 
 	// 执行接线（Python service.py:2261-2418 对齐）：work_kind 非 None 的
 	// 会话执行型请求经 coordinator 注册 execution（RunStream/RunTeamStream）。
+	// 接线点在门面（用户确认）：必须在 scheduleSession 早退回普通直调前判定，
+	// 否则 ExecuteMessageStream（scheduleSession=false）永远绕过协调器；
+	// EffectiveSessionWorkKindOf 同步完成陈旧 ask_user 降级（Python :2254）。
 	// work_kind 为 nil（非会话执行型）或 coordinator 不可用时维持原队列路径。
-	// 接线点在门面（Python run_team_stream 同层）；processTeamMessageStream
-	// /runMessageStreamDirect 整体成为 operation，内部分流逻辑不动。
 	if runtime := uc.currentAgentRuntime(); runtime != nil {
-		if kind := runtime.SessionWorkKindOf(request); kind != nil {
+		if kind := runtime.EffectiveSessionWorkKindOf(request); kind != nil {
 			if *kind == swsession.SessionWorkKindSessionInput {
 				return uc.runViaSessionInputCoordinator(ctx, request, sessionID, runtime)
 			}
 			return uc.runViaExecutionCoordinator(ctx, request, sessionID, *kind, runtime)
 		}
+	}
+	if !scheduleSession || uc.sessionManager == nil {
+		return uc.runMessageStreamDirect(ctx, request)
 	}
 	inner := make(chan *schema.AgentResponseChunk)
 	ready := make(chan error, 1)
@@ -1967,6 +1974,9 @@ func (uc *UapClawSwarm) runViaExecutionCoordinator(ctx context.Context,
 		// operation 精简后形态：SubmitTaskStream 排队即返回流（fn 由会话
 		// processor 执行时直写流）——无桥 goroutine、无类型转换层。
 		operation := func(opCtx context.Context) (<-chan *schema.AgentResponseChunk, error) {
+			if uc.sessionManager == nil {
+				return uc.runMessageStreamDirect(opCtx, request)
+			}
 			return uc.sessionManager.SubmitTaskStream(opCtx, sessionID,
 				func(taskCtx context.Context) (<-chan *schema.AgentResponseChunk, error) {
 					return uc.runMessageStreamDirect(taskCtx, request)
@@ -1975,7 +1985,13 @@ func (uc *UapClawSwarm) runViaExecutionCoordinator(ctx context.Context,
 		var runErr error
 		if isTeam {
 			runErr = runtime.RunTeamStream(ctx, sessionID, request.RequestID, kind,
-				func(opCtx context.Context, _ swsession.TeamExecutionContext) (<-chan *schema.AgentResponseChunk, error) {
+				func(opCtx context.Context, teamCtx swsession.TeamExecutionContext) (<-chan *schema.AgentResponseChunk, error) {
+					// 团队代次同步给 TeamManager（pause/stop 的 generation-aware 守卫
+					// 依赖它；否则 SetSessionGeneration 缺失导致 PauseSessionRuntime
+					// 代次不匹配直接返回 false，暂停收尾链失效）
+					if mgr := team.GetTeamManager(request.ChannelID); mgr != nil {
+						mgr.SetSessionGeneration(sessionID, teamCtx.Session.Generation)
+					}
 					return operation(opCtx)
 				},
 				swsession.StreamOptions{Details: details, ChannelID: request.ChannelID},

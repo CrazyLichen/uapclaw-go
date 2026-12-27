@@ -61,6 +61,7 @@ func InitCodingMemoryManagerAsync(ctx context.Context, ws *workspace.Workspace, 
 		SysOperation:    sysOp,
 		NodeName:        "coding_memory",
 		LLM:             llmModel,
+		Ctx:             ctx,
 	}
 	mgr, err := GetMemoryIndexManager(params)
 	if err != nil {

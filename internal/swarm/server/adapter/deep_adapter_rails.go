@@ -2,10 +2,14 @@ package adapter
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/config"
 	hookscfg "github.com/uapclaw/uapclaw-go/internal/common/hooks"
@@ -17,6 +21,7 @@ import (
 	cecontext "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/context"
 	ceiface "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/interface"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
+	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/embedding"
 	sainterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails"
@@ -241,6 +246,12 @@ func (d *DeepAdapter) buildAgentRails(config map[string]any, configBase map[stri
 		railsList = append(railsList, ca)
 	}
 
+	// metisContextEvolveRail — 24.4 ContextEvolution + Metis opt-in 装配缝（默认关闭）
+	// Go 侧测试/显式启用配置 react.evolution.metis.enabled；关闭时与上游默认行为一致（不挂载）。
+	if metisRail := d.buildMetisContextEvolveRail(configBase); metisRail != nil {
+		railsList = append(railsList, metisRail)
+	}
+
 	// ─── 不在冷启动时挂载的 Rail（由 UpdateAgentRails / updateRailsForMode 按需注册） ───
 
 	// skillEvolutionRail / skillCreateRail — 冷启动既不构建也不注册。
@@ -285,12 +296,219 @@ func (d *DeepAdapter) buildAgentRails(config map[string]any, configBase map[stri
 		}
 	}()
 
+	// 补充输入两守卫：必须进构造期 railsList（后置 AddRail 会被回调 bridge 丢弃）
+	if d.sessionInputGuard == nil {
+		d.sessionInputGuard = NewSessionInputGuard(nil, d)
+	}
+	railsList = append(railsList, d.sessionInputGuard)
+	if d.sessionInputBoundaryGuard == nil {
+		d.sessionInputBoundaryGuard = NewSessionInputBoundaryGuard(sessionInputLedger)
+	}
+	railsList = append(railsList, d.sessionInputBoundaryGuard)
+
 	logger.Info(logComponent).
 		Str("mode", mode).
 		Int("rails_count", len(railsList)).
 		Msg("buildAgentRails completed")
 
 	return railsList
+}
+
+// metisRailCacheKey 进程级 Metis rail 缓存键（结构体比较，避免拼接长串）。
+// 模型配置只存固定长度指纹：不把 api_key/api_base 原值放进缓存键或日志。
+type metisRailCacheKey struct {
+	persistDir       string
+	userID           string
+	modelName        string
+	modelFingerprint string
+	threshold        int
+	injectMemories   bool
+	autoEvolve       bool
+	asyncEvolution   bool
+}
+
+// metisRailCacheEntry 缓存条目：refs 统计持有该共享 rail 的 DeepAdapter 实例数。
+type metisRailCacheEntry struct {
+	rail *evolution.MetisContextEvolveRail
+	refs int
+}
+
+// metisRailCacheMu 保护进程级 Metis rail 缓存。
+var (
+	metisRailCacheMu sync.Mutex
+	metisRailCache   = map[metisRailCacheKey]*metisRailCacheEntry{}
+)
+
+// metisRailModelFingerprint 计算模型客户端/请求配置的稳定短指纹（SHA-256 前 16 字节）。
+// 这样 API base/key、provider、temperature 等变化会换缓存键，但键长度固定且不泄漏原值。
+func metisRailModelFingerprint(model *llm.Model) string {
+	if model == nil {
+		return ""
+	}
+	// ClientID 是每个 Model 实例自动生成的注册 UUID，不属于行为配置；必须剔除，
+	// 否则不同会话/DeepAdapter 构造的同一模型配置会算出不同指纹而无法共享 rail。
+	var client *llmschema.ModelClientConfig
+	if model.ClientConfig != nil {
+		clientCopy := *model.ClientConfig
+		clientCopy.ClientID = ""
+		client = &clientCopy
+	}
+	payload := struct {
+		Client  *llmschema.ModelClientConfig  `json:"client"`
+		Request *llmschema.ModelRequestConfig `json:"request"`
+	}{
+		Client:  client,
+		Request: model.ModelConfig,
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:16])
+}
+
+// metisRailCacheKeyFor 生成进程级 Metis rail 复用键（同 scope/完整配置共享单写者 rail）。
+func metisRailCacheKeyFor(settings config.MetisEvolutionSettings, modelName string, model *llm.Model) metisRailCacheKey {
+	return metisRailCacheKey{
+		persistDir:       settings.PersistDir,
+		userID:           settings.UserID,
+		modelName:        modelName,
+		modelFingerprint: metisRailModelFingerprint(model),
+		threshold:        settings.Threshold,
+		injectMemories:   settings.InjectMemories,
+		autoEvolve:       settings.AutoEvolve,
+		asyncEvolution:   settings.AsyncEvolution,
+	}
+}
+
+// releaseMetisRailCacheRef 释放一次共享 rail 引用；最后一个引用释放时移出缓存并 Close。
+func releaseMetisRailCacheRef(rail *evolution.MetisContextEvolveRail, key metisRailCacheKey) {
+	if rail == nil {
+		return
+	}
+	var toClose *evolution.MetisContextEvolveRail
+	metisRailCacheMu.Lock()
+	entry := metisRailCache[key]
+	if entry != nil && entry.rail == rail {
+		entry.refs--
+		if entry.refs <= 0 {
+			delete(metisRailCache, key)
+			toClose = entry.rail
+		}
+	}
+	metisRailCacheMu.Unlock()
+	if toClose != nil {
+		toClose.Close()
+	}
+}
+
+// releaseMetisContextEvolveRail 归还本适配器持有的 Metis rail 引用（幂等）。
+func (d *DeepAdapter) releaseMetisContextEvolveRail() {
+	if d == nil {
+		return
+	}
+	d.stateMu.Lock()
+	rail := d.metisContextEvolveRail
+	key := d.metisContextEvolveRailKey
+	d.metisContextEvolveRail = nil
+	d.metisContextEvolveRailKey = metisRailCacheKey{}
+	d.stateMu.Unlock()
+	releaseMetisRailCacheRef(rail, key)
+}
+
+// buildMetisContextEvolveRail 根据 react.evolution.metis 配置构建 Metis rail。
+// Go 侧 opt-in 装配缝（spec D-24.4-7）：默认关闭；启用时注入当前默认模型。
+// 进程内同 (persist_dir, user_id, model/客户端配置指纹, ...) 复用同一 rail 实例：
+// 单写者注册表要求每个 (algorithm_id, scope_id) 进程内只有一个 live rail，而 web
+// 服务会为每个会话/心跳创建独立 DeepAdapter 实例（同 user 共享记忆）。
+// 引用计数在 DeepAdapter.Cleanup 释放，最后引用释放时关闭并从缓存移除。
+func (d *DeepAdapter) buildMetisContextEvolveRail(configBase map[string]any) *evolution.MetisContextEvolveRail {
+	settings := config.MetisEvolutionConfig(configBase)
+	if !settings.Enabled {
+		return nil
+	}
+	model := d.modelSnapshot()
+	if model == nil {
+		logger.Warn(logComponent).Msg("buildMetisContextEvolveRail: model is nil, skipping")
+		return nil
+	}
+	modelName := d.defaultModelNameSnapshot()
+	if modelName == "" {
+		modelName = "gpt-4"
+	}
+	persistDir := settings.PersistDir
+	key := metisRailCacheKeyFor(settings, modelName, model)
+
+	// 同一 DeepAdapter 重复 build 同配置：不重复增加引用。
+	d.stateMu.RLock()
+	heldRail := d.metisContextEvolveRail
+	heldKey := d.metisContextEvolveRailKey
+	d.stateMu.RUnlock()
+	if heldRail != nil && heldKey == key {
+		logger.Info(logComponent).
+			Str("model", modelName).
+			Str("user_id", settings.UserID).
+			Str("persist_dir", persistDir).
+			Msg("MetisContextEvolveRail reused")
+		return heldRail
+	}
+
+	metisRailCacheMu.Lock()
+	var rail *evolution.MetisContextEvolveRail
+	reused := false
+	if entry := metisRailCache[key]; entry != nil && entry.rail != nil {
+		entry.refs++
+		rail = entry.rail
+		reused = true
+	} else {
+		created, err := evolution.NewMetisContextEvolveRail(evolution.MetisContextEvolveRailOptions{
+			LLM:                     model,
+			Model:                   modelName,
+			TrajectorySpanProcessor: demandSpanProcessorOf(),
+			UserID:                  settings.UserID,
+			PersistDir:              &persistDir,
+			Threshold:               settings.Threshold,
+			InjectMemories:          evolution.MetisBoolPtr(settings.InjectMemories),
+			AutoEvolve:              evolution.MetisBoolPtr(settings.AutoEvolve),
+			AsyncEvolution:          evolution.MetisBoolPtr(settings.AsyncEvolution),
+			EvolutionTrigger:        evolution.TriggerAfterInvoke,
+		})
+		if err != nil {
+			metisRailCacheMu.Unlock()
+			logger.Warn(logComponent).Err(err).Str("user_id", settings.UserID).Msg("buildMetisContextEvolveRail failed, skipping")
+			return nil
+		}
+		rail = created
+		metisRailCache[key] = &metisRailCacheEntry{rail: rail, refs: 1}
+	}
+	metisRailCacheMu.Unlock()
+
+	// 绑定到当前适配器；若之前持不同配置的 rail，先换绑再释放旧引用。
+	d.stateMu.Lock()
+	oldRail := d.metisContextEvolveRail
+	oldKey := d.metisContextEvolveRailKey
+	d.metisContextEvolveRail = rail
+	d.metisContextEvolveRailKey = key
+	d.stateMu.Unlock()
+	if oldRail != nil && oldRail != rail {
+		releaseMetisRailCacheRef(oldRail, oldKey)
+	}
+
+	if reused {
+		logger.Info(logComponent).
+			Str("model", modelName).
+			Str("user_id", settings.UserID).
+			Str("persist_dir", persistDir).
+			Msg("MetisContextEvolveRail reused")
+	} else {
+		logger.Info(logComponent).
+			Str("model", modelName).
+			Str("user_id", settings.UserID).
+			Str("persist_dir", persistDir).
+			Msg("MetisContextEvolveRail created")
+	}
+	return rail
 }
 
 // buildHeartbeatRail 构建心跳护栏。
@@ -432,12 +650,13 @@ func (d *DeepAdapter) resolveSkillMode() string {
 // 只换 LLM 与 auto_save（读 react.evolution.auto_save）；signal_trigger 恒为
 // False 不从配置读取（Python 新版个人 rail 构造恒 False，无热更新点）。
 func (d *DeepAdapter) updateSkillEvolutionRail(configBase map[string]any) {
-	if d.skillEvolutionRail == nil {
+	rail := d.skillEvolutionRailSnapshot()
+	if rail == nil {
 		return
 	}
-	d.skillEvolutionRail.UpdateLLM(d.modelSnapshot(), d.defaultModelName)
+	rail.UpdateLLM(d.modelSnapshot(), d.defaultModelName)
 	autoSave := config.EvolutionAutoSaveEnabled(configBase)
-	d.skillEvolutionRail.SetAutoSave(autoSave)
+	rail.SetAutoSave(autoSave)
 	logger.Info(logComponent).
 		Str("model", d.defaultModelName).
 		Bool("auto_save", autoSave).
@@ -1666,7 +1885,7 @@ func (d *DeepAdapter) buildDynamicRail(methodName string, configBase map[string]
 		// 动态路径（code 模式 rails 配置点名）只负责构建并登记字段；
 		// 注册由本次 CreateDeepAgent 装配完成，装配后不变量成立。
 		if rail != nil {
-			d.skillEvolutionRail = rail
+			d.setSkillEvolutionRail(rail)
 		}
 		return rail
 	case "buildWorktreeRail":

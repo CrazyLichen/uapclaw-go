@@ -154,7 +154,8 @@ func syncAgentObservabilityLocked() {
 	trajectorySettings := config.LoadTrajectoryStoreSettings(cfgData)
 	evolutionRequested := config.SkillEvolutionEnabled(cfgData) ||
 		config.SymphonyEvolutionEnabled(cfgData) ||
-		config.TtseEnabled(cfgData)
+		config.TtseEnabled(cfgData) ||
+		config.MetisEvolutionEnabled(cfgData)
 	wantEnabled := config.AgentObservabilityEnabled(cfgData) || trajectorySettings.Enabled || evolutionRequested
 
 	// 3. disabled 分支：先同步 trajectory runtime（Python :175-181 停止分支），

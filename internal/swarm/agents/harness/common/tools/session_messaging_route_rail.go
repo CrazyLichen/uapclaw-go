@@ -46,11 +46,11 @@ const sessionInputMessageRouteExtraKey = "session_input_message_route"
 
 // sessionMessagingToolCallIDExtraKey 工具调用标识经调用级 extra 载运的键。
 // Python: :181-182 _CALL_TOKEN_ATTR（ContextVar token）；Go 等价载体（spec §5 登记）。
-const sessionMessagingToolCallIDExtraKey = "jiuwenswarm.session_messaging_tool_call_id.v1"
+const sessionMessagingToolCallIDExtraKey = "uapclawswarm.session_messaging_tool_call_id.v1"
 
 // sessionMessagingRouteTokenExtraKey 路由经调用级 extra 载运的键（token 等价）。
 // Python: :181 _ROUTE_TOKEN_ATTR。
-const sessionMessagingRouteTokenExtraKey = "jiuwenswarm.session_messaging_route_token.v1"
+const sessionMessagingRouteTokenExtraKey = "uapclawswarm.session_messaging_route_token.v1"
 
 // sessionToolsPromptBeforeModelCall 每轮模型调用前刷新的跨会话队列快照提示词。
 // Python: session_messaging_toolkit.py:214-229（一比一复刻原文，不做翻译）。
@@ -220,15 +220,20 @@ func routeFromCBC(cbc *agentinterfaces.AgentCallbackContext) *SessionMessagingRo
 	}
 	// run.context.extra[EXTRA_KEY]：run_context 由请求入口经 extra["run_context"] 载运
 	if runRaw, ok := cbc.GetExtra("run_context"); ok {
-		runMap, isMap := runRaw.(map[string]any)
-		if !isMap {
-			return nil
-		}
-		contextMap, _ := runMap["context"].(map[string]any)
-		extra, _ := contextMap["extra"].(map[string]any)
-		if extra != nil {
-			if raw, ok := extra[SessionMessagingRouteExtraKey].(map[string]any); ok {
-				return routeFromWire(raw)
+		switch typed := runRaw.(type) {
+		case *agentinterfaces.RunContext:
+			if typed != nil {
+				if raw, ok := typed.Extra[SessionMessagingRouteExtraKey].(map[string]any); ok {
+					return routeFromWire(raw)
+				}
+			}
+		case map[string]any:
+			contextMap, _ := typed["context"].(map[string]any)
+			extra, _ := contextMap["extra"].(map[string]any)
+			if extra != nil {
+				if raw, ok := extra[SessionMessagingRouteExtraKey].(map[string]any); ok {
+					return routeFromWire(raw)
+				}
 			}
 		}
 	}

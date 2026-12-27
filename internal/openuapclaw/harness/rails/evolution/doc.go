@@ -13,6 +13,7 @@
 //   - SkillEvolutionRail：单 Agent 技能演进护栏（Priority=80），信号检测→技能归属→经验生成→评分→暂存审批→应用更新
 //   - TeamSkillEvolutionRail：团队技能演进护栏（Priority=80），团队任务完成→聚合团队轨迹→TeamSignalDetector→暂存审批→应用更新
 //   - ContextEvolutionRail：上下文演化轨道（Priority=50），BeforeTaskIteration 检索记忆注入系统提示词，AfterTaskIteration 恢复提示词+标注memoriesUsed+自动总结轨迹
+//   - TeamContextEvolutionRail：团队双层记忆轨道（Priority=50），并发检索个人/共享库合并注入、个人库写轨迹+交接洞察缓冲、leader 独占共享库合成
 //   - 辅助函数：消息/工具/角色规范化、token 字段分离等
 //
 // 文件目录：
@@ -22,10 +23,13 @@
 //	├── contracts.go                    # 契约类型 + ApprovalManager 接口
 //	├── approval_events.go              # 审批事件构建函数（7 导出 + 1 非导出）
 //	├── approval_runtime.go             # EvolutionApprovalRuntime 结构体 + 4 方法
-//	├── extension.go                    # EvolutionExtension 接口（10 方法）+ ExecutionIncrementRecorder 可选接口 + noOpExtension 默认实现 + EvolutionTriggerPoint 枚举
+//	├── extension.go                    # EvolutionExtension 接口（10 方法）+ executionIncrementRecorder 可选接口 + noOpExtension 默认实现 + EvolutionTriggerPoint 枚举
 //	├── evolution_rail.go               # EvolutionRail 基类 + 构造选项 + 回调注册 + drainForHook（quality gate/missing_required_span/recordExecutionIncrement）+ 异步演化
 //	├── rail_scope.go                   # scope 窗口/订阅机械（订阅创建/退订 + mergeIncrement 窗口合并 + drainForHook 增量源=processor.Drain，22.8 采集面回收）
 //	├── context_evolution_rail.go       # ContextEvolutionRail 上下文演化轨道（Priority=50+记忆注入+自动总结）
+//	├── team_context_evolution_rail.go  # TeamContextEvolutionRail 双层团队记忆轨道 + TeamInsightBuffer（Python 1:1）
+//	├── context_evolve_rail.go          # ContextEvolveRail 算法无关语境演进 rail（读注入/写演进/单写者/并发状态）
+//	├── metis_context_evolve_rail.go    # MetisContextEvolveRail Metis 任务记忆装配（Manager 选择+Metis 演进）
 //	├── trajectory_rail.go              # TrajectoryRail 同步执行轨迹归档轨道（Priority=10，accumulator+身份去重+AfterInvoke 至多一次落盘）
 //	├── skill_evolution_rail.go         # SkillEvolutionRail 单 Agent 技能演进护栏（Priority=80）+ Sharing 集成
 //	├── team_skill_evolution_rail.go    # TeamSkillEvolutionRail 团队技能演进护栏（Priority=80）+ Slash 命令集成

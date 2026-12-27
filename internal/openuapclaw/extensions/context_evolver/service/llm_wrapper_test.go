@@ -74,9 +74,9 @@ func (m *mockLLMClient) SupportsKVCacheRelease() bool {
 	return false
 }
 
-// TestNewOpenAILLMWrapper_构造成功 验证正常构造。
-func TestNewOpenAILLMWrapper_构造成功(t *testing.T) {
-	wrapper, err := NewOpenAILLMWrapper("gpt-5.2", "test-api-key", "https://api.openai.com/v1", 0.7, 2000)
+// TestNewLLMWrapper_构造成功 验证正常构造。
+func TestNewLLMWrapper_构造成功(t *testing.T) {
+	wrapper, err := NewLLMWrapper("gpt-5.2", "test-api-key", "https://api.openai.com/v1", 0.7, 2000)
 	require.NoError(t, err)
 	assert.NotNil(t, wrapper)
 	assert.Equal(t, "gpt-5.2", wrapper.modelName)
@@ -85,54 +85,54 @@ func TestNewOpenAILLMWrapper_构造成功(t *testing.T) {
 	assert.True(t, wrapper.isNewerModel) // gpt-5 属于 newer model
 }
 
-// TestNewOpenAILLMWrapper_较旧模型 验证非 newer model 标记。
-func TestNewOpenAILLMWrapper_较旧模型(t *testing.T) {
-	wrapper, err := NewOpenAILLMWrapper("gpt-3.5-turbo", "test-api-key", "https://api.openai.com/v1", 0.7, 2000)
+// TestNewLLMWrapper_较旧模型 验证非 newer model 标记。
+func TestNewLLMWrapper_较旧模型(t *testing.T) {
+	wrapper, err := NewLLMWrapper("gpt-3.5-turbo", "test-api-key", "https://api.openai.com/v1", 0.7, 2000)
 	require.NoError(t, err)
 	assert.False(t, wrapper.isNewerModel) // gpt-3.5 不属于 newer model
 }
 
-// TestNewOpenAILLMWrapper_o1模型 验证 o1 系列为 newer model。
-func TestNewOpenAILLMWrapper_o1模型(t *testing.T) {
-	wrapper, err := NewOpenAILLMWrapper("o1-preview", "test-api-key", "https://api.openai.com/v1", 0.7, 2000)
+// TestNewLLMWrapper_o1模型 验证 o1 系列为 newer model。
+func TestNewLLMWrapper_o1模型(t *testing.T) {
+	wrapper, err := NewLLMWrapper("o1-preview", "test-api-key", "https://api.openai.com/v1", 0.7, 2000)
 	require.NoError(t, err)
 	assert.True(t, wrapper.isNewerModel)
 }
 
-// TestNewOpenAILLMWrapper_o3模型 验证 o3 系列为 newer model。
-func TestNewOpenAILLMWrapper_o3模型(t *testing.T) {
-	wrapper, err := NewOpenAILLMWrapper("o3-mini", "test-api-key", "https://api.openai.com/v1", 0.7, 2000)
+// TestNewLLMWrapper_o3模型 验证 o3 系列为 newer model。
+func TestNewLLMWrapper_o3模型(t *testing.T) {
+	wrapper, err := NewLLMWrapper("o3-mini", "test-api-key", "https://api.openai.com/v1", 0.7, 2000)
 	require.NoError(t, err)
 	assert.True(t, wrapper.isNewerModel)
 }
 
-// TestNewOpenAILLMWrapper_gpt4模型 验证 gpt-4 系列为 newer model。
-func TestNewOpenAILLMWrapper_gpt4模型(t *testing.T) {
-	wrapper, err := NewOpenAILLMWrapper("gpt-4o", "test-api-key", "https://api.openai.com/v1", 0.7, 2000)
+// TestNewLLMWrapper_gpt4模型 验证 gpt-4 系列为 newer model。
+func TestNewLLMWrapper_gpt4模型(t *testing.T) {
+	wrapper, err := NewLLMWrapper("gpt-4o", "test-api-key", "https://api.openai.com/v1", 0.7, 2000)
 	require.NoError(t, err)
 	assert.True(t, wrapper.isNewerModel)
 }
 
-// TestNewOpenAILLMWrapper_APIKey缺失 验证 API key 为空时返回错误。
-func TestNewOpenAILLMWrapper_APIKey缺失(t *testing.T) {
-	_, err := NewOpenAILLMWrapper("gpt-5.2", "", "https://api.openai.com/v1", 0.7, 2000)
+// TestNewLLMWrapper_APIKey缺失 验证 API key 为空时返回错误。
+func TestNewLLMWrapper_APIKey缺失(t *testing.T) {
+	_, err := NewLLMWrapper("gpt-5.2", "", "https://api.openai.com/v1", 0.7, 2000)
 	require.Error(t, err)
 	// 验证是 exception 类型
 	var baseErr *exception.BaseError
 	assert.ErrorAs(t, err, &baseErr)
 }
 
-// TestNewOpenAILLMWrapper_默认BaseURL 验证 baseURL 为空时使用默认值。
-func TestNewOpenAILLMWrapper_默认BaseURL(t *testing.T) {
-	wrapper, err := NewOpenAILLMWrapper("gpt-5.2", "test-api-key", "", 0.7, 2000)
+// TestNewLLMWrapper_默认BaseURL 验证 baseURL 为空时使用默认值。
+func TestNewLLMWrapper_默认BaseURL(t *testing.T) {
+	wrapper, err := NewLLMWrapper("gpt-5.2", "test-api-key", "", 0.7, 2000)
 	require.NoError(t, err)
 	assert.Equal(t, "https://api.openai.com/v1", wrapper.clientConfig.APIBase)
 }
 
-// newWrapperWithMock 创建带 mock client 的 OpenAILLMWrapper，用于 Generate 等方法测试。
-func newWrapperWithMock(modelName string, isNewer bool, mockFn func(ctx context.Context, messages model_clients.MessagesParam, opts ...model_clients.InvokeOption) (*llmschema.AssistantMessage, error)) (*OpenAILLMWrapper, *mockLLMClient) {
+// newWrapperWithMock 创建带 mock client 的 LLMWrapper，用于 Generate 等方法测试。
+func newWrapperWithMock(modelName string, isNewer bool, mockFn func(ctx context.Context, messages model_clients.MessagesParam, opts ...model_clients.InvokeOption) (*llmschema.AssistantMessage, error)) (*LLMWrapper, *mockLLMClient) {
 	mock := &mockLLMClient{invokeFn: mockFn}
-	return &OpenAILLMWrapper{
+	return &LLMWrapper{
 		modelName:    modelName,
 		temperature:  0.7,
 		maxTokens:    2000,
@@ -141,8 +141,8 @@ func newWrapperWithMock(modelName string, isNewer bool, mockFn func(ctx context.
 	}, mock
 }
 
-// TestOpenAILLMWrapper_Generate_基本调用 验证 Generate 正确构建 messages 并调用 client。
-func TestOpenAILLMWrapper_Generate_基本调用(t *testing.T) {
+// TestLLMWrapper_Generate_基本调用 验证 Generate 正确构建 messages 并调用 client。
+func TestLLMWrapper_Generate_基本调用(t *testing.T) {
 	var lastMessages model_clients.MessagesParam
 	wrapper, mock := newWrapperWithMock("gpt-3.5-turbo", false, func(_ context.Context, messages model_clients.MessagesParam, _ ...model_clients.InvokeOption) (*llmschema.AssistantMessage, error) {
 		lastMessages = messages
@@ -162,8 +162,8 @@ func TestOpenAILLMWrapper_Generate_基本调用(t *testing.T) {
 	assert.Equal(t, "Hello, how are you?", dicts[0]["content"])
 }
 
-// TestOpenAILLMWrapper_Generate_带SystemPrompt 验证 system prompt 正确添加到 messages 头部。
-func TestOpenAILLMWrapper_Generate_带SystemPrompt(t *testing.T) {
+// TestLLMWrapper_Generate_带SystemPrompt 验证 system prompt 正确添加到 messages 头部。
+func TestLLMWrapper_Generate_带SystemPrompt(t *testing.T) {
 	var lastMessages model_clients.MessagesParam
 	wrapper, _ := newWrapperWithMock("gpt-3.5-turbo", false, func(_ context.Context, messages model_clients.MessagesParam, _ ...model_clients.InvokeOption) (*llmschema.AssistantMessage, error) {
 		lastMessages = messages
@@ -184,8 +184,8 @@ func TestOpenAILLMWrapper_Generate_带SystemPrompt(t *testing.T) {
 	assert.Equal(t, "Hello", dicts[1]["content"])
 }
 
-// TestOpenAILLMWrapper_Generate_覆盖Temperature 验证 GenerateOption 中的 Temperature 覆盖默认值。
-func TestOpenAILLMWrapper_Generate_覆盖Temperature(t *testing.T) {
+// TestLLMWrapper_Generate_覆盖Temperature 验证 GenerateOption 中的 Temperature 覆盖默认值。
+func TestLLMWrapper_Generate_覆盖Temperature(t *testing.T) {
 	var capturedTemp *float64
 	wrapper, _ := newWrapperWithMock("gpt-3.5-turbo", false, func(_ context.Context, _ model_clients.MessagesParam, opts ...model_clients.InvokeOption) (*llmschema.AssistantMessage, error) {
 		params := model_clients.NewInvokeParams(opts...)
@@ -199,8 +199,8 @@ func TestOpenAILLMWrapper_Generate_覆盖Temperature(t *testing.T) {
 	assert.InDelta(t, 0.3, *capturedTemp, 0.001)
 }
 
-// TestOpenAILLMWrapper_Generate_默认Temperature 验证无覆盖时使用构造时的默认 temperature。
-func TestOpenAILLMWrapper_Generate_默认Temperature(t *testing.T) {
+// TestLLMWrapper_Generate_默认Temperature 验证无覆盖时使用构造时的默认 temperature。
+func TestLLMWrapper_Generate_默认Temperature(t *testing.T) {
 	var capturedTemp *float64
 	wrapper, _ := newWrapperWithMock("gpt-3.5-turbo", false, func(_ context.Context, _ model_clients.MessagesParam, opts ...model_clients.InvokeOption) (*llmschema.AssistantMessage, error) {
 		params := model_clients.NewInvokeParams(opts...)
@@ -214,8 +214,8 @@ func TestOpenAILLMWrapper_Generate_默认Temperature(t *testing.T) {
 	assert.InDelta(t, 0.7, *capturedTemp, 0.001) // 使用构造时默认值 0.7
 }
 
-// TestOpenAILLMWrapper_Generate_较新模型不传MaxTokens 验证 newer model 不传 max_tokens。
-func TestOpenAILLMWrapper_Generate_较新模型不传MaxTokens(t *testing.T) {
+// TestLLMWrapper_Generate_较新模型不传MaxTokens 验证 newer model 不传 max_tokens。
+func TestLLMWrapper_Generate_较新模型不传MaxTokens(t *testing.T) {
 	var capturedMaxTokens *int
 	wrapper, _ := newWrapperWithMock("gpt-5.2", true, func(_ context.Context, _ model_clients.MessagesParam, opts ...model_clients.InvokeOption) (*llmschema.AssistantMessage, error) {
 		params := model_clients.NewInvokeParams(opts...)
@@ -229,8 +229,8 @@ func TestOpenAILLMWrapper_Generate_较新模型不传MaxTokens(t *testing.T) {
 	assert.Nil(t, capturedMaxTokens)
 }
 
-// TestOpenAILLMWrapper_Generate_较旧模型传MaxTokens 验证非 newer model 传 max_tokens。
-func TestOpenAILLMWrapper_Generate_较旧模型传MaxTokens(t *testing.T) {
+// TestLLMWrapper_Generate_较旧模型传MaxTokens 验证非 newer model 传 max_tokens。
+func TestLLMWrapper_Generate_较旧模型传MaxTokens(t *testing.T) {
 	var capturedMaxTokens *int
 	wrapper, _ := newWrapperWithMock("gpt-3.5-turbo", false, func(_ context.Context, _ model_clients.MessagesParam, opts ...model_clients.InvokeOption) (*llmschema.AssistantMessage, error) {
 		params := model_clients.NewInvokeParams(opts...)
@@ -244,8 +244,8 @@ func TestOpenAILLMWrapper_Generate_较旧模型传MaxTokens(t *testing.T) {
 	assert.Equal(t, 2000, *capturedMaxTokens)
 }
 
-// TestOpenAILLMWrapper_Generate_覆盖MaxTokens 验证 GenerateOption 中的 MaxTokens 覆盖默认值。
-func TestOpenAILLMWrapper_Generate_覆盖MaxTokens(t *testing.T) {
+// TestLLMWrapper_Generate_覆盖MaxTokens 验证 GenerateOption 中的 MaxTokens 覆盖默认值。
+func TestLLMWrapper_Generate_覆盖MaxTokens(t *testing.T) {
 	var capturedMaxTokens *int
 	wrapper, _ := newWrapperWithMock("gpt-3.5-turbo", false, func(_ context.Context, _ model_clients.MessagesParam, opts ...model_clients.InvokeOption) (*llmschema.AssistantMessage, error) {
 		params := model_clients.NewInvokeParams(opts...)
@@ -259,8 +259,8 @@ func TestOpenAILLMWrapper_Generate_覆盖MaxTokens(t *testing.T) {
 	assert.Equal(t, 1000, *capturedMaxTokens)
 }
 
-// TestOpenAILLMWrapper_Generate_调用失败 验证 LLM 调用失败时返回 EvolvingMemory 错误码。
-func TestOpenAILLMWrapper_Generate_调用失败(t *testing.T) {
+// TestLLMWrapper_Generate_调用失败 验证 LLM 调用失败时返回 EvolvingMemory 错误码。
+func TestLLMWrapper_Generate_调用失败(t *testing.T) {
 	wrapper, _ := newWrapperWithMock("gpt-3.5-turbo", false, func(_ context.Context, _ model_clients.MessagesParam, _ ...model_clients.InvokeOption) (*llmschema.AssistantMessage, error) {
 		return nil, fmt.Errorf("network error")
 	})
@@ -272,8 +272,8 @@ func TestOpenAILLMWrapper_Generate_调用失败(t *testing.T) {
 	assert.ErrorAs(t, err, &baseErr)
 }
 
-// TestOpenAILLMWrapper_Generate_BaseError透传 验证 BaseError 类型的错误直接透传。
-func TestOpenAILLMWrapper_Generate_BaseError透传(t *testing.T) {
+// TestLLMWrapper_Generate_BaseError透传 验证 BaseError 类型的错误直接透传。
+func TestLLMWrapper_Generate_BaseError透传(t *testing.T) {
 	originalErr := exception.NewBaseError(
 		exception.StatusToolchainEvolvingMemoryConfigInvalid,
 		exception.WithMsg("test base error"),
@@ -289,8 +289,8 @@ func TestOpenAILLMWrapper_Generate_BaseError透传(t *testing.T) {
 	assert.ErrorAs(t, err, &baseErr)
 }
 
-// TestOpenAILLMWrapper_Generate_空响应 验证 LLM 返回空内容时返回空字符串。
-func TestOpenAILLMWrapper_Generate_空响应(t *testing.T) {
+// TestLLMWrapper_Generate_空响应 验证 LLM 返回空内容时返回空字符串。
+func TestLLMWrapper_Generate_空响应(t *testing.T) {
 	wrapper, _ := newWrapperWithMock("gpt-3.5-turbo", false, func(_ context.Context, _ model_clients.MessagesParam, _ ...model_clients.InvokeOption) (*llmschema.AssistantMessage, error) {
 		return llmschema.NewAssistantMessage(""), nil
 	})
@@ -300,8 +300,8 @@ func TestOpenAILLMWrapper_Generate_空响应(t *testing.T) {
 	assert.Equal(t, "", result)
 }
 
-// TestOpenAILLMWrapper_GenerateWithMessages_基本调用 验证 GenerateWithMessages 正确传递 messages。
-func TestOpenAILLMWrapper_GenerateWithMessages_基本调用(t *testing.T) {
+// TestLLMWrapper_GenerateWithMessages_基本调用 验证 GenerateWithMessages 正确传递 messages。
+func TestLLMWrapper_GenerateWithMessages_基本调用(t *testing.T) {
 	var lastMessages model_clients.MessagesParam
 	wrapper, _ := newWrapperWithMock("gpt-3.5-turbo", false, func(_ context.Context, messages model_clients.MessagesParam, _ ...model_clients.InvokeOption) (*llmschema.AssistantMessage, error) {
 		lastMessages = messages
@@ -324,8 +324,8 @@ func TestOpenAILLMWrapper_GenerateWithMessages_基本调用(t *testing.T) {
 	assert.Equal(t, "user", dicts[1]["role"])
 }
 
-// TestOpenAILLMWrapper_GenerateWithMessages_调用失败 验证错误处理。
-func TestOpenAILLMWrapper_GenerateWithMessages_调用失败(t *testing.T) {
+// TestLLMWrapper_GenerateWithMessages_调用失败 验证错误处理。
+func TestLLMWrapper_GenerateWithMessages_调用失败(t *testing.T) {
 	wrapper, _ := newWrapperWithMock("gpt-3.5-turbo", false, func(_ context.Context, _ model_clients.MessagesParam, _ ...model_clients.InvokeOption) (*llmschema.AssistantMessage, error) {
 		return nil, fmt.Errorf("API error")
 	})
@@ -336,8 +336,8 @@ func TestOpenAILLMWrapper_GenerateWithMessages_调用失败(t *testing.T) {
 	assert.ErrorAs(t, err, &baseErr)
 }
 
-// TestOpenAILLMWrapper_GenerateWithMessages_覆盖MaxTokens 验证 MaxTokens 选项生效。
-func TestOpenAILLMWrapper_GenerateWithMessages_覆盖MaxTokens(t *testing.T) {
+// TestLLMWrapper_GenerateWithMessages_覆盖MaxTokens 验证 MaxTokens 选项生效。
+func TestLLMWrapper_GenerateWithMessages_覆盖MaxTokens(t *testing.T) {
 	var capturedMaxTokens *int
 	wrapper, _ := newWrapperWithMock("gpt-3.5-turbo", false, func(_ context.Context, _ model_clients.MessagesParam, opts ...model_clients.InvokeOption) (*llmschema.AssistantMessage, error) {
 		params := model_clients.NewInvokeParams(opts...)
@@ -378,9 +378,9 @@ func TestIsNewerModel(t *testing.T) {
 	}
 }
 
-// TestOpenAILLMWrapper_String 验证 String 方法。
-func TestOpenAILLMWrapper_String(t *testing.T) {
-	wrapper := &OpenAILLMWrapper{modelName: "gpt-5.2"}
+// TestLLMWrapper_String 验证 String 方法。
+func TestLLMWrapper_String(t *testing.T) {
+	wrapper := &LLMWrapper{modelName: "gpt-5.2"}
 	result := wrapper.String()
 	assert.True(t, strings.Contains(result, "gpt-5.2"))
 }

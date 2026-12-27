@@ -71,7 +71,7 @@ func (m *mockVectorStoreForTMS) GetAll(_ map[string]any) []*schema.VectorNode {
 }
 
 // newTestTaskMemoryService 创建测试用 TaskMemoryService。
-// 使用 mock client 注入 OpenAILLMWrapper/OpenAIEmbeddingWrapper + MemoryVectorStore。
+// 使用 mock client 注入 LLMWrapper/EmbeddingWrapper + MemoryVectorStore。
 func newTestTaskMemoryService(opts ...TaskMemoryServiceOption) (*TaskMemoryService, *mockVectorStoreForTMS, error) {
 	cfg := &taskMemoryServiceConfig{}
 	for _, opt := range opts {
@@ -80,14 +80,14 @@ func newTestTaskMemoryService(opts ...TaskMemoryServiceOption) (*TaskMemoryServi
 	cfg = applyConfigDefaults(cfg)
 
 	sc := cecontext.NewServiceContext()
-	llm := &OpenAILLMWrapper{
+	llm := &LLMWrapper{
 		modelName:    cfg.llmModel,
 		temperature:  0.7,
 		maxTokens:    2000,
 		isNewerModel: false,
 		client:       &mockLLMClient{},
 	}
-	emb := NewOpenAIEmbeddingWrapperWithClient(cfg.embeddingModel, &mockEmbeddingClient{})
+	emb := NewEmbeddingWrapperWithClient(cfg.embeddingModel, &mockEmbeddingClient{})
 	vs := newMockVectorStore()
 
 	sc.RegisterService("llm", llm)
@@ -261,41 +261,41 @@ func TestTaskMemoryService_AddMemory_ReasoningBank(t *testing.T) {
 	assert.Equal(t, "ReasoningBank", result.Algorithm)
 }
 
-// TestTaskMemoryService_AddMemory_RB_缺少Title 验证 RB 输入校验。
+// TestTaskMemoryService_AddMemory_RB_缺少Title 验证 RB 缺少 Title 时从 query/默认值推导。
 func TestTaskMemoryService_AddMemory_RB_缺少Title(t *testing.T) {
 	svc, _, err := newTestTaskMemoryService(WithSummaryAlgo("RB"))
 	require.NoError(t, err)
 
 	desc := "test description"
-	_, err = svc.AddMemory(context.Background(), "user1", AddMemoryRequest{
+	result, err := svc.AddMemory(context.Background(), "user1", AddMemoryRequest{
 		Content:     "This is an RB memory",
 		Description: &desc,
-		// Title 为空
+		// Title 为空：对齐 Python rb_title = request.title or request.query or "Memory"
 	})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "content, title, and description")
+	require.NoError(t, err)
+	assert.Equal(t, "success", result.Status)
 }
 
-// TestTaskMemoryService_AddMemory_RB_缺少Description 验证 RB 输入校验。
+// TestTaskMemoryService_AddMemory_RB_缺少Description 验证 RB 缺少 Description 时从 query/title 推导。
 func TestTaskMemoryService_AddMemory_RB_缺少Description(t *testing.T) {
 	svc, _, err := newTestTaskMemoryService(WithSummaryAlgo("RB"))
 	require.NoError(t, err)
 
 	title := "test title"
-	_, err = svc.AddMemory(context.Background(), "user1", AddMemoryRequest{
+	result, err := svc.AddMemory(context.Background(), "user1", AddMemoryRequest{
 		Content: "This is an RB memory",
 		Title:   &title,
-		// Description 为空
+		// Description 为空：对齐 Python rb_description = request.description or request.query or rb_title
 	})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "content, title, and description")
+	require.NoError(t, err)
+	assert.Equal(t, "success", result.Status)
 }
 
 // TestTaskMemoryService_AddMemory_不支持的算法 验证不支持的算法返回错误。
 func TestTaskMemoryService_AddMemory_不支持的算法(t *testing.T) {
 	svc := &TaskMemoryService{
 		summaryAlgorithm: "Unknown",
-		embedding:        NewOpenAIEmbeddingWrapperWithClient("test", &mockEmbeddingClient{}),
+		embedding:        NewEmbeddingWrapperWithClient("test", &mockEmbeddingClient{}),
 	}
 
 	_, err := svc.AddMemory(context.Background(), "user1", AddMemoryRequest{
@@ -411,18 +411,18 @@ func TestApplyConfigDefaults_自定义值(t *testing.T) {
 	assert.Equal(t, "ReMe", cfg.summaryAlgo)
 }
 
-// TestNewOpenAIEmbeddingWrapperWithClient 验证 WithClient 构造。
-func TestNewOpenAIEmbeddingWrapperWithClient(t *testing.T) {
+// TestNewEmbeddingWrapperWithClient 验证 WithClient 构造。
+func TestNewEmbeddingWrapperWithClient(t *testing.T) {
 	mock := &mockEmbeddingClient{}
-	wrapper := NewOpenAIEmbeddingWrapperWithClient("test-model", mock)
+	wrapper := NewEmbeddingWrapperWithClient("test-model", mock)
 	assert.Equal(t, "test-model", wrapper.modelName)
 	assert.Equal(t, mock, wrapper.client)
 }
 
-// TestNewOpenAILLMWrapperWithMockClient 验证内部构造注入。
-func TestNewOpenAILLMWrapperWithMockClient(t *testing.T) {
+// TestNewLLMWrapperWithMockClient 验证内部构造注入。
+func TestNewLLMWrapperWithMockClient(t *testing.T) {
 	mock := &mockLLMClient{}
-	wrapper := &OpenAILLMWrapper{
+	wrapper := &LLMWrapper{
 		modelName:    "gpt-3.5-turbo",
 		temperature:  0.7,
 		maxTokens:    2000,
@@ -433,27 +433,37 @@ func TestNewOpenAILLMWrapperWithMockClient(t *testing.T) {
 	assert.Equal(t, "gpt-3.5-turbo", wrapper.modelName)
 }
 
-// TestTaskMemoryService_GetPlaybook_非ACE 验证非 ACE 算法返回空。
+// TestTaskMemoryService_GetPlaybook_非ACE 验证 Playbook 查询不按算法过滤（对齐 Python get_all）。
 func TestTaskMemoryService_GetPlaybook_非ACE(t *testing.T) {
 	svc, _, err := newTestTaskMemoryService(WithSummaryAlgo("ReMe"))
 	require.NoError(t, err)
 
-	nodes, err := svc.GetPlaybook(context.Background(), "user1")
+	result, err := svc.GetPlaybook(context.Background(), "user1")
 	require.NoError(t, err)
-	assert.Nil(t, nodes)
+	require.NotNil(t, result)
+	assert.Equal(t, "user1", result.UserID)
+	assert.Equal(t, 0, result.MemoryCount)
+	assert.Empty(t, result.Memories)
 }
 
-// TestTaskMemoryService_ClearPlaybook_非ACE 验证非 ACE 算法返回 nil。
+// TestTaskMemoryService_ClearPlaybook_非ACE 验证清空不按算法过滤（对齐 Python clear）。
 func TestTaskMemoryService_ClearPlaybook_非ACE(t *testing.T) {
 	svc, vs, err := newTestTaskMemoryService(WithSummaryAlgo("ReMe"))
 	require.NoError(t, err)
+	vs.Upsert(context.Background(), schema.NewVectorNode(
+		"reme_user1_1", "content", []float64{0.1},
+		map[string]any{"workspace_id": "user1", "type": "reme_memory"},
+	))
 
-	err = svc.ClearPlaybook(context.Background(), "user1")
+	result, err := svc.ClearPlaybook(context.Background(), "user1")
 	require.NoError(t, err)
-	assert.Equal(t, 0, vs.count) // 不应清除
+	require.NotNil(t, result)
+	assert.Equal(t, "success", result.Status)
+	assert.Contains(t, result.Message, "user1")
+	assert.Equal(t, 0, vs.count)
 }
 
-// TestTaskMemoryService_GetPlaybook_ACE 验证 ACE 算法返回 playbook。
+// TestTaskMemoryService_GetPlaybook_ACE 验证 ACE 算法返回 playbook 字典结构。
 func TestTaskMemoryService_GetPlaybook_ACE(t *testing.T) {
 	vs := vector_store.NewMemoryVectorStore()
 	vs.LoadNode("ace_user1_test1", schema.NewVectorNode(
@@ -466,9 +476,31 @@ func TestTaskMemoryService_GetPlaybook_ACE(t *testing.T) {
 		summaryAlgorithm: "ACE",
 	}
 
-	nodes, err := svc.GetPlaybook(context.Background(), "user1")
+	result, err := svc.GetPlaybook(context.Background(), "user1")
 	require.NoError(t, err)
-	assert.NotEmpty(t, nodes)
+	require.NotNil(t, result)
+	assert.Equal(t, "user1", result.UserID)
+	assert.Equal(t, 1, result.MemoryCount)
+	require.Len(t, result.Memories, 1)
+	assert.Equal(t, "ace_user1_test1", result.Memories[0]["id"])
+	assert.Equal(t, "content", result.Memories[0]["content"])
+	assert.Equal(t, "ace_memory", result.Memories[0]["type"])
+	assert.Equal(t, "user1", result.Memories[0]["workspace_id"])
+}
+
+// TestTaskMemoryService_GetPlaybook_元数据覆盖idcontent 验证 Python 合并顺序 metadata 覆盖 id/content。
+func TestTaskMemoryService_GetPlaybook_元数据覆盖idcontent(t *testing.T) {
+	vs := vector_store.NewMemoryVectorStore()
+	vs.LoadNode("node1", schema.NewVectorNode(
+		"node1", "raw", []float64{0.1},
+		map[string]any{"workspace_id": "u", "id": "meta-id", "content": "meta-content"},
+	))
+	svc := &TaskMemoryService{vectorStore: vs, summaryAlgorithm: "ACE"}
+	result, err := svc.GetPlaybook(context.Background(), "u")
+	require.NoError(t, err)
+	require.Len(t, result.Memories, 1)
+	assert.Equal(t, "meta-id", result.Memories[0]["id"])
+	assert.Equal(t, "meta-content", result.Memories[0]["content"])
 }
 
 // TestTaskMemoryService_ClearPlaybook_ACE 验证 ACE 算法清除 playbook。
@@ -484,9 +516,25 @@ func TestTaskMemoryService_ClearPlaybook_ACE(t *testing.T) {
 		summaryAlgorithm: "ACE",
 	}
 
-	err := svc.ClearPlaybook(context.Background(), "user1")
+	result, err := svc.ClearPlaybook(context.Background(), "user1")
 	require.NoError(t, err)
+	require.NotNil(t, result)
+	assert.Equal(t, "success", result.Status)
+	assert.Equal(t, "Cleared playbook for user user1", result.Message)
 	assert.Equal(t, 0, vs.Count())
+}
+
+// TestTaskMemoryService_Playbook_空vectorStore报错 验证 vectorStore 为 nil 时的错误码。
+func TestTaskMemoryService_Playbook_空vectorStore报错(t *testing.T) {
+	svc := &TaskMemoryService{}
+	_, err := svc.GetPlaybook(context.Background(), "u")
+	require.Error(t, err)
+	var baseErr *exception.BaseError
+	assert.ErrorAs(t, err, &baseErr)
+
+	_, err = svc.ClearPlaybook(context.Background(), "u")
+	require.Error(t, err)
+	assert.ErrorAs(t, err, &baseErr)
 }
 
 // TestFormatMemoryItems_空切片 验证空输入返回空字符串。
@@ -554,19 +602,19 @@ func TestTaskMemoryService_属性访问器_默认值(t *testing.T) {
 	assert.Equal(t, "", svc.MilvusCollection())
 }
 
-// TestNewOpenAIEmbeddingWrapper_CeconfigFallback 验证 APIKey 空时从 ceconfig 兜底。
-func TestNewOpenAIEmbeddingWrapper_CeconfigFallback(t *testing.T) {
+// TestNewEmbeddingWrapper_CeconfigFallback 验证 APIKey 空时从 ceconfig 兜底。
+func TestNewEmbeddingWrapper_CeconfigFallback(t *testing.T) {
 	// 设置 ceconfig 中的 API_KEY
 	ceconfig.Set("API_KEY", "test-ceconfig-key")
 	defer ceconfig.Delete("API_KEY")
 
-	wrapper, err := NewOpenAIEmbeddingWrapper("text-embedding-3-small", "", "https://api.openai.com/v1")
+	wrapper, err := NewEmbeddingWrapper("text-embedding-3-small", "", "https://api.openai.com/v1")
 	require.NoError(t, err)
 	assert.NotNil(t, wrapper)
 }
 
-// TestNewOpenAIEmbeddingWrapper_CeconfigFallback_无Key 验证 ceconfig 无 key 时返回错误。
-func TestNewOpenAIEmbeddingWrapper_CeconfigFallback_无Key(t *testing.T) {
+// TestNewEmbeddingWrapper_CeconfigFallback_无Key 验证 ceconfig 无 key 时返回错误。
+func TestNewEmbeddingWrapper_CeconfigFallback_无Key(t *testing.T) {
 	// 清除 ceconfig 中的 API_KEY
 	ceconfig.Delete("API_KEY")
 	// 清除 os.Getenv 中的 API_KEY（以防环境变量存在）
@@ -578,7 +626,7 @@ func TestNewOpenAIEmbeddingWrapper_CeconfigFallback_无Key(t *testing.T) {
 		}
 	}()
 
-	_, err := NewOpenAIEmbeddingWrapper("text-embedding-3-small", "", "https://api.openai.com/v1")
+	_, err := NewEmbeddingWrapper("text-embedding-3-small", "", "https://api.openai.com/v1")
 	require.Error(t, err)
 }
 
@@ -639,6 +687,7 @@ func TestTaskMemoryService_Retrieve_ACE(t *testing.T) {
 	result, err := svc.Retrieve(context.Background(), "user1", "test query")
 	require.NoError(t, err)
 	assert.NotNil(t, result)
+	assert.Equal(t, "success", result.Status)
 	assert.Equal(t, "user1", result.UserID)
 	assert.Equal(t, "test query", result.Query)
 	assert.Equal(t, "ACE", result.Algorithm)
@@ -662,6 +711,7 @@ func TestTaskMemoryService_Retrieve_ReMe(t *testing.T) {
 
 	result, err := svc.Retrieve(context.Background(), "user1", "test query")
 	require.NoError(t, err)
+	assert.Equal(t, "success", result.Status)
 	assert.Equal(t, "reme formatted memory", result.MemoryString)
 	assert.Equal(t, "ReMe", result.Algorithm)
 }
@@ -687,8 +737,8 @@ func TestTaskMemoryService_Summarize_ACE(t *testing.T) {
 		summaryAlgorithm: "ACE",
 		summaryFlow: &mockFlowOp{
 			setupFn: func(rc *cecontext.RuntimeContext) {
-				rc.Set("memories", []*schema.VectorNode{
-					schema.NewVectorNode("id1", "content", []float64{0.1}, nil),
+				rc.Set("memories", []ceschema.ACEMemory{
+					{ID: "id1", Content: "content"},
 				})
 			},
 		},
@@ -697,6 +747,7 @@ func TestTaskMemoryService_Summarize_ACE(t *testing.T) {
 	result, err := svc.Summarize(context.Background(), "user1", "matts", "query", []string{"traj1"})
 	require.NoError(t, err)
 	assert.NotNil(t, result)
+	assert.Equal(t, "success", result.Status)
 	assert.Equal(t, "user1", result.UserID)
 	assert.Equal(t, "ACE", result.Algorithm)
 	assert.Len(t, result.Memories, 1)

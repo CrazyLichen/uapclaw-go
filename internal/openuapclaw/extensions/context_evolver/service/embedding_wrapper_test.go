@@ -68,18 +68,18 @@ func (m *mockEmbeddingClient) DimensionWithContext(_ context.Context) (int, erro
 	return 3, nil
 }
 
-// TestNewOpenAIEmbeddingWrapper_APIKey缺失 验证 API key 为空时返回错误。
-func TestNewOpenAIEmbeddingWrapper_APIKey缺失(t *testing.T) {
-	_, err := NewOpenAIEmbeddingWrapper("text-embedding-3-small", "", "https://api.openai.com/v1")
+// TestNewEmbeddingWrapper_APIKey缺失 验证 API key 为空时返回错误。
+func TestNewEmbeddingWrapper_APIKey缺失(t *testing.T) {
+	_, err := NewEmbeddingWrapper("text-embedding-3-small", "", "https://api.openai.com/v1")
 	require.Error(t, err)
 	var baseErr *exception.BaseError
 	assert.ErrorAs(t, err, &baseErr)
 }
 
-// TestOpenAIEmbeddingWrapper_Embed_基本调用 验证 Embed 正确委托到 EmbedQuery。
-func TestOpenAIEmbeddingWrapper_Embed_基本调用(t *testing.T) {
+// TestEmbeddingWrapper_Embed_基本调用 验证 Embed 正确委托到 EmbedQuery。
+func TestEmbeddingWrapper_Embed_基本调用(t *testing.T) {
 	mock := &mockEmbeddingClient{}
-	wrapper := NewOpenAIEmbeddingWrapperWithClient("text-embedding-3-small", mock)
+	wrapper := NewEmbeddingWrapperWithClient("text-embedding-3-small", mock)
 
 	vec, err := wrapper.Embed(context.Background(), "hello world")
 	require.NoError(t, err)
@@ -88,14 +88,14 @@ func TestOpenAIEmbeddingWrapper_Embed_基本调用(t *testing.T) {
 	assert.Equal(t, "hello world", mock.lastQueryText)
 }
 
-// TestOpenAIEmbeddingWrapper_Embed_调用失败 验证错误处理。
-func TestOpenAIEmbeddingWrapper_Embed_调用失败(t *testing.T) {
+// TestEmbeddingWrapper_Embed_调用失败 验证错误处理。
+func TestEmbeddingWrapper_Embed_调用失败(t *testing.T) {
 	mock := &mockEmbeddingClient{
 		embedQueryFn: func(_ context.Context, _ string, _ ...embedding.EmbedOption) ([]float64, error) {
 			return nil, fmt.Errorf("network error")
 		},
 	}
-	wrapper := NewOpenAIEmbeddingWrapperWithClient("text-embedding-3-small", mock)
+	wrapper := NewEmbeddingWrapperWithClient("text-embedding-3-small", mock)
 
 	_, err := wrapper.Embed(context.Background(), "hello")
 	require.Error(t, err)
@@ -103,8 +103,8 @@ func TestOpenAIEmbeddingWrapper_Embed_调用失败(t *testing.T) {
 	assert.ErrorAs(t, err, &baseErr)
 }
 
-// TestOpenAIEmbeddingWrapper_Embed_BaseError透传 验证 BaseError 直接透传。
-func TestOpenAIEmbeddingWrapper_Embed_BaseError透传(t *testing.T) {
+// TestEmbeddingWrapper_Embed_BaseError透传 验证 BaseError 直接透传。
+func TestEmbeddingWrapper_Embed_BaseError透传(t *testing.T) {
 	originalErr := exception.NewBaseError(
 		exception.StatusToolchainEvolvingMemoryConfigInvalid,
 		exception.WithMsg("test base error"),
@@ -114,7 +114,7 @@ func TestOpenAIEmbeddingWrapper_Embed_BaseError透传(t *testing.T) {
 			return nil, originalErr
 		},
 	}
-	wrapper := NewOpenAIEmbeddingWrapperWithClient("text-embedding-3-small", mock)
+	wrapper := NewEmbeddingWrapperWithClient("text-embedding-3-small", mock)
 
 	_, err := wrapper.Embed(context.Background(), "hello")
 	require.Error(t, err)
@@ -122,10 +122,10 @@ func TestOpenAIEmbeddingWrapper_Embed_BaseError透传(t *testing.T) {
 	assert.ErrorAs(t, err, &baseErr)
 }
 
-// TestOpenAIEmbeddingWrapper_EmbedBatch_基本调用 验证 EmbedBatch 正确委托到 EmbedDocuments。
-func TestOpenAIEmbeddingWrapper_EmbedBatch_基本调用(t *testing.T) {
+// TestEmbeddingWrapper_EmbedBatch_基本调用 验证 EmbedBatch 正确委托到 EmbedDocuments。
+func TestEmbeddingWrapper_EmbedBatch_基本调用(t *testing.T) {
 	mock := &mockEmbeddingClient{}
-	wrapper := NewOpenAIEmbeddingWrapperWithClient("text-embedding-3-small", mock)
+	wrapper := NewEmbeddingWrapperWithClient("text-embedding-3-small", mock)
 
 	vecs, err := wrapper.EmbedBatch(context.Background(), []string{"hello", "world"})
 	require.NoError(t, err)
@@ -134,10 +134,10 @@ func TestOpenAIEmbeddingWrapper_EmbedBatch_基本调用(t *testing.T) {
 	assert.Equal(t, []string{"hello", "world"}, mock.lastDocsTexts)
 }
 
-// TestOpenAIEmbeddingWrapper_EmbedBatch_空列表 验证空输入返回空列表。
-func TestOpenAIEmbeddingWrapper_EmbedBatch_空列表(t *testing.T) {
+// TestEmbeddingWrapper_EmbedBatch_空列表 验证空输入返回空列表。
+func TestEmbeddingWrapper_EmbedBatch_空列表(t *testing.T) {
 	mock := &mockEmbeddingClient{}
-	wrapper := NewOpenAIEmbeddingWrapperWithClient("text-embedding-3-small", mock)
+	wrapper := NewEmbeddingWrapperWithClient("text-embedding-3-small", mock)
 
 	vecs, err := wrapper.EmbedBatch(context.Background(), []string{})
 	require.NoError(t, err)
@@ -146,14 +146,14 @@ func TestOpenAIEmbeddingWrapper_EmbedBatch_空列表(t *testing.T) {
 	assert.Equal(t, 0, mock.embedDocsCalls)
 }
 
-// TestOpenAIEmbeddingWrapper_EmbedBatch_调用失败 验证错误处理。
-func TestOpenAIEmbeddingWrapper_EmbedBatch_调用失败(t *testing.T) {
+// TestEmbeddingWrapper_EmbedBatch_调用失败 验证错误处理。
+func TestEmbeddingWrapper_EmbedBatch_调用失败(t *testing.T) {
 	mock := &mockEmbeddingClient{
 		embedDocumentsFn: func(_ context.Context, _ []string, _ ...embedding.EmbedOption) ([][]float64, error) {
 			return nil, fmt.Errorf("batch error")
 		},
 	}
-	wrapper := NewOpenAIEmbeddingWrapperWithClient("text-embedding-3-small", mock)
+	wrapper := NewEmbeddingWrapperWithClient("text-embedding-3-small", mock)
 
 	_, err := wrapper.EmbedBatch(context.Background(), []string{"hello"})
 	require.Error(t, err)
@@ -161,8 +161,8 @@ func TestOpenAIEmbeddingWrapper_EmbedBatch_调用失败(t *testing.T) {
 	assert.ErrorAs(t, err, &baseErr)
 }
 
-// TestOpenAIEmbeddingWrapper_EmbedBatch_BaseError透传 验证 BaseError 直接透传。
-func TestOpenAIEmbeddingWrapper_EmbedBatch_BaseError透传(t *testing.T) {
+// TestEmbeddingWrapper_EmbedBatch_BaseError透传 验证 BaseError 直接透传。
+func TestEmbeddingWrapper_EmbedBatch_BaseError透传(t *testing.T) {
 	originalErr := exception.NewBaseError(
 		exception.StatusToolchainEvolvingMemoryEmbeddingExecutionError,
 		exception.WithMsg("embedding error"),
@@ -172,7 +172,7 @@ func TestOpenAIEmbeddingWrapper_EmbedBatch_BaseError透传(t *testing.T) {
 			return nil, originalErr
 		},
 	}
-	wrapper := NewOpenAIEmbeddingWrapperWithClient("text-embedding-3-small", mock)
+	wrapper := NewEmbeddingWrapperWithClient("text-embedding-3-small", mock)
 
 	_, err := wrapper.EmbedBatch(context.Background(), []string{"hello"})
 	require.Error(t, err)
@@ -180,9 +180,9 @@ func TestOpenAIEmbeddingWrapper_EmbedBatch_BaseError透传(t *testing.T) {
 	assert.ErrorAs(t, err, &baseErr)
 }
 
-// TestOpenAIEmbeddingWrapper_String 验证 String 方法。
-func TestOpenAIEmbeddingWrapper_String(t *testing.T) {
-	wrapper := &OpenAIEmbeddingWrapper{modelName: "text-embedding-3-small"}
+// TestEmbeddingWrapper_String 验证 String 方法。
+func TestEmbeddingWrapper_String(t *testing.T) {
+	wrapper := &EmbeddingWrapper{modelName: "text-embedding-3-small"}
 	result := wrapper.String()
 	assert.Contains(t, result, "text-embedding-3-small")
 }

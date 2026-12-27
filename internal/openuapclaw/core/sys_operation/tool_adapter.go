@@ -206,10 +206,7 @@ func dispatchFsMethod(fsOp FsOperation, ctx context.Context, methodName string, 
 	// 读文件：只需要路径，可选 text/bytes 模式；写文件则在路径之外还要一份内容。
 	case "read_file":
 		path, _ := params["path"].(string)
-		var opts []FsOption
-		if mode, ok := params["mode"].(string); ok {
-			opts = append(opts, WithFsMode(mode))
-		}
+		opts := readFileOptions(params)
 		r, err := fsOp.ReadFile(ctx, path, opts...)
 		if err != nil {
 			return nil, err
@@ -268,10 +265,7 @@ func dispatchFsMethod(fsOp FsOperation, ctx context.Context, methodName string, 
 	// 流式读、流式上传、流式下载：拿到结果通道后，把里面所有分片依次收进切片，一次性返回。
 	case "read_file_stream":
 		path, _ := params["path"].(string)
-		var opts []FsOption
-		if mode, ok := params["mode"].(string); ok {
-			opts = append(opts, WithFsMode(mode))
-		}
+		opts := readFileOptions(params)
 		ch, err := fsOp.ReadFileStream(ctx, path, opts...)
 		if err != nil {
 			return nil, err
@@ -342,6 +336,61 @@ func dispatchCodeMethod(codeOp CodeOperation, ctx context.Context, methodName st
 	default:
 		return nil, fmt.Errorf("未知的 code 方法: %s", methodName)
 	}
+}
+
+// readFileOptions 从工具入参解析 read_file / read_file_stream 的选项。
+//
+// 工具 Schema 已向模型声明 path/mode/head/tail/line_range/encoding/chunk_size
+// （fs_operation.go 的 ListTools），若适配器只透传 mode，其余 5 个会被静默丢弃
+// —— 模型传了 encoding="gbk" 却按 utf-8 解码（M-11）。
+func readFileOptions(params map[string]any) []FsOption {
+	var opts []FsOption
+	if mode, ok := params["mode"].(string); ok && mode != "" {
+		opts = append(opts, WithFsMode(mode))
+	}
+	if enc, ok := params["encoding"].(string); ok && enc != "" {
+		opts = append(opts, WithFsEncoding(enc))
+	}
+	if head, ok := paramAsInt(params["head"]); ok {
+		opts = append(opts, WithFsHead(head))
+	}
+	if tail, ok := paramAsInt(params["tail"]); ok {
+		opts = append(opts, WithFsTail(tail))
+	}
+	if chunkSize, ok := paramAsInt(params["chunk_size"]); ok {
+		opts = append(opts, WithFsChunkSize(chunkSize))
+	}
+	if start, end, ok := paramAsLineRange(params["line_range"]); ok {
+		opts = append(opts, WithFsLineRange(start, end))
+	}
+	return opts
+}
+
+// paramAsInt 把 JSON 数字（float64）或 int 解析成 int。
+func paramAsInt(v any) (int, bool) {
+	switch n := v.(type) {
+	case float64:
+		return int(n), true
+	case int:
+		return n, true
+	case int64:
+		return int(n), true
+	}
+	return 0, false
+}
+
+// paramAsLineRange 解析 line_range（[start, end]）。
+func paramAsLineRange(v any) (int, int, bool) {
+	arr, ok := v.([]any)
+	if !ok || len(arr) != 2 {
+		return 0, 0, false
+	}
+	start, ok1 := paramAsInt(arr[0])
+	end, ok2 := paramAsInt(arr[1])
+	if !ok1 || !ok2 {
+		return 0, 0, false
+	}
+	return start, end, true
 }
 
 // structToMap 将结构体转换为 map[string]any（简单 JSON 序列化中间步骤）

@@ -752,12 +752,13 @@ func getMemoryIndexManager(params MemoryManagerParams) (MemoryIndexManager, erro
 	// 新建实例需要首次全量同步（等价原 dirty: true）
 	mgr.dirty.Store(true)
 
-	// 用调用方 ctx 初始化：首次全量索引要读文件，沙箱根来自 ctx 的 CwdState
-	initCtx := params.Ctx
-	if initCtx == nil {
-		initCtx = context.Background()
+	// 用调用方 ctx 初始化：首次全量索引要读文件，沙箱根来自 ctx 的 CwdState。
+	// 缺 ctx 属构造期错误（S-03 复发路径：静默回落 Background 会让沙箱下读文件全部被拒、
+	// 索引恒空且无告警），直接报错而不是替调用方兜底。
+	if params.Ctx == nil {
+		return nil, fmt.Errorf("MemoryManagerParams.Ctx 不能为 nil（首次全量索引需要调用方 ctx 的 CwdState）")
 	}
-	if err := mgr.Initialize(initCtx); err != nil {
+	if err := mgr.Initialize(params.Ctx); err != nil {
 		logger.Error(logComponent).Err(err).Msg("initializationmemorymanager failed")
 		return nil, err
 	}
@@ -1064,8 +1065,13 @@ func (m *memoryIndexManager) needsReindex() (bool, string) {
 		return true, "chunking_changed"
 	}
 	// Go 扩展：向量维度变化初筛（B）。真实维度由 ensureVectorTable 解析 sqlite_master 兜底。
-	if dims, ok := metaInt(meta, "vectorDims"); ok && dims != m.provider.Dims() {
-		return true, "vector_dims_changed"
+	//
+	// provider.Dims() 为 0 表示尚未探测到实测维度（baseEmbeddingAdapter 初值只是占位）：
+	// 此时跳过本项，否则「非 1024 维模型」会在首次调用后每轮都判 vector_dims_changed 反复全量重建。
+	if providerDims := m.provider.Dims(); providerDims != 0 {
+		if dims, ok := metaInt(meta, "vectorDims"); ok && dims != providerDims {
+			return true, "vector_dims_changed"
+		}
 	}
 	return false, ""
 }
@@ -1323,7 +1329,16 @@ func (m *memoryIndexManager) indexChunkWithTx(ctx context.Context, db dbExecutor
 
 	var embBlob []byte
 	emb, err := m.getEmbeddingWithTx(ctx, db, chunk.Text)
-	if err == nil && emb != nil {
+	if err != nil {
+		// 失败不能静默吞掉：该 chunk 将只有 FTS、没有向量，且 files.hash 照常提交
+		// （下次同步不再重试）—— 不留日志就完全看不到（M-13）。
+		// 对齐 Python manager.py:1189-1191 "Failed to get embedding: %s"。
+		logger.Error(logComponent).
+			Err(err).
+			Str("path", filePath).
+			Str("chunk_id", chunkID).
+			Msg("failed to get embedding, chunk will be indexed without vector")
+	} else if emb != nil {
 		embBlob = vectorToBlob(emb)
 	}
 

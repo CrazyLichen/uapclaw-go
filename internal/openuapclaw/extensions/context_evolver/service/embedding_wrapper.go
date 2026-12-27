@@ -13,14 +13,14 @@ import (
 
 // ──────────────────────────── 结构体 ────────────────────────────
 
-// OpenAIEmbeddingWrapper 包装 OpenAIEmbedding 提供 EmbeddingService 接口。
-// 对齐 Python OpenAIEmbeddingWrapper。
+// EmbeddingWrapper 包装 OpenAIEmbedding 提供 EmbeddingService 接口。
+// 对齐 Python EmbeddingWrapper。
 // 设计决策：
 //   - 内部用 Go 已有的 OpenAIEmbedding 构造，复用 HTTP 客户端和 API 调用逻辑
 //   - Embed → EmbedQuery，EmbedBatch → EmbedDocuments 的方法名映射
 //
-// Python: openjiuwen/extensions/context_evolver/service/task_memory_service.py (OpenAIEmbeddingWrapper)
-type OpenAIEmbeddingWrapper struct {
+// Python: openjiuwen/extensions/context_evolver/service/task_memory_service.py (EmbeddingWrapper)
+type EmbeddingWrapper struct {
 	// modelName 模型名称
 	modelName string
 	// client 底层 embedding 客户端
@@ -29,10 +29,10 @@ type OpenAIEmbeddingWrapper struct {
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 
-// NewOpenAIEmbeddingWrapper 创建 OpenAI Embedding 适配器。
-// 对齐 Python OpenAIEmbeddingWrapper.__init__(model_name, api_key, base_url)。
+// NewEmbeddingWrapper 创建 OpenAI Embedding 适配器。
+// 对齐 Python EmbeddingWrapper.__init__(model_name, api_key, base_url)。
 // 内部用 Go 已有的 OpenAIEmbedding 构造，复用 HTTP 客户端和 API 调用逻辑。
-func NewOpenAIEmbeddingWrapper(modelName string, apiKey string, baseURL string) (*OpenAIEmbeddingWrapper, error) {
+func NewEmbeddingWrapper(modelName string, apiKey string, baseURL string) (*EmbeddingWrapper, error) {
 	// 对齐 Python：api_key = api_key or config.get("API_KEY")
 	if apiKey == "" {
 		apiKey = ceconfig.GetString("API_KEY", "")
@@ -64,25 +64,25 @@ func NewOpenAIEmbeddingWrapper(modelName string, apiKey string, baseURL string) 
 		Str("model_name", modelName).
 		Msg("Initialized OpenAI Embedding")
 
-	return &OpenAIEmbeddingWrapper{
+	return &EmbeddingWrapper{
 		modelName: modelName,
 		client:    client,
 	}, nil
 }
 
-// NewOpenAIEmbeddingWrapperWithClient 使用已有 BaseEmbedding 创建适配器。
+// NewEmbeddingWrapperWithClient 使用已有 BaseEmbedding 创建适配器。
 // 方便测试时注入 mock。
-func NewOpenAIEmbeddingWrapperWithClient(modelName string, client embedding.BaseEmbedding) *OpenAIEmbeddingWrapper {
-	return &OpenAIEmbeddingWrapper{
+func NewEmbeddingWrapperWithClient(modelName string, client embedding.BaseEmbedding) *EmbeddingWrapper {
+	return &EmbeddingWrapper{
 		modelName: modelName,
 		client:    client,
 	}
 }
 
 // Embed 生成单文本的向量嵌入。
-// 对齐 Python OpenAIEmbeddingWrapper.async_embed(text)。
+// 对齐 Python EmbeddingWrapper.async_embed(text)。
 // 实现 cecontext.EmbeddingService 接口。
-func (w *OpenAIEmbeddingWrapper) Embed(ctx context.Context, text string) ([]float64, error) {
+func (w *EmbeddingWrapper) Embed(ctx context.Context, text string) ([]float64, error) {
 	// 对齐 Python：embedding = await self.client.embed_query(text)
 	vec, err := w.client.EmbedQuery(ctx, text)
 	if err != nil {
@@ -107,9 +107,9 @@ func (w *OpenAIEmbeddingWrapper) Embed(ctx context.Context, text string) ([]floa
 }
 
 // EmbedBatch 批量生成文本的向量嵌入。
-// 对齐 Python OpenAIEmbeddingWrapper.async_embed_batch(texts)。
+// 对齐 Python EmbeddingWrapper.async_embed_batch(texts)。
 // 实现 cecontext.EmbeddingService 接口。
-func (w *OpenAIEmbeddingWrapper) EmbedBatch(ctx context.Context, texts []string) ([][]float64, error) {
+func (w *EmbeddingWrapper) EmbedBatch(ctx context.Context, texts []string) ([][]float64, error) {
 	// 对齐 Python：if not texts: return []
 	if len(texts) == 0 {
 		return [][]float64{}, nil
@@ -138,7 +138,7 @@ func (w *OpenAIEmbeddingWrapper) EmbedBatch(ctx context.Context, texts []string)
 }
 
 // String 实现 Stringer 接口。
-// 对齐 Python OpenAIEmbeddingWrapper.__repr__()。
-func (w *OpenAIEmbeddingWrapper) String() string {
-	return fmt.Sprintf("OpenAIEmbeddingWrapper(model=%s)", w.modelName)
+// 对齐 Python EmbeddingWrapper.__repr__()。
+func (w *EmbeddingWrapper) String() string {
+	return fmt.Sprintf("EmbeddingWrapper(model=%s)", w.modelName)
 }

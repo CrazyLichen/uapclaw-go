@@ -3,6 +3,10 @@ package schema
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
+	"time"
+
+	coreschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/extensions/context_evolver/core/schema"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -12,6 +16,80 @@ import (
 type MemoryItem interface {
 	// FormatMemoryString 将记忆格式化为可注入上下文的文本。
 	FormatMemoryString() string
+	// MemoryFields 返回统一字段视图（供 Team rail 等消费方读取）。
+	MemoryFields() MemoryFields
+}
+
+// MemoryFields 不同算法 retrieved memory / memory entry 的统一字段视图。
+// Go 接口无字段访问，扩展 MemoryItem 与 TeamContextEvolutionRail 消费口径。
+type MemoryFields struct {
+	// ID 记忆标识
+	ID string
+	// Content 记忆内容（Cognition 由 experience 拼接）
+	Content string
+	// Title 标题
+	Title string
+	// Section 分类
+	Section string
+	// WhenToUse 使用条件
+	WhenToUse string
+	// Query 查询
+	Query string
+	// Experience 经验列表
+	Experience []string
+}
+
+// MemoryFieldsFromEntry 从 Summarize 返回的 memory 对象提取统一字段视图。
+// Python: TeamContextEvolutionRail._write_personal_and_handoff / _to_merged_item
+func MemoryFieldsFromEntry(entry MemoryInterface) MemoryFields {
+	switch m := entry.(type) {
+	case *ACEMemory:
+		if m == nil {
+			return MemoryFields{}
+		}
+		return MemoryFields{ID: m.ID, Content: m.Content, Section: m.Section}
+	case ACEMemory:
+		return MemoryFields{ID: m.ID, Content: m.Content, Section: m.Section}
+	case *ReasoningBankMemory:
+		if m == nil {
+			return MemoryFields{}
+		}
+		parts := make([]string, 0, len(m.Memory))
+		for _, item := range m.Memory {
+			if strings.TrimSpace(item.Content) != "" {
+				parts = append(parts, item.Content)
+			}
+		}
+		title := ""
+		if len(m.Memory) > 0 {
+			title = m.Memory[0].Title
+		}
+		return MemoryFields{ID: m.Query, Content: strings.Join(parts, "\n"), Title: title, Query: m.Query}
+	case ReasoningBankMemory:
+		return MemoryFieldsFromEntry(&m)
+	case *ReMeMemory:
+		if m == nil {
+			return MemoryFields{}
+		}
+		return MemoryFields{Content: m.Content, WhenToUse: m.WhenToUse, Title: m.WhenToUse}
+	case ReMeMemory:
+		return MemoryFields{Content: m.Content, WhenToUse: m.WhenToUse, Title: m.WhenToUse}
+	case *CognitionMemory:
+		if m == nil {
+			return MemoryFields{}
+		}
+		return MemoryFields{
+			ID: m.ID, Content: joinNonEmptyExperience(m.Experience), Title: m.Description,
+			Query: m.Query, Experience: append([]string(nil), m.Experience...),
+		}
+	case CognitionMemory:
+		return MemoryFields{
+			ID: m.ID, Content: joinNonEmptyExperience(m.Experience), Title: m.Description,
+			Query: m.Query, Experience: append([]string(nil), m.Experience...),
+		}
+	default:
+		return MemoryFields{}
+	}
 }
 
 // ──────────────── ACE 系列 ────────────────
@@ -305,11 +383,21 @@ type (
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
+// MemoryFields 实现 MemoryItem 统一字段视图。
+func (m ACERetrievedMemory) MemoryFields() MemoryFields {
+	return MemoryFields{ID: m.ID, Content: m.Content, Section: m.Section}
+}
+
 // FormatMemoryString 对齐 Python ACE 的记忆格式化。
 // 输出格式：[{id}] helpful={helpful} harmful={harmful} neutral={neutral}\nSection: {section}\nContent: {content}
 func (m ACERetrievedMemory) FormatMemoryString() string {
 	return fmt.Sprintf("[%s] helpful=%d harmful=%d neutral=%d\nSection: %s\nContent: %s",
 		m.ID, m.Helpful, m.Harmful, m.Neutral, m.Section, m.Content)
+}
+
+// MemoryFields 实现 MemoryItem 统一字段视图。
+func (m ReasoningBankRetrievedMemory) MemoryFields() MemoryFields {
+	return MemoryFields{Title: m.Title, Content: m.Content}
 }
 
 // FormatMemoryString 对齐 Python ReasoningBank 的记忆格式化。
@@ -318,8 +406,256 @@ func (m ReasoningBankRetrievedMemory) FormatMemoryString() string {
 	return fmt.Sprintf("Title: %s\nDescription: %s\nContent: %s", m.Title, m.Description, m.Content)
 }
 
+// MemoryFields 实现 MemoryItem 统一字段视图。
+func (m ReMeRetrievedMemory) MemoryFields() MemoryFields {
+	return MemoryFields{WhenToUse: m.WhenToUse, Content: m.Content}
+}
+
 // FormatMemoryString 对齐 Python ReMe 的记忆格式化。
 // 输出格式：When to use: {when_to_use}\nContent: {content}
 func (m ReMeRetrievedMemory) FormatMemoryString() string {
 	return fmt.Sprintf("When to use: %s\nContent: %s", m.WhenToUse, m.Content)
+}
+
+// ============================================================================
+// Cognition Schemas
+// ============================================================================
+
+// CognitionMemory Cognition 算法记忆类型。
+// Python: io_schema.py:771 CognitionMemory(BaseMemory)
+type CognitionMemory struct {
+	BaseMemory
+	// ID 记忆标识
+	ID string `json:"id"`
+	// Query 原始用户查询
+	Query string `json:"query"`
+	// Description 记忆摘要
+	Description string `json:"description"`
+	// Experience 可执行经验列表
+	Experience []string `json:"experience"`
+	// IsCorrect 轨迹是否成功（nil 表示未知）
+	IsCorrect *bool `json:"is_correct,omitempty"`
+	// Attributes 动态 schema 分类标签
+	Attributes map[string]any `json:"attributes"`
+	// CreatedAt 创建时间
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// CognitionSummarizeRequest Cognition 摘要请求。
+// Python: io_schema.py:873 CognitionSummarizeRequest
+type CognitionSummarizeRequest struct {
+	// Matts MaTTS 模式
+	Matts string `json:"matts"`
+	// Query 摘要查询
+	Query string `json:"query"`
+	// Trajectories 轨迹字符串列表
+	Trajectories []string `json:"trajectories"`
+	// IsCorrect 是否正确
+	IsCorrect *bool `json:"is_correct,omitempty"`
+}
+
+// CognitionSummarizeResponse Cognition 摘要响应。
+// Python: io_schema.py:880 CognitionSummarizeResponse
+type CognitionSummarizeResponse struct {
+	// Status 操作状态
+	Status string `json:"status"`
+	// Memory 创建的记忆列表
+	Memory []CognitionMemory `json:"memory"`
+}
+
+// CognitionRetrieveRequest Cognition 检索请求。
+// Python: io_schema.py:885 CognitionRetrieveRequest
+type CognitionRetrieveRequest struct {
+	// Query 查询
+	Query string `json:"query"`
+	// TopK 返回数量，默认 5
+	TopK int `json:"topk"`
+}
+
+// CognitionRetrievedMemory Cognition 检索到的记忆条目。
+// Python: io_schema.py:890 CognitionRetrievedMemory
+type CognitionRetrievedMemory struct {
+	// ID 记忆标识
+	ID string `json:"id"`
+	// Query 原始用户查询
+	Query string `json:"query"`
+	// Description 记忆摘要
+	Description string `json:"description"`
+	// Experience 可执行经验列表
+	Experience []string `json:"experience"`
+}
+
+// CognitionRetrieveResponse Cognition 检索响应。
+// Python: io_schema.py:897 CognitionRetrieveResponse
+type CognitionRetrieveResponse struct {
+	// Status 操作状态
+	Status string `json:"status"`
+	// MemoryString 格式化记忆文本
+	MemoryString string `json:"memory_string"`
+	// RetrievedMemory 检索到的记忆列表
+	RetrievedMemory []CognitionRetrievedMemory `json:"retrieved_memory"`
+}
+
+// UnmarshalJSON 实现 JSON 默认值（matts="none"）。
+func (r *CognitionSummarizeRequest) UnmarshalJSON(data []byte) error {
+	type alias CognitionSummarizeRequest
+	var a alias
+	a.Matts = "none"
+	if err := json.Unmarshal(data, &a); err != nil {
+		return err
+	}
+	*r = CognitionSummarizeRequest(a)
+	return nil
+}
+
+// UnmarshalJSON 实现 JSON 默认值（topk=5）。
+func (r *CognitionRetrieveRequest) UnmarshalJSON(data []byte) error {
+	type alias CognitionRetrieveRequest
+	var a alias
+	a.TopK = 5
+	if err := json.Unmarshal(data, &a); err != nil {
+		return err
+	}
+	*r = CognitionRetrieveRequest(a)
+	return nil
+}
+
+// MemoryFields 实现 MemoryItem 统一字段视图。
+func (m CognitionRetrievedMemory) MemoryFields() MemoryFields {
+	return MemoryFields{
+		ID: m.ID, Title: m.Description, Query: m.Query,
+		Content: joinNonEmptyExperience(m.Experience), Experience: append([]string(nil), m.Experience...),
+	}
+}
+
+// FormatMemoryString 格式化 Cognition 检索条目。
+// Python: RetrieveResponse memory_string 构建口径
+func (m CognitionRetrievedMemory) FormatMemoryString() string {
+	return fmt.Sprintf("Query: %s\nDescription: %s\nExperience: %s",
+		m.Query, m.Description, joinNonEmptyExperience(m.Experience))
+}
+
+// joinNonEmptyExperience 拼接非空 experience 条目（对齐 Python "; ".join(e for e in experience if e)）。
+func joinNonEmptyExperience(experience []string) string {
+	parts := make([]string, 0, len(experience))
+	for _, item := range experience {
+		if item != "" {
+			parts = append(parts, item)
+		}
+	}
+	return strings.Join(parts, "; ")
+}
+
+// ToVectorNode 将 CognitionMemory 转为 VectorNode。
+// Python: io_schema.py:796 CognitionMemory.to_vector_node
+func (m CognitionMemory) ToVectorNode() *coreschema.VectorNode {
+	nodeID := fmt.Sprintf("cognition_%s_%s", m.WorkspaceID, m.ID)
+	embeddingContent := fmt.Sprintf("Query: %s\nDescription: %s", m.Query, m.Description)
+	memoryText := m.Description
+	if len(m.Experience) > 0 {
+		memoryText = strings.Join(m.Experience, "\n")
+	}
+	expRaw, _ := json.Marshal(m.Experience)
+	attrRaw, _ := json.Marshal(m.Attributes)
+	isCorrect := "none"
+	if m.IsCorrect != nil {
+		if *m.IsCorrect {
+			isCorrect = "true"
+		} else {
+			isCorrect = "false"
+		}
+	}
+	createdAt := m.CreatedAt
+	if createdAt.IsZero() {
+		createdAt = time.Now().UTC()
+	}
+	return coreschema.NewVectorNode(nodeID, embeddingContent, nil, map[string]any{
+		"type":            "exp_memory",
+		"id":              m.ID,
+		"workspace_id":    m.WorkspaceID,
+		"query":           m.Query,
+		"description":     m.Description,
+		"is_correct":      isCorrect,
+		"experience_json": string(expRaw),
+		"attributes_json": string(attrRaw),
+		"memory_text":     memoryText,
+		"created_at":      createdAt.UTC().Format(time.RFC3339Nano),
+	})
+}
+
+// NewCognitionMemoryFromVectorNode 从 VectorNode 反序列化 CognitionMemory。
+// Python: io_schema.py:824 CognitionMemory.from_vector_node
+func NewCognitionMemoryFromVectorNode(node *coreschema.VectorNode) *CognitionMemory {
+	if node == nil {
+		return nil
+	}
+	metadata := node.Metadata
+	var query, description string
+	var experience []string
+	attributes := map[string]any{}
+	if asString(metadata["type"]) != "exp_memory" && UseCrossAlgorithmFallback(node, "Cognition") {
+		query, description, experience, attributes = CognitionFieldsFromMetadata(metadata, node)
+	} else {
+		expJSON := asString(metadata["experience_json"])
+		if expJSON == "" {
+			expJSON = "[]"
+		}
+		if parsed, ok := parseJSONObjectOrValue(expJSON); ok {
+			if arr, ok := parsed.([]any); ok {
+				for _, item := range arr {
+					if item != nil && strings.TrimSpace(asString(item)) != "" {
+						experience = append(experience, asString(item))
+					}
+				}
+			}
+		}
+		attrJSON := asString(metadata["attributes_json"])
+		if attrJSON == "" {
+			attrJSON = "{}"
+		}
+		if parsed, ok := parseJSONObjectOrValue(attrJSON); ok {
+			if m, ok := parsed.(map[string]any); ok {
+				attributes = m
+			}
+		}
+		query = strings.TrimSpace(asString(metadata["query"]))
+		description = strings.TrimSpace(asString(metadata["description"]))
+		if len(experience) == 0 {
+			if fallback := asString(metadata["memory_text"]); fallback != "" {
+				experience = []string{fallback}
+			}
+		}
+		if description == "" {
+			description = query
+		}
+		if query == "" {
+			query = description
+		}
+	}
+	var isCorrect *bool
+	if raw, ok := metadata["is_correct"].(string); ok && raw != "none" && raw != "" {
+		v := strings.EqualFold(raw, "true")
+		isCorrect = &v
+	} else if raw, ok := metadata["is_correct"].(bool); ok {
+		v := raw
+		isCorrect = &v
+	}
+	workspace := asString(metadata["workspace_id"])
+	if workspace == "" {
+		workspace = "default"
+	}
+	createdAt := parseTimeField(metadata, "created_at")
+	if createdAt.IsZero() {
+		createdAt = time.Now().UTC()
+	}
+	return &CognitionMemory{
+		BaseMemory:  BaseMemory{WorkspaceID: workspace},
+		ID:          asString(metadata["id"]),
+		Query:       query,
+		Description: description,
+		Experience:  experience,
+		IsCorrect:   isCorrect,
+		Attributes:  attributes,
+		CreatedAt:   createdAt,
+	}
 }

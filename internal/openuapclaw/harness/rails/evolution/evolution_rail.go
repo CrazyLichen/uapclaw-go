@@ -44,10 +44,10 @@ type EvolutionRail struct {
 	scopeMu sync.Mutex
 	// scopeWindows scope 键 → 窗口状态（Python: _scope_windows）
 	scopeWindows map[string]*scopeWindowState
-	// activeCaptures 活跃采集集（Python: _active_captures）
+	// activeCaptures 活跃采集集（Python: _active_captures；共享 rail 并发会话按订阅区分）
 	activeCaptures map[*invokeCapture]struct{}
-	// currentCapture 当前 invoke 采集（Python: _invoke_capture ContextVar 的
-	// 显式化，D-25.2b-4）
+	// currentCapture 最近一次 begin 的采集（保留给单会话读面/测试兼容；
+	// 回调内按 cbc extra 中的 invoke 采集标记或会话/scope 定位解析，见 captureForCallback）
 	currentCapture *invokeCapture
 	// builder 轨迹构造器已删除（2026-12-20 22.8 采集面回收）：Python
 	// EvolutionRail 无 builder（grep 全文 0 命中），窗口轨迹由 scope_windows
@@ -73,8 +73,11 @@ type EvolutionRail struct {
 	// defaultMemberRole 默认成员角色。
 	// Python: EvolutionRail._default_member_role
 	defaultMemberRole string
-	// bgTasks 后台任务集合
-	bgTasks map[*utils.BackgroundTask]bool
+	// bgTasks 后台任务集合（bgTasksMu 保护：共享 rail 多会话并发触发）
+	bgTasksMu sync.Mutex
+	bgTasks   map[*utils.BackgroundTask]bool
+	// hostEventsMu 保护 pendingHostEvents（后台演进 goroutine 并发写入）
+	hostEventsMu sync.Mutex
 	// pendingHostEvents 待排空的主机事件缓冲
 	pendingHostEvents []*stream.OutputSchema
 }
@@ -86,6 +89,10 @@ type EvolutionRailOption func(*EvolutionRail)
 
 // logComponent 日志组件常量
 const logComponent = logger.ComponentAgentCore
+
+// invokeCaptureExtraKey 回调上下文 extra 中的 invoke 采集标记键（Go 侧对齐
+// Python ContextVar 的每 invoke 采集定位，ForkForToolCall 会随 extra 快照继承）。
+const invokeCaptureExtraKey = "__evolution_invoke_capture__"
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 
@@ -173,7 +180,7 @@ func (r *EvolutionRail) DisabledSkills() map[string]bool {
 // Go 跨包（rails/skills 子 rail）以导出方法承载同一归属
 // （规则 12.3 偏差：Python 无对应公共方法，2026-12-20 22.8 采集面回收引入）。
 func (r *EvolutionRail) CurrentWindowTrajectory() *trajectory.Trajectory {
-	traj, err := r.projectScopeWindow(r.currentCapture)
+	traj, err := r.projectScopeWindow(r.currentCaptureSnapshot())
 	if err != nil {
 		logger.Warn(logComponent).Err(err).Msg("scope window projection failed")
 		return nil
@@ -185,10 +192,11 @@ func (r *EvolutionRail) CurrentWindowTrajectory() *trajectory.Trajectory {
 // Python: 子类经继承读 self._current_capture().session_id；
 // Go 跨包以导出方法承载同一归属（同上偏差登记）。
 func (r *EvolutionRail) CurrentCaptureSessionID() string {
-	if r.currentCapture == nil {
+	capture := r.currentCaptureSnapshot()
+	if capture == nil {
 		return ""
 	}
-	return r.currentCapture.sessionID
+	return capture.sessionID
 }
 
 // PushSpanForTest 经真实 otel provider 推送一个 canonical span（跨包测试
@@ -217,9 +225,12 @@ func (r *EvolutionRail) PushSpanForTest(name string, attrs map[string]string) {
 // EmitHostEvent 缓存一个主机事件。
 // Python: EvolutionRail.emit_host_event(event)
 func (r *EvolutionRail) EmitHostEvent(event *stream.OutputSchema) {
-	if event != nil {
-		r.pendingHostEvents = append(r.pendingHostEvents, event)
+	if event == nil {
+		return
 	}
+	r.hostEventsMu.Lock()
+	r.pendingHostEvents = append(r.pendingHostEvents, event)
+	r.hostEventsMu.Unlock()
 }
 
 // DrainPendingHostEvents 返回并清空主机事件缓冲。
@@ -228,19 +239,9 @@ func (r *EvolutionRail) EmitHostEvent(event *stream.OutputSchema) {
 // Python: EvolutionRail.drain_pending_host_events(wait, timeout)
 // Python 在 timeout=None 时回退：timeout = self._get_evolution_total_timeout_secs()
 func (r *EvolutionRail) DrainPendingHostEvents(wait bool, timeout *time.Duration) []*stream.OutputSchema {
-	if wait && len(r.bgTasks) > 0 {
+	if wait {
 		// 筛选未完成的任务
-		pending := make([]*utils.BackgroundTask, 0)
-		for task := range r.bgTasks {
-			select {
-			case <-task.Done():
-				// 已完成，从集合中移除
-				delete(r.bgTasks, task)
-			default:
-				pending = append(pending, task)
-			}
-		}
-
+		pending := r.pendingBackgroundTasks()
 		if len(pending) > 0 {
 			// Python: if timeout is None: timeout = self._get_evolution_total_timeout_secs()
 			effectiveTimeout := timeout
@@ -272,13 +273,7 @@ func (r *EvolutionRail) DrainPendingHostEvents(wait bool, timeout *time.Duration
 				}
 			}
 			// 清理已完成任务
-			for t := range r.bgTasks {
-				select {
-				case <-t.Done():
-					delete(r.bgTasks, t)
-				default:
-				}
-			}
+			r.pruneDoneBackgroundTasks()
 		}
 	}
 
@@ -301,14 +296,20 @@ func (r *EvolutionRail) DrainPendingApprovalEvents(wait bool, timeout *time.Dura
 // CleanupBackgroundTasks 取消并清空所有后台任务。
 // Python: EvolutionRail.cleanup_background_tasks()
 func (r *EvolutionRail) CleanupBackgroundTasks() error {
+	r.bgTasksMu.Lock()
+	tasks := make([]*utils.BackgroundTask, 0, len(r.bgTasks))
 	for task := range r.bgTasks {
+		tasks = append(tasks, task)
+	}
+	r.bgTasks = map[*utils.BackgroundTask]bool{}
+	r.bgTasksMu.Unlock()
+	for _, task := range tasks {
 		select {
 		case <-task.Done():
 			// 任务已完成
 		default:
 			_ = task.Stop(5 * time.Second)
 		}
-		delete(r.bgTasks, task)
 	}
 	return nil
 }
@@ -356,14 +357,12 @@ func (r *EvolutionRail) BeforeInvoke(ctx context.Context, cbc *agentinterfaces.A
 	}
 
 	// Python: 捕获 member_id 用于团队轨迹聚合
-	memberID := ""
-	if agent := cbc.Agent(); agent != nil {
-		if card := agent.Card(); card != nil {
-			memberID = card.GetID()
-		}
-	}
+	_, memberID, teamID := r.captureRouteForCallback(cbc)
 
-	r.beginScopeCapture(sessionID, memberID, r.teamID)
+	capture := r.beginScopeCapture(sessionID, memberID, teamID)
+	if cbc != nil {
+		cbc.SetExtra(invokeCaptureExtraKey, capture)
+	}
 
 	logger.Debug(logComponent).
 		Str("session_id", sessionID).
@@ -371,7 +370,14 @@ func (r *EvolutionRail) BeforeInvoke(ctx context.Context, cbc *agentinterfaces.A
 		Str("member_role", r.memberRole).
 		Msg("trajectory capture subscription created")
 
-	return r.ext.OnBeforeInvoke(ctx, cbc)
+	if err := r.ext.OnBeforeInvoke(ctx, cbc); err != nil {
+		r.endScopeCapture(capture)
+		if cbc != nil {
+			cbc.DeleteExtra(invokeCaptureExtraKey)
+		}
+		return err
+	}
+	return nil
 }
 
 // AfterModelCall 在每次模型调用后排空订阅增量并触发演化扩展点。
@@ -388,16 +394,17 @@ func (r *EvolutionRail) AfterModelCall(ctx context.Context, cbc *agentinterfaces
 	// increment 合并回 scope 窗口（evolution_rail.py:400-407）——
 	// 消费 + 回并缺一不可：只消费不合并会让窗口丢失全部 llm span
 	//（15.24a 集成实证，main 既有红根因之一）。
-	window, increment, issues, derr := r.drainForHook(r.currentCapture, "llm", false)
+	capture := r.captureForCallback(cbc)
+	window, increment, issues, derr := r.drainForHook(capture, "llm", false)
 	if derr != nil {
 		logger.Warn(logComponent).Err(derr).Msg("scope window drain failed")
 	}
 	logCaptureIssues(issues)
-	if r.currentCapture != nil && increment != nil && len(issues) == 0 {
+	if capture != nil && increment != nil && len(issues) == 0 {
 		// Python: enriched_increment = self._enrich_latest_llm(increment, inputs.response)
 		enriched := enrichLatestLLM(increment, inputs.Response)
 		// Python: trajectory = self._merge_clean_increment(capture, enriched_increment)
-		if merged, merr := r.mergeIncrement(r.currentCapture, enriched); merr == nil {
+		if merged, merr := r.mergeIncrement(capture, enriched); merr == nil {
 			window = merged
 		} else {
 			logger.Warn(logComponent).Err(merr).Msg("llm increment window merge failed")
@@ -428,7 +435,8 @@ func (r *EvolutionRail) AfterToolCall(ctx context.Context, cbc *agentinterfaces.
 	// 12-04：scope 窗口增量。2026-11-21 审计修复：改经 drainForHook（required="tool"）。
 	// 2026-12-20 22.8 采集面回收：手动组装的 execute_tool span 段删除——
 	// 工具 span 经 processor 订阅（llm/tool/event 全类别）进入增量，与 Python 一致。
-	window, _, issues, derr := r.drainForHook(r.currentCapture, "tool", true)
+	capture := r.captureForCallback(cbc)
+	window, _, issues, derr := r.drainForHook(capture, "tool", true)
 	if derr != nil {
 		logger.Warn(logComponent).Err(derr).Msg("scope window drain failed")
 	}
@@ -454,7 +462,8 @@ func (r *EvolutionRail) AfterToolCall(ctx context.Context, cbc *agentinterfaces.
 // Python: EvolutionRail.after_task_iteration(ctx)
 func (r *EvolutionRail) AfterTaskIteration(ctx context.Context, cbc *agentinterfaces.AgentCallbackContext) error {
 	// 2026-11-21 审计修复：最终 drain（Python after_task_iteration 的 _drain_for_hook）。
-	window, _, issues, derr := r.drainForHook(r.currentCapture, "", true)
+	capture := r.captureForCallback(cbc)
+	window, _, issues, derr := r.drainForHook(capture, "", true)
 	if derr != nil {
 		logger.Warn(logComponent).Err(derr).Msg("scope window drain failed")
 	}
@@ -485,9 +494,15 @@ func (r *EvolutionRail) AfterInvoke(ctx context.Context, cbc *agentinterfaces.Ag
 	// 触发（trajectory 非 nil 才触发）→ finally 释放订阅。
 	// Python 基类 after_invoke 不落 store（归档属 TrajectoryRail 覆写），
 	// 原 Go 无条件 saveTrajectory 为结构漂移，已删除。
-	defer r.endScopeCapture(r.currentCapture)
+	capture := r.captureForCallback(cbc)
+	defer func() {
+		r.endScopeCapture(capture)
+		if cbc != nil {
+			cbc.DeleteExtra(invokeCaptureExtraKey)
+		}
+	}()
 
-	window, _, issues, derr := r.drainForHook(r.currentCapture, "", true)
+	window, _, issues, derr := r.drainForHook(capture, "", true)
 	if derr != nil {
 		logger.Warn(logComponent).Err(derr).Msg("scope window final drain failed")
 	}
@@ -554,7 +569,7 @@ func (r *EvolutionRail) drainForHook(capture *invokeCapture, requiredCategory st
 	issues := drainIssues
 	if increment != nil {
 		// Python: self._record_execution_increment(capture, increment)
-		r.recordExecutionIncrement(increment)
+		r.recordExecutionIncrement(capture, increment)
 		// Python: issues = tuple(issues) + self._capture_quality_issues(increment)
 		issues = append(issues, captureQualityIssues(increment)...)
 	}
@@ -649,11 +664,11 @@ func logCaptureIssues(issues []map[string]any) {
 
 // recordExecutionIncrement 执行增量记录扩展点（基类不归档）。
 // Python: evolution_rail.py:816 _record_execution_increment——基类空实现，
-// TrajectoryRail 覆写归档；Go 经可选接口 ExecutionIncrementRecorder 分派
+// TrajectoryRail 覆写归档；Go 经可选接口 executionIncrementRecorder 分派
 // （偏差登记：Python 方法覆写 → Go 可选接口断言，与 Final 回调设计同源）。
-func (r *EvolutionRail) recordExecutionIncrement(increment *trajectory.Trajectory) {
-	if recorder, ok := r.ext.(ExecutionIncrementRecorder); ok {
-		recorder.RecordExecutionIncrement(increment)
+func (r *EvolutionRail) recordExecutionIncrement(capture *invokeCapture, increment *trajectory.Trajectory) {
+	if recorder, ok := r.ext.(executionIncrementRecorder); ok {
+		recorder.archiveExecutionIncrement(capture, increment)
 	}
 }
 
@@ -672,8 +687,15 @@ func (r *EvolutionRail) triggerEvolution(ctx context.Context, traj *trajectory.T
 
 		// Python: Phase 2 — 启动后台任务
 		skillName := formatSkillName(snapshot)
+		// Python: asyncio.create_task(_safe_run_evolution(...)) 是独立任务，
+		// 不随调用方请求取消；Go 传 context.WithoutCancel 保留值但剥离取消/截止时间，
+		// 否则并发会话排队等 evolution_sem 时会被已结束 invoke 的 ctx 取消而丢演进。
+		taskCtx := context.Background()
+		if ctx != nil {
+			taskCtx = context.WithoutCancel(ctx)
+		}
 		bgTask, err := utils.CreateBackgroundTask(
-			ctx,
+			taskCtx,
 			func(bgCtx context.Context) error {
 				return r.safeRunEvolution(bgCtx, snapshot)
 			},
@@ -683,17 +705,12 @@ func (r *EvolutionRail) triggerEvolution(ctx context.Context, traj *trajectory.T
 			logger.Warn(logComponent).Err(err).Msg("Failed to create evolution background task")
 			return err
 		}
+		r.bgTasksMu.Lock()
 		r.bgTasks[bgTask] = true
+		r.bgTasksMu.Unlock()
 
 		// Python: 清理已完成任务
-		for t := range r.bgTasks {
-			select {
-			case <-t.Done():
-				delete(r.bgTasks, t)
-			default:
-				// 任务仍在运行
-			}
-		}
+		r.pruneDoneBackgroundTasks()
 	} else {
 		// Python: 同步模式 — 对齐 Python 双层异常保护，也走 safeRunEvolution
 		// Python 的 sync 路径由 run_evolution 内部 try/except（静默捕获）+
@@ -794,12 +811,43 @@ func (r *EvolutionRail) emitBackgroundOutcomeEvent(outcome map[string]string) {
 // collectPendingHostEvents 返回并清空主机事件缓冲。
 // Python: _collect_pending_host_events()
 func (r *EvolutionRail) collectPendingHostEvents() []*stream.OutputSchema {
+	r.hostEventsMu.Lock()
+	defer r.hostEventsMu.Unlock()
 	events := r.pendingHostEvents
 	r.pendingHostEvents = make([]*stream.OutputSchema, 0)
 	return events
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+
+// pendingBackgroundTasks 取当前未完成后台任务快照并移除已完成项。
+func (r *EvolutionRail) pendingBackgroundTasks() []*utils.BackgroundTask {
+	r.bgTasksMu.Lock()
+	defer r.bgTasksMu.Unlock()
+	pending := make([]*utils.BackgroundTask, 0, len(r.bgTasks))
+	for task := range r.bgTasks {
+		select {
+		case <-task.Done():
+			delete(r.bgTasks, task)
+		default:
+			pending = append(pending, task)
+		}
+	}
+	return pending
+}
+
+// pruneDoneBackgroundTasks 清理已完成后台任务。
+func (r *EvolutionRail) pruneDoneBackgroundTasks() {
+	r.bgTasksMu.Lock()
+	defer r.bgTasksMu.Unlock()
+	for task := range r.bgTasks {
+		select {
+		case <-task.Done():
+			delete(r.bgTasks, task)
+		default:
+		}
+	}
+}
 
 // stringPtr 返回字符串指针，空字符串返回 nil。
 func stringPtr(s string) *string {

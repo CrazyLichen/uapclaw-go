@@ -722,13 +722,13 @@ func (c *CodeAdapter) updateRailsForMode(ctx context.Context, mode string) {
 		}
 		c.deep.taskPlanningRail = nil
 	}
-	if c.deep.skillEvolutionRail != nil && c.deep.instance != nil {
-		if err := c.deep.instance.UnregisterRail(ctx, c.deep.skillEvolutionRail); err != nil {
+	if rail := c.deep.skillEvolutionRailSnapshot(); rail != nil && c.deep.instance != nil {
+		if err := c.deep.instance.UnregisterRail(ctx, rail); err != nil {
 			logger.Error(logComponent).Err(err).Str("rail", "SkillEvolutionRail").Msg("Failed to unregister Rail")
 		} else {
 			logger.Info(logComponent).Str("mode", mode).Str("rail", "SkillEvolutionRail").Msg("Rail unregistered (Code mode)")
 		}
-		c.deep.skillEvolutionRail = nil
+		c.deep.setSkillEvolutionRail(nil)
 	}
 
 	// 2. SubagentRail — code 模式保留（task_tool 派发 explore/plan 子代理）；缺失则重建

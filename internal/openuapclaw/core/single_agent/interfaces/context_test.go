@@ -476,6 +476,13 @@ func TestAgentCallbackContext_GetExtra_SetExtra_DeleteExtra(t *testing.T) {
 	deleted, ok = ctx.DeleteExtra("nonexistent")
 	assert.False(t, ok)
 	assert.Nil(t, deleted)
+
+	// 零值 Context 的 extra map 为 nil：SetExtra 须懒初始化而非 panic
+	raw := &AgentCallbackContext{}
+	raw.SetExtra("raw_key", "raw_value")
+	val, ok = raw.GetExtra("raw_key")
+	assert.True(t, ok)
+	assert.Equal(t, "raw_value", val)
 }
 
 // TestAgentCallbackContext_ExtraConcurrent 验证 Extra 操作的并发安全性

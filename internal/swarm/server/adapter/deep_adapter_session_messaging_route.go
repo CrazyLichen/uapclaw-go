@@ -19,7 +19,7 @@ import (
 
 // sessionMessagingRouteContext 解析宿主认证的路由上下文（不改变提示词来源）。
 // Python: session_messaging_toolkit.py:142-153 session_messaging_route_context
-// （params[_jiuwenswarm_cross_session] 优先；trusted_session_message_route 字段
+// （params[_uapclawswarm_cross_session] 优先；trusted_session_message_route 字段
 // Go schema.AgentRequest 无对应物，IPC 面随领域十五后续批次——偏差登记 spec §5）。
 func sessionMessagingRouteContext(req *schema.AgentRequest) map[string]any {
 	if req == nil {

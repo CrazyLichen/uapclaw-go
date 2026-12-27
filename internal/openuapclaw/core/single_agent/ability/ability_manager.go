@@ -171,7 +171,11 @@ func (am *AbilityManager) Add(ability schema.Ability) agentschema.AddAbilityResu
 		// 有状态工具 id 限定为本 owner（无状态共享单例保持裸 id）
 		// Python: add_ability 里 `if self._owner_id: card.id = self.qualify_tool_id(...)`
 		// (ability_manager.py:837-838)
-		if !a.Stateless && am.ownerID != "" {
+		// 注意：rails 常先 runner.resource_mgr.add_tool(t) 再 am.Add(t.Card())
+		// （如 SysOperationRail），若资源已按当前 id 注册，改写 id 会让
+		// executeTool 按新 id 查不到实例（工具实例未找到）；此时保留原 id 与
+		// 资源管理器同键。
+		if !a.Stateless && am.ownerID != "" && !am.resourceByIDExists(a.ID) {
 			QualifyToolID(a, am.ownerID)
 		}
 		am.applyToolExposurePolicy(a)
@@ -751,6 +755,16 @@ func (am *AbilityManager) Execute(
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+
+// resourceByIDExists 资源管理器是否已按该 id 注册了工具实例。
+// Add 在决定是否改写 card.ID（owner 限定）前用它避免与既有注册键错位。
+func (am *AbilityManager) resourceByIDExists(id string) bool {
+	if am.resourceMgr == nil || id == "" {
+		return false
+	}
+	tools, err := am.resourceMgr.GetTool([]string{id})
+	return err == nil && len(tools) > 0
+}
 
 // runToolCallSafely 在独立 goroutine 中执行单个工具调用，并兜底恢复 panic。
 // 这是工具调用线程的唯一 panic 出口：

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	ceinterface "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/interface"
@@ -69,6 +70,35 @@ type ExecuteToolCallFunc func(
 	modelCtx ceinterface.ModelContext,
 ) ([]saschema.ExecuteResult, error)
 
+// rawInterruptEntry 用于从 checkpoint map 反序列化 ToolInterruptEntry。
+// InterruptRequests/CarriedAnswers 内嵌接口字段保留原始 JSON，再按形状重建。
+type rawInterruptEntry struct {
+	ToolCall          *llmschema.ToolCall                    `json:"ToolCall"`
+	InterruptRequests map[string]json.RawMessage             `json:"InterruptRequests"`
+	IsSubAgent        bool                                   `json:"IsSubAgent"`
+	CarriedAnswers    map[string]map[string]rawCarriedAnswer `json:"CarriedAnswers"`
+	PausedCall        *llmschema.ToolCall                    `json:"PausedCall"`
+}
+
+// rawCarriedAnswer 用于承载 CarriedAnswers 中 Request 接口未还原的答案。
+type rawCarriedAnswer struct {
+	Owner       string          `json:"Owner"`
+	Kind        string          `json:"Kind"`
+	Value       any             `json:"Value"`
+	Request     json.RawMessage `json:"Request"`
+	Carried     bool            `json:"Carried"`
+	Unaddressed bool            `json:"Unaddressed"`
+}
+
+// rawInterruptionState 用于从 checkpoint map 反序列化 ToolInterruptionState。
+type rawInterruptionState struct {
+	AIMessage          *llmschema.AssistantMessage   `json:"AIMessage"`
+	Iteration          int                           `json:"Iteration"`
+	OriginalQuery      string                        `json:"OriginalQuery"`
+	InterruptedTools   map[string]*rawInterruptEntry `json:"InterruptedTools"`
+	DeferredToolImages []map[string]any              `json:"DeferredToolImages"`
+}
+
 // ──────────────────────────── 常量 ────────────────────────────
 
 const (
@@ -132,7 +162,15 @@ func (h *ToolInterruptHandler) Save(intState *saschema.ToolInterruptionState, se
 func (h *ToolInterruptHandler) Load(sess sessioninterfaces.SessionFacade) *saschema.ToolInterruptionState {
 	if sess != nil {
 		val, _ := sess.GetState(state.StringKey(h.key))
-		if st, ok := val.(*saschema.ToolInterruptionState); ok {
+		var st *saschema.ToolInterruptionState
+		if typed, ok := val.(*saschema.ToolInterruptionState); ok {
+			st = typed
+		} else if val != nil {
+			// checkpoint 往返把结构体指针降级为 map；JSON 重建恢复语义
+			// （SubAgent 中断条目 / InterruptRequester 接口值需要按字段重建）。
+			st = rebuildToolInterruptionState(val)
+		}
+		if st != nil {
 			// 旧持久化数据无 interrupt_id 的请求按其调用派生一个，
 			// 让每个加载方（含子 Agent 的副本）对同一中断取到一致 id。
 			// Python: ToolInterruptEntry.__setstate__（state.py:75-81，
@@ -419,6 +457,119 @@ func BuildInterruptResult(payloads []PayloadEntry) map[string]any {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+
+// rebuildToolInterruptionState 从 checkpoint 恢复的 map 重建 ToolInterruptionState。
+func rebuildToolInterruptionState(val any) *saschema.ToolInterruptionState {
+	data, err := json.Marshal(val)
+	if err != nil {
+		logger.Warn(logComponent).Err(err).Msg("load: marshal persisted tool interruption state failed")
+		return nil
+	}
+	var raw rawInterruptionState
+	if err := json.Unmarshal(data, &raw); err != nil {
+		logger.Warn(logComponent).Err(err).Msg("load: unmarshal persisted tool interruption state failed")
+		return nil
+	}
+	st := &saschema.ToolInterruptionState{
+		BaseInterruptionState: saschema.BaseInterruptionState{
+			AIMessage:     raw.AIMessage,
+			Iteration:     raw.Iteration,
+			OriginalQuery: raw.OriginalQuery,
+		},
+		InterruptedTools:   make(map[string]*saschema.ToolInterruptEntry, len(raw.InterruptedTools)),
+		DeferredToolImages: raw.DeferredToolImages,
+	}
+	for outerID, rawEntry := range raw.InterruptedTools {
+		if rawEntry == nil {
+			continue
+		}
+		entry := &saschema.ToolInterruptEntry{
+			ToolCall:          rawEntry.ToolCall,
+			IsSubAgent:        rawEntry.IsSubAgent,
+			PausedCall:        rawEntry.PausedCall,
+			InterruptRequests: make(map[string]saschema.InterruptRequester, len(rawEntry.InterruptRequests)),
+			CarriedAnswers:    rebuildCarriedAnswers(rawEntry.CarriedAnswers),
+		}
+		for innerID, rawReq := range rawEntry.InterruptRequests {
+			if req := rebuildInterruptRequester(rawReq); req != nil {
+				entry.InterruptRequests[innerID] = req
+			}
+		}
+		st.InterruptedTools[outerID] = entry
+	}
+	return st
+}
+
+// rebuildInterruptRequester 从 JSON 重建 InterruptRequester 具体类型。
+// ToolCallInterruptRequest 的 MarshalJSON 是平铺形态，按工具字段判定重建；
+// ClientToolRequest 带 client_request/arguments；其余按基础 InterruptRequest。
+func rebuildInterruptRequester(raw json.RawMessage) saschema.InterruptRequester {
+	if len(raw) == 0 || strings.TrimSpace(string(raw)) == "null" {
+		return nil
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return nil
+	}
+	if _, hasClientReq := fields["client_request"]; hasClientReq {
+		var req saschema.ClientToolRequest
+		if json.Unmarshal(raw, &req) == nil {
+			return &req
+		}
+	}
+	if _, hasToolCallID := fields["tool_call_id"]; hasToolCallID {
+		var base saschema.InterruptRequest
+		_ = json.Unmarshal(raw, &base)
+		var wrapper struct {
+			ToolName   string `json:"tool_name"`
+			ToolCallID string `json:"tool_call_id"`
+			ToolArgs   string `json:"tool_args"`
+			Index      int    `json:"index"`
+		}
+		_ = json.Unmarshal(raw, &wrapper)
+		return &saschema.ToolCallInterruptRequest{
+			Request:    &base,
+			ToolName:   wrapper.ToolName,
+			ToolCallID: wrapper.ToolCallID,
+			ToolArgs:   wrapper.ToolArgs,
+			Index:      wrapper.Index,
+		}
+	}
+	var req saschema.InterruptRequest
+	if err := json.Unmarshal(raw, &req); err != nil {
+		return nil
+	}
+	return &req
+}
+
+// rebuildCarriedAnswers 重建 CarriedAnswers 映射，空映射保持 nil。
+func rebuildCarriedAnswers(raw map[string]map[string]rawCarriedAnswer) map[string]map[string]*saschema.InterruptAnswer {
+	if len(raw) == 0 {
+		return nil
+	}
+	out := make(map[string]map[string]*saschema.InterruptAnswer, len(raw))
+	for callID, owners := range raw {
+		if len(owners) == 0 {
+			continue
+		}
+		rebuilt := make(map[string]*saschema.InterruptAnswer, len(owners))
+		for owner, ans := range owners {
+			rebuilt[owner] = &saschema.InterruptAnswer{
+				Owner:       ans.Owner,
+				Kind:        ans.Kind,
+				Value:       ans.Value,
+				Request:     rebuildInterruptRequester(ans.Request),
+				Carried:     ans.Carried,
+				Unaddressed: ans.Unaddressed,
+			}
+		}
+		out[callID] = rebuilt
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
 
 // collectInterrupts 收集工具中断和子 Agent 中断。
 // 遍历 results，根据 ToolCallResult.Result 类型分派到

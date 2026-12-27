@@ -14,7 +14,9 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"golang.org/x/text/encoding/charmap"
 	textencoding "golang.org/x/text/encoding/ianaindex"
+	"golang.org/x/text/encoding/japanese"
 	"golang.org/x/text/encoding/simplifiedchinese"
 	"golang.org/x/text/encoding/traditionalchinese"
 
@@ -60,6 +62,12 @@ type AsyncProcessHandler struct {
 	overallTimeout int
 	// mu 保护进程状态
 	mu sync.Mutex
+	// stdoutBuf 子进程 stdout 缓冲（Start 写入，Wait 读取）
+	stdoutBuf lockedBuffer
+	// stderrBuf 子进程 stderr 缓冲
+	stderrBuf lockedBuffer
+	// started 进程是否已由 Start 启动
+	started bool
 }
 
 // OperationUtils 平台操作工具函数的命名空间（无状态，仅提供方法分组）。
@@ -349,13 +357,19 @@ func (d *chunkDecoder) flush() string {
 	return decodeOutput(raw, d.encoding)
 }
 
-// Invoke 同步执行子进程，等待完成后返回输出数据。
-func (h *AsyncProcessHandler) Invoke(ctx context.Context) (*InvokeData, error) {
+// Start 启动子进程（输出绑定到内部缓冲），不等待结束。
+//
+// 拆出 Start/Wait 的目的（M-12）：调用方需要在进程**运行期间**就能登记
+// （trackShellProcess），否则取消/KillProcess 打不到正在跑的命令
+// —— 原实现把 Start 与等待打包在 Invoke 里，登记只能发生在 Invoke 返回之后
+// （那时进程早结束）。对齐 Python：proc = await create_subprocess → track →
+// try: invoke → finally: untrack。
+func (h *AsyncProcessHandler) Start() error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
 	if h.cmd == nil {
-		return nil, fmt.Errorf("进程命令为 nil")
+		return fmt.Errorf("进程命令为 nil")
 	}
 
 	// 设置进程组隔离
@@ -364,13 +378,23 @@ func (h *AsyncProcessHandler) Invoke(ctx context.Context) (*InvokeData, error) {
 	// 输出交给 os/exec 托管：Wait 会等内部 io.Copy 协程把管道读到 EOF 再返回，
 	// 因此不会出现「读协程尚未调度就被 Wait 关闭管道」的空输出/丢尾。
 	// Python: invoke 里独立 _drain 任务读满 EOF 后再取 buffer。
-	var stdoutBuf, stderrBuf lockedBuffer
-	h.cmd.Stdout = &stdoutBuf
-	h.cmd.Stderr = &stderrBuf
+	h.cmd.Stdout = &h.stdoutBuf
+	h.cmd.Stderr = &h.stderrBuf
 
-	// 启动进程
 	if err := h.cmd.Start(); err != nil {
-		return nil, fmt.Errorf("启动进程失败: %w", err)
+		return fmt.Errorf("启动进程失败: %w", err)
+	}
+	h.started = true
+	return nil
+}
+
+// Wait 等待已启动的子进程结束，返回输出数据。
+func (h *AsyncProcessHandler) Wait(ctx context.Context) (*InvokeData, error) {
+	h.mu.Lock()
+	started := h.started
+	h.mu.Unlock()
+	if !started {
+		return nil, fmt.Errorf("进程尚未启动")
 	}
 
 	// 带超时等待
@@ -401,8 +425,8 @@ func (h *AsyncProcessHandler) Invoke(ctx context.Context) (*InvokeData, error) {
 	}
 
 	data := &InvokeData{
-		Stdout: decodeOutput(stdoutBuf.Bytes(), h.encoding),
-		Stderr: decodeOutput(stderrBuf.Bytes(), h.encoding),
+		Stdout: decodeOutput(h.stdoutBuf.Bytes(), h.encoding),
+		Stderr: decodeOutput(h.stderrBuf.Bytes(), h.encoding),
 	}
 	if h.cmd.ProcessState != nil {
 		data.ExitCode = h.cmd.ProcessState.ExitCode()
@@ -415,11 +439,22 @@ func (h *AsyncProcessHandler) Invoke(ctx context.Context) (*InvokeData, error) {
 		} else {
 			data.Exception = waitErr
 		}
-	} else if waitErr != nil {
-		data.Exception = waitErr
 	}
+	// 非零退出码不是执行异常：只填 ExitCode（已由 ProcessState 覆盖），不设 Exception。
+	// 否则「命令正常跑完但退出码为 1」（grep 无匹配 / diff 有差异 / go test 失败）会被
+	// shell 层当成执行错误，bash 工具永远走失败分支、InterpretBashExitCode 成死代码。
+	// 对齐 Python shell_operation.py:523-547（非超时一律返回 SUCCESS + 真实 exit_code）
+	// 与本仓兄弟路径 code_operation.go:134-142（Exception 只置 exitCode=-1）。
 
 	return data, nil
+}
+
+// Invoke 同步执行子进程，等待完成后返回输出数据（Start + Wait 的组合）。
+func (h *AsyncProcessHandler) Invoke(ctx context.Context) (*InvokeData, error) {
+	if err := h.Start(); err != nil {
+		return nil, err
+	}
+	return h.Wait(ctx)
 }
 
 // Stream 流式执行，通过 channel 逐块返回。
@@ -723,7 +758,7 @@ func decodeStrict(raw []byte, encName string) (string, error) {
 		return "", nil
 	}
 	switch strings.ToLower(strings.TrimSpace(encName)) {
-	case "", "utf-8", "utf8":
+	case "", "utf-8", "utf8", "cp65001":
 		return string(raw), nil
 	case "gbk", "cp936", "gb2312", "ms936":
 		out, err := simplifiedchinese.GBK.NewDecoder().Bytes(raw)
@@ -734,8 +769,27 @@ func decodeStrict(raw []byte, encName string) (string, error) {
 	case "big5", "cp950":
 		out, err := traditionalchinese.Big5.NewDecoder().Bytes(raw)
 		return string(out), err
+	// Windows ACP 常见值：x/text 的 ianaindex 只认 MIME/IANA 名（如 shift_jis、
+	// windows-1252），认不出 "cp932"/"cp1252"（Windows 叫法）。不显式映射时
+	// 日文/西欧 Windows 的输出会整行原样返回 → 乱码（M-09）。
+	case "cp932", "ms932", "shift_jis", "sjis":
+		out, err := japanese.ShiftJIS.NewDecoder().Bytes(raw)
+		return string(out), err
+	case "cp1252", "windows-1252":
+		out, err := charmap.Windows1252.NewDecoder().Bytes(raw)
+		return string(out), err
+	case "cp437":
+		out, err := charmap.CodePage437.NewDecoder().Bytes(raw)
+		return string(out), err
+	case "cp850":
+		out, err := charmap.CodePage850.NewDecoder().Bytes(raw)
+		return string(out), err
 	default:
-		e, err := textencoding.MIME.Encoding(strings.ToLower(strings.TrimSpace(encName)))
+		name := strings.ToLower(strings.TrimSpace(encName))
+		e, err := textencoding.MIME.Encoding(name)
+		if err != nil || e == nil {
+			e, err = textencoding.IANA.Encoding(name)
+		}
 		if err != nil || e == nil {
 			return string(raw), nil
 		}
@@ -747,8 +801,9 @@ func decodeStrict(raw []byte, encName string) (string, error) {
 // decodeOutput 把子进程的原始输出字节按指定编码解码为字符串。
 // Python: asyncio 子进程输出 bytes.decode(encoding)；encoding 缺省为
 // _detect_shell_encoding()（中文 Windows 返回 cp936）。
-// UTF-8 系直通；GBK 系用 x/text 解码（GBK 解码器即 cp936，gb2312 是其子集）；
-// 其余编码名经 ianaindex 解析，解析或解码失败时原样返回（与旧行为一致）。
+// UTF-8 系直通；GBK/大五码/ShiftJIS/Windows-125x 用 x/text 解码（见 decodeStrict）；
+// 解码失败按 Python errors="replace" 语义把非法字节替换为 U+FFFD —— 不能整行原样
+// 返回（那会把一行里的非法 UTF-8 带进下游，JSON 编码/终端都会当非法字符处理）。
 func decodeOutput(raw []byte, encName string) string {
 	if len(raw) == 0 {
 		return ""
@@ -756,5 +811,6 @@ func decodeOutput(raw []byte, encName string) string {
 	if out, err := decodeStrict(raw, encName); err == nil {
 		return out
 	}
-	return string(raw)
+	// 解码失败：把非法字节换成 U+FFFD，等价 Python decode(errors="replace")
+	return strings.ToValidUTF8(string(raw), "\uFFFD")
 }

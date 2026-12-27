@@ -10,6 +10,7 @@ import (
 	"math/rand"
 	"os"
 	"strings"
+	"sync"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	baseEmbedding "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/embedding"
@@ -52,7 +53,13 @@ type baseEmbeddingAdapter struct {
 	base  baseEmbedding.BaseEmbedding
 	prov  string // 提供者标识
 	model string // 提供者模型名
-	dims  int    // 嵌入向量维度
+	// dims 嵌入向量维度。初值 1024 只是占位（Python embeddings.py:53 同款），
+	// 首次成功调用后按响应长度覆盖（Python embeddings.py:135-136）。
+	// dimsProbed=false 表示尚未探测到实测值，Dims() 对未探测返回 0，
+	// 由消费者跳过维度初筛（交给 ensureVectorTable 解析 sqlite_master 兜底）。
+	dimsMu     sync.RWMutex
+	dims       int
+	dimsProbed bool
 	// baseURL 归一化后的端点（不含尾部 /embeddings 与斜杠），参与 config fingerprint
 	baseURL string
 	// apiKeyHash api_key 的 sha256 前 16 位（不存原文），参与 config fingerprint
@@ -176,7 +183,9 @@ func CreateEmbeddingProvider(provider, model, fallback string, embeddingConfig *
 			base:  base,
 			prov:  provider,
 			model: model,
-			dims:  1024,
+			// 初值 1024 只是占位（对齐 Python embeddings.py:53）；首次成功调用后
+			// 由 EmbedQuery/EmbedDocuments 按实测长度覆盖。
+			dims: 1024,
 			// 归一化端点与 key 哈希参与 config fingerprint（Python: config_fingerprint）
 			baseURL:    normalized,
 			apiKeyHash: hex.EncodeToString(keyHash[:])[:16],
@@ -192,14 +201,32 @@ func CreateEmbeddingProvider(provider, model, fallback string, embeddingConfig *
 	return nil, nil
 }
 
-// EmbedQuery baseEmbeddingAdapter 的 EmbedQuery 实现，委托给 base。
+// EmbedQuery baseEmbeddingAdapter 的 EmbedQuery 实现，委托给 base，
+// 并记录实测向量维度（对齐 Python embeddings.py:135-136 的 self.dims = len(embeddings[0])）。
 func (a *baseEmbeddingAdapter) EmbedQuery(ctx context.Context, text string) ([]float64, error) {
-	return a.base.EmbedQuery(ctx, text)
+	vec, err := a.base.EmbedQuery(ctx, text)
+	if err == nil && len(vec) > 0 {
+		a.setDims(len(vec))
+	}
+	return vec, err
 }
 
-// EmbedDocuments baseEmbeddingAdapter 的 EmbedDocuments 实现，委托给 base。
+// EmbedDocuments baseEmbeddingAdapter 的 EmbedDocuments 实现，委托给 base，
+// 并记录实测向量维度（对齐 Python embeddings.py:135-136）。
 func (a *baseEmbeddingAdapter) EmbedDocuments(ctx context.Context, texts []string) ([][]float64, error) {
-	return a.base.EmbedDocuments(ctx, texts)
+	vecs, err := a.base.EmbedDocuments(ctx, texts)
+	if err == nil && len(vecs) > 0 && len(vecs[0]) > 0 {
+		a.setDims(len(vecs[0]))
+	}
+	return vecs, err
+}
+
+// setDims 更新实测向量维度。
+func (a *baseEmbeddingAdapter) setDims(dims int) {
+	a.dimsMu.Lock()
+	a.dims = dims
+	a.dimsProbed = true
+	a.dimsMu.Unlock()
 }
 
 // ID 返回提供者标识。
@@ -209,7 +236,18 @@ func (a *baseEmbeddingAdapter) ID() string { return a.prov }
 func (a *baseEmbeddingAdapter) Model() string { return a.model }
 
 // Dims 返回嵌入向量维度。
-func (a *baseEmbeddingAdapter) Dims() int { return a.dims }
+//
+// 返回值为 0 表示“尚未探测到实测维度”（只有构造期的占位 1024 不算实测）；
+// 调用方（needsReindex 的维度初筛）对 0 应跳过判定，交给 ensureVectorTable
+// 解析 sqlite_master 兜底。对齐 Python：dims 是首次成功调用后才被覆盖的值。
+func (a *baseEmbeddingAdapter) Dims() int {
+	a.dimsMu.RLock()
+	defer a.dimsMu.RUnlock()
+	if !a.dimsProbed {
+		return 0
+	}
+	return a.dims
+}
 
 // ConfigFingerprint 返回覆盖全部影响向量结果字段的指纹。
 //

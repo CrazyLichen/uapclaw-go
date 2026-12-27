@@ -5,8 +5,10 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/trajectory"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/observability/demand"
+	agentinterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
 )
 
 // rail_scope.go 演化 rail 的订阅与 scope 窗口机械。
@@ -165,9 +167,99 @@ func (r *EvolutionRail) beginScopeCapture(sessionID, memberID, teamID string) *i
 	if r.activeCaptures == nil {
 		r.activeCaptures = map[*invokeCapture]struct{}{}
 	}
+	if r.activeCaptures == nil {
+		r.activeCaptures = map[*invokeCapture]struct{}{}
+	}
 	r.activeCaptures[capture] = struct{}{}
 	r.currentCapture = capture
 	return capture
+}
+
+// currentCaptureSnapshot 加锁读取最近一次采集（兼容旧读面）。
+func (r *EvolutionRail) currentCaptureSnapshot() *invokeCapture {
+	r.scopeMu.Lock()
+	defer r.scopeMu.Unlock()
+	return r.currentCapture
+}
+
+// isActiveCapture 判断采集是否仍在活跃表内（Python _active_captures 活性检查）。
+func (r *EvolutionRail) isActiveCapture(capture *invokeCapture) bool {
+	if capture == nil {
+		return false
+	}
+	r.scopeMu.Lock()
+	defer r.scopeMu.Unlock()
+	_, active := r.activeCaptures[capture]
+	return active
+}
+
+// captureRouteForCallback 解析回调所属的 scope 定位符（对齐 Python
+// evolution_rail.py _capture_route：session.get_agent_id 优先，回退 agent card）。
+func (r *EvolutionRail) captureRouteForCallback(cbc *agentinterfaces.AgentCallbackContext) (string, string, string) {
+	sessionID := ""
+	if cbc != nil {
+		if sess := cbc.Session(); sess != nil {
+			sessionID = sess.GetSessionID()
+		}
+		if sessionID == "" {
+			switch inp := cbc.Inputs().(type) {
+			case *agentinterfaces.InvokeInputs:
+				if inp != nil {
+					sessionID = inp.ConversationID
+				}
+			case *agentinterfaces.TaskIterationInputs:
+				if inp != nil {
+					sessionID = inp.ConversationID
+				}
+			}
+		}
+	}
+	memberID := ""
+	if cbc != nil {
+		if sess := cbc.Session(); sess != nil {
+			memberID = sess.GetAgentID()
+		}
+		if memberID == "" {
+			if agent := cbc.Agent(); agent != nil {
+				if card := agent.Card(); card != nil {
+					memberID = card.GetID()
+				}
+			}
+		}
+	}
+	teamID := r.teamID
+	if teamID == "" && cbc != nil {
+		if sess := cbc.Session(); sess != nil {
+			teamID = sess.GetTeamID()
+		}
+		if teamID == "" {
+			teamID = cbcTeamID(cbc)
+		}
+	}
+	return sessionID, memberID, teamID
+}
+
+// captureForCallback 解析回调所属 invoke 的采集（对齐 Python
+// EvolutionRail._resolve_capture）：优先 cbc extra 中的 invoke 采集标记
+// （Go 侧对齐 ContextVar；ForkForToolCall 继承快照），回退按会话/scope
+// 定位；共享 rail 并发会话时互不串位。
+func (r *EvolutionRail) captureForCallback(cbc *agentinterfaces.AgentCallbackContext) *invokeCapture {
+	if cbc == nil {
+		return r.currentCaptureSnapshot()
+	}
+	if value, ok := cbc.GetExtra(invokeCaptureExtraKey); ok {
+		if capture, ok := value.(*invokeCapture); ok && r.isActiveCapture(capture) {
+			return capture
+		}
+	}
+	sessionID, memberID, teamID := r.captureRouteForCallback(cbc)
+	if sessionID != "" {
+		return r.resolveCaptureByScope(sessionID, memberID, teamID)
+	}
+	if capture := r.currentCaptureSnapshot(); r.isActiveCapture(capture) {
+		return capture
+	}
+	return nil
 }
 
 // captureMatches 判定采集是否匹配全部给定 scope 定位符。
@@ -192,10 +284,21 @@ func captureMatches(capture *invokeCapture, sessionID, memberID, teamID string) 
 func (r *EvolutionRail) findActiveCapture(scopeKey string) *invokeCapture {
 	r.scopeMu.Lock()
 	defer r.scopeMu.Unlock()
+	var match *invokeCapture
+	count := 0
 	for capture := range r.activeCaptures {
 		if capture.scopeKey == scopeKey {
-			return capture
+			match = capture
+			count++
 		}
+	}
+	if count == 1 {
+		return match
+	}
+	if count > 1 {
+		logger.Warn(logComponent).
+			Str("scope_key", scopeKey).
+			Msg("multiple active trajectory captures match scope")
 	}
 	return nil
 }
@@ -204,21 +307,24 @@ func (r *EvolutionRail) findActiveCapture(scopeKey string) *invokeCapture {
 // Python: evolution_rail.py _resolve_capture（:658-711）——先匹配当前采集，
 // 再按 scope_key 查活跃采集表；都未命中返回 nil。
 func (r *EvolutionRail) resolveCaptureByScope(sessionID, memberID, teamID string) *invokeCapture {
-	if capture := r.currentCapture; capture != nil {
-		if captureMatches(capture, sessionID, memberID, teamID) {
-			return capture
-		}
+	capture := r.currentCaptureSnapshot()
+	if r.isActiveCapture(capture) && captureMatches(capture, sessionID, memberID, teamID) {
+		return capture
 	}
 	if sessionID == "" {
 		return nil
 	}
-	scopeKey := ""
-	if teamID != "" {
+	var scopeKey string
+	if r.teamScopeCapture {
 		scopeKey = scopeKeyOf("team", sessionID, "")
 	} else {
 		scopeKey = scopeKeyOf("agent", sessionID, memberID)
 	}
-	return r.findActiveCapture(scopeKey)
+	if capture := r.findActiveCapture(scopeKey); capture != nil &&
+		captureMatches(capture, sessionID, memberID, teamID) {
+		return capture
+	}
+	return nil
 }
 
 // endScopeCapture 收口：释放订阅，窗口保留（上游同语义）。

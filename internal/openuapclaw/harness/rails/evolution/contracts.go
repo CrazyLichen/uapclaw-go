@@ -43,6 +43,22 @@ type EvolutionHostEventMeta struct {
 }
 
 // EvolutionSnapshot 异步演化快照，在回调上下文仍活跃时捕获。
+// ContextEvolveFacts 一次任务结束时的脱离快照事实（Python _ContextEvolvePreparedInput.facts 类型化）。
+// Python: context_evolve_rail.py _build_facts/_ContextEvolvePreparedInput
+type ContextEvolveFacts struct {
+	// TaskID 本次任务唯一标识
+	TaskID string
+	// Query 捕获的任务 query
+	Query string
+	// Outcome 归一化后的任务结果（Success/Failure/Unknown/自定义状态）
+	Outcome string
+	// EvolutionContext 检索阶段携带的算法私有上下文（如 selected_tip_ids）
+	EvolutionContext map[string]any
+	// invokeState 同 invoke 的读侧状态指针（后台演进成功后原地失效缓存，
+	// 对齐 Python ContextVar 在后台任务中继承同一状态对象的语义）
+	invokeState *contextEvolveInvokeState
+}
+
 type EvolutionSnapshot struct {
 	// Trajectory 对话轨迹
 	Trajectory *trajectory.Trajectory
@@ -59,6 +75,8 @@ type EvolutionSnapshot struct {
 	// IncrementalMessages 增量消息（可选，用于 sharing download）
 	// 对齐 Python: snapshot["incremental_messages"]
 	IncrementalMessages []map[string]any
+	// ContextEvolve 语境演进任务的脱离事实（仅 ContextEvolveRail 填充；其他 rail 为 nil）
+	ContextEvolve *ContextEvolveFacts
 }
 
 // EvolutionRequestResult 主动用户触发的演化 API 返回的结构化结果。

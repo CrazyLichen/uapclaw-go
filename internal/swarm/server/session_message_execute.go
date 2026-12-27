@@ -16,6 +16,8 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"strings"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/common/workspace"
@@ -132,6 +134,35 @@ func (sessionMetadataAdapter) GetAllSessionsMetadata() ([]map[string]any, error)
 	return rows, nil
 }
 
+// sessionHistoryCursorProvider session 子包历史游标分页的接口适配。
+// Python: session_history.py read_history_cursor_page（session_read 数据源）
+type sessionHistoryCursorProvider struct{}
+
+// ReadHistoryCursorPage 游标分页读取会话历史（空 cursor 视作首页）。
+func (sessionHistoryCursorProvider) ReadHistoryCursorPage(
+	sessionID, cursor string, limit int,
+) ([]map[string]any, string, bool, error) {
+	cursorGiven := strings.TrimSpace(cursor) != ""
+	page, err := swsession.ReadHistoryCursorPage(
+		sessionID, cursor, cursorGiven, limit, isRestorableHistoryRecord, "")
+	if err != nil {
+		var invalid *swsession.InvalidHistoryCursor
+		if errors.As(err, &invalid) {
+			return nil, "", false, ErrInvalidHistoryCursor
+		}
+		var changed *swsession.HistorySnapshotChanged
+		if errors.As(err, &changed) {
+			return nil, "", false, ErrHistorySnapshotChanged
+		}
+		return nil, "", false, err
+	}
+	nextCursor := ""
+	if page.NextCursor != nil && !page.NextCursorIsNull() {
+		nextCursor = *page.NextCursor
+	}
+	return page.Messages, nextCursor, page.HasMore, nil
+}
+
 // runtimeSessionMessageAdmission 默认准入适配（经 AgentRuntime 判定）。
 // Python: heartbeat_runtime.admission（begin/end_session_message + 探针属性）。
 // [偏差] Go 侧 ExecutionRegistry 会话消息道的 begin/end 账本暂缺——Begin/End
@@ -165,7 +196,7 @@ func (a *runtimeSessionMessageAdmission) IsSessionMessageActive(sessionID string
 	return a.runtime.SessionMessageActive(sessionID)
 }
 
-// IsHeartbeatActive 心跳活跃探针（⤴️25.6 批二 HeartbeatJobService 注入后接真值）。
+// IsHeartbeatActive 心跳活跃探针（HeartbeatJobService 真值 ⤴️15.20）。
 func (a *runtimeSessionMessageAdmission) IsHeartbeatActive(string) bool { return false }
 
 // IsSessionMessageBlocked 会话阻止探针。
@@ -176,6 +207,9 @@ func (a *runtimeSessionMessageAdmission) IsSessionMessageBlocked(sessionID strin
 // InstallSessionMessageService 装配跨会话消息邮箱（server 面）。
 // Python: agent_ws_server.py:1412-1433 _install_session_message_service
 func (s *AgentServer) InstallSessionMessageService(ctx context.Context) {
+	if s.sessionMessageService != nil {
+		return
+	}
 	store := NewSessionMessageStore(workspace.WorkspaceDir()+"/session_messages.sqlite3", "WAL")
 	s.sessionMessageMetadataProvider = sessionMetadataAdapter{}
 	s.sessionMessageModeClassifier = schemaModeClassifier{}
@@ -187,6 +221,7 @@ func (s *AgentServer) InstallSessionMessageService(ctx context.Context) {
 		RequiresTaskQueue: s.agentRuntime.SessionMessageRequiresQueue,
 		ModeClassifier:    s.sessionMessageModeClassifier,
 		MetadataProvider:  s.sessionMessageMetadataProvider,
+		HistoryProvider:   sessionHistoryCursorProvider{},
 		Available:         true,
 	})
 	if err := s.sessionMessageService.Start(ctx); err != nil {

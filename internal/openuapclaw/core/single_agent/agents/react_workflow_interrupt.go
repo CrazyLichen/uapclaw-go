@@ -228,6 +228,12 @@ func (a *ReActAgent) loadInterruptionState(sess sessioninterfaces.SessionFacade)
 			Msg("failed to unmarshal persisted interruption state")
 		return nil
 	}
+	// 同一中断键可能存着 HITL 的 ToolInterruptionState（键名共用
+	// InterruptionKey）——其 JSON 无工作流字段，重建后为空壳，若当作
+	// 工作流中断态返回会在恢复时用空 PendingWorkflowID 索引 nil。
+	if len(st.InterruptedWorkflows) == 0 && st.PendingWorkflowID == "" {
+		return nil
+	}
 	// WorkflowInterruptEntry.WorkflowExecutionState 同被降级为 map——
 	// 重建回 *workflowbase.WorkflowOutput（下游 isInterrupted/流写入断言依赖）。
 	for _, entry := range st.InterruptedWorkflows {

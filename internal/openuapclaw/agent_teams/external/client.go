@@ -11,8 +11,9 @@
 //     WorkspaceMetaTool + MakeTranslator 的 ws_cache 参数）未移植，member
 //     scope connect 时跳过 workspace_meta 工具与 C 类描述演化绑定；
 //   - D-15.16-b10：group_chat 广播正文扩展（context_for/group_metadata）与
-//     框架模板正文扩展（expand_message/task_links/revision_getters，
-//     ⤴️25.6）未移植，fetch_inbox 广播消息保留原始 content。
+//     框架模板正文扩展（expand_message/task_links/revision_getters）
+//     随 group_chat 域迁至 ⤴️25.6a（2026-12-08 裁决独立成节）未移植，
+//     fetch_inbox 广播消息保留原始 content。
 //
 // Python: openjiuwen/agent_teams/external/client.py
 package external
@@ -471,7 +472,7 @@ func (c *ExternalTeamClient) ReadInbox(ctx context.Context, markRead bool) (stri
 	var parts []string
 	if len(view.Messages) > 0 {
 		// Python: _expand_template_bodies（client.py:460）——模板正文扩展
-		// ⤴️25.6（D-15.16-b10），bodies 为空，普通消息渲染自己的 content。
+		// ⤴️25.6a（D-15.16-b10），bodies 为空，普通消息渲染自己的 content。
 		bodies := map[string]string{}
 		// 消息只带绝对发送时间；前面的时钟锚点让读者知道每条是多久前发的。
 		parts = append(parts, inboundtags.RenderClock(inboundtags.FormatAbsoluteTime(nowMs)))

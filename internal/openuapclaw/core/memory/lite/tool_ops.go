@@ -65,7 +65,7 @@ func MemorySearchWithContext(ctx context.Context, toolCtx *MemoryToolContext, qu
 	if toolCtx == nil {
 		return newDisabledSearchResult("记忆管理器不可用")
 	}
-	if !toolCtx.EnsureManager() {
+	if !toolCtx.EnsureManager(ctx) {
 		return newDisabledSearchResult("记忆管理器不可用")
 	}
 	if toolCtx.Manager == nil {
@@ -122,7 +122,7 @@ func MemoryGetWithContext(ctx context.Context, toolCtx *MemoryToolContext, path 
 		return &MemoryGetResult{Path: path, Disabled: true, Error: result}
 	}
 	resolvedPath := result
-	if !toolCtx.EnsureManager() {
+	if !toolCtx.EnsureManager(ctx) {
 		return &MemoryGetResult{Path: resolvedPath, Disabled: true, Error: "记忆管理器不可用"}
 	}
 	if toolCtx.Manager == nil {

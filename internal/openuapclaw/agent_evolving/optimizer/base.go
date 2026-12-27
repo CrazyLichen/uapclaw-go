@@ -284,6 +284,7 @@ func (m *BaseOptimizerMixin) BackwardTemplate(
 	m.SetSelectedSignals(m.SelectSignals(signals))
 	if err := backwardFn(ctx, signals); err != nil {
 		return exception.NewBaseError(exception.StatusToolchainOptimizerBackwardExecutionError,
+			exception.WithMsg(err.Error()),
 			exception.WithCause(err),
 		)
 	}

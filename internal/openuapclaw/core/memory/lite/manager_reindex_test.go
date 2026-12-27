@@ -145,6 +145,7 @@ func newReindexTestManager(t *testing.T) (*memoryIndexManager, func()) {
 		Workspace: ws,
 		Settings:  settings,
 		NodeName:  "memory",
+		Ctx:       context.Background(),
 	})
 	if err != nil {
 		t.Fatalf("初始化 manager 失败: %v", err)

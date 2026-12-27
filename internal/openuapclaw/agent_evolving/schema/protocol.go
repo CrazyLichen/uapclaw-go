@@ -59,6 +59,18 @@ const (
 	// Python: STATE_EFFECT = "state"
 	StateEffect = "state"
 
+	// TaskCompletedSignal 任务完成信号。
+	// Python: TASK_COMPLETED_SIGNAL = "task_completed"
+	TaskCompletedSignal = "task_completed"
+
+	// TaskMemoryEntry 任务记忆条目类型。
+	// Python: TASK_MEMORY_ENTRY = "task_memory_entry"
+	TaskMemoryEntry = "task_memory_entry"
+
+	// TaskMemoryTarget 任务记忆目标名。
+	// Python: TASK_MEMORY_TARGET = "task_memory"
+	TaskMemoryTarget = "task_memory"
+
 	// ToolFailureSignal 工具失败信号。
 	// Python: TOOL_FAILURE_SIGNAL = "tool_failure"
 	ToolFailureSignal = "tool_failure"

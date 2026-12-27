@@ -125,7 +125,7 @@ const (
 	// [25.6 收尾批] 原在 runtime/request.go（SessionMessageInternalKey）——
 	// adapter 投递链需直接消费而 runtime→server/runtime 成环，故下沉本包
 	// （双方共同依赖的 leaf）；runtime 侧保留别名转发。
-	CrossSessionInternalKey = "_jiuwenswarm_cross_session"
+	CrossSessionInternalKey = "_uapclawswarm_cross_session"
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────

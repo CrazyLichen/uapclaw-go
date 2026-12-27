@@ -138,3 +138,22 @@ func TestAddAbility_资源注册失败仍入能力表(t *testing.T) {
 	res := am.AddAbility(tl.Card(), tl)
 	assert.True(t, res.Added, "资源注册失败不应阻断能力表注册")
 }
+
+// TestAdd_资源已按原ID注册时保留原ID 验证 rails 先 add_tool 后 ability.add
+// 的顺序（如 SysOperationRail）不会因 owner 限定改写 card.ID 导致实例查不到。
+func TestAdd_资源已按原ID注册时保留原ID(t *testing.T) {
+	am, rm := newAddAbilityFixture("uapclaw")
+	tl := newDemoTool(t, "BashTool_uapclaw", "bash")
+	card := tl.Card()
+	require.NoError(t, rm.AddTool(tl))
+
+	res := am.Add(card)
+	require.True(t, res.Added)
+	assert.Equal(t, "BashTool_uapclaw", card.ID, "资源已按原 id 注册时不得改写 card.ID")
+	stored, ok := am.Get("bash").(*tool.ToolCard)
+	require.True(t, ok)
+	assert.Equal(t, "BashTool_uapclaw", stored.ID)
+	got, err := rm.GetTool([]string{stored.ID})
+	require.NoError(t, err)
+	assert.Len(t, got, 1, "按 ability card id 应能查到工具实例")
+}

@@ -170,12 +170,16 @@ func NewACEMemoryFromVectorNode(node *coreschema.VectorNode) *ACEMemory {
 	metadata := node.Metadata
 	createdAt := parseTimeField(metadata, "created_at")
 	updatedAt := parseTimeField(metadata, "updated_at")
-
+	section := getStringField(metadata, "section", "")
+	content := getStringField(metadata, "content", "")
+	if getStringField(metadata, "type", "") != "ace_memory" && UseCrossAlgorithmFallback(node, "ACE") {
+		section, content = ACESectionAndContentFromMetadata(metadata, node)
+	}
 	return &ACEMemory{
 		BaseMemory: NewBaseMemory(getStringField(metadata, "workspace_id", "default")),
 		ID:         getStringField(metadata, "id", ""),
-		Section:    getStringField(metadata, "section", ""),
-		Content:    getStringField(metadata, "content", ""),
+		Section:    section,
+		Content:    content,
 		Helpful:    getIntField(metadata, "helpful"),
 		Harmful:    getIntField(metadata, "harmful"),
 		Neutral:    getIntField(metadata, "neutral"),
@@ -193,6 +197,18 @@ func NewReasoningBankMemoryFromVectorNode(node *coreschema.VectorNode) *Reasonin
 	if memRaw, ok := metadata["memory"]; ok && memRaw != nil {
 		memoryItems = parseMemoryItems(memRaw)
 	}
+	query := getStringField(metadata, "query", "")
+	metaType := getStringField(metadata, "type", "")
+	if metaType != "reasoning_bank_memory" && UseCrossAlgorithmFallback(node, "ReasoningBank") {
+		items := ReasoningBankItemDictsFromMetadata(metadata, node)
+		memoryItems = make([]ReasoningBankMemoryItem, 0, len(items))
+		for _, it := range items {
+			memoryItems = append(memoryItems, ReasoningBankMemoryItem{
+				Title: it["title"], Description: it["description"], Content: it["content"],
+			})
+		}
+		query = ReasoningBankQueryFromMetadata(metadata, node, items)
+	}
 
 	var label *bool
 	if l, ok := metadata["label"]; ok && l != nil {
@@ -206,7 +222,7 @@ func NewReasoningBankMemoryFromVectorNode(node *coreschema.VectorNode) *Reasonin
 
 	return &ReasoningBankMemory{
 		BaseMemory: NewBaseMemory(getStringField(metadata, "workspace_id", "default")),
-		Query:      getStringField(metadata, "query", ""),
+		Query:      query,
 		Memory:     memoryItems,
 		Label:      label,
 	}
@@ -227,6 +243,11 @@ func NewReMeMemoryFromVectorNode(node *coreschema.VectorNode) *ReMeMemory {
 		updatedAt = time.Now().UTC()
 	}
 
+	whenToUse := getStringField(metadata, "when_to_use", "")
+	content := getStringField(metadata, "content", "")
+	if getStringField(metadata, "type", "") != "reme_memory" && UseCrossAlgorithmFallback(node, "ReMe") {
+		whenToUse, content = ReMeWhenAndContentFromMetadata(metadata, node)
+	}
 	// 解析嵌套的 metadata
 	var memMetadata ReMeMemoryMetadata
 	if metaRaw, ok := metadata["metadata"]; ok && metaRaw != nil {
@@ -237,8 +258,8 @@ func NewReMeMemoryFromVectorNode(node *coreschema.VectorNode) *ReMeMemory {
 
 	return &ReMeMemory{
 		BaseMemory: NewBaseMemory(getStringField(metadata, "workspace_id", "default")),
-		WhenToUse:  getStringField(metadata, "when_to_use", ""),
-		Content:    getStringField(metadata, "content", ""),
+		WhenToUse:  whenToUse,
+		Content:    content,
 		Score:      getFloatField(metadata, "score"),
 		CreatedAt:  createdAt,
 		UpdatedAt:  updatedAt,
@@ -349,6 +370,8 @@ func VectorNodeToMemory(node *coreschema.VectorNode) (MemoryInterface, error) {
 		return NewACEMemoryFromVectorNode(node), nil
 	case "reme_memory":
 		return NewReMeMemoryFromVectorNode(node), nil
+	case "exp_memory":
+		return NewCognitionMemoryFromVectorNode(node), nil
 	default:
 		return nil, fmt.Errorf("VectorNodeToMemory: 未知的记忆类型: %q", typeStr)
 	}
@@ -488,6 +511,11 @@ func (m *ReasoningBankMemory) String() string {
 
 // FormatMemoryString 对齐 Python ACE 的记忆格式化。
 // 输出格式：[{id}] helpful={helpful} harmful={harmful} neutral={neutral}\nSection: {section}\nContent: {content}
+// MemoryFields 实现 MemoryItem 统一字段视图。
+func (m ACEMemory) MemoryFields() MemoryFields {
+	return MemoryFields{ID: m.ID, Content: m.Content, Section: m.Section}
+}
+
 func (m ACEMemory) FormatMemoryString() string {
 	return fmt.Sprintf("[%s] helpful=%d harmful=%d neutral=%d\nSection: %s\nContent: %s",
 		m.ID, m.Helpful, m.Harmful, m.Neutral, m.Section, m.Content)

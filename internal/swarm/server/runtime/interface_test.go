@@ -847,6 +847,10 @@ func (h *testRuntimeHandle) SessionWorkKindOf(*schema.AgentRequest) *swsession.S
 	return nil
 }
 
+func (h *testRuntimeHandle) EffectiveSessionWorkKindOf(request *schema.AgentRequest) *swsession.SessionWorkKind {
+	return h.SessionWorkKindOf(request)
+}
+
 func (h *testRuntimeHandle) TeamDetailsOf(*schema.AgentRequest, swsession.SessionWorkKind) *swsession.TeamExecutionDetails {
 	return nil
 }

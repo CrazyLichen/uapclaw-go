@@ -917,7 +917,7 @@ func (r *SkillEvolutionRail) activeReviewSubject(ctx context.Context, skillName 
 // 消耗测试台本且是否触发取决于窗口状态（不确定）；本钩子的 userIntent
 // 显式给定，detect 的信号面在此语义下冗余。
 func (r *SkillEvolutionRail) StageEvolutionFromSignalsForTest(ctx context.Context, skillName, userIntent string, autoApprove bool) (*experience.ExperienceApprovalRequest, *stream.OutputSchema, error) {
-	traj, terr := r.projectScopeWindow(r.currentCapture)
+	traj, terr := r.projectScopeWindow(r.currentCaptureSnapshot())
 	if terr != nil {
 		logger.Warn(logComponent).Err(terr).Msg("scope window projection failed")
 	}

@@ -192,7 +192,7 @@ func (g *SessionInputBoundaryGuard) GetCallbacks() map[agentinterfaces.AgentCall
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-// adapter 不能 import swarm/runtime，常量值逐字对齐 _jiuwenswarm_cross_session）。
+// adapter 不能 import swarm/runtime，常量值逐字对齐 _uapclawswarm_cross_session）。
 // requestParamsOf 取请求 params（nil 安全；Params 是延迟解析的 RawMessage）。
 // Python: request.params 直接字典访问。
 // [Go 扩展] swarm/runtime 已有 parseRequestParams，但 server/adapter 直接

@@ -188,7 +188,7 @@ func (r *SessionMessagingRoute) ToWire() map[string]any {
 const (
 	// SessionMessagingRouteExtraKey 路由经 DeepAgent run.context.extra 载运的键
 	// Python: session_messaging_toolkit.py:77 SESSION_MESSAGING_ROUTE_EXTRA_KEY
-	SessionMessagingRouteExtraKey = "jiuwenswarm.session_messaging_route.v1"
+	SessionMessagingRouteExtraKey = "uapclawswarm.session_messaging_route.v1"
 
 	// sessionMessagingToolsPriority 提示词节优先级
 	// Python: prompt/priority_registry.py:49 SystemPromptPriority.SESSION_TOOLS

@@ -119,6 +119,8 @@ type DeepAdapter struct {
 	// sessionInputGuard 补充输入守卫（SessionInputGuard 全状态机；惰性创建，
 	// owner=本适配器 instance——deliver 链 require_open_input 消费）。
 	sessionInputGuard *SessionInputGuard
+	// sessionInputBoundaryGuard 输入边界守卫（priority=1000，剔除失败发布）。
+	sessionInputBoundaryGuard *SessionInputBoundaryGuard
 	// interactionOutputHandoff 上一次输出的排空屏障（宿主自持，不碰 Core 私有字段）。
 	// Python: interface_deep.py:16029 _interaction_output_handoff
 	interactionOutputHandoff *outputHandoff
@@ -194,6 +196,16 @@ type DeepAdapter struct {
 	// map 视为不可变；读侧统一走 snapshot 助手。这样 reload 与请求并发时不会出现
 	// "一边 range 一边写 map" 的 fatal。
 	stateMu sync.RWMutex
+	// railMu 保护 skillEvolutionRail / evolutionInterruptRail 的引用读写（M-02）。
+	// 背景：这两个字段在模式切换/关闭演进栈时被置 nil（unconfigureActiveEvolutionRails、
+	// refreshActiveEvolutionRailRefs、code_adapter.go），而演进 watcher 的 goroutine
+	// 会在循环里反复读它 —— 判空与解引用之间被置 nil 就是 nil 解引用，后台 goroutine
+	// panic 会直接终止进程。读写统一走 railMu，读侧取快照后全程用局部变量。
+	railMu sync.RWMutex
+	// evolutionWatcherMu 保护 evolutionWatchers（M-02）
+	evolutionWatcherMu sync.Mutex
+	// evolutionWatchers 在途演进 watcher 的取消表：key 为 sessionID+requestID
+	evolutionWatchers map[string]context.CancelFunc
 	// model Model 实例
 	model *llm.Model
 	// modelClientConfig 模型客户端配置
@@ -240,6 +252,10 @@ type DeepAdapter struct {
 	contextAssembleMode string
 	// contextProcessorRail 上下文处理护栏
 	contextProcessorRail sainterfaces.AgentRail
+	// metisContextEvolveRail Metis 任务记忆 rail（react.evolution.metis opt-in，默认关闭）
+	metisContextEvolveRail *evolution.MetisContextEvolveRail
+	// metisContextEvolveRailKey 当前持有 Metis rail 的进程级缓存键
+	metisContextEvolveRailKey metisRailCacheKey
 	// runtimePromptRail 运行时提示词护栏
 	// ✅ 已回填：RuntimePromptRail（对齐 Python: _runtime_prompt_rail: RuntimePromptRail | None）
 	runtimePromptRail *commrails.RuntimePromptRail
@@ -500,6 +516,71 @@ func ResetPersistentCheckpointer() {
 // Python: def set_skill_manager(self, skill_manager: SkillManager) -> None: self._skill_manager = skill_manager
 func (d *DeepAdapter) SetSkillManager(skillMgr *skill.SkillManager) {
 	d.skillManager = skillMgr
+}
+
+// skillEvolutionRailSnapshot 取技能演进 rail 快照（M-02）。
+//
+// 读侧统一走这里：取一次快照后全程用局部变量，不要在循环里反复读字段
+// —— 字段可能在两次读之间被置 nil（模式切换/关闭演进栈），构成 TOCTOU。
+func (d *DeepAdapter) skillEvolutionRailSnapshot() *evolution.SkillEvolutionRail {
+	d.railMu.RLock()
+	defer d.railMu.RUnlock()
+	return d.skillEvolutionRail
+}
+
+// setSkillEvolutionRail 设置技能演进 rail 引用（M-02，写侧统一走这里）。
+func (d *DeepAdapter) setSkillEvolutionRail(rail *evolution.SkillEvolutionRail) {
+	d.railMu.Lock()
+	d.skillEvolutionRail = rail
+	d.railMu.Unlock()
+}
+
+// evolutionInterruptRailSnapshot 取演进中断 rail 快照（M-02）。
+func (d *DeepAdapter) evolutionInterruptRailSnapshot() *evolution.EvolutionInterruptRail {
+	d.railMu.RLock()
+	defer d.railMu.RUnlock()
+	return d.evolutionInterruptRail
+}
+
+// setEvolutionInterruptRail 设置演进中断 rail 引用（M-02）。
+func (d *DeepAdapter) setEvolutionInterruptRail(rail *evolution.EvolutionInterruptRail) {
+	d.railMu.Lock()
+	d.evolutionInterruptRail = rail
+	d.railMu.Unlock()
+}
+
+// registerEvolutionWatcher 登记一个在途演进 watcher，返回注销函数（M-02）。
+func (d *DeepAdapter) registerEvolutionWatcher(key string, cancel context.CancelFunc) func() {
+	d.evolutionWatcherMu.Lock()
+	if d.evolutionWatchers == nil {
+		d.evolutionWatchers = make(map[string]context.CancelFunc)
+	}
+	d.evolutionWatchers[key] = cancel
+	d.evolutionWatcherMu.Unlock()
+	return func() {
+		d.evolutionWatcherMu.Lock()
+		delete(d.evolutionWatchers, key)
+		d.evolutionWatcherMu.Unlock()
+	}
+}
+
+// cancelAllEvolutionWatchers 取消全部在途演进 watcher（M-02）。
+//
+// 对齐 Python：关闭演进栈（skill_evolution=false）时取消所有 watcher task。
+// Go 侧 goroutine 无法被强杀——只能通过 ctx 取消（cancel 函数来自
+// context.WithCancel），watcher 在下一轮 select/Receive 时退出。
+func (d *DeepAdapter) cancelAllEvolutionWatchers() {
+	d.evolutionWatcherMu.Lock()
+	cancels := make([]context.CancelFunc, 0, len(d.evolutionWatchers))
+	for _, c := range d.evolutionWatchers {
+		if c != nil {
+			cancels = append(cancels, c)
+		}
+	}
+	d.evolutionWatcherMu.Unlock()
+	for _, c := range cancels {
+		c()
+	}
 }
 
 // SetSendPushFunc 设置推送函数，由 AgentServer 创建适配器后注入。
@@ -999,6 +1080,11 @@ func (d *DeepAdapter) CreateInstance(ctx context.Context, configMap map[string]a
 		return fmt.Errorf("CreateDeepAgent 失败: %w", createErr)
 	}
 	d.instance = agent
+	// 补充输入两守卫随 Rails 构造期注入（AddRail 追加会被 bridge 丢弃）：
+	// 此处把 guard 绑定到真实 owner 实例，deliver 链 require_open_input 消费。
+	if d.sessionInputGuard != nil {
+		d.sessionInputGuard.BindOwner(agent, d)
+	}
 
 	// 对齐 Python: setattr(self._instance, "_jiuwenswarm_project_dir", ...)
 	d.instance.SetUapswarmProjectDir(d.uapswarmProjectDir)
@@ -1562,6 +1648,7 @@ func (d *DeepAdapter) ProcessMessageImpl(ctx context.Context, req *schema.AgentR
 	// Python: result = await Runner.run_agent(agent=self._instance, inputs=inputs)
 	var result map[string]any
 	var runErr error
+	commitRound := false
 	func() {
 		defer func() {
 			// 步骤 20: finally 清理
@@ -1587,11 +1674,15 @@ func (d *DeepAdapter) ProcessMessageImpl(ctx context.Context, req *schema.AgentR
 				WaitingForUser: false,
 				Completion:     completionReceipt,
 			})
+			if commitRound && !isAttachOnlySubscription(req.Params) {
+				d.commitRoundState(sessionID)
+			}
 		}()
 		// 步骤 18: 抢租约 + 投递输入，把租约帧聚合成响应载荷。
 		// Python: interface_deep.py:18457-18560 —— 非流式同样先 attach 再 send_input。
 		var opened interactionOpenResult
 		opened, runErr = d.openInteractionStream(ctx, req, inputs, sessionID)
+		commitRound = runErr == nil && (opened.controlFrame != nil || opened.rawCh != nil)
 		if runErr == nil && opened.controlFrame != nil {
 			// goal op 提前结束（confirm_required / error）：直接作为响应载荷。
 			// Python: interface_deep.py:18480-18560
@@ -1998,6 +2089,9 @@ func (d *DeepAdapter) ProcessMessageStreamImpl(ctx context.Context, req *schema.
 	if opened.controlFrame != nil {
 		// goal op 提前结束（confirm_required / error）：只发这一帧。
 		// Python: interface_deep.py:19842-19875
+		if !isTeamAttachOnlySubscription(req.Params) {
+			d.commitRoundState(sessionID)
+		}
 		d.unmarkSessionActive(sessionID)
 		ch := make(chan *schema.AgentResponseChunk, 1)
 		ch <- schema.NewAgentResponseChunk(req.RequestID, req.ChannelID, opened.controlFrame,
@@ -2034,6 +2128,9 @@ func (d *DeepAdapter) ProcessMessageStreamImpl(ctx context.Context, req *schema.
 		status := "success"
 		waitingForUser := false
 		defer func() {
+			if !isTeamAttachOnlySubscription(req.Params) {
+				d.commitRoundState(sessionID)
+			}
 			d.unmarkSessionActive(sessionID)
 			// 轮结束（对齐 interface.py:3957 / :4348 forks.turn_ended）。
 			// 流式终态由流内事件决定：chat.error → error、ctx 取消 → cancelled。
@@ -2314,10 +2411,17 @@ func (d *DeepAdapter) ProcessMessageStreamImpl(ctx context.Context, req *schema.
 		//   self._evolution_watcher_tasks.add(task)
 		// Python: if self._skill_evolution_rail is not None 		//   and self._skill_evolution_rail.signal_trigger 		//   and not self._skill_evolution_rail.auto_save:   (interface_deep.py:20525-20528)
 		// 个人 rail 新版恒 signal_trigger=False → 门恒 False（形态位，偏差 D-15.24d-3）。
-		if d.skillEvolutionRail != nil &&
-			d.skillEvolutionRail.SignalTrigger() && !d.skillEvolutionRail.AutoSave() {
+		// M-02：先取快照再用（判空与解引用之间 rail 可能被置 nil）；
+		// 用 context.WithCancel 派生可取消 ctx 并登记，供关闭演进栈时取消。
+		if rail := d.skillEvolutionRailSnapshot(); rail != nil &&
+			rail.SignalTrigger() && !rail.AutoSave() {
+			watchCtx, watchCancel := context.WithCancel(ctx)
+			key := sessionID + "|" + req.RequestID
+			unregister := d.registerEvolutionWatcher(key, watchCancel)
 			go func() {
-				_ = d.watchEvolutionAndPush(ctx, sessionID, req.ChannelID, req.RequestID)
+				defer unregister()
+				defer watchCancel()
+				_ = d.watchEvolutionAndPush(watchCtx, sessionID, req.ChannelID, req.RequestID)
 				d.onEvolutionWatcherDone(sessionID)
 			}()
 		}
@@ -2780,7 +2884,7 @@ func (d *DeepAdapter) SetInstanceForTest(agent *harness.DeepAgent) {
 // 与 SetInstanceForTest 同类：生产路径经 ensureActiveEvolutionRailsRegistered 装配；
 // 集成测试需要预置 MockLLM rail 时使用。
 func (d *DeepAdapter) SetSkillEvolutionRailForTest(rail *evolution.SkillEvolutionRail) {
-	d.skillEvolutionRail = rail
+	d.setSkillEvolutionRail(rail)
 }
 
 // SetModelForTest 注入测试用模型与模型缓存（仅测试用）。
@@ -2794,7 +2898,7 @@ func (d *DeepAdapter) SetConfigSnapshotsForTest(configCache, configBase map[stri
 // GetSkillEvolutionRailForTest 取回 ensure/configure 链自建的演进 rail（仅测试用）。
 // 集成测试经 CreateInstance 走生产 ensure 链后引用该 rail 驱动工具链。
 func (d *DeepAdapter) GetSkillEvolutionRailForTest() *evolution.SkillEvolutionRail {
-	return d.skillEvolutionRail
+	return d.skillEvolutionRailSnapshot()
 }
 
 // StartTeamEvolutionWatcherForTest 启动团队演进 watcher（仅测试用）。
@@ -2881,6 +2985,7 @@ func (d *DeepAdapter) PendingInteractions(sessionID string) ([]map[string]any, e
 //
 //	Python: 1. await self._close_a2x_client()
 func (d *DeepAdapter) Cleanup() error {
+	defer d.releaseMetisContextEvolveRail()
 	// 步骤 1: 关闭 a2x 客户端
 	_ = d.closeA2xClient()
 
@@ -4339,6 +4444,12 @@ func (d *DeepAdapter) getCurrentAgentRails(config map[string]any, configBase map
 	}
 	if d.permissionRail != nil {
 		railsList = append(railsList, d.permissionRail)
+	}
+	if d.sessionInputGuard != nil {
+		railsList = append(railsList, d.sessionInputGuard)
+	}
+	if d.sessionInputBoundaryGuard != nil {
+		railsList = append(railsList, d.sessionInputBoundaryGuard)
 	}
 
 	logger.Info(logComponent).Int("rails_count", len(railsList)).Msg("getCurrentAgentRails completed")
