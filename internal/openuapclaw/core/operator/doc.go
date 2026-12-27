@@ -23,6 +23,10 @@
 //	├── memory_call/
 //	│   ├── doc.go        # 子包文档
 //	│   └── memory_call_operator.go # MemoryCallOperator（记忆调用操作器）
+//	├── context_evolve_call/
+//	│   ├── doc.go        # 子包文档
+//	│   ├── base.go       # UpdatePolicy + ContextEvolveOperator（语境演进预览算子）
+//	│   └── metis.go      # MetisContextEvolveOperator（Metis 任务记忆策略）
 //	└── skill_call/
 //	    ├── doc.go        # 子包文档
 //	    └── skill_experience_operator.go # SkillExperienceOperator（技能经验操作器）
