@@ -1,0 +1,185 @@
+package adapter
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	swarmtools "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/tools"
+	team "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/team"
+	swarmsymphony "github.com/uapclaw/uapclaw-go/internal/swarm/runtime/symphony"
+)
+
+// ──────────────────────────── 常量 ────────────────────────────
+
+var forbiddenSymphonyArtifactFields = map[string]bool{
+	"artifact_path": true,
+	"artifact_root": true,
+	"target_dir":    true,
+	"target_path":   true,
+	"output_dir":    true,
+	"output_path":   true,
+	"output_root":   true,
+	"package_dir":   true,
+	"package_path":  true,
+}
+
+var allowedTransportContextFields = map[string]bool{
+	"project_dir":  true,
+	"cwd":          true,
+	"trusted_dirs": true,
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+
+func (d *DeepAdapter) handleSymphonyExperienceAnswer(ctx context.Context, requestID string, answers []ApprovalAnswer, params map[string]any) map[string]any {
+	if params == nil {
+		return map[string]any{"accepted": false, "resolved": false, "reason": "client_path_rejected"}
+	}
+	meta := evolutionMetaFromParams(params)
+	if containsClientArtifactField(params) {
+		return map[string]any{"accepted": false, "resolved": false, "reason": "client_path_rejected"}
+	}
+	recipeIDValue := meta["recipe_id"]
+	if recipeIDValue == nil || toStringSymphony(recipeIDValue) == "" {
+		recipeIDValue = params["recipe_id"]
+	}
+	var versionValue any
+	if value, exists := meta["recipe_version"]; exists {
+		versionValue = value
+	} else {
+		versionValue = params["recipe_version"]
+	}
+	recipeID, recipeVersion, err := swarmsymphony.ParseRecipeReference(recipeIDValue, versionValue)
+	if err != nil {
+		return map[string]any{"accepted": false, "resolved": false, "reason": err.Error()}
+	}
+	service := swarmtools.GetSwarmSymphonyService()
+	if service == nil {
+		return map[string]any{"accepted": false, "resolved": false, "reason": "service_unavailable"}
+	}
+	if !answersSelectOption(answers, []string{"安装", "install"}) {
+		service.DeferCandidate(recipeID, recipeVersion)
+		return map[string]any{
+			"accepted":       true,
+			"resolved":       true,
+			"installed":      false,
+			"deferred":       true,
+			"recipe_id":      recipeID,
+			"recipe_version": recipeVersion,
+			"request_id":     requestID,
+		}
+	}
+	packageID := strings.TrimSpace(toStringSymphony(params["package_id"]))
+	integrity := strings.TrimSpace(toStringSymphony(params["integrity"]))
+	var manager swarmsymphony.SkillInstallManager
+	if d.skillManager != nil {
+		manager = d.skillManager
+	}
+	receipt := service.InstallCandidate(ctx, requestID, recipeID, recipeVersion, packageID, integrity, manager)
+	installed, _ := receipt["installed"].(bool)
+	newlyInstalled, _ := receipt["newly_installed"].(bool)
+	if installed && newlyInstalled {
+		refreshWarnings := make([]string, 0)
+		if refreshErr := d.RefreshSkillRails(ctx); refreshErr != nil {
+			refreshWarnings = append(refreshWarnings, "agent_skill_rails")
+			logger.Warn(logComponent).Err(refreshErr).Msg("[JiuWenSwarmDeepAdapter] Agent Skill rail refresh failed")
+		}
+		// team skill views 刷新（Go 无错误返回，按跨 manager 遍历重载）
+		team.ReloadTeamSkillViewsAcrossManagers(ctx, "")
+		if graphResult := service.StartRefreshGraph(ctx, false); graphResult == nil {
+			refreshWarnings = append(refreshWarnings, "static_skill_graph")
+			logger.Warn(logComponent).Msg("[JiuWenSwarmDeepAdapter] Skill Graph refresh failed")
+		} else if success, ok := graphResult["success"].(bool); ok && !success {
+			refreshWarnings = append(refreshWarnings, "static_skill_graph")
+			logger.Warn(logComponent).Str("detail", toStringSymphony(graphResult["detail"])).Msg("[JiuWenSwarmDeepAdapter] Skill Graph refresh failed")
+		}
+		if len(refreshWarnings) > 0 {
+			copied := make(map[string]any, len(receipt)+1)
+			for key, value := range receipt {
+				copied[key] = value
+			}
+			copied["refresh_warnings"] = refreshWarnings
+			receipt = copied
+		}
+	}
+	result := map[string]any{"accepted": true, "resolved": true}
+	for key, value := range receipt {
+		result[key] = value
+	}
+	return result
+}
+
+func evolutionMetaFromParams(params map[string]any) map[string]any {
+	if params == nil {
+		return map[string]any{}
+	}
+	for _, key := range []string{"evolution_meta", "_evolution_meta"} {
+		if raw, ok := params[key].(map[string]any); ok {
+			copied := make(map[string]any, len(raw))
+			for k, v := range raw {
+				copied[k] = v
+			}
+			return copied
+		}
+	}
+	return map[string]any{}
+}
+
+func containsClientArtifactField(params map[string]any) bool {
+	return containsArtifactValue(params, true)
+}
+
+func containsArtifactValue(value any, topLevel bool) bool {
+	switch typed := value.(type) {
+	case map[string]any:
+		for rawKey, item := range typed {
+			key := strings.ReplaceAll(strings.ToLower(strings.TrimSpace(fmt.Sprintf("%v", rawKey))), "-", "_")
+			if topLevel && allowedTransportContextFields[key] {
+				continue
+			}
+			if forbiddenSymphonyArtifactFields[key] || containsArtifactValue(item, false) {
+				return true
+			}
+		}
+	case []any:
+		for _, item := range typed {
+			if containsArtifactValue(item, false) {
+				return true
+			}
+		}
+	case []map[string]any:
+		for _, item := range typed {
+			if containsArtifactValue(item, false) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func answersSelectOption(answers []ApprovalAnswer, labels []string) bool {
+	normalized := make(map[string]bool, len(labels))
+	for _, label := range labels {
+		normalized[strings.ToLower(strings.TrimSpace(label))] = true
+	}
+	for _, answer := range answers {
+		for _, option := range answer.SelectedOptions {
+			if normalized[strings.ToLower(strings.TrimSpace(option))] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func toStringSymphony(value any) string {
+	if value == nil {
+		return ""
+	}
+	if text, ok := value.(string); ok {
+		return text
+	}
+	return fmt.Sprintf("%v", value)
+}

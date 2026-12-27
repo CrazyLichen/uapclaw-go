@@ -628,3 +628,62 @@ func copyTreeMerge(source string, target string) error {
 	}
 	return nil
 }
+
+// ReloadTeamSkillViews 重载当前 manager 上活跃 Team Live Agent 的技能视图。
+// 对齐 Python: TeamManager.reload_team_skill_views (team_manager.py:2676-2716)
+func (m *TeamManager) ReloadTeamSkillViews(ctx context.Context, sessionID string) int {
+	m.mu.Lock()
+	sessions := make([]string, 0)
+	if sessionID == "" {
+		for s := range m.teamLiveRails {
+			sessions = append(sessions, s)
+		}
+	} else {
+		sessions = append(sessions, sessionID)
+	}
+	snapshots := make([][]LiveRailEntry, 0, len(sessions))
+	for _, s := range sessions {
+		entries := append([]LiveRailEntry(nil), m.teamLiveRails[s]...)
+		snapshots = append(snapshots, entries)
+	}
+	m.mu.Unlock()
+	skillUseRailType := reflect.TypeOf(&skills.SkillUseRail{})
+	visited := map[interfaces.DeepAgentInterface]bool{}
+	reloaded := 0
+	for _, entries := range snapshots {
+		for _, entry := range entries {
+			if entry.Agent == nil || visited[entry.Agent] {
+				continue
+			}
+			visited[entry.Agent] = true
+			for _, rail := range entry.Agent.FindRailsByType(skillUseRailType) {
+				reloader, ok := rail.(interface {
+					ReloadSkills(ctx context.Context) error
+				})
+				if !ok {
+					continue
+				}
+				if err := reloader.ReloadSkills(ctx); err != nil {
+					logger.Warn(logComponent).Err(err).Msg("[TeamManager] team skill rail reload failed")
+					continue
+				}
+				reloaded++
+			}
+		}
+	}
+	logger.Info(logComponent).
+		Str("session_id", sessionID).
+		Int("reload_count", reloaded).
+		Msg("[TeamManager] reloaded team skill views")
+	return reloaded
+}
+
+// ReloadTeamSkillViewsAcrossManagers 跨所有 channel TeamManager 重载活跃技能视图。
+// 对齐 Python: reload_team_skill_views_across_managers (team_manager.py:4179-4188)
+func ReloadTeamSkillViewsAcrossManagers(ctx context.Context, sessionID string) int {
+	reloaded := 0
+	for _, mgr := range GetAllTeamManagers() {
+		reloaded += mgr.ReloadTeamSkillViews(ctx, sessionID)
+	}
+	return reloaded
+}

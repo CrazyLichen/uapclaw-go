@@ -2599,9 +2599,15 @@ func (d *DeepAdapter) HandleUserAnswer(ctx context.Context, req *schema.AgentReq
 
 	// 步骤 4: resolved 默认 false
 	resolved := false
+	var responsePayload map[string]any
 
 	// 步骤 5-7: 按 request_id 前缀分发
 	switch {
+	case strings.HasPrefix(requestID, "symphony_experience_"):
+		responsePayload = d.handleSymphonyExperienceAnswer(ctx, requestID, parsedAnswers, params)
+		if value, ok := responsePayload["resolved"].(bool); ok {
+			resolved = value
+		}
 	case strings.HasPrefix(requestID, "team_skill_evolve_"):
 		// ✅ P4 已回填：handle_team_skill_evolve_approval 依赖 TeamSkillEvolutionRail
 		sid := ""
@@ -2623,8 +2629,12 @@ func (d *DeepAdapter) HandleUserAnswer(ctx context.Context, req *schema.AgentReq
 	}
 
 	// 步骤 8: 构造响应
+	payload := map[string]any{"accepted": true, "resolved": resolved}
+	if responsePayload != nil {
+		payload = responsePayload
+	}
 	return schema.NewAgentResponse(req.RequestID, req.ChannelID,
-		schema.WithPayload(map[string]any{"accepted": true, "resolved": resolved}),
+		schema.WithPayload(payload),
 	), nil
 }
 
