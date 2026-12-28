@@ -251,14 +251,16 @@ func (s *SessionMessagingE2ESuite) Test03_会话补充输入steer() {
 	// 等工具调用出现（守卫在工具执行窗口 open）后立刻插话。
 	const activeToken = "STEER-ACTIVE-7319"
 	var (
-		steerSent       bool
-		steerReqID      = "sm-steer-inject-1"
-		acceptedSeen    bool
-		streamBound     bool
-		activeTokenSeen bool
-		finalSeen       bool
-		chatErr         string
-		finalText       string
+		steerSent         bool
+		steerReqID        = "sm-steer-inject-1"
+		acceptedSeen      bool
+		streamBound       bool
+		activeTokenSeen   bool
+		finalSeen         bool
+		chatErr           string
+		finalText         string
+		inputBoundarySeen bool
+		appliedPhaseSeen  bool
 	)
 	deadline := time.Now().Add(4 * time.Minute)
 	for time.Now().Before(deadline) && !finalSeen {
@@ -289,6 +291,21 @@ func (s *SessionMessagingE2ESuite) Test03_会话补充输入steer() {
 					streamBound = payloadString(frame, "input_boundary") == "stream"
 					s.T().Logf("steer accepted: boundary=%q delivery=%q", payloadString(frame, "input_boundary"), payloadString(frame, "input_delivery"))
 				}
+			case "chat.input_received":
+				payload, _ := frame["payload"].(map[string]any)
+				if got, _ := payload["input_request_id"].(string); got == steerReqID {
+					inputBoundarySeen = true
+					s.T().Logf("steer input_received: req=%s content=%q", got, payload["content"])
+				}
+			case "chat.output_phase":
+				payload, _ := frame["payload"].(map[string]any)
+				ids := smStringSlice(payload["applied_input_ids"])
+				for _, id := range ids {
+					if id == steerReqID {
+						appliedPhaseSeen = true
+						s.T().Logf("steer output_phase applied: phase=%v ids=%v", payload["output_phase_id"], ids)
+					}
+				}
 			case "chat.final":
 				finalText += extractFinalText(frame)
 				finalSeen = true
@@ -306,6 +323,8 @@ func (s *SessionMessagingE2ESuite) Test03_会话补充输入steer() {
 	s.Require().True(steerSent, "应检测到 bash 工具调用并发送 steer")
 	s.Require().True(acceptedSeen, "steer 应收到 runtime.accepted")
 	s.Require().True(streamBound, "活跃轮 steer 的 runtime.accepted 应带 input_boundary=stream")
+	s.Require().True(inputBoundarySeen, "活跃轮 steer 应收到 chat.input_received 输入边界帧")
+	s.Require().True(appliedPhaseSeen, "steer 被下一轮模型调用消费时应出现带 applied_input_ids 的 chat.output_phase 帧")
 	s.Require().True(activeTokenSeen, "最终输出应吸收 steer 令牌；final=%q", finalText)
 	_ = frameCh
 	_ = readErrCh
@@ -909,4 +928,21 @@ func smToolResultOf(payload map[string]any) smToolResult {
 		}
 	}
 	return res
+}
+
+// smStringSlice 把 payload 里的 []any/[]string 归一成字符串切片。
+func smStringSlice(raw any) []string {
+	switch v := raw.(type) {
+	case []string:
+		return v
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, item := range v {
+			if s, ok := item.(string); ok {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	return nil
 }

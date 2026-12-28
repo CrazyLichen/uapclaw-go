@@ -2113,6 +2113,10 @@ func (d *DeepAdapter) ProcessMessageStreamImpl(ctx context.Context, req *schema.
 		return ch, nil
 	}
 
+	// 输入边界时间戳：捕获在本轮流式处理入口（chat.output_phase.input_timestamp）。
+	// Python: interface_deep.py:19104 input_timestamp_ms = time.time() * 1000
+	streamInputTimestampMs := float64(time.Now().UnixMilli())
+
 	// goroutine 从 rawCh 读取，parseStreamChunk 转换，写入 outCh
 	outCh := make(chan *schema.AgentResponseChunk, 64)
 
@@ -2158,6 +2162,14 @@ func (d *DeepAdapter) ProcessMessageStreamImpl(ctx context.Context, req *schema.
 		// harness 投影共用；见 deep_adapter_parse_stream_chunk.go）：
 		// usage 累加器 / askUser 去重集合 / has_streamed_content / 累积文本与推理。
 		st := newStreamParseState()
+		streamGate := newSessionOutputStreamGate(req.RequestID, d.sessionInputGuard)
+		emitChunk := func(payload map[string]any) {
+			if payload == nil {
+				return
+			}
+			payload = streamGate.noteChatPayload(payload, false)
+			outCh <- schema.NewAgentResponseChunk(req.RequestID, req.ChannelID, payload)
+		}
 
 		for raw := range rawCh {
 			// 值/指针双分支（对齐 deep_adapter_team.go T-01 遗留点 C 的修复模式）：
@@ -2209,6 +2221,14 @@ func (d *DeepAdapter) ProcessMessageStreamImpl(ctx context.Context, req *schema.
 			}
 
 			switch chunkType {
+			case "session_input_received", "session_output_phase":
+				// 会话输入/输出相位标记：翻译为前端 chat.* 事件并更新流门控。
+				// Python: interface_deep.py:20174-20192
+				if marker := streamGate.handleMarker(chunkType, payload, streamInputTimestampMs); marker != nil {
+					emitChunk(marker)
+				}
+				continue
+
 			case "llm_usage", "llm_reasoning", "llm_output":
 				// 三类跨块累加块：15.18 提取至 parseAccumulatingChunk（deep_adapter_parse_stream_chunk.go），
 				// 与 external harness 投影共用；步骤逐行搬移，行为不变。
@@ -2220,19 +2240,19 @@ func (d *DeepAdapter) ProcessMessageStreamImpl(ctx context.Context, req *schema.
 						text, _ := frame["content"].(string)
 						d.noteRoundVisibleText(text)
 					}
-					outCh <- schema.NewAgentResponseChunk(req.RequestID, req.ChannelID, frame)
+					emitChunk(frame)
 				}
 
 			case "answer":
 				// Python: if chunk_type == "answer": 先 flush 累积，再调用 _parse_stream_chunk
 				if text, ok := st.flushAccumulatedText(); ok {
-					outCh <- schema.NewAgentResponseChunk(req.RequestID, req.ChannelID, map[string]any{
+					emitChunk(map[string]any{
 						"event_type": "chat.delta",
 						"content":    text,
 					})
 				}
 				if reasoning, ok := st.flushAccumulatedReasoning(); ok {
-					outCh <- schema.NewAgentResponseChunk(req.RequestID, req.ChannelID, map[string]any{
+					emitChunk(map[string]any{
 						"event_type": "chat.reasoning",
 						"content":    reasoning,
 					})
@@ -2253,7 +2273,7 @@ func (d *DeepAdapter) ProcessMessageStreamImpl(ctx context.Context, req *schema.
 					// user→goal 切换处补分气泡 final，否则两个答案糊进同一气泡。
 					// Python: interface_deep.py:15574 _begin_visible_chat_content
 					if boundary := d.beginVisibleChatContent(req, true); boundary != nil {
-						outCh <- schema.NewAgentResponseChunk(req.RequestID, req.ChannelID, boundary)
+						emitChunk(boundary)
 					}
 					// 目标完成卡片幂等落盘（覆盖所有 goal.updated 来源）。
 					// Python: interface_deep.py:17677 _record_goal_completed_history_if_needed
@@ -2275,19 +2295,19 @@ func (d *DeepAdapter) ProcessMessageStreamImpl(ctx context.Context, req *schema.
 								paramsString(parseParams(req.Params), "mode", ""), goalPayload)
 						}
 					}
-					outCh <- schema.NewAgentResponseChunk(req.RequestID, req.ChannelID, adapted)
+					emitChunk(adapted)
 				}
 
 			default:
 				// flush 累积（对齐 Python: 先 emit 再置空）
 				if text, ok := st.flushAccumulatedText(); ok {
-					outCh <- schema.NewAgentResponseChunk(req.RequestID, req.ChannelID, map[string]any{
+					emitChunk(map[string]any{
 						"event_type": "chat.delta",
 						"content":    text,
 					})
 				}
 				if reasoning, ok := st.flushAccumulatedReasoning(); ok {
-					outCh <- schema.NewAgentResponseChunk(req.RequestID, req.ChannelID, map[string]any{
+					emitChunk(map[string]any{
 						"event_type": "chat.reasoning",
 						"content":    reasoning,
 					})
@@ -2309,7 +2329,7 @@ func (d *DeepAdapter) ProcessMessageStreamImpl(ctx context.Context, req *schema.
 					// user→goal 切换处补分气泡 final，否则两个答案糊进同一气泡。
 					// Python: interface_deep.py:15574 _begin_visible_chat_content
 					if boundary := d.beginVisibleChatContent(req, true); boundary != nil {
-						outCh <- schema.NewAgentResponseChunk(req.RequestID, req.ChannelID, boundary)
+						emitChunk(boundary)
 					}
 					// 目标完成卡片幂等落盘（覆盖所有 goal.updated 来源）。
 					// Python: interface_deep.py:17677 _record_goal_completed_history_if_needed
@@ -2331,14 +2351,14 @@ func (d *DeepAdapter) ProcessMessageStreamImpl(ctx context.Context, req *schema.
 								paramsString(parseParams(req.Params), "mode", ""), goalPayload)
 						}
 					}
-					outCh <- schema.NewAgentResponseChunk(req.RequestID, req.ChannelID, adapted)
+					emitChunk(adapted)
 				}
 			}
 		}
 
 		// flush 残留 accumulatedText/accumulatedReasoning
 		if text, ok := st.flushAccumulatedText(); ok {
-			outCh <- schema.NewAgentResponseChunk(req.RequestID, req.ChannelID, map[string]any{
+			emitChunk(map[string]any{
 				"event_type": "chat.final",
 				"content":    text,
 			})
@@ -2401,7 +2421,7 @@ func (d *DeepAdapter) ProcessMessageStreamImpl(ctx context.Context, req *schema.
 					}
 				}
 			}
-			outCh <- schema.NewAgentResponseChunk(req.RequestID, req.ChannelID, usageSummary)
+			emitChunk(usageSummary)
 		}
 
 		// 演化监视器启动

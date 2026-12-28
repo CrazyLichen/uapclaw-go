@@ -743,6 +743,11 @@ func isFullPayloadEvent(eventName string) bool {
 		// 25.6 补充输入：前端需读 payload.input_boundary/input_delivery 区分
 		// 活跃轮插话（stream）与空闲分流（chat）
 		"runtime.accepted": true,
+		// 25.6 补充输入相位：input_received 需 input_request_id/content/media，
+		// output_phase 需 output_phase_id/applied_input_ids/input_timestamp；
+		// 走 pure-text 会被剥成只剩 content，前端无法分段/落用户气泡
+		"chat.input_received": true,
+		"chat.output_phase":   true,
 
 		"heartbeat.relay":           true,
 		"context.usage":             true,
@@ -813,6 +818,27 @@ func extractPureTextPayload(msg *schema.Message, eventName string) map[string]an
 			payload["member_name"] = memberName
 		}
 		// cron 字段（对齐 Python L387-390）
+		// 结构字段透传白名单（对齐 Python _build_event_payload 纯文本分支）：
+		// 否则 chat.delta/final 的 output_phase_id / output_suppressed /
+		// output_order / timestamp 全丢，前端无法按相位忽略旧阶段输出。
+		for _, key := range []string{
+			"request_id", "turn_request_id", "execution_id", "final_mode", "segment_id",
+			"output_phase_id", "output_suppressed", "output_order", "timestamp",
+			"delivery_reconciled",
+			"message_origin", "session_message_id", "cross_session",
+			"team_name", "team_id",
+			"source", "proactive_type", "proactive_target", "proactive_rec_id",
+			"cron_session_stream",
+		} {
+			if v, ok := msg.Payload[key]; ok && v != nil {
+				payload[key] = v
+			}
+		}
+		if eventName == "chat.delta" || eventName == "chat.final" || eventName == "chat.reasoning" {
+			if agentTemplateName, ok := msg.Payload["agent_template_name"]; ok && agentTemplateName != nil {
+				payload["agent_template_name"] = agentTemplateName
+			}
+		}
 		if eventName == "chat.final" {
 			if cron, ok := msg.Payload["cron"]; ok {
 				if _, isDict := cron.(map[string]any); isDict {

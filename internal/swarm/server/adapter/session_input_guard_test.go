@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
+	sessioniface "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/interfaces"
 	agentinterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
 	agentschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness"
@@ -278,5 +280,98 @@ func TestStreamCompletionState(t *testing.T) {
 	loopSess.UpdateState(map[string]any{agentschema.InterruptionKey: nil})
 	if got := d.streamCompletionState(false); got != "completed" {
 		t.Errorf("清态后应 completed，实际 %s", got)
+	}
+}
+
+// guardCaptureSession 记录 Guard 写入的流事件（写盘前形态）。
+type guardCaptureSession struct {
+	sessioniface.SessionFacade
+	mu     sync.Mutex
+	events []map[string]any
+}
+
+// WriteStream 记录流事件。
+func (s *guardCaptureSession) WriteStream(_ context.Context, data any) error {
+	m, _ := data.(map[string]any)
+	s.mu.Lock()
+	s.events = append(s.events, m)
+	s.mu.Unlock()
+	return nil
+}
+
+// snapshot 返回事件副本。
+func (s *guardCaptureSession) snapshot() []map[string]any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]map[string]any(nil), s.events...)
+}
+
+// TestSessionInputGuard_输出相位发送条件 首次模型调用无 entries 也发 phase；
+// 有 entries 时即使已有 phase 仍重发新 phase（对齐 Python
+// `if entries or "session_output_phase" not in ctx.extra`）。
+func TestSessionInputGuard_输出相位发送条件(t *testing.T) {
+	agent := newGuardTestAgent()
+	guard := NewSessionInputGuard(agent, nil)
+	capture := &guardCaptureSession{}
+	cbc := agentinterfaces.NewAgentCallbackContext(agent,
+		&agentinterfaces.ModelCallInputs{ReactIteration: 1}, capture)
+	ctx := context.Background()
+
+	// 首次模型调用：无 supplement 也发 phase，applied_input_ids=[]
+	if err := guard.beforeModelCall(ctx, cbc); err != nil {
+		t.Fatal(err)
+	}
+	events := capture.snapshot()
+	if len(events) != 1 {
+		t.Fatalf("首次模型调用应发 1 条 session_output_phase，实际 %d", len(events))
+	}
+	if typ, _ := events[0]["type"].(string); typ != "session_output_phase" {
+		t.Fatalf("事件类型应为 session_output_phase，实际 %q", typ)
+	}
+	payload, _ := events[0]["payload"].(map[string]any)
+	phase1, _ := payload["output_phase_id"].(string)
+	if phase1 == "" {
+		t.Fatal("phase1 不应为空")
+	}
+	ids, ok := payload["applied_input_ids"].([]string)
+	if !ok || len(ids) != 0 {
+		t.Fatalf("首次 phase applied_input_ids 应为空切片，实际 %#v", payload["applied_input_ids"])
+	}
+	if got, _ := cbc.Extra()["session_output_phase"].(string); got != phase1 {
+		t.Fatalf("cbc.extra phase=%q，want %q", got, phase1)
+	}
+
+	// 同一 invoke 再次调用且无 entries：已有 phase → 不再发
+	if err := guard.beforeModelCall(ctx, cbc); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(capture.snapshot()); got != 1 {
+		t.Fatalf("无 entries 且 phase 已存在时不应重发，实际 %d 条", got)
+	}
+
+	// 有 entries：即使已有 phase 仍生成新 phase 并带 applied_input_ids
+	entry := hschema.NewQueuedSessionInput("补充文本", "req-steer-1")
+	entry.DisplayContent = "补充文本"
+	sessionInputLedger.Register(entry)
+	defer sessionInputLedger.Remove(entry)
+	cbc.SetExtra("session_input_parts", []string{"补充文本"})
+	if err := guard.beforeModelCall(ctx, cbc); err != nil {
+		t.Fatal(err)
+	}
+	events = capture.snapshot()
+	if len(events) != 2 {
+		t.Fatalf("entries 消费应重发 phase，实际共 %d 条", len(events))
+	}
+	payload2, _ := events[1]["payload"].(map[string]any)
+	phase2, _ := payload2["output_phase_id"].(string)
+	if phase2 == "" || phase2 == phase1 {
+		t.Fatalf("新 phase 应为新 id，phase1=%q phase2=%q", phase1, phase2)
+	}
+	ids2, _ := payload2["applied_input_ids"].([]string)
+	if len(ids2) != 1 || ids2[0] != "req-steer-1" {
+		t.Fatalf("applied_input_ids=%v，want [req-steer-1]", ids2)
+	}
+	if got, _ := cbc.Extra()["session_output_phase"].(string); got != phase2 {
+		t.Fatalf("cbc.extra phase 应更新为 %q，实际 %q", phase2, got)
 	}
 }

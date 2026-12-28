@@ -543,16 +543,19 @@ func (g *SessionInputGuard) beforeModelCall(ctx context.Context, cbc *agentinter
 		if deepest != nil {
 			cbc.SetExtra("session_input_message_route", deepest)
 		}
-		// 输出相位：前端区分"本轮输出属于哪批输入"
-		if _, exists := cbc.Extra()["session_output_phase"]; !exists {
-			phaseID := fmt.Sprintf("%x", time.Now().UnixNano())
-			cbc.SetExtra("session_output_phase", phaseID)
-			if g.sessionRef != nil {
-				_ = writeStreamNow(ctx, g.sessionRef, "session_output_phase", map[string]any{
-					"output_phase_id":   phaseID,
-					"applied_input_ids": appliedIDs(entries),
-				})
-			}
+	}
+	// 输出相位：前端区分"本轮输出属于哪批输入"。
+	// Python: if entries or "session_output_phase" not in ctx.extra:
+	// 首次模型调用即使无补充输入也发一帧（applied_input_ids=[]）；
+	// 每批 entries 被消费时重发新 phase（即使本次 invoke 已有 phase）。
+	if len(entries) > 0 || !extraHasKey(cbc, "session_output_phase") {
+		phaseID := fmt.Sprintf("%x", time.Now().UnixNano())
+		cbc.SetExtra("session_output_phase", phaseID)
+		if g.sessionRef != nil {
+			_ = writeStreamNow(ctx, g.sessionRef, "session_output_phase", map[string]any{
+				"output_phase_id":   phaseID,
+				"applied_input_ids": appliedIDs(entries),
+			})
 		}
 	}
 	// 准入窗口：未配置 max_iterations 恒开；配置了则迭代窗口内开
@@ -1022,6 +1025,18 @@ func routeHop(route map[string]any) int {
 }
 
 // appliedIDs 条目请求 id 列表。
+// extraHasKey cbc.Extra 是否含指定键（读侧 nil 安全）。
+func extraHasKey(cbc *agentinterfaces.AgentCallbackContext, key string) bool {
+	if cbc == nil {
+		return false
+	}
+	if cbc.Extra() == nil {
+		return false
+	}
+	_, ok := cbc.Extra()[key]
+	return ok
+}
+
 func appliedIDs(entries []*hschema.QueuedSessionInput) []string {
 	out := make([]string, 0, len(entries))
 	for _, entry := range entries {

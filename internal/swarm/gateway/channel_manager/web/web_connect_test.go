@@ -676,3 +676,37 @@ func TestWebChannel_Send_kbTaskEvent(t *testing.T) {
 	require.True(t, ok, "payload 应为对象: %v", frame)
 	require.Equal(t, "s1", payload["search_id"], "事件载荷应透传不被剥离")
 }
+
+// TestIsFullPayloadEvent_补输入相位标记 chat.input_received/chat.output_phase
+// 必须透传完整 payload（input_request_id/applied_input_ids/output_phase_id）。
+func TestIsFullPayloadEvent_补输入相位标记(t *testing.T) {
+	assert.True(t, isFullPayloadEvent("chat.input_received"))
+	assert.True(t, isFullPayloadEvent("chat.output_phase"))
+}
+
+// TestExtractPureTextPayload_输出相位抑制字段 chat.delta/final 纯文本路径必须
+// 保留 output_phase_id/output_suppressed/output_order/timestamp（前端按相位
+// 过滤旧阶段输出并与用户气泡排序）。
+func TestExtractPureTextPayload_输出相位抑制字段(t *testing.T) {
+	order := map[string]any{"request_id": "req-1", "sequence": 7}
+	msg := &schema.Message{
+		SessionID: "sess-1",
+		OK:        true,
+		Payload: map[string]any{
+			"content":           "旧阶段尾巴",
+			"output_phase_id":   "ph-1",
+			"output_suppressed": true,
+			"output_order":      order,
+			"timestamp":         float64(1700000000000),
+			"turn_request_id":   "req-1",
+		},
+	}
+	payload := extractPureTextPayload(msg, "chat.delta")
+	assert.Equal(t, "sess-1", payload["session_id"])
+	assert.Equal(t, "旧阶段尾巴", payload["content"])
+	assert.Equal(t, "ph-1", payload["output_phase_id"])
+	assert.Equal(t, true, payload["output_suppressed"])
+	assert.Equal(t, order, payload["output_order"])
+	assert.Equal(t, float64(1700000000000), payload["timestamp"])
+	assert.Equal(t, "req-1", payload["turn_request_id"])
+}

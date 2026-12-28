@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	pathutil "github.com/uapclaw/uapclaw-go/internal/common/utils/path"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
 )
 
@@ -161,5 +162,72 @@ func TestAppendHistoryRecord_ChannelMetadata(t *testing.T) {
 	}
 	if cm["chat_id"] != "c1" {
 		t.Fatalf("channel_metadata 内容不符: %+v", cm)
+	}
+}
+
+// TestRecordStreamInputBoundaryHistory 补充输入边界事件落 user 历史：
+// request_id 取 input_request_id、extra 带 is_supplemental_input 与跨会话/媒体键。
+// 对齐 Python interface.py:4677 _persist_input_boundary。
+func TestRecordStreamInputBoundaryHistory(t *testing.T) {
+	origDataDir, hadDataDir := os.LookupEnv(pathutil.EnvDataDir)
+	dataDir := t.TempDir()
+	t.Cleanup(func() {
+		session.FlushMetadataQueue(5.0)
+		session.FlushHistoryQueue(5.0)
+		if hadDataDir {
+			_ = os.Setenv(pathutil.EnvDataDir, origDataDir)
+		} else {
+			_ = os.Unsetenv(pathutil.EnvDataDir)
+		}
+		pathutil.ResetCache()
+	})
+	if err := os.Setenv(pathutil.EnvDataDir, dataDir); err != nil {
+		t.Fatalf("设置数据目录失败: %v", err)
+	}
+	pathutil.ResetCache()
+
+	uc := &UapClawSwarm{}
+	req := &schema.AgentRequest{
+		RequestID: "req-origin",
+		ChannelID: "web",
+		Params:    []byte(`{"mode":"agent.work.normal"}`),
+	}
+	payload := map[string]any{
+		"input_request_id":   "req-steer-1",
+		"content":            "改做 B",
+		"timestamp":          float64(1700000000) * 1000,
+		"message_origin":     "session_message",
+		"session_message_id": "sm_1",
+		"cross_session":      map[string]any{"message_id": "sm_1"},
+		"media_items":        []any{map[string]any{"name": "a.png"}},
+	}
+	uc.recordStreamInputBoundaryHistory("sess-input-boundary", req, payload)
+	session.FlushHistoryQueue(5.0)
+
+	records, err := session.ReadHistoryRecords("sess-input-boundary")
+	if err != nil {
+		t.Fatalf("读取历史失败: %v", err)
+	}
+	if len(records) != 1 {
+		t.Fatalf("应写入 1 条用户边界记录，实际 %d: %+v", len(records), records)
+	}
+	rec := records[0]
+	if rec["role"] != "user" || rec["request_id"] != "req-steer-1" || rec["content"] != "改做 B" {
+		t.Fatalf("用户记录字段不符: %+v", rec)
+	}
+	if rec["is_supplemental_input"] != true {
+		t.Fatalf("应标 is_supplemental_input=true: %+v", rec)
+	}
+	if rec["message_origin"] != "session_message" || rec["session_message_id"] != "sm_1" {
+		t.Fatalf("跨会话元数据不完整: %+v", rec)
+	}
+	if _, ok := rec["cross_session"].(map[string]any); !ok {
+		t.Fatalf("cross_session 丢失: %+v", rec)
+	}
+	if ts, _ := rec["timestamp"].(float64); ts < 1700000000 {
+		t.Fatalf("timestamp 应换算为秒级，实际 %v", rec["timestamp"])
+	}
+	if rec["mode"] != "agent.work.normal" {
+		t.Fatalf("mode=%v", rec["mode"])
 	}
 }

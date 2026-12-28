@@ -6,6 +6,9 @@
 package adapter
 
 import (
+	"strings"
+	"time"
+
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/stream"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/utils"
 )
@@ -125,4 +128,132 @@ func (st *streamParseState) flushAccumulatedReasoning() (string, bool) {
 	reasoning := st.accumulatedReasoning
 	st.accumulatedReasoning = ""
 	return reasoning, true
+}
+
+// ──────────────────────────── 会话输出流门控 ────────────────────────────
+
+// sessionOutputStreamGate 适配器流出口的输入/输出边界门控。
+// Python: interface_deep.process_message_stream_impl 内 note_chat_payload +
+// chunk_type in ("session_input_received", "session_output_phase") 分支
+// （interface_deep.py:19460-19535 / :20174-20192）。
+//
+// 职责：
+//  1. 把 Guard 写入的 session_input_received/session_output_phase 标记翻译成
+//     前端可见的 chat.input_received / chat.output_phase；
+//  2. 跟踪 pending_input_ids：新补充输入边界后的旧阶段输出打
+//     output_suppressed（前端忽略，不算可见交付）；
+//  3. 给 chat.* 输出盖 output_phase_id / output_order / timestamp；
+//  4. 消费 SessionInputGuard 的代次边界标记，给下一个可见 delta/final 打
+//     steering_generation_start。
+type sessionOutputStreamGate struct {
+	// requestID 本轮请求标识（output_order.request_id）
+	requestID string
+	// outputPhaseID 当前输出相位 id（session_output_phase 标记更新）
+	outputPhaseID string
+	// pendingInputIDs 已发布输入边界但尚未被新输出相位应用的补充输入请求 id
+	pendingInputIDs map[string]struct{}
+	// outputSequence 当前流内 chat.* 输出序号（从 1 开始）
+	outputSequence int
+	// guard 会话补充输入守卫（取一次 generation boundary 标记；可 nil）
+	guard *SessionInputGuard
+}
+
+// newSessionOutputStreamGate 创建流出口门控。
+func newSessionOutputStreamGate(requestID string, guard *SessionInputGuard) *sessionOutputStreamGate {
+	return &sessionOutputStreamGate{
+		requestID:       requestID,
+		pendingInputIDs: make(map[string]struct{}),
+		guard:           guard,
+	}
+}
+
+// handleMarker 处理 session_input_received / session_output_phase 标记块，
+// 返回对应 chat.* 事件载荷；非标记返回 nil。
+// Python: interface_deep.py:20174-20192
+func (g *sessionOutputStreamGate) handleMarker(chunkType string, payload map[string]any, inputTimestampMs float64) map[string]any {
+	if g == nil {
+		return nil
+	}
+	event := copyMap(payload)
+	switch chunkType {
+	case "session_input_received":
+		if id, _ := payload["input_request_id"].(string); id != "" {
+			g.pendingInputIDs[id] = struct{}{}
+		}
+		event["event_type"] = "chat.input_received"
+		return event
+	case "session_output_phase":
+		if id, _ := payload["output_phase_id"].(string); id != "" {
+			g.outputPhaseID = id
+		}
+		for _, id := range appliedInputIDsFromAny(payload["applied_input_ids"]) {
+			delete(g.pendingInputIDs, id)
+		}
+		event["event_type"] = "chat.output_phase"
+		event["input_timestamp"] = inputTimestampMs
+		return event
+	default:
+		return nil
+	}
+}
+
+// noteChatPayload 输出路径统一盖章/抑制。
+// Python: interface_deep.py:19481-19535 note_chat_payload
+func (g *sessionOutputStreamGate) noteChatPayload(payload map[string]any, streamEnd bool) map[string]any {
+	if payload == nil {
+		return nil
+	}
+	if g == nil {
+		return payload
+	}
+	eventType, _ := payload["event_type"].(string)
+	out := payload
+	cloned := false
+	if g.outputPhaseID != "" && strings.HasPrefix(eventType, "chat.") {
+		g.outputSequence++
+		out = copyMap(payload)
+		cloned = true
+		out["output_phase_id"] = g.outputPhaseID
+		out["output_order"] = map[string]any{
+			"request_id": g.requestID,
+			"sequence":   g.outputSequence,
+		}
+		out["timestamp"] = float64(time.Now().UnixMilli())
+		if len(g.pendingInputIDs) > 0 && !streamEnd &&
+			eventType != "chat.input_received" && eventType != "chat.output_phase" {
+			out["output_suppressed"] = true
+		}
+	}
+	content, _ := payload["content"].(string)
+	if eventType == "chat.delta" || (eventType == "chat.final" && content != "") {
+		if g.guard != nil && g.guard.ConsumeGenerationBoundary() {
+			if !cloned {
+				out = copyMap(payload)
+				cloned = true
+			}
+			out["steering_generation_start"] = true
+		}
+	}
+	return out
+}
+
+// appliedInputIDsFromAny 归一 []string / []any / 单 string 形态的 applied_input_ids。
+func appliedInputIDsFromAny(raw any) []string {
+	switch v := raw.(type) {
+	case []string:
+		return v
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, item := range v {
+			if s, ok := item.(string); ok && s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	case string:
+		if v != "" {
+			return []string{v}
+		}
+	}
+	return nil
 }
