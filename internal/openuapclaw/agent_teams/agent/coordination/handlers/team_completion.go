@@ -116,7 +116,8 @@ func (h *TeamCompletionHandler) OnPollTask(ctx context.Context, _ types.Coordina
 		return
 	}
 
-	// 上升沿：发布 TEAM_COMPLETED
+	// 上升沿：先收编无贡献 worktree，再发布 TEAM_COMPLETED
+	h.finalizeNonContributingWorktrees(ctx, "team completion")
 	h.publishTeamCompleted(ctx, backend.TeamName(), snapshot)
 	h.teamCompletedEmitted = true
 
@@ -188,6 +189,11 @@ func (h *TeamCompletionHandler) OnTaskListDrained(ctx context.Context, event typ
 		Int("callbacks", len(h.completionCallbacks)).
 		Msg("onTaskListDrained: task list drained")
 
+	// Python: leader 在触发回调前先收编无贡献 worktree
+	if h.blueprint != nil && h.blueprint.Role() == schema.TeamRoleLeader {
+		h.finalizeNonContributingWorktrees(ctx, "task list drained")
+	}
+
 	// 对齐 Python: 隔离执行每个回调
 	for i, cb := range h.completionCallbacks {
 		if err := cb(ctx); err != nil {
@@ -196,6 +202,18 @@ func (h *TeamCompletionHandler) OnTaskListDrained(ctx context.Context, event typ
 				Int("callback_index", i).
 				Msg("onTaskListDrained: callback failed, continuing with remaining")
 		}
+	}
+}
+
+// finalizeNonContributingWorktrees 尽力收编无分支提交的 worktree（失败仅记日志）。
+// Python: TeamCompletionHandler._finalize_non_contributing_worktrees（team_completion.py L187-191）
+func (h *TeamCompletionHandler) finalizeNonContributingWorktrees(ctx context.Context, reason string) {
+	if h.lifecycle == nil {
+		return
+	}
+	if err := h.lifecycle.FinalizeNonContributingWorktrees(ctx); err != nil {
+		logger.Error(logComponent).Err(err).Str("reason", reason).
+			Msg("worktree finalization failed")
 	}
 }
 

@@ -203,7 +203,7 @@ func (g *GitBackend) Remove(ctx context.Context, worktreePath, repoRoot string, 
 	branch, _ := getCurrentBranch(ctx, worktreePath)
 	ok := worktreeRemove(ctx, worktreePath, repoRoot, force)
 	if ok && branch != "" && strings.HasPrefix(branch, "worktree-") {
-		_ = branchDelete(ctx, branch, repoRoot)
+		_ = branchDelete(ctx, branch, repoRoot, force)
 	}
 	return ok
 }

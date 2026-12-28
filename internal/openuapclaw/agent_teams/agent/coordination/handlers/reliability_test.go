@@ -43,6 +43,7 @@ func (f *fakeRecordingHost) ResumeInterrupt(context.Context, *interaction.Intera
 func (f *fakeRecordingHost) AnnounceTaskRevisions(context.Context) error            { return nil }
 func (f *fakeRecordingHost) ShutdownSelf(context.Context) error                     { return nil }
 func (f *fakeRecordingHost) ConcludeCompletedRound(context.Context, int, int) error { return nil }
+func (f *fakeRecordingHost) FinalizeNonContributingWorktrees(context.Context) error { return nil }
 
 // newHostAndHandler 构造记录 host + handler（leader 或成员角色）。
 func newHostAndHandler(role schema.TeamRole, policy *remediation.RemediationPolicy, volleys int) (*fakeRecordingHost, *ReliabilityHandler) {

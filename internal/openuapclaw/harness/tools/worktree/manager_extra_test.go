@@ -298,7 +298,10 @@ func TestCheckChanges_统计未提交变更(t *testing.T) {
 	require.NotNil(t, summary)
 	assert.Equal(t, 1, summary.ChangedFiles)
 
-	assert.Nil(t, mgr.checkChanges(context.Background(), filepath.Join(repo, "missing")), "非 git 目录返回 nil")
+	// Python status_porcelain 失败返回空列表 → summary(changed=0, commits=0)
+	nonGit := mgr.checkChanges(context.Background(), filepath.Join(repo, "missing"))
+	require.NotNil(t, nonGit)
+	assert.Equal(t, 0, nonGit.ChangedFiles)
 }
 
 // TestFireLifecycleHooks_全链路 八个 hook 都转发到生命周期轨。

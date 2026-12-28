@@ -30,6 +30,23 @@ func (f *lifecycleFakeConfigurator) TeamBackend() TeamBackendAccess             
 func (f *lifecycleFakeConfigurator) TeamName() string                           { return f.teamName }
 func (f *lifecycleFakeConfigurator) Spec() *atschema.TeamAgentSpec              { return f.spec }
 func (f *lifecycleFakeConfigurator) WorktreeManager() *worktree.WorktreeManager { return f.manager }
+func (f *lifecycleFakeConfigurator) CreateWorktreeManager(spec *atschema.TeamAgentSpec) *worktree.WorktreeManager {
+	cfg := worktree.NewWorktreeConfig()
+	if spec != nil && spec.Worktree != nil {
+		cfg = *spec.Worktree
+	}
+	return worktree.NewWorktreeManager(cfg, nil)
+}
+func (f *lifecycleFakeConfigurator) SetWorktreeManager(m *worktree.WorktreeManager) { f.manager = m }
+
+// teamMember 按名字取夹具成员行（Python ensure_member_worktree 的 teammate 入参）。
+func teamMember(t *testing.T, cfg *lifecycleFakeConfigurator, name string) *database.TeamMember {
+	t.Helper()
+	m, err := cfg.backend.DB().Member().GetMember(context.Background(), name, cfg.teamName)
+	require.NoError(t, err)
+	require.NotNil(t, m)
+	return m
+}
 
 // initGitRepoAt 在 dir 上建带初始提交的 git 仓库。
 func initGitRepoAt(t *testing.T, dir string) {
@@ -83,7 +100,7 @@ func newLifecycleFixture(t *testing.T, projectDir string, seedOverrides map[stri
 func TestEnsureMemberWorktree_非协调角色返回空(t *testing.T) {
 	cfg, _ := newLifecycleFixture(t, t.TempDir(), nil)
 	l := NewTeammateWorktreeLifecycle(cfg)
-	path, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), "alice", atschema.TeamRoleHumanAgent, "")
+	path, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), teamMember(t, cfg, "alice"), atschema.TeamRoleHumanAgent)
 	require.NoError(t, err)
 	assert.Empty(t, path)
 }
@@ -93,21 +110,41 @@ func TestEnsureMemberWorktree_非协调角色返回空(t *testing.T) {
 func TestEnsureMemberWorktree_会话禁用(t *testing.T) {
 	cfg, _ := newLifecycleFixture(t, t.TempDir(), map[string]any{"disable_teammate_worktree": true})
 	l := NewTeammateWorktreeLifecycle(cfg)
-	path, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), "alice", atschema.TeamRoleTeammate, "")
+	path, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), teamMember(t, cfg, "alice"), atschema.TeamRoleTeammate)
 	require.NoError(t, err)
 	assert.Empty(t, path)
 }
 
-// TestEnsureMemberWorktree_状态门 shutdown 成员不建 worktree。
-// Python: ensure_member_worktree :211-213（调用方门）
-func TestEnsureMemberWorktree_状态门(t *testing.T) {
+// TestEnsureMemberWorktree_teammate缺失返回空 入参 teammate 为 nil 时安全返回空。
+func TestEnsureMemberWorktree_teammate缺失返回空(t *testing.T) {
 	repo := t.TempDir()
 	initGitRepoAt(t, repo)
 	cfg, _ := newLifecycleFixture(t, repo, nil)
 	l := NewTeammateWorktreeLifecycle(cfg)
-	path, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), "alice", atschema.TeamRoleTeammate, "shutdown")
+	path, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), nil, atschema.TeamRoleTeammate)
 	require.NoError(t, err)
 	assert.Empty(t, path)
+}
+
+// TestEnsureMemberWorktree_按spec创建manager并回写缓存
+// Python: _get_worktree_manager (:100-114) 无 manager 时 create_worktree_manager(spec) 并回写。
+func TestEnsureMemberWorktree_按spec创建manager并回写缓存(t *testing.T) {
+	repo := t.TempDir()
+	initGitRepoAt(t, repo)
+	cfg, _ := newLifecycleFixture(t, repo, nil)
+	wtCfg := worktree.NewWorktreeConfig()
+	wtCfg.Enabled = true
+	wtCfg.RepoLock = false
+	wtCfg.RepoLockTimeout = 7
+	cfg.spec.Worktree = &wtCfg
+	l := NewTeammateWorktreeLifecycle(cfg)
+
+	path, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), teamMember(t, cfg, "alice"), atschema.TeamRoleTeammate)
+	require.NoError(t, err)
+	require.NotEmpty(t, path)
+	require.NotNil(t, cfg.manager, "manager 应回写到 configurator")
+	assert.False(t, cfg.manager.Config().RepoLock, "应按 spec.worktree 创建 manager")
+	assert.Equal(t, 7.0, cfg.manager.Config().RepoLockTimeout)
 }
 
 // ──────────────────────────── 新建 / 复用 ────────────────────────────
@@ -120,7 +157,7 @@ func TestEnsureMemberWorktree_新建全链(t *testing.T) {
 	cfg, _ := newLifecycleFixture(t, repo, nil)
 	l := NewTeammateWorktreeLifecycle(cfg)
 
-	path, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), "alice", atschema.TeamRoleTeammate, "")
+	path, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), teamMember(t, cfg, "alice"), atschema.TeamRoleTeammate)
 	require.NoError(t, err)
 	require.NotEmpty(t, path)
 	assert.DirExists(t, path)
@@ -147,9 +184,9 @@ func TestEnsureMemberWorktree_复用(t *testing.T) {
 	cfg, _ := newLifecycleFixture(t, repo, nil)
 	l := NewTeammateWorktreeLifecycle(cfg)
 
-	path1, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), "alice", atschema.TeamRoleTeammate, "")
+	path1, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), teamMember(t, cfg, "alice"), atschema.TeamRoleTeammate)
 	require.NoError(t, err)
-	path2, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), "alice", atschema.TeamRoleTeammate, "")
+	path2, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), teamMember(t, cfg, "alice"), atschema.TeamRoleTeammate)
 	require.NoError(t, err)
 	assert.Equal(t, path1, path2)
 	assert.DirExists(t, path1)
@@ -164,7 +201,7 @@ func TestFinalizeMemberWorktree_干净即删(t *testing.T) {
 	initGitRepoAt(t, repo)
 	cfg, _ := newLifecycleFixture(t, repo, nil)
 	l := NewTeammateWorktreeLifecycle(cfg)
-	path, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), "alice", atschema.TeamRoleTeammate, "")
+	path, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), teamMember(t, cfg, "alice"), atschema.TeamRoleTeammate)
 	require.NoError(t, err)
 
 	require.NoError(t, l.FinalizeNonContributingMemberWorktrees(withSessionID(t, "s1")))
@@ -184,7 +221,7 @@ func TestFinalizeMemberWorktree_有提交保留(t *testing.T) {
 	initGitRepoAt(t, repo)
 	cfg, _ := newLifecycleFixture(t, repo, nil)
 	l := NewTeammateWorktreeLifecycle(cfg)
-	path, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), "alice", atschema.TeamRoleTeammate, "")
+	path, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), teamMember(t, cfg, "alice"), atschema.TeamRoleTeammate)
 	require.NoError(t, err)
 
 	// 在 worktree 里做一次提交
@@ -206,7 +243,7 @@ func TestFinalizeMemberWorktree_用户改动保留(t *testing.T) {
 	initGitRepoAt(t, repo)
 	cfg, _ := newLifecycleFixture(t, repo, nil)
 	l := NewTeammateWorktreeLifecycle(cfg)
-	path, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), "alice", atschema.TeamRoleTeammate, "")
+	path, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), teamMember(t, cfg, "alice"), atschema.TeamRoleTeammate)
 	require.NoError(t, err)
 
 	// 用户改一个非运行时文件（未提交）
@@ -237,7 +274,7 @@ func TestRemoveAllCurrentSessionMemberWorktrees_强制删除与孤儿清扫(t *t
 	initGitRepoAt(t, repo)
 	cfg, _ := newLifecycleFixture(t, repo, nil)
 	l := NewTeammateWorktreeLifecycle(cfg)
-	path, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), "alice", atschema.TeamRoleTeammate, "")
+	path, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), teamMember(t, cfg, "alice"), atschema.TeamRoleTeammate)
 	require.NoError(t, err)
 	// 在 worktree 里留未提交改动（team clean 不做贡献检查，直接强删）
 	require.NoError(t, os.WriteFile(filepath.Join(path, "dirty.txt"), []byte("x"), 0o644))

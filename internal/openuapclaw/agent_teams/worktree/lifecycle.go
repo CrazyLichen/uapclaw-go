@@ -24,6 +24,12 @@ type LifecycleProvider interface {
 	Spec() *atschema.TeamAgentSpec
 	// WorktreeManager 返回（或惰性构造）worktree 管理器
 	WorktreeManager() *worktree.WorktreeManager
+	// CreateWorktreeManager 按 spec 构造 worktree 管理器
+	// Python: AgentConfigurator.create_worktree_manager(spec)
+	CreateWorktreeManager(spec *atschema.TeamAgentSpec) *worktree.WorktreeManager
+	// SetWorktreeManager 回写 worktree 管理器
+	// Python: self._configurator.worktree_manager = manager
+	SetWorktreeManager(manager *worktree.WorktreeManager)
 }
 
 // TeammateWorktreeLifecycle 为 teammate 创建与收编 leader 托管的 worktree。
@@ -91,25 +97,29 @@ func NewTeammateWorktreeLifecycle(configurator LifecycleProvider) *TeammateWorkt
 // Python: lifecycle.py ensure_member_worktree(teammate, role) (:205-293)
 //
 // 返回 worktree 路径；不需要隔离时返回空串（无错误）。
-// memberStatus 为空串表示跳过状态门（Python 由调用方传 MemberStatus）。
+// 成员状态门由调用方 spawn_manager 负责（Python spawn_manager.py:479-481）。
 func (l *TeammateWorktreeLifecycle) EnsureMemberWorktree(
 	ctx context.Context,
-	memberName string,
+	teammate *database.TeamMember,
 	role atschema.TeamRole,
-	memberStatus string,
 ) (string, error) {
-	// 三重门 1：角色必须是协调成员（Python _member_needs_worktree :91-98）
-	if !role.IsCoordinatedMember() {
+	// 门 1：角色为协调成员且 DB 行声明 isolation=="worktree"
+	//（Python _member_needs_worktree :91-98）
+	worktreeOptions := (*database.MemberWorktreeOptions)(nil)
+	if teammate != nil {
+		worktreeOptions = database.GetMemberWorktree(teammate)
+	}
+	if !memberNeedsWorktree(role, worktreeOptions) {
 		return "", nil
 	}
-	// 三重门 2：会话级禁用（Python _session_disables_teammate_worktree :81-89）
+	// 门 2：会话级禁用（Python _session_disables_teammate_worktree :81-89）
 	if l.sessionDisablesTeammateWorktree() {
+		memberName := ""
+		if teammate != nil {
+			memberName = teammate.MemberName
+		}
 		logger.Info(logComponent).Str("member_name", memberName).
 			Msg("Skipping teammate worktree because the current runtime disabled worktree isolation")
-		return "", nil
-	}
-	// 三重门 0：成员状态非关闭中（Python ensure_member_worktree :211-213 调用方门）
-	if memberStatus == "shutdown_requested" || memberStatus == "shutdown" {
 		return "", nil
 	}
 
@@ -118,12 +128,7 @@ func (l *TeammateWorktreeLifecycle) EnsureMemberWorktree(
 		return "", fmt.Errorf("Team worktree isolation requires a team backend")
 	}
 
-	// Python :226 worktree = get_member_worktree(teammate) 先取 DB 选项，
-	// :211 _member_needs_worktree 要求角色为协调成员且 DB 行声明 isolation=="worktree"
-	worktreeOptions := l.memberWorktreeOptions(memberName)
-	if !memberNeedsWorktree(role, worktreeOptions) {
-		return "", nil
-	}
+	memberName := teammate.MemberName
 	scope, err := l.ownerScope(ctx, teamName, memberName)
 	if err != nil {
 		return "", err
@@ -142,12 +147,17 @@ func (l *TeammateWorktreeLifecycle) EnsureMemberWorktree(
 				Str("member_name", memberName).
 				Str("worktree_path", worktreePath).
 				Msg("Not reusing foreign or legacy worktree for teammate")
+		} else if MatchesScope(worktreeOptions, scope) {
+			// Python :243-254: 路径缺失且 scope 匹配 → 先清 DB 元数据与缓存再重建
+			isolation := "worktree"
+			_ = memberDB(teamBackend).UpdateMemberWorktree(ctx, memberName, teamName,
+				&database.MemberWorktreeOptions{Isolation: &isolation}, "", "")
+			delete(l.memberWorktreeInfo, memberName)
+			logger.Info(logComponent).
+				Str("member_name", memberName).
+				Str("worktree_path", worktreePath).
+				Msg("Cleared missing current-session worktree metadata before recreating teammate")
 		}
-		// 路径存在但 scope 匹配、目录缺失：清 DB 元数据后重建
-		// Python :243-252 elif worktree is not None and worktree_path and matches_scope(...)
-	} else if worktreeOptions != nil && MatchesScope(worktreeOptions, scope) {
-		// Python :244-248: update_member_worktree 收敛为 isolation-only 后走重建
-		_ = worktreeOptions // MatchesScope 为真但路径缺失（上方分支已含目录判定）
 	}
 
 	manager, err := l.managerForScope(scope)
@@ -156,18 +166,23 @@ func (l *TeammateWorktreeLifecycle) EnsureMemberWorktree(
 	}
 
 	// 把 worktree git 命令临时锚定到项目根（Python :266 enter_project_worktree_context）
-	anchoredCtx, restore, err := EnterProjectWorktreeContext(ctx, scope.ProjectDir, scope.ManagedRoot)
-	if err != nil {
+	var result *worktree.WorktreeCreateResult
+	if err := func() error {
+		anchoredCtx, restore, enterErr := EnterProjectWorktreeContext(ctx, scope.ProjectDir, scope.ManagedRoot)
+		if enterErr != nil {
+			return enterErr
+		}
+		defer func() { _ = RestoreProjectWorktreeContext(restore) }()
+		var createErr error
+		result, createErr = manager.CreateOwnerWorktree(anchoredCtx, scope.WorktreeName, scope.ProjectDir)
+		return createErr
+	}(); err != nil {
 		return "", err
 	}
-	result, err := manager.CreateOwnerWorktree(anchoredCtx, scope.WorktreeName, scope.ProjectDir)
-	if err != nil {
-		return "", err
-	}
-	_ = RestoreProjectWorktreeContext(restore)
 
 	isolation := "worktree"
-	uok := memberDB(teamBackend).UpdateMemberWorktree(ctx, memberName, teamName,
+	// Python :266-278 忽略 update_member_worktree 返回值
+	_ = memberDB(teamBackend).UpdateMemberWorktree(ctx, memberName, teamName,
 		&database.MemberWorktreeOptions{
 			Isolation:      &isolation,
 			Path:           &result.WorktreePath,
@@ -177,9 +192,6 @@ func (l *TeammateWorktreeLifecycle) EnsureMemberWorktree(
 			WorktreeBranch: strPtrOrNil(result.WorktreeBranch),
 			HeadCommit:     strPtrOrNil(result.HeadCommit),
 		}, "", "")
-	if !uok {
-		return "", fmt.Errorf("member %s not found in team %s", memberName, teamName)
-	}
 	l.memberWorktreeInfo[memberName] = &MemberWorktreeInfo{
 		WorktreePath:   result.WorktreePath,
 		WorktreeName:   scope.WorktreeName,
@@ -265,28 +277,27 @@ func (l *TeammateWorktreeLifecycle) ownerScope(ctx context.Context, teamName, me
 // managerForScope 返回钉在 scope.ManagedRoot 上的 manager 视图。
 // Python: lifecycle.py _get_worktree_manager (:100-114) + manager_for_worktree_scope
 func (l *TeammateWorktreeLifecycle) managerForScope(scope WorktreeOwnerScope) (*worktree.WorktreeManager, error) {
+	return ManagerForWorktreeScope(l.getWorktreeManager(), scope)
+}
+
+// getWorktreeManager 取 configurator 的 manager；缺失时按 spec 构造并回写缓存。
+// Python: lifecycle.py _get_worktree_manager (:100-114)
+func (l *TeammateWorktreeLifecycle) getWorktreeManager() *worktree.WorktreeManager {
 	manager := l.configurator.WorktreeManager()
-	if manager == nil {
+	if manager != nil {
+		return manager
+	}
+	spec := l.configurator.Spec()
+	if spec != nil && spec.Worktree != nil {
+		manager = l.configurator.CreateWorktreeManager(spec)
+	} else {
 		// Python :112 默认 WorktreeManager(WorktreeConfig(enabled=True))
 		cfg := worktree.NewWorktreeConfig()
 		cfg.Enabled = true
 		manager = worktree.NewWorktreeManager(cfg, nil)
 	}
-	return ManagerForWorktreeScope(manager, scope)
-}
-
-// memberWorktreeOptions 从成员 DB 行读 worktree 选项（无 DB 成员行时 nil）。
-// Python ensure_member_worktree 经 get_member_worktree(teammate)（:226）
-func (l *TeammateWorktreeLifecycle) memberWorktreeOptions(memberName string) *database.MemberWorktreeOptions {
-	teamBackend, teamName, ok := TeamContext(l.configurator)
-	if !ok {
-		return nil
-	}
-	teammate, err := memberDB(teamBackend).GetMember(context.Background(), memberName, teamName)
-	if err != nil || teammate == nil {
-		return nil
-	}
-	return database.GetMemberWorktree(teammate)
+	l.configurator.SetWorktreeManager(manager)
+	return manager
 }
 
 // finalizeAllMemberWorktrees 收编当前会话拥有的全部 teammate worktree。
@@ -336,16 +347,8 @@ func (l *TeammateWorktreeLifecycle) removeOrphanedTeamSessionWorktrees(ctx conte
 		return nil
 	}
 	sessionsRootReal := realPath(sessionsRoot)
-	manager, merr := l.managerForScope(WorktreeOwnerScope{ManagedRoot: sessionsRootReal})
-	if merr != nil {
-		// Python 无视图失败路径；清扫退回 base manager
-		manager = l.configurator.WorktreeManager()
-		if manager == nil {
-			cfg := worktree.NewWorktreeConfig()
-			cfg.Enabled = true
-			manager = worktree.NewWorktreeManager(cfg, nil)
-		}
-	}
+	// Python: manager = self._get_worktree_manager()（未限域）
+	manager := l.getWorktreeManager()
 	sessionEntries, err := os.ReadDir(sessionsRoot)
 	if err != nil {
 		return nil
@@ -506,9 +509,10 @@ func (l *TeammateWorktreeLifecycle) finalizeMemberWorktree(ctx context.Context, 
 	}
 
 	changedFiles := summary.ChangedFiles
+	removeForce := false
 	if changedFiles > 0 {
-		// 用户改动口径：剔除团队运行时文件/目录（Python :350-353）
 		changedFiles = countUserChangedFiles(ctx, worktreeInfo.WorktreePath)
+		removeForce = changedFiles == 0
 	}
 	if changedFiles > 0 {
 		logger.Info(logComponent).
@@ -546,8 +550,13 @@ func (l *TeammateWorktreeLifecycle) finalizeMemberWorktree(ctx context.Context, 
 		return nil
 	}
 
-	// force 语义已并入 RemoveWorktreeForce
-	removed := manager.RemoveWorktreeForce(ctx, worktreeInfo.WorktreePath, repoRoot)
+	// Python :391 manager.remove_worktree(..., force=remove_force)
+	removed := false
+	if removeForce {
+		removed = manager.RemoveWorktreeForce(ctx, worktreeInfo.WorktreePath, repoRoot)
+	} else {
+		removed = manager.RemoveWorktree(ctx, worktreeInfo.WorktreePath, repoRoot)
+	}
 	if removed {
 		if cerr := ClearMemberWorktreeMetadata(ctx, memberName, resolved, l.memberWorktreeInfo); cerr != nil {
 			return cerr

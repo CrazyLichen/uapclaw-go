@@ -149,6 +149,7 @@ func (f *fakeKernelHost) ResumeInterrupt(_ context.Context, _ *interaction.Inter
 }
 func (f *fakeKernelHost) ShutdownSelf(_ context.Context) error                     { return nil }
 func (f *fakeKernelHost) ConcludeCompletedRound(_ context.Context, _, _ int) error { return nil }
+func (f *fakeKernelHost) FinalizeNonContributingWorktrees(context.Context) error   { return nil }
 func (f *fakeKernelHost) Role() schema.TeamRole                                    { return f.role }
 func (f *fakeKernelHost) MemberName() string                                       { return f.memberName }
 func (f *fakeKernelHost) TeamName() string                                         { return "test-team" }

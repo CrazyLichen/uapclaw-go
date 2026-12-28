@@ -84,6 +84,23 @@ func (f *worktreeSuiteConfigurator) TeamBackend() awt.TeamBackendAccess         
 func (f *worktreeSuiteConfigurator) TeamName() string                           { return f.teamName }
 func (f *worktreeSuiteConfigurator) Spec() *atschema.TeamAgentSpec              { return f.spec }
 func (f *worktreeSuiteConfigurator) WorktreeManager() *worktree.WorktreeManager { return f.manager }
+func (f *worktreeSuiteConfigurator) CreateWorktreeManager(spec *atschema.TeamAgentSpec) *worktree.WorktreeManager {
+	cfg := worktree.NewWorktreeConfig()
+	if spec != nil && spec.Worktree != nil {
+		cfg = *spec.Worktree
+	}
+	return worktree.NewWorktreeManager(cfg, nil)
+}
+func (f *worktreeSuiteConfigurator) SetWorktreeManager(m *worktree.WorktreeManager) { f.manager = m }
+
+// suiteMember 取夹具成员行（Python ensure_member_worktree 的 teammate 入参）。
+func suiteMember(t *testing.T, cfg *worktreeSuiteConfigurator, name string) *database.TeamMember {
+	t.Helper()
+	m, err := cfg.backend.DB().Member().GetMember(context.Background(), name, cfg.teamName)
+	require.NoError(t, err)
+	require.NotNil(t, m)
+	return m
+}
 
 // newFixture 建夹具：真 git 仓库 + DB 成员行 + lifecycle。
 func (s *WorktreeSuite) newFixture(sessionID string) (*awt.TeammateWorktreeLifecycle, *worktreeSuiteConfigurator, string) {
@@ -123,7 +140,7 @@ func (f *suiteBackendAccess) DB() database.TeamDatabase { return f.db }
 // Python: ensure_member_worktree :205-293 全链
 func (s *WorktreeSuite) TestWorktreeSuite_I1_全链() {
 	l, cfg, _ := s.newFixture("s1")
-	path, err := l.EnsureMemberWorktree(withSessionID("s1"), "alice", schema.TeamRoleTeammate, "")
+	path, err := l.EnsureMemberWorktree(withSessionID("s1"), suiteMember(s.T(), cfg, "alice"), schema.TeamRoleTeammate)
 	s.Require().NoError(err)
 	s.Require().NotEmpty(path)
 	s.Assert().DirExists(path)
@@ -139,7 +156,7 @@ func (s *WorktreeSuite) TestWorktreeSuite_I1_全链() {
 	s.Assert().Equal("s1", *opts.SessionID)
 
 	// 复用：二次 ensure 返回同路径不重建
-	path2, err := l.EnsureMemberWorktree(withSessionID("s1"), "alice", schema.TeamRoleTeammate, "")
+	path2, err := l.EnsureMemberWorktree(withSessionID("s1"), suiteMember(s.T(), cfg, "alice"), schema.TeamRoleTeammate)
 	s.Require().NoError(err)
 	s.Assert().Equal(path, path2)
 }
@@ -150,7 +167,7 @@ func (s *WorktreeSuite) TestWorktreeSuite_I1_全链() {
 // Python: _finalize_member_worktree :297-398
 func (s *WorktreeSuite) TestWorktreeSuite_I2_贡献分类() {
 	l, cfg, _ := s.newFixture("s2")
-	path, err := l.EnsureMemberWorktree(withSessionID("s2"), "alice", schema.TeamRoleTeammate, "")
+	path, err := l.EnsureMemberWorktree(withSessionID("s2"), suiteMember(s.T(), cfg, "alice"), schema.TeamRoleTeammate)
 	s.Require().NoError(err)
 	s.Require().NotEmpty(path)
 
@@ -165,7 +182,7 @@ func (s *WorktreeSuite) TestWorktreeSuite_I2_贡献分类() {
 		&database.MemberWorktreeOptions{Isolation: strPtr("worktree")}, "worktree", ""))
 
 	// 重建后加提交 → 保留
-	path2, err := l.EnsureMemberWorktree(withSessionID("s2"), "alice", schema.TeamRoleTeammate, "")
+	path2, err := l.EnsureMemberWorktree(withSessionID("s2"), suiteMember(s.T(), cfg, "alice"), schema.TeamRoleTeammate)
 	s.Require().NoError(err)
 	s.Require().NotEmpty(path2, "重新声明后 ensure 应重建（防 cmd.Dir 退化为仓库根）")
 	cmd := exec.Command("git", "commit", "--allow-empty", "-m", "contribution")
@@ -198,7 +215,7 @@ func (s *WorktreeSuite) TestWorktreeSuite_I3_散会清理与孤儿() {
 		spec:     &atschema.TeamAgentSpec{BuildContextSeed: map[string]any{"project_dir": repo}},
 	}
 	l := awt.NewTeammateWorktreeLifecycle(cfg)
-	path, err := l.EnsureMemberWorktree(withSessionID("s3"), "alice", schema.TeamRoleTeammate, "")
+	path, err := l.EnsureMemberWorktree(withSessionID("s3"), suiteMember(s.T(), cfg, "alice"), schema.TeamRoleTeammate)
 	s.Require().NoError(err)
 	// 留未提交改动（team clean 不做贡献检查，直接强删）
 	s.Require().NoError(os.WriteFile(filepath.Join(path, "dirty.txt"), []byte("x"), 0o644))
@@ -354,4 +371,62 @@ func (s *WorktreeSuite) TestWorktreeSuite_I6_remote往返() {
 	s.Assert().True(backend.Exists(nodeCtx, created.WorktreePath))
 	s.Assert().True(backend.Remove(nodeCtx, created.WorktreePath, local, false))
 	s.Assert().False(backend.Exists(nodeCtx, created.WorktreePath))
+}
+
+// TestWorktreeSuite_I7_目录缺失清元数据 目录被外部删除后重建前清 DB 元数据与宿主缓存。
+// Python: lifecycle.py:243-254
+func (s *WorktreeSuite) TestWorktreeSuite_I7_目录缺失清元数据() {
+	l, cfg, _ := s.newFixture("s7")
+	path, err := l.EnsureMemberWorktree(withSessionID("s7"), suiteMember(s.T(), cfg, "alice"), schema.TeamRoleTeammate)
+	s.Require().NoError(err)
+	s.Require().NotEmpty(path)
+	s.Require().NoError(os.RemoveAll(path))
+
+	// 再次 ensure：清元数据后尝试重建（git 注册表仍占用旧名 → 报错）
+	_, err = l.EnsureMemberWorktree(withSessionID("s7"), suiteMember(s.T(), cfg, "alice"), schema.TeamRoleTeammate)
+	s.Require().Error(err)
+
+	member, gerr := cfg.backend.DB().Member().GetMember(context.Background(), "alice", "team-a")
+	s.Require().NoError(gerr)
+	opts := database.GetMemberWorktree(member)
+	s.Require().NotNil(opts)
+	s.Require().NotNil(opts.Isolation)
+	s.Assert().Equal("worktree", *opts.Isolation, "isolation 声明应保留")
+	s.Assert().Nil(opts.Path, "缺失目录的旧 path 元数据应清空")
+	s.Assert().Nil(opts.SessionID, "旧 session_id 元数据应清空")
+	s.Assert().Nil(l.MemberWorktreeInfoOf("alice"), "宿主缓存应清空")
+}
+
+// TestWorktreeSuite_I8_运行时产物前导空格 finalize 识别未暂存修改的运行时文件
+// （porcelain 行 " M <file>" 前导空格不得被吞，否则路径截错误判为用户改动）。
+// Python: lifecycle.py:123-140 + _finalize_member_worktree :297-398
+func (s *WorktreeSuite) TestWorktreeSuite_I8_运行时产物前导空格() {
+	l, cfg, repo := s.newFixture("s8")
+	run := func(dir string, args ...string) {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=t@t.com",
+			"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=t@t.com")
+		out, err := cmd.CombinedOutput()
+		s.Require().NoError(err, "git %v: %s", args, out)
+	}
+	// 主仓库跟踪 AGENT.md（运行时文件）
+	s.Require().NoError(os.WriteFile(filepath.Join(repo, "AGENT.md"), []byte("v1\n"), 0o644))
+	run(repo, "add", ".")
+	run(repo, "commit", "-m", "track runtime files")
+
+	path, err := l.EnsureMemberWorktree(withSessionID("s8"), suiteMember(s.T(), cfg, "alice"), schema.TeamRoleTeammate)
+	s.Require().NoError(err)
+	s.Require().NotEmpty(path)
+
+	// worktree 暂存一个运行时文件（首行 "A  .team/note"，无前导空格且路径排序在前）
+	// 并修改已跟踪运行时文件（后续行形如 " M AGENT.md"）
+	s.Require().NoError(os.MkdirAll(filepath.Join(path, ".team"), 0o755))
+	s.Require().NoError(os.WriteFile(filepath.Join(path, ".team", "note"), []byte("x"), 0o644))
+	run(path, "add", ".team/note")
+	s.Require().NoError(os.WriteFile(filepath.Join(path, "AGENT.md"), []byte("v2\n"), 0o644))
+
+	s.Require().NoError(l.FinalizeNonContributingMemberWorktrees(withSessionID("s8")))
+	s.Assert().NoDirExists(path, "仅运行时产物改动应视为干净并删除 worktree")
 }

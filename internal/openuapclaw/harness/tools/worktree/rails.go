@@ -221,10 +221,12 @@ func (r *WorktreeRail) BeforeInvoke(ctx context.Context, cbc *interfaces.AgentCa
 
 	session := cbc.Session()
 
-	// 恢复 defaultWorktreeName
+	// 恢复 defaultWorktreeName（非 string 一律清空，Python: name if isinstance(name,str) else None）
 	defaultName, _ := session.GetState(state.StringKey(defaultWorktreeNameKey))
 	if name, ok := defaultName.(string); ok {
 		SetDefaultWorktreeName(ctx, name)
+	} else {
+		SetDefaultWorktreeName(ctx, "")
 	}
 
 	// 恢复 worktree session

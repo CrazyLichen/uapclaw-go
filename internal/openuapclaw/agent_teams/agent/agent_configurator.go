@@ -72,6 +72,8 @@ type setupInfraConfig struct {
 	onTeammateCreated func(ctx context.Context, memberName string) error
 	// onTeamCleaned 团队清理回调
 	onTeamCleaned func(ctx context.Context) error
+	// onBeforeTeamCleaned 团队清理前回调（worktree 收编）
+	onBeforeTeamCleaned func(ctx context.Context) error
 	// onTeamBuilt 团队构建回调
 	onTeamBuilt func(ctx context.Context) error
 	// onMemberStarted 成员启动回调（spawn 落地）
@@ -89,6 +91,8 @@ type setupTeamBackendConfig struct {
 	leaderAllocation *models.Allocation
 	// onTeamCleaned 团队清理回调
 	onTeamCleaned func(ctx context.Context) error
+	// onBeforeTeamCleaned 团队清理前回调
+	onBeforeTeamCleaned func(ctx context.Context) error
 	// onTeamBuilt 团队构建回调
 	onTeamBuilt func(ctx context.Context) error
 	// onMemberStarted 成员启动回调（spawn 落地）
@@ -109,6 +113,12 @@ func (w worktreeLifecycleProvider) TeamName() string              { return w.c.T
 func (w worktreeLifecycleProvider) Spec() *atschema.TeamAgentSpec { return w.c.Spec() }
 func (w worktreeLifecycleProvider) WorktreeManager() *worktree.WorktreeManager {
 	return w.c.WorktreeManager()
+}
+func (w worktreeLifecycleProvider) CreateWorktreeManager(spec *atschema.TeamAgentSpec) *worktree.WorktreeManager {
+	return w.c.CreateWorktreeManager(*spec)
+}
+func (w worktreeLifecycleProvider) SetWorktreeManager(manager *worktree.WorktreeManager) {
+	w.c.SetWorktreeManager(manager)
 }
 
 // ──────────────────────────── 枚举 ────────────────────────────
@@ -179,9 +189,19 @@ func WithOnTeamCleaned(cb func(ctx context.Context) error) SetupInfraOption {
 	return func(cfg *setupInfraConfig) { cfg.onTeamCleaned = cb }
 }
 
+// WithOnBeforeTeamCleaned 设置团队清理前回调（worktree 收编）。
+func WithOnBeforeTeamCleaned(cb func(ctx context.Context) error) SetupInfraOption {
+	return func(cfg *setupInfraConfig) { cfg.onBeforeTeamCleaned = cb }
+}
+
 // WithOnTeamBuilt 设置团队构建回调。
 func WithOnTeamBuilt(cb func(ctx context.Context) error) SetupInfraOption {
 	return func(cfg *setupInfraConfig) { cfg.onTeamBuilt = cb }
+}
+
+// WithBackendOnBeforeTeamCleaned 设置团队清理前回调。
+func WithBackendOnBeforeTeamCleaned(cb func(ctx context.Context) error) SetupTeamBackendOption {
+	return func(cfg *setupTeamBackendConfig) { cfg.onBeforeTeamCleaned = cb }
 }
 
 // WithBackendOnTeamCleaned 设置团队清理回调。
@@ -306,6 +326,7 @@ func (c *AgentConfigurator) SetupInfra(spec atschema.TeamAgentSpec, ctx atschema
 		// 接收 on_team_cleaned / on_team_built / on_member_started，
 		// 少传一个就会让对应能力在 backend 里恒为 nil（此前两者即漏传）。
 		c.SetupTeamBackend(spec, ctx, c.Messager(),
+			WithBackendOnBeforeTeamCleaned(cfg.onBeforeTeamCleaned),
 			WithBackendOnTeamCleaned(cfg.onTeamCleaned),
 			WithBackendOnTeamBuilt(cfg.onTeamBuilt),
 			WithBackendOnMemberStarted(cfg.onTeammateCreated),
@@ -321,11 +342,11 @@ func (c *AgentConfigurator) SetupInfra(spec atschema.TeamAgentSpec, ctx atschema
 		}
 	}
 
-	// 9. 工作树管理器（非 leader 且 worktree 启用）
+	// 9. 工作树管理器（leader 且 worktree 启用）
 	// ⤴️ 9.66a 回填完成：工作树管理器初始化 + 事件镜像回调
 	// 必须在步骤 8（TeamBackend）之后，因为 eventHandler 依赖 c.TeamBackend()
-	// 对齐 Python: if ctx.role != TeamRole.LEADER and spec.worktree and spec.worktree.enabled
-	if ctx.Role != atschema.TeamRoleLeader && spec.Worktree != nil && spec.Worktree.Enabled {
+	// 对齐 Python: if ctx.role == TeamRole.LEADER and spec.worktree and spec.worktree.enabled
+	if ctx.Role == atschema.TeamRoleLeader && spec.Worktree != nil && spec.Worktree.Enabled {
 		wtMgr := c.CreateWorktreeManager(spec)
 		c.SetWorktreeManager(wtMgr)
 	}
@@ -482,12 +503,10 @@ func (c *AgentConfigurator) SetupAgent(spec atschema.TeamAgentSpec, ctx atschema
 		spec, ctx, agentSpec, resolvedLanguage, isTeamPlanLeader,
 		approvalTools, isCoordinatedTeammate, reliabilityComps, reliabilityIsLeader, c,
 	))
-	// 上游："Fold the team rails into the spec rails (after the user rails)"
-	// 用户声明的 rails 在前，团队 rails 在后，保持既有挂载顺序语义。
-	agentSpec.Rails = append(agentSpec.Rails, teamSpecs...)
 
 	// 团队 worktree shell guard（Python agent_configurator.py:934-941）：
-	// 协调角色成员的 rails 合并 git worktree 生命周期命令拒绝模式
+	// 协调角色成员的基础 rails 先合并 git worktree 生命周期命令拒绝模式，
+	// 再折入 team rails（对齐上游 base_rails 先守卫后拼接的顺序）
 	guardEnabled := ctx.Role == atschema.TeamRoleLeader ||
 		ctx.Role == atschema.TeamRoleTeammate ||
 		ctx.Role == atschema.TeamRoleExternalCLI
@@ -497,6 +516,10 @@ func (c *AgentConfigurator) SetupAgent(spec atschema.TeamAgentSpec, ctx atschema
 			Str("member_name", ctx.MemberName).
 			Msg("Team-managed worktree shell guard was not applied for member because core.sys_operation is absent")
 	}
+
+	// 上游："Fold the team rails into the spec rails (after the user rails)"
+	// 用户声明的 rails 在前，团队 rails 在后，保持既有挂载顺序语义。
+	agentSpec.Rails = append(agentSpec.Rails, teamSpecs...)
 
 	// 15. 构建团队线束
 	// ⤴️ 9.68 回填完成：Rail 实例传入
@@ -610,6 +633,9 @@ func (c *AgentConfigurator) SetupTeamBackend(spec atschema.TeamAgentSpec, ctx at
 	if spec.EnableFork {
 		tbOpts = append(tbOpts, tools.WithForkEnabled(spec.EnableFork))
 	}
+	if cfg.onBeforeTeamCleaned != nil {
+		tbOpts = append(tbOpts, tools.WithOnBeforeTeamCleaned(cfg.onBeforeTeamCleaned))
+	}
 	if cfg.onTeamCleaned != nil {
 		tbOpts = append(tbOpts, tools.WithOnTeamCleaned(cfg.onTeamCleaned))
 	}
@@ -632,8 +658,8 @@ func (c *AgentConfigurator) SetupTeamBackend(spec atschema.TeamAgentSpec, ctx at
 
 	// worktree 隔离校验器注入（Python agent_configurator.py:1189-1223
 	// validate_worktree_isolation 闭包装配）
-	tbOpts = append(tbOpts, tools.WithWorktreeValidator(func(memberName string) error {
-		return c.validateMemberWorktreeIsolation(context.Background(), memberName)
+	tbOpts = append(tbOpts, tools.WithWorktreeValidator(func(ctx context.Context, memberName string) error {
+		return c.validateMemberWorktreeIsolation(ctx, memberName)
 	}))
 
 	tb := tools.NewTeamBackend(teamName, currentMemberName, isLeader, db, msg, tbOpts...)

@@ -106,15 +106,6 @@ func (m *WorktreeManager) Enter(ctx context.Context, slug, memberName, teamName 
 		return nil, err
 	}
 
-	// 对齐 Python: _fire_rail("before_worktree_create", ctx, slug, repo_root)
-	if len(m.lifecycleRails) > 0 {
-		if modifiedSlug, hookErr := m.fireBeforeCreate(ctx, nil, slug, repoRoot); hookErr != nil {
-			logger.Warn(logComponent).Err(hookErr).Msg("before_worktree_create hook failed")
-		} else if modifiedSlug != nil {
-			slug = *modifiedSlug
-		}
-	}
-
 	start := time.Now()
 	// 仓库锁串行化创建 + post setup 关键段（Python manager.py:169-174）
 	release, lockErr := RepoLock(repoRoot, m.config.RepoLockTimeout, m.config.RepoLock)
@@ -149,11 +140,6 @@ func (m *WorktreeManager) Enter(ctx context.Context, slug, memberName, teamName 
 	}
 
 	SetCurrentSession(ctx, session)
-
-	// 对齐 Python: _fire_rail("after_worktree_create", ctx, session)
-	if len(m.lifecycleRails) > 0 {
-		m.fireAfterCreate(ctx, nil, session)
-	}
 
 	logger.Info(logComponent).Str("slug", slug).Str("worktree_path", result.WorktreePath).
 		Str("status", func() string {
@@ -224,21 +210,9 @@ func (m *WorktreeManager) Exit(ctx context.Context, action string, discardChange
 		repoRoot = ""
 	}
 
-	// 对齐 Python: _fire_rail("before_worktree_exit", ctx, session, action)
-	if len(m.lifecycleRails) > 0 {
-		if modifiedAction, hookErr := m.fireBeforeExit(ctx, nil, session, action); hookErr != nil {
-			logger.Warn(logComponent).Err(hookErr).Msg("before_worktree_exit hook failed")
-		} else if modifiedAction != nil {
-			action = *modifiedAction
-		}
-	}
-
+	// Python manager.py: exit 不触发 lifecycle rail hooks
 	if action == "keep" {
 		SetCurrentSession(ctx, nil)
-		// 对齐 Python: _fire_rail("after_worktree_exit", ctx, session, action)
-		if len(m.lifecycleRails) > 0 {
-			m.fireAfterExit(ctx, nil, session, "keep")
-		}
 		logger.Info(logComponent).Str("worktree_name", session.WorktreeName).
 			Str("worktree_path", session.WorktreePath).Msg("worktree preserved")
 		return map[string]string{
@@ -256,11 +230,6 @@ func (m *WorktreeManager) Exit(ctx context.Context, action string, discardChange
 	}
 
 	SetCurrentSession(ctx, nil)
-
-	// 对齐 Python: _fire_rail("after_worktree_exit", ctx, session, action)
-	if len(m.lifecycleRails) > 0 {
-		m.fireAfterExit(ctx, nil, session, "remove")
-	}
 
 	if m.eventHandler != nil {
 		if eventErr := m.eventHandler(ctx, &WorktreeRemovedEvent{
@@ -389,10 +358,8 @@ func (m *WorktreeManager) RecoverWorktreeForMember(ctx context.Context, memberNa
 //
 // 返回 nil 表示无法确定（fail-closed）。
 func (m *WorktreeManager) CountChanges(ctx context.Context, session *WorktreeSession) *WorktreeChangeSummary {
-	changes, err := statusPorcelain(ctx, session.WorktreePath)
-	if err != nil {
-		return nil
-	}
+	// Python :424-425 status_porcelain 失败返回空列表，changed_files=0 继续判 commits
+	changes, _ := statusPorcelain(ctx, session.WorktreePath)
 	changedFiles := len(changes)
 
 	if session.OriginalHeadCommit == "" {
@@ -702,10 +669,7 @@ func (m *WorktreeManager) fireOnSync(ctx context.Context, cbc *interfaces.AgentC
 // checkChanges 检查 worktree 路径的未提交变更。
 // Python: WorktreeManager._check_changes(wt_path)
 func (m *WorktreeManager) checkChanges(ctx context.Context, wtPath string) *WorktreeChangeSummary {
-	changes, err := statusPorcelain(ctx, wtPath)
-	if err != nil {
-		return nil
-	}
+	changes, _ := statusPorcelain(ctx, wtPath)
 	return &WorktreeChangeSummary{ChangedFiles: len(changes), Commits: 0}
 }
 

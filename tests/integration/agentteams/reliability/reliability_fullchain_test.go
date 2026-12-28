@@ -196,6 +196,7 @@ func (h *fullChainHost) ResumeInterrupt(context.Context, *interaction.Interactiv
 func (h *fullChainHost) AnnounceTaskRevisions(context.Context) error            { return nil }
 func (h *fullChainHost) ShutdownSelf(context.Context) error                     { return nil }
 func (h *fullChainHost) ConcludeCompletedRound(context.Context, int, int) error { return nil }
+func (h *fullChainHost) FinalizeNonContributingWorktrees(context.Context) error  { return nil }
 func (h *fullChainHost) DeliverInput(_ context.Context, content string, _ bool, runContext *agentinterfaces.RunContext) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()

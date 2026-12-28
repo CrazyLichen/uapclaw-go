@@ -28,7 +28,7 @@ func TestEnsureMemberWorktree_活载体禁用(t *testing.T) {
 	cfg.spec.BuildContext = &atschema.BuildContext{}
 	cfg.spec.BuildContext.GetExtras()["disable_teammate_worktree"] = true
 	l := NewTeammateWorktreeLifecycle(cfg)
-	path, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), "alice", atschema.TeamRoleTeammate, "")
+	path, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), teamMember(t, cfg, "alice"), atschema.TeamRoleTeammate)
 	require.NoError(t, err)
 	assert.Empty(t, path)
 }
@@ -36,7 +36,11 @@ func TestEnsureMemberWorktree_活载体禁用(t *testing.T) {
 // TestEnsureMemberWorktree_无TeamBackend报错 缺团队后端显式报错。
 func TestEnsureMemberWorktree_无TeamBackend报错(t *testing.T) {
 	l := NewTeammateWorktreeLifecycle(&lifecycleFakeConfigurator{spec: &atschema.TeamAgentSpec{}})
-	_, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), "alice", atschema.TeamRoleTeammate, "")
+	teammate := &database.TeamMember{
+		MemberName: "alice",
+		Options:    database.BuildMemberOptions(database.MemberOptionsInput{WorktreeIsolation: "worktree"}),
+	}
+	_, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), teammate, atschema.TeamRoleTeammate)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "requires a team backend")
 }
@@ -47,7 +51,7 @@ func TestEnsureMemberWorktree_目录缺失重建(t *testing.T) {
 	initGitRepoAt(t, repo)
 	cfg, _ := newLifecycleFixture(t, repo, nil)
 	l := NewTeammateWorktreeLifecycle(cfg)
-	path, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), "alice", atschema.TeamRoleTeammate, "")
+	path, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), teamMember(t, cfg, "alice"), atschema.TeamRoleTeammate)
 	require.NoError(t, err)
 	require.NotEmpty(t, path)
 
@@ -55,9 +59,19 @@ func TestEnsureMemberWorktree_目录缺失重建(t *testing.T) {
 	// create_owner_worktree——git 注册表仍持有该 worktree 名 → rc=128 报错
 	//（上游 worktree_add 无 prune 处理，Go 行为一致，偏差无）
 	require.NoError(t, os.RemoveAll(path))
-	_, err = l.EnsureMemberWorktree(withSessionID(t, "s1"), "alice", atschema.TeamRoleTeammate, "")
+	_, err = l.EnsureMemberWorktree(withSessionID(t, "s1"), teamMember(t, cfg, "alice"), atschema.TeamRoleTeammate)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "already used by worktree")
+	// 修复点：重建前先把 DB 元数据收敛为 isolation-only（清 path/session 等）并清宿主缓存
+	member, gerr := cfg.backend.DB().Member().GetMember(context.Background(), "alice", "team-a")
+	require.NoError(t, gerr)
+	opts := database.GetMemberWorktree(member)
+	require.NotNil(t, opts)
+	require.NotNil(t, opts.Isolation)
+	assert.Equal(t, "worktree", *opts.Isolation)
+	assert.Nil(t, opts.Path)
+	assert.Nil(t, opts.SessionID)
+	assert.Nil(t, l.MemberWorktreeInfoOf("alice"))
 }
 
 // TestFinalize_目录已丢 finalize 时 worktree 目录已被外部删除 → 仅清元数据；
@@ -67,12 +81,12 @@ func TestFinalize_目录已丢(t *testing.T) {
 	initGitRepoAt(t, repo)
 	cfg, _ := newLifecycleFixture(t, repo, nil)
 	l := NewTeammateWorktreeLifecycle(cfg)
-	path, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), "alice", atschema.TeamRoleTeammate, "")
+	path, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), teamMember(t, cfg, "alice"), atschema.TeamRoleTeammate)
 	require.NoError(t, err)
 	require.NoError(t, os.RemoveAll(path))
 
 	require.NoError(t, l.FinalizeNonContributingMemberWorktrees(withSessionID(t, "s1")))
-	_, err = l.EnsureMemberWorktree(withSessionID(t, "s1"), "alice", atschema.TeamRoleTeammate, "")
+	_, err = l.EnsureMemberWorktree(withSessionID(t, "s1"), teamMember(t, cfg, "alice"), atschema.TeamRoleTeammate)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "already used by worktree")
 }
@@ -83,7 +97,7 @@ func TestFinalize_散会强删(t *testing.T) {
 	initGitRepoAt(t, repo)
 	cfg, _ := newLifecycleFixture(t, repo, nil)
 	l := NewTeammateWorktreeLifecycle(cfg)
-	path, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), "alice", atschema.TeamRoleTeammate, "")
+	path, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), teamMember(t, cfg, "alice"), atschema.TeamRoleTeammate)
 	require.NoError(t, err)
 	require.NoError(t, l.FinalizeAllMemberWorktreesForTeamClean(withSessionID(t, "s1")))
 	assert.NoDirExists(t, path)
@@ -170,7 +184,7 @@ func TestFinalize_有提交保留(t *testing.T) {
 	initGitRepoAt(t, repo)
 	cfg, _ := newLifecycleFixture(t, repo, nil)
 	l := NewTeammateWorktreeLifecycle(cfg)
-	path, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), "alice", atschema.TeamRoleTeammate, "")
+	path, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), teamMember(t, cfg, "alice"), atschema.TeamRoleTeammate)
 	require.NoError(t, err)
 	require.NoError(t, gitCommitIn(t, path))
 	require.NoError(t, l.FinalizeNonContributingMemberWorktrees(withSessionID(t, "s1")))
@@ -183,7 +197,7 @@ func TestFinalize_用户改动保留(t *testing.T) {
 	initGitRepoAt(t, repo)
 	cfg, _ := newLifecycleFixture(t, repo, nil)
 	l := NewTeammateWorktreeLifecycle(cfg)
-	path, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), "alice", atschema.TeamRoleTeammate, "")
+	path, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), teamMember(t, cfg, "alice"), atschema.TeamRoleTeammate)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(path, "user_edit.txt"), []byte("x"), 0o644))
 	require.NoError(t, l.FinalizeNonContributingMemberWorktrees(withSessionID(t, "s1")))
@@ -355,7 +369,7 @@ func TestFinalize_Contributed保留经cleanup(t *testing.T) {
 	initGitRepoAt(t, repo)
 	cfg, _ := newLifecycleFixture(t, repo, nil)
 	l := NewTeammateWorktreeLifecycle(cfg)
-	path, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), "alice", atschema.TeamRoleTeammate, "")
+	path, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), teamMember(t, cfg, "alice"), atschema.TeamRoleTeammate)
 	require.NoError(t, err)
 	require.NoError(t, gitCommitIn(t, path))
 	// FinalizeAllMemberWorktreesForTeamClean 是强删路径；贡献检查走
@@ -414,7 +428,7 @@ func TestFinalize_git元数据损坏(t *testing.T) {
 	initGitRepoAt(t, repo)
 	cfg, _ := newLifecycleFixture(t, repo, nil)
 	l := NewTeammateWorktreeLifecycle(cfg)
-	path, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), "alice", atschema.TeamRoleTeammate, "")
+	path, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), teamMember(t, cfg, "alice"), atschema.TeamRoleTeammate)
 	require.NoError(t, err)
 	// 破坏 .git（worktree 里是文件，指向主仓 gitdir）
 	gitFile := filepath.Join(path, ".git")
@@ -525,14 +539,13 @@ func TestRemoteHandle_create克隆失败(t *testing.T) {
 	assert.False(t, resp.Success)
 }
 
-// TestEnsureMemberWorktree_无行成员门 成员无 DB 行 → options nil → 门返回空
-// （覆盖 memberWorktreeOptions nil 分支 + memberNeedsWorktree false 门）。
+// TestEnsureMemberWorktree_无行成员门 成员 options 无 worktree 段 → 门返回空。
 func TestEnsureMemberWorktree_无行成员门(t *testing.T) {
 	repo := t.TempDir()
 	initGitRepoAt(t, repo)
 	cfg, _ := newLifecycleFixture(t, repo, nil)
 	l := NewTeammateWorktreeLifecycle(cfg)
-	path, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), "bob", atschema.TeamRoleTeammate, "")
+	path, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), &database.TeamMember{MemberName: "bob"}, atschema.TeamRoleTeammate)
 	require.NoError(t, err)
 	assert.Empty(t, path)
 }
@@ -543,23 +556,24 @@ func TestEnsureMemberWorktree_外来拒收(t *testing.T) {
 	initGitRepoAt(t, repo)
 	cfg, _ := newLifecycleFixture(t, repo, nil)
 	l := NewTeammateWorktreeLifecycle(cfg)
-	path, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), "alice", atschema.TeamRoleTeammate, "")
+	path, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), teamMember(t, cfg, "alice"), atschema.TeamRoleTeammate)
 	require.NoError(t, err)
 	// 新会话 s2：DB 行 session_id 仍是 s1 → scope 不匹配 → 拒收 + 重建
-	path2, err := l.EnsureMemberWorktree(withSessionID(t, "s2"), "alice", atschema.TeamRoleTeammate, "")
+	path2, err := l.EnsureMemberWorktree(withSessionID(t, "s2"), teamMember(t, cfg, "alice"), atschema.TeamRoleTeammate)
 	require.NoError(t, err)
 	assert.NotEqual(t, path, path2, "外来 worktree 应重建")
 	assert.Contains(t, path2, "sessions"+string(filepath.Separator)+"s2")
 }
 
-// TestClearMemberWorktreeMetadata_成员不存在 DB 无成员行 → 显式 error。
+// TestClearMemberWorktreeMetadata_成员不存在 DB 无成员行 → 忽略更新结果，仍弹出缓存。
 func TestClearMemberWorktreeMetadata_成员不存在(t *testing.T) {
 	emptyBackend := &fakeTeamBackendAccess{teamName: "team-a", db: database.NewInMemoryTeamDatabase()}
+	cache := map[string]*MemberWorktreeInfo{"ghost": {WorktreePath: "/tmp/x"}}
 	err := ClearMemberWorktreeMetadata(context.Background(), "ghost",
 		&ResolvedMemberWorktree{TeamBackend: emptyBackend, TeamName: "team-a", DBMatchesScope: true},
-		map[string]*MemberWorktreeInfo{})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "not found in team")
+		cache)
+	require.NoError(t, err)
+	assert.Empty(t, cache)
 }
 
 // TestResolveProjectDir_活载体空目录 spec.BuildContext 存在但 ProjectDir 空 → 种子回退。

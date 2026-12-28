@@ -190,6 +190,66 @@ func TestBranchDelete(t *testing.T) {
 	})
 }
 
+// TestGetDefaultBranch_Develop与当前分支 探测 origin/develop 与当前分支（Python get_default_branch）。
+func TestGetDefaultBranch_Develop与当前分支(t *testing.T) {
+	ctx := testCtx(t)
+
+	t.Run("origin/develop 命中", func(t *testing.T) {
+		repo := initRepoWithCommit(t)
+		cmd := exec.Command("git", "update-ref", "refs/remotes/origin/develop", "HEAD")
+		cmd.Dir = repo
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("创建 origin/develop 失败: %v\n%s", err, out)
+		}
+		if got := getDefaultBranch(ctx, repo); got != "develop" {
+			t.Fatalf("应探测到 develop，实际 %q", got)
+		}
+	})
+
+	t.Run("当前分支作为候选", func(t *testing.T) {
+		repo := initRepoWithCommit(t)
+		cmd := exec.Command("git", "checkout", "-b", "feature-x")
+		cmd.Dir = repo
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("切分支失败: %v\n%s", err, out)
+		}
+		cmd = exec.Command("git", "update-ref", "refs/remotes/origin/feature-x", "HEAD")
+		cmd.Dir = repo
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("创建 origin/feature-x 失败: %v\n%s", err, out)
+		}
+		if got := getDefaultBranch(ctx, repo); got != "feature-x" {
+			t.Fatalf("应回退当前分支 feature-x，实际 %q", got)
+		}
+	})
+}
+
+// TestBranchDelete_默认非force拒绝未合并 未合并分支 -d 失败、force -D 成功。
+func TestBranchDelete_默认非force拒绝未合并(t *testing.T) {
+	ctx := testCtx(t)
+	repo := initRepoWithCommit(t)
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=t@t.com",
+			"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=t@t.com")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v 失败: %v\n%s", args, err, out)
+		}
+	}
+	run("checkout", "-b", "unmerged")
+	run("commit", "--allow-empty", "-m", "unmerged work")
+	run("checkout", "main")
+	if branchDelete(ctx, "unmerged", repo) {
+		t.Fatal("非 force 删除未合并分支应失败")
+	}
+	if !branchDelete(ctx, "unmerged", repo, true) {
+		t.Fatal("force 删除未合并分支应成功")
+	}
+}
+
 // TestFetchRef 验证 fetch 的失败分支（无远程）。
 func TestFetchRef(t *testing.T) {
 	ctx := testCtx(t)

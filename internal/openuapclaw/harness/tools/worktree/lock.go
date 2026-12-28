@@ -102,8 +102,9 @@ func RepoLock(repoRoot string, timeoutSeconds float64, enabled bool) (release fu
 		}
 	}()
 
-	// 第 2 层：跨进程 flock 重试
-	fd, ferr := acquireFileLock(lockFile, deadline)
+	// 第 2 层：跨进程 flock 重试（Python file_lock 各自独立 timeout，重启计时）
+	fileDeadline := time.Now().Add(time.Duration(timeoutSeconds * float64(time.Second)))
+	fd, ferr := acquireFileLock(lockFile, fileDeadline)
 	if ferr != nil {
 		return nil, &WorktreeLockTimeout{Message: ferr.Error()}
 	}
