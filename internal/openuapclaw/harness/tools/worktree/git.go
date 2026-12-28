@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -34,10 +33,6 @@ type GitResult struct {
 	// Stderr 标准错误
 	Stderr string
 }
-
-// ──────────────────────────── 常量 ────────────────────────────
-// gitCommandTimeout Git 命令默认超时时间。
-const gitCommandTimeout = 30 * time.Second
 
 // ──────────────────────────── 全局变量 ────────────────────────────
 
@@ -155,25 +150,37 @@ func getCurrentBranch(ctx context.Context, cwd string) (string, error) {
 // getDefaultBranch 检测默认分支（main/master）。
 // Python: get_default_branch(cwd)
 //
-// 尝试 symbolic-ref，然后回退探测常见名称，最终回退 "main"。
+// 尝试 symbolic-ref（需 rev_parse 验证），然后回退探测常见名称，最终回退 "main"。
 func getDefaultBranch(ctx context.Context, cwd string) string {
 	r := runGit(ctx, []string{"symbolic-ref", "refs/remotes/origin/HEAD", "--short"}, cwd)
-	if r.OK() {
-		// "origin/main" → "main"，去掉远程前缀
+	if r.OK() && revParseOK(ctx, r.Stdout+"^{commit}", cwd) {
+		// "origin/main" → "main"，去掉远程前缀（Python: split("/", 1)[-1]）
 		parts := strings.SplitN(r.Stdout, "/", 2)
-		if len(parts) > 1 {
-			return parts[1]
-		}
-		return r.Stdout
+		return parts[len(parts)-1]
 	}
-	// 回退：尝试常见名称
-	for _, name := range []string{"main", "master"} {
-		check := runGit(ctx, []string{"rev-parse", "--verify", "origin/" + name}, cwd)
+	// 回退：尝试常见名称（Python: ("main", "master", "develop", current)）
+	candidates := []string{"main", "master", "develop"}
+	if current, err := getCurrentBranch(ctx, cwd); err == nil && current != "" {
+		candidates = append(candidates, current)
+	}
+	seen := map[string]bool{}
+	for _, name := range candidates {
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		check := runGit(ctx, []string{"rev-parse", "--verify", "refs/remotes/origin/" + name + "^{commit}"}, cwd)
 		if check.OK() {
 			return name
 		}
 	}
 	return "main"
+}
+
+// revParseOK 解析 ref 是否成功（Python rev_parse 返回非空）。
+func revParseOK(ctx context.Context, ref, cwd string) bool {
+	_, err := revParse(ctx, ref, cwd)
+	return err == nil
 }
 
 // revParse 解析 ref 到 SHA。
@@ -220,10 +227,14 @@ func worktreePrune(ctx context.Context, repoRoot string) error {
 	return nil
 }
 
-// branchDelete 删除本地 git 分支。
-// Python: branch_delete(branch, repo_root)
-func branchDelete(ctx context.Context, branch, repoRoot string) bool {
-	r := runGit(ctx, []string{"branch", "-D", branch}, repoRoot)
+// branchDelete 删除本地 git 分支。force=false 用 -d（安全删除），true 用 -D。
+// Python: branch_delete(branch, repo_root, *, force=False)
+func branchDelete(ctx context.Context, branch, repoRoot string, force ...bool) bool {
+	flag := "-d"
+	if len(force) > 0 && force[0] {
+		flag = "-D"
+	}
+	r := runGit(ctx, []string{"branch", flag, branch}, repoRoot)
 	return r.OK()
 }
 
@@ -257,17 +268,21 @@ func sparseCheckoutSet(ctx context.Context, wtPath string, paths []string) error
 
 // statusPorcelain 获取未提交变更文件列表。
 // Python: status_porcelain(cwd)
+//
+// 失败返回空列表（不报错）；成功时逐行保留 git porcelain 原始行（只过滤空行），
+// 不能 TrimSpace 整行，否则会吃掉状态码的前导空格。
 func statusPorcelain(ctx context.Context, cwd string) ([]string, error) {
 	r := runGit(ctx, []string{"status", "--porcelain"}, cwd)
 	if !r.OK() {
-		return nil, fmt.Errorf("git status 失败: %s", r.Stderr)
+		return nil, nil
 	}
 	var result []string
 	for _, line := range strings.Split(r.Stdout, "\n") {
-		line = strings.TrimSpace(line)
-		if line != "" {
-			result = append(result, line)
+		line = strings.TrimRight(line, "\r")
+		if strings.TrimSpace(line) == "" {
+			continue
 		}
+		result = append(result, line)
 	}
 	return result, nil
 }
@@ -366,13 +381,9 @@ func readWorktreeHeadSHA(wtPath string) (string, error) {
 // runGit 核心 Git 命令执行器。
 // Python: _run_git(args, *, cwd, check)
 //
-// 使用 os/exec.CommandContext + 30s 超时，设置 GIT_TERMINAL_PROMPT=0。
+// 使用 os/exec.CommandContext（超时/取消由调用方 ctx 控制），设置 GIT_TERMINAL_PROMPT=0。
 func runGit(ctx context.Context, args []string, cwd string) GitResult {
-	// 30s 超时上下文
-	execCtx, cancel := context.WithTimeout(ctx, gitCommandTimeout)
-	defer cancel()
-
-	cmd := exec.CommandContext(execCtx, "git", args...)
+	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = cwd
 	cmd.Env = gitEnv()
 	cmd.Stdin = nil
@@ -396,6 +407,11 @@ func runGit(ctx context.Context, args []string, cwd string) GitResult {
 		Stdout:     strings.TrimSpace(stdout.String()),
 		Stderr:     strings.TrimSpace(stderr.String()),
 	}
+}
+
+// GitEnv 构建抑制交互式提示的环境变量（供跨包 git 子进程复用）。
+func GitEnv() []string {
+	return gitEnv()
 }
 
 // gitEnv 构建抑制交互式提示的环境变量。

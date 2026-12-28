@@ -34,6 +34,8 @@ type fakeHost struct {
 	deliverCalled  bool
 	// announceCalls AnnounceTaskRevisions 被调用的次数
 	announceCalls int
+	// finalizeCalls FinalizeNonContributingWorktrees 被调用的次数
+	finalizeCalls int
 }
 
 func (f *fakeHost) IsAgentReady() bool                  { return true }
@@ -55,6 +57,10 @@ func (f *fakeHost) AnnounceTaskRevisions(_ context.Context) error {
 }
 func (f *fakeHost) ShutdownSelf(_ context.Context) error                     { f.shutdownCalled = true; return nil }
 func (f *fakeHost) ConcludeCompletedRound(_ context.Context, _, _ int) error { return nil }
+func (f *fakeHost) FinalizeNonContributingWorktrees(context.Context) error {
+	f.finalizeCalls++
+	return nil
+}
 
 // fakeBP 实现 types.DispatcherBlueprint 用于测试
 type fakeBP struct {

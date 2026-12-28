@@ -51,6 +51,8 @@ type TeamLifecycleController interface {
 	ShutdownSelf(ctx context.Context) error
 	// ConcludeCompletedRound 发出 team-completed 标记块，关闭 leader 流
 	ConcludeCompletedRound(ctx context.Context, memberCount, taskCount int) error
+	// FinalizeNonContributingWorktrees 收编无分支提交的本会话 worktree
+	FinalizeNonContributingWorktrees(ctx context.Context) error
 }
 
 // PollController EventBus 自身的周期轮询控制面。

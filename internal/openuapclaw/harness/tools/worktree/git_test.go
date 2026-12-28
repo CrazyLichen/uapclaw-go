@@ -102,6 +102,57 @@ func TestStatusPorcelain(t *testing.T) {
 	}
 }
 
+// TestStatusPorcelain_保留前导状态空格 多行 porcelain 后续行不得被 TrimSpace 吃掉状态前导空格。
+func TestStatusPorcelain_保留前导状态空格(t *testing.T) {
+	ctx := testCtx(t)
+	repo := initRepoWithCommit(t)
+	// 建两个跟踪文件并做未暂存修改（porcelain 行形如 " M a.txt"）
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=t@t.com",
+			"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=t@t.com")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v 失败: %v\n%s", args, err, out)
+		}
+	}
+	for _, name := range []string{"a.txt", "b.txt"} {
+		if err := os.WriteFile(filepath.Join(repo, name), []byte("v1\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("add", ".")
+	run("commit", "-m", "track files")
+	for _, name := range []string{"a.txt", "b.txt"} {
+		if err := os.WriteFile(filepath.Join(repo, name), []byte("v2\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lines, err := statusPorcelain(ctx, repo)
+	if err != nil {
+		t.Fatalf("statusPorcelain 失败: %v", err)
+	}
+	if len(lines) != 2 {
+		t.Fatalf("应返回 2 行，实际 %d: %#v", len(lines), lines)
+	}
+	// 整体 stdout TrimSpace 会吃掉首行前导空格（与 Python _run_git .strip() 一致），
+	// 但后续行必须保留 " M <file>" 的完整前导空格。
+	hasLeadingSpace := false
+	for _, line := range lines {
+		if len(line) == 0 {
+			t.Fatalf("空行不应返回: %#v", lines)
+		}
+		if line[0] == ' ' {
+			hasLeadingSpace = true
+		}
+	}
+	if !hasLeadingSpace {
+		t.Fatalf("porcelain 行的前导状态空格被吞: %#v", lines)
+	}
+}
+
 // TestgetCurrentBranch 测试分支名读取
 func TestGetCurrentBranch(t *testing.T) {
 	tmpDir := t.TempDir()

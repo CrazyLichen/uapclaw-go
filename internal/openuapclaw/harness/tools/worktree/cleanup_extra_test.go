@@ -27,6 +27,7 @@ func agePath(t *testing.T, path string, days int) {
 func TestIsEphemeralSlug_两种模式(t *testing.T) {
 	assert.True(t, IsEphemeralSlug("teammate-1a2b3c4d"))
 	assert.True(t, IsEphemeralSlug("agent-1a2b3c4"))
+	assert.True(t, IsEphemeralSlug("agent-team-a-alice-1a2b3c4d"))
 	assert.False(t, IsEphemeralSlug("teammate-xyz"))
 	assert.False(t, IsEphemeralSlug("owner-work"))
 	assert.False(t, IsEphemeralSlug(""))

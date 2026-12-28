@@ -21,6 +21,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/spawn"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/tools"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/tools/database"
+	agentworktree "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/worktree"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner"
 	runnerspawn "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner/spawn"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session"
@@ -488,6 +489,11 @@ func (m *TeamRuntimeManager) DeleteTeam(ctx context.Context, teamName string, se
 					logger.Warn(logComponent).Str("session_id", sid).Err(dropErr).
 						Msg("delete_team: failed to drop session dynamic tables")
 				}
+				// Python: 删完后清理该会话受管 worktree（失败仅告警）
+				if !agentworktree.RemoveSessionWorktrees(ctx, teamName, sid, nil) {
+					logger.Warn(logComponent).Str("team_name", teamName).Str("session_id", sid).
+						Msg("delete_team: failed to remove session worktrees")
+				}
 			}
 		}
 	}
@@ -553,8 +559,8 @@ func (m *TeamRuntimeManager) ReleaseSession(ctx context.Context, sessionID strin
 		return fmt.Errorf("cannot resolve team session release info for %s: no team bucket found", sessionID)
 	}
 
-	// Drop session 动态表
-	return dropSessionTablesForSession(ctx, sessionID, releaseInfo.DBConfig)
+	// Drop session 动态表 + 清理该会话受管 worktree
+	return dropSessionTablesForSession(ctx, sessionID, releaseInfo.DBConfig, releaseInfo.TeamNames)
 }
 
 // IsTeamSession 判断指定 session 是否为团队会话（包含持久化的团队 bucket）。

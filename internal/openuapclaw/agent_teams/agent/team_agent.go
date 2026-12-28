@@ -898,6 +898,30 @@ func (a *TeamAgent) notifyForkNameNotFound(ctx context.Context, member, forkName
 	}
 }
 
+// FinalizeNonContributingWorktrees 收编无分支提交的本会话 worktree。
+// Python: TeamAgent.finalize_non_contributing_worktrees (team_agent.py:1133)
+func (a *TeamAgent) FinalizeNonContributingWorktrees(ctx context.Context) error {
+	if a.Role() != atschema.TeamRoleLeader {
+		return nil
+	}
+	if a.spawnManager == nil || a.spawnManager.worktreeLifecycle == nil {
+		return nil
+	}
+	return a.spawnManager.worktreeLifecycle.FinalizeNonContributingMemberWorktrees(ctx)
+}
+
+// finalizeTeamWorktreesBeforeClean 团队 DB 删除前收编全部 teammate worktree。
+// Python: TeamAgent._finalize_team_worktrees_before_clean (team_agent.py:1139)
+func (a *TeamAgent) finalizeTeamWorktreesBeforeClean(ctx context.Context) error {
+	if a.Role() != atschema.TeamRoleLeader {
+		return nil
+	}
+	if a.spawnManager == nil || a.spawnManager.worktreeLifecycle == nil {
+		return nil
+	}
+	return a.spawnManager.worktreeLifecycle.FinalizeAllMemberWorktreesForTeamClean(ctx)
+}
+
 // markTeamCleaned 团队清理回调。
 // Python: TeamAgent._mark_team_cleaned()
 func (a *TeamAgent) markTeamCleaned(ctx context.Context) error {
@@ -1592,6 +1616,7 @@ func (a *TeamAgent) Configure(ctx context.Context, spec atschema.TeamAgentSpec, 
 		WithOnTeammateCreated(a.onTeammateCreated),
 		WithOnTeamCleaned(a.markTeamCleaned),
 		WithOnTeamBuilt(a.markTeamBuilt),
+		WithOnBeforeTeamCleaned(a.finalizeTeamWorktreesBeforeClean),
 	); err != nil {
 		return err
 	}
@@ -1654,6 +1679,7 @@ func (a *TeamAgent) Configure(ctx context.Context, spec atschema.TeamAgentSpec, 
 // Invoke 非流式调用 TeamAgent。
 // Python: TeamAgent.invoke(inputs, session)
 func (a *TeamAgent) Invoke(ctx context.Context, inputs map[string]any, opts ...interfaces.AgentOption) (map[string]any, error) {
+	ctx = a.ensureSessionStateCtx(ctx, opts...)
 	defer a.coordination.FinalizeRound(ctx) // S-35: 对齐 Python try/finally
 
 	memberName := a.MemberName()
@@ -1731,6 +1757,7 @@ func (a *TeamAgent) Invoke(ctx context.Context, inputs map[string]any, opts ...i
 // Stream 流式调用 TeamAgent。
 // Python: TeamAgent.stream(inputs, session, stream_modes)
 func (a *TeamAgent) Stream(ctx context.Context, inputs map[string]any, opts ...interfaces.AgentOption) (<-chan stream.Schema, error) {
+	ctx = a.ensureSessionStateCtx(ctx, opts...)
 	memberName := a.MemberName()
 	logger.Info(logComponent).Str("member_name", memberName).
 		Str("role", string(a.Role())).Msg("TeamAgent Stream started")
@@ -2052,6 +2079,27 @@ func (a *TeamAgent) StopCoordination(ctx context.Context) error {
 		a.coordination.Stop(ctx)
 	}
 	return nil
+}
+
+// ensureSessionStateCtx 确保执行 ctx 携带 SessionState（含 session_id）。
+// Python contextvar 全局可见；Go 值传递，若调用方 ctx 未携带 state 则从
+// opts 传入的会话对象补一个，供工具链（如 worktree 隔离）读取 session_id。
+func (a *TeamAgent) ensureSessionStateCtx(ctx context.Context, opts ...interfaces.AgentOption) context.Context {
+	if agentteams.GetSessionID(ctx) != "" {
+		return ctx
+	}
+	sess := a.sessionFromOptsOrCtx(ctx, opts...)
+	idProvider, ok := sess.(interface{ GetSessionID() string })
+	if !ok || idProvider.GetSessionID() == "" {
+		return ctx
+	}
+	state := sessionctx.SessionStateFromCtx(ctx)
+	if state == nil {
+		state = sessionctx.InitSessionState()
+		ctx = sessionctx.WithSessionState(ctx, state)
+	}
+	state.SetSessionID(idProvider.GetSessionID())
+	return ctx
 }
 
 // SpawnTeammate 生成 Teammate。

@@ -2,7 +2,6 @@ package worktree
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/schema"
@@ -250,11 +249,9 @@ func ClearMemberWorktreeMetadata(
 ) error {
 	if resolved.DBMatchesScope {
 		isolation := "worktree"
-		ok := memberDB(resolved.TeamBackend).UpdateMemberWorktree(ctx, memberName, resolved.TeamName,
+		// Python :200-205 忽略 update_member_worktree 返回值
+		_ = memberDB(resolved.TeamBackend).UpdateMemberWorktree(ctx, memberName, resolved.TeamName,
 			&database.MemberWorktreeOptions{Isolation: &isolation}, "", "")
-		if !ok {
-			return fmt.Errorf("member %s not found in team %s", memberName, resolved.TeamName)
-		}
 	}
 	delete(memberWorktreeInfo, memberName)
 	return nil

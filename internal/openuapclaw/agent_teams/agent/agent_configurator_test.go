@@ -448,6 +448,31 @@ func TestAgentConfigurator_SetupInfra(t *testing.T) {
 	assert.Equal(t, "t1", c.MemberName())
 }
 
+// TestAgentConfigurator_SetupInfra_WorktreeManager仅Leader创建
+// Python: if ctx.role == TeamRole.LEADER and spec.worktree and spec.worktree.enabled
+func TestAgentConfigurator_SetupInfra_WorktreeManager仅Leader创建(t *testing.T) {
+	wtCfg := worktree.NewWorktreeConfig()
+	wtCfg.Enabled = true
+
+	t.Run("leader 创建", func(t *testing.T) {
+		c := NewAgentConfigurator(agentschema.NewAgentCard())
+		spec := atschema.NewTeamAgentSpec()
+		spec.Worktree = &wtCfg
+		ctx := atschema.TeamRuntimeContext{Role: atschema.TeamRoleLeader, MemberName: "leader"}
+		require.NoError(t, c.SetupInfra(spec, ctx))
+		assert.NotNil(t, c.WorktreeManager(), "leader 应初始化 worktree manager")
+	})
+
+	t.Run("teammate 不创建", func(t *testing.T) {
+		c := NewAgentConfigurator(agentschema.NewAgentCard())
+		spec := atschema.NewTeamAgentSpec()
+		spec.Worktree = &wtCfg
+		ctx := atschema.TeamRuntimeContext{Role: atschema.TeamRoleTeammate, MemberName: "t1"}
+		require.NoError(t, c.SetupInfra(spec, ctx))
+		assert.Nil(t, c.WorktreeManager(), "teammate 不应初始化 worktree manager")
+	})
+}
+
 // TestAgentConfigurator_SetupInfra_WithOptions 测试 SetupInfra 带 Option
 func TestAgentConfigurator_SetupInfra_WithOptions(t *testing.T) {
 	card := agentschema.NewAgentCard()

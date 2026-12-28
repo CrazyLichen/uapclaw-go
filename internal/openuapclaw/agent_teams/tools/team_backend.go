@@ -17,7 +17,9 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/models"
 	atschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/schema/events"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/sessionctx"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/tools/database"
+	agentworktree "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/worktree"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	cschema "github.com/uapclaw/uapclaw-go/internal/common/schema"
@@ -35,7 +37,7 @@ import (
 type TeamBackend struct {
 	// worktreeValidator worktree 隔离校验器（25.7 T5 注入；Python
 	// TeamBackend.validate_worktree_isolation，tools/team.py:351）
-	worktreeValidator func(memberName string) error
+	worktreeValidator func(ctx context.Context, memberName string) error
 	// ── 必填字段 ──
 	// teamName 团队名称
 	teamName string
@@ -103,6 +105,8 @@ type TeamBackend struct {
 	leaderAllocation *models.Allocation
 	// onTeamCleaned 团队清理回调
 	onTeamCleaned func(ctx context.Context) error
+	// onBeforeTeamCleaned 团队清理前回调（worktree 收编）
+	onBeforeTeamCleaned func(ctx context.Context) error
 	// onTeamBuilt 团队构建完成回调
 	onTeamBuilt func(ctx context.Context) error
 	// onMemberStarted 成员启动回调（spawn 落地）
@@ -602,7 +606,7 @@ func (tb *TeamBackend) SpawnMember(ctx context.Context, memberName, displayName 
 			return atschema.NewMemberOpResultFail(
 				"Team worktree isolation is unavailable: no worktree validator was configured")
 		}
-		if verr := tb.worktreeValidator(memberName); verr != nil {
+		if verr := tb.worktreeValidator(ctx, memberName); verr != nil {
 			return atschema.NewMemberOpResultFail(verr.Error())
 		}
 	}
@@ -1160,21 +1164,29 @@ func (tb *TeamBackend) CleanTeam(ctx context.Context) (bool, error) {
 			return false, nil
 		}
 	}
-	// 步骤 2: 删除团队行
+	// 步骤 2: 清理前回调（Python: on_before_team_cleaned，失败则中止清理）
+	if tb.onBeforeTeamCleaned != nil {
+		if err := tb.onBeforeTeamCleaned(ctx); err != nil {
+			logger.Error(logComponent).Err(err).Str("team_name", tb.teamName).
+				Msg("CleanTeam: onBeforeTeamCleaned callback failed")
+			return false, nil
+		}
+	}
+	// 步骤 3: 删除团队行
 	tb.db.Team().DeleteTeam(ctx, tb.teamName)
-	// 步骤 3: 删动态表
+	// 步骤 4: 删动态表
 	_ = tb.db.DropCurSessionTables(ctx)
-	// 步骤 4: 回调触发
+	// 步骤 5: 回调触发
 	if tb.onTeamCleaned != nil {
 		if err := tb.onTeamCleaned(ctx); err != nil {
 			logger.Warn(logComponent).Err(err).Msg("CleanTeam: onTeamCleaned callback failed")
 		}
 	}
-	// 步骤 5: 清理路径
+	// 步骤 6: 清理路径
 	if err := tb.RemoveCleanupPaths(ctx); err != nil {
 		logger.Warn(logComponent).Err(err).Msg("CleanTeam: failed to remove cleanup paths")
 	}
-	// 步骤 6: 事件发布
+	// 步骤 7: 事件发布
 	tb.PublishEvent(ctx, events.TeamCleanedEvent{
 		BaseEventMessage: events.BaseEventMessage{TeamName: tb.teamName},
 	})
@@ -1201,8 +1213,16 @@ func (tb *TeamBackend) ForceCleanTeam(ctx context.Context, shutdownMembers bool)
 			}
 		}
 	}
-	// 步骤 2: 强制删除（对齐 Python: success = force_delete_team_session(...)）
+	// 步骤 2: 强制删除（对齐 Python: success = force_delete_team_session(...)；
+	// force_delete_team_session 内部先 clean worktree 再删团队/动态表，失败设 success=false）
+	cleanupOK := true
+	if sid := sessionctx.GetSessionID(ctx); sid != "" {
+		cleanupOK = agentworktree.RemoveSessionWorktrees(ctx, tb.teamName, sid, nil)
+	}
 	success := tb.db.ForceDeleteTeamSession(ctx, tb.teamName)
+	if !cleanupOK {
+		success = false
+	}
 	// 步骤 3: 清理路径（对齐 Python: 清理路径失败设 success=false）
 	if err := tb.RemoveCleanupPaths(ctx); err != nil {
 		logger.Error(logComponent).Err(err).Str("team_name", tb.teamName).
@@ -1728,6 +1748,12 @@ func WithSpecEnableTaskVerification(enabled bool) TeamBackendOption {
 	return func(tb *TeamBackend) { tb.specEnableTaskVerification = enabled }
 }
 
+// WithOnBeforeTeamCleaned 设置团队清理前回调（worktree 收编）。
+// Python: on_before_team_cleaned 参数（tools/team.py:145/:343）
+func WithOnBeforeTeamCleaned(fn func(ctx context.Context) error) TeamBackendOption {
+	return func(tb *TeamBackend) { tb.onBeforeTeamCleaned = fn }
+}
+
 // WithOnTeamCleaned 设置团队清理回调。
 // Python: on_team_cleaned 参数
 func WithOnTeamCleaned(fn func(ctx context.Context) error) TeamBackendOption {
@@ -1805,7 +1831,7 @@ func WithFallbackAllocation(a *models.Allocation) SpawnMemberOption {
 // WithWorktreeValidator 注入 worktree 隔离校验器。
 // Python: tools/team.py TeamBackend(validate_worktree_isolation=...)（:351，
 // agent_configurator.py:1223 装配）
-func WithWorktreeValidator(v func(memberName string) error) TeamBackendOption {
+func WithWorktreeValidator(v func(ctx context.Context, memberName string) error) TeamBackendOption {
 	return func(c *TeamBackend) { c.worktreeValidator = v }
 }
 

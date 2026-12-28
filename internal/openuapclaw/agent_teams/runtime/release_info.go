@@ -13,6 +13,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/metadata"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/spawn"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/tools/database"
+	agentworktree "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/worktree"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/checkpointer"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/interfaces"
@@ -144,9 +145,10 @@ func parseDBConfigFromContext(contextData any) (*database.DatabaseConfig, error)
 	return ctx.DBConfig, nil
 }
 
-// dropSessionTablesForSession 为指定 sessionID 释放动态表。
-// 从 release_info 获取 DB 实例，调用 DropSessionTablesByID。
-func dropSessionTablesForSession(ctx context.Context, sessionID string, dbConfig database.DatabaseConfig) error {
+// dropSessionTablesForSession 为指定 sessionID 释放动态表并清理受管 worktree。
+// Python: release_session — drop_session_tables_by_id 后对每个 team_name 调用
+// remove_session_worktrees（manager.py :1158-1168）
+func dropSessionTablesForSession(ctx context.Context, sessionID string, dbConfig database.DatabaseConfig, teamNames []string) error {
 	db := spawn.GetSharedDB(dbConfig)
 	if db == nil {
 		return fmt.Errorf("GetSharedDB returned nil for session %s", sessionID)
@@ -154,8 +156,16 @@ func dropSessionTablesForSession(ctx context.Context, sessionID string, dbConfig
 	if err := db.Initialize(ctx); err != nil {
 		return fmt.Errorf("db initialize failed for session %s: %w", sessionID, err)
 	}
-	_, err := db.DropSessionTablesByID(ctx, sessionID)
-	return err
+	if _, err := db.DropSessionTablesByID(ctx, sessionID); err != nil {
+		return err
+	}
+	for _, teamName := range teamNames {
+		if !agentworktree.RemoveSessionWorktrees(ctx, teamName, sessionID, nil) {
+			logger.Warn(logComponent).Str("team_name", teamName).Str("session_id", sessionID).
+				Msg("release_session: failed to remove session worktrees")
+		}
+	}
+	return nil
 }
 
 // removeTeamDir 删除团队文件系统目录。

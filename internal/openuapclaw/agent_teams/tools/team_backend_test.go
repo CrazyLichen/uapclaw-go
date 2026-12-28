@@ -1045,6 +1045,39 @@ func TestCleanTeam_有活跃成员(t *testing.T) {
 	}
 }
 
+// TestCleanTeam_清理前回调失败中止 回调失败时返回 false 且不删团队行。
+func TestCleanTeam_清理前回调失败中止(t *testing.T) {
+	beforeErr := errors.New("worktree finalize failed")
+	tb := newTestTeamBackendWithOptions(WithOnBeforeTeamCleaned(func(context.Context) error { return beforeErr }))
+	ctx := context.Background()
+	tb.BuildTeam(ctx, "Test Team", "desc", "Leader", "leader desc", nil, nil)
+	cleaned, err := tb.CleanTeam(ctx)
+	if err != nil {
+		t.Fatalf("CleanTeam 返回错误: %v", err)
+	}
+	if cleaned {
+		t.Error("on_before_team_cleaned 失败时 CleanTeam 应返回 false")
+	}
+}
+
+// TestCleanTeam_清理前回调先于删除 回调被调用后团队行才删除。
+func TestCleanTeam_清理前回调先于删除(t *testing.T) {
+	called := false
+	tb := newTestTeamBackendWithOptions(WithOnBeforeTeamCleaned(func(context.Context) error {
+		called = true
+		return nil
+	}))
+	ctx := context.Background()
+	tb.BuildTeam(ctx, "Test Team", "desc", "Leader", "leader desc", nil, nil)
+	cleaned, err := tb.CleanTeam(ctx)
+	if err != nil {
+		t.Fatalf("CleanTeam 返回错误: %v", err)
+	}
+	if !cleaned || !called {
+		t.Errorf("CleanTeam 应成功且调用清理前回调（cleaned=%v called=%v）", cleaned, called)
+	}
+}
+
 // TestCleanTeam_所有成员已关闭 所有成员 SHUTDOWN 后可清理
 func TestCleanTeam_所有成员已关闭(t *testing.T) {
 	tb := newTestTeamBackend()
@@ -1597,7 +1630,7 @@ func TestDeleteUnstartedMember_Backend(t *testing.T) {
 
 // TestSpawnMember_Lifetime与Isolation 新选项落到 options 里。
 func TestSpawnMember_Lifetime与Isolation(t *testing.T) {
-	tb := newTestTeamBackendWithOptions(WithWorktreeValidator(func(memberName string) error { return nil }))
+	tb := newTestTeamBackendWithOptions(WithWorktreeValidator(func(ctx context.Context, memberName string) error { return nil }))
 	ctx := context.Background()
 	tb.BuildTeam(ctx, "T", "d", "Leader", "ld", nil, nil)
 

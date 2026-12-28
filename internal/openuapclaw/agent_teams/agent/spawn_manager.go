@@ -769,24 +769,24 @@ func (m *SpawnManager) ensureMemberWorktree(ctx context.Context, runtimeCtx *ats
 	if m.worktreeLifecycle == nil {
 		return nil
 	}
-	status := ""
-	if m.configurator != nil && m.configurator.TeamBackend() != nil {
-		member, err := m.configurator.TeamBackend().DB().Member().GetMember(ctx, runtimeCtx.MemberName, m.configurator.TeamName())
-		if err != nil {
-			return err
-		}
-		if member != nil {
-			status = member.Status
-		}
+	if m.configurator == nil || m.configurator.TeamBackend() == nil {
+		return nil
+	}
+	teammate, err := m.configurator.TeamBackend().DB().Member().GetMember(ctx, runtimeCtx.MemberName, m.configurator.TeamName())
+	if err != nil {
+		return err
+	}
+	if teammate == nil {
+		return nil
 	}
 	// 成员状态非关闭中才 ensure（Python :479-481 的集合判定）；
 	// 状态值MemberStatusShutdownRequested/ShutDown 对齐 Python
 	// MemberStatus.SHUTDOWN_REQUESTED / MemberStatus.SHUTDOWN
-	if status == string(atschema.MemberStatusShutdownRequested) ||
-		status == string(atschema.MemberStatusShutdown) {
+	if teammate.Status == string(atschema.MemberStatusShutdownRequested) ||
+		teammate.Status == string(atschema.MemberStatusShutdown) {
 		return nil
 	}
-	path, err := m.worktreeLifecycle.EnsureMemberWorktree(ctx, runtimeCtx.MemberName, runtimeCtx.Role, status)
+	path, err := m.worktreeLifecycle.EnsureMemberWorktree(ctx, teammate, runtimeCtx.Role)
 	if err != nil {
 		return err
 	}

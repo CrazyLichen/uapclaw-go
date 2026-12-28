@@ -19,6 +19,8 @@ var ephemeralPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`^teammate-[0-9a-f]{8}$`),
 	// agent-<7hex>（向后兼容）
 	regexp.MustCompile(`^agent-[0-9a-f]{7}$`),
+	// agent-<team>-<member>-<8hex>
+	regexp.MustCompile(`^agent-[a-z0-9._-]{1,24}-[a-z0-9._-]{1,24}-[0-9a-f]{8}$`),
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
@@ -116,8 +118,8 @@ func CleanupStaleWorktrees(ctx context.Context, config WorktreeConfig, backend W
 			continue
 		}
 
-		// Python cleanup.py:93-95 stale 清理恒 force（对齐 upstream remove_worktree(force=True) 语义）
-		if backend.Remove(ctx, wtPath, repoRoot, true) {
+		// Python cleanup.py:124 backend.remove(wt_path, repo_root) 默认 force=False
+		if backend.Remove(ctx, wtPath, repoRoot, false) {
 			removed++
 		}
 	}

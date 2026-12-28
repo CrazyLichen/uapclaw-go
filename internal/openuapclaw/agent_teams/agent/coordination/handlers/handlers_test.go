@@ -361,7 +361,8 @@ func TestTeamCompletionHandler_Rearm(t *testing.T) {
 }
 
 func TestTeamCompletionHandler_OnTaskListDrained_触发回调(t *testing.T) {
-	h := NewTeamCompletionHandler(&fakeHost{}, &fakeBP{role: schema.TeamRoleLeader}, nil, &fakePollCtrl{})
+	host := &fakeHost{}
+	h := NewTeamCompletionHandler(host, &fakeBP{role: schema.TeamRoleLeader}, nil, &fakePollCtrl{})
 
 	called1 := false
 	called2 := false
@@ -383,6 +384,23 @@ func TestTeamCompletionHandler_OnTaskListDrained_触发回调(t *testing.T) {
 
 	if !called1 || !called2 {
 		t.Error("OnTaskListDrained 应触发所有注册的完成回调")
+	}
+	if host.finalizeCalls != 1 {
+		t.Errorf("leader OnTaskListDrained 应收编无贡献 worktree 1 次，实际 %d", host.finalizeCalls)
+	}
+}
+
+func TestTeamCompletionHandler_OnTaskListDrained_非Leader不收编worktree(t *testing.T) {
+	host := &fakeHost{}
+	h := NewTeamCompletionHandler(host, &fakeBP{role: schema.TeamRoleTeammate}, nil, &fakePollCtrl{})
+	h.OnTaskListDrained(context.Background(), types.CoordinationEvent{
+		Transport: &events.EventMessage{
+			EventType: events.TeamEventTaskListDrained,
+			Payload:   map[string]any{},
+		},
+	})
+	if host.finalizeCalls != 0 {
+		t.Errorf("非 leader 不应触发 worktree 收编，实际 %d", host.finalizeCalls)
 	}
 }
 

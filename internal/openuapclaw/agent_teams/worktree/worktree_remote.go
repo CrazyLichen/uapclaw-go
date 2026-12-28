@@ -185,7 +185,16 @@ func NewWorktreeRemoteHandler(manager *worktree.WorktreeManager) *WorktreeRemote
 
 // Handle 把 worktree 请求分派到对应处理器。
 // Python: WorktreeRemoteHandler.handle(request) (:251-270)
-func (h *WorktreeRemoteHandler) Handle(ctx context.Context, request *WorktreeRemoteRequest) *WorktreeRemoteResponse {
+//
+// 失败时兜底返回 error 响应（对齐 Python try/except Exception）。
+func (h *WorktreeRemoteHandler) Handle(ctx context.Context, request *WorktreeRemoteRequest) (resp *WorktreeRemoteResponse) {
+	defer func() {
+		if r := recover(); r != nil {
+			logger.Error(logComponent).Str("action", request.Action).Str("panic", fmt.Sprint(r)).
+				Msg("Remote worktree handler failed")
+			resp = &WorktreeRemoteResponse{Success: false, Error: fmt.Sprint(r)}
+		}
+	}()
 	switch request.Action {
 	case "create":
 		return h.handleCreate(ctx, request)
@@ -291,6 +300,8 @@ func (h *WorktreeRemoteHandler) ensureRepo(ctx context.Context, repoURL string) 
 		logger.Info(logComponent).Str("repo_url", repoURL).Str("local_path", localPath).
 			Msg("Cloning remote repository")
 		cmd := exec.CommandContext(ctx, "git", "clone", "--depth=1", repoURL, localPath)
+		// Python: _run_git 注入 GIT_TERMINAL_PROMPT=0 / GIT_ASKPASS=""
+		cmd.Env = worktree.GitEnv()
 		if out, err := cmd.CombinedOutput(); err != nil {
 			return "", fmt.Errorf("git clone failed: %v: %s", err, out)
 		}

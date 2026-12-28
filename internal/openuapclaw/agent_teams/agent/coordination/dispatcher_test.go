@@ -39,6 +39,7 @@ func (f *fakeDispatcherHost) ResumeInterrupt(_ context.Context, _ *interaction.I
 }
 func (f *fakeDispatcherHost) ShutdownSelf(_ context.Context) error                     { return nil }
 func (f *fakeDispatcherHost) ConcludeCompletedRound(_ context.Context, _, _ int) error { return nil }
+func (f *fakeDispatcherHost) FinalizeNonContributingWorktrees(context.Context) error   { return nil }
 
 // fakeDispatcherBlueprint 实现 types.DispatcherBlueprint 用于测试
 type fakeDispatcherBlueprint struct {
