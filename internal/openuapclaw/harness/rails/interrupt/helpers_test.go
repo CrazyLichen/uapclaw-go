@@ -360,6 +360,58 @@ func TestHeaderFromToolName(t *testing.T) {
 	}
 }
 
+// TestConvertInteractionsToAskUserQuestion_空白label不回退 对齐 Python
+// _normalize_question_option：`option.get("label") or option.get("value")` 中
+// 纯空白 label 是真值，不回退到 value，TrimSpace 后得到空 label。
+func TestConvertInteractionsToAskUserQuestion_空白label不回退(t *testing.T) {
+	stateOutputs := []map[string]any{
+		{
+			"id": "req_option",
+			"value": map[string]any{
+				"questions": []any{
+					map[string]any{
+						"question": "选择一项",
+						"options": []any{
+							map[string]any{"label": "   ", "value": "fallback_value", "description": "空白 label"},
+							map[string]any{"label": "", "value": "空 label 回退"},
+							map[string]any{"label": "Primary", "value": "primary"},
+						},
+					},
+				},
+			},
+		},
+	}
+	result := ConvertInteractionsToAskUserQuestion(stateOutputs)
+	if result == nil {
+		t.Fatal("期望非 nil 结果")
+	}
+	questions := result["questions"].([]map[string]any)
+	if len(questions) != 1 {
+		t.Fatalf("questions = %v", questions)
+	}
+	options := questions[0]["options"].([]map[string]any)
+	if len(options) != 4 {
+		t.Fatalf("options = %v", options)
+	}
+	if options[0]["label"] != "" {
+		t.Errorf("空白 label 不应回退到 value: label=%q", options[0]["label"])
+	}
+	if options[0]["value"] != "fallback_value" {
+		t.Errorf("空白 label 项的 value 应保留: value=%v", options[0]["value"])
+	}
+	if options[1]["label"] != "空 label 回退" {
+		t.Errorf("空 label 应回退到 value: label=%q", options[1]["label"])
+	}
+	if options[2]["label"] != "Primary" {
+		t.Errorf("正常 label = %q", options[2]["label"])
+	}
+	if got := orFirstNonEmpty("   ", "fallback"); got != "   " {
+		t.Errorf("orFirstNonEmpty 应把空白串视为非空: %q", got)
+	}
+	if got := orFirstNonEmpty("", "fallback"); got != "fallback" {
+		t.Errorf("orFirstNonEmpty 空串应回退: %q", got)
+	}
+}
 
 // TestConvertInteractionsToAskUserQuestion_身份字段与fallback 对齐 Python：
 // interrupt_id/kind 透传、question 缺失回落 header/query、inputs 原样带出。

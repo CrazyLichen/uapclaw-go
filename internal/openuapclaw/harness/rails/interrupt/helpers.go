@@ -296,7 +296,7 @@ func buildMultiQuestionsWithQuery(questionsData []any, fallbackQuery string) []m
 					continue
 				}
 				normalized := map[string]any{
-					"label":       strings.TrimSpace(anyToString(orFirstNonEmpty(optMap["label"], optMap["value"]))),
+					"label":       strings.TrimSpace(orFirstNonEmpty(anyToString(optMap["label"]), anyToString(optMap["value"]))),
 					"description": strings.TrimSpace(utils.StrValFromMap(optMap, "description")),
 				}
 				if value, ok := optMap["value"].(string); ok && value != "" {
@@ -393,16 +393,13 @@ func cloneJSONList(items []any) []any {
 	return out
 }
 
-// orFirstNonEmpty 返回首个非空值（Python option.get("label") or option.get("value")）。
-func orFirstNonEmpty(values ...any) any {
+// orFirstNonEmpty 返回首个非空字符串（Python option.get("label") or option.get("value")）。
+// Python `or` 仅将空串视为假值：纯空白字符串是真值，应原样返回，由调用方统一 TrimSpace。
+func orFirstNonEmpty(values ...string) string {
 	for _, value := range values {
-		if value == nil {
-			continue
+		if value != "" {
+			return value
 		}
-		if text, ok := value.(string); ok && strings.TrimSpace(text) == "" {
-			continue
-		}
-		return value
 	}
 	return ""
 }
