@@ -1024,7 +1024,6 @@ func routeHop(route map[string]any) int {
 	return int(hop)
 }
 
-// appliedIDs 条目请求 id 列表。
 // extraHasKey cbc.Extra 是否含指定键（读侧 nil 安全）。
 func extraHasKey(cbc *agentinterfaces.AgentCallbackContext, key string) bool {
 	if cbc == nil {
@@ -1037,6 +1036,7 @@ func extraHasKey(cbc *agentinterfaces.AgentCallbackContext, key string) bool {
 	return ok
 }
 
+// appliedIDs 条目请求 id 列表。
 func appliedIDs(entries []*hschema.QueuedSessionInput) []string {
 	out := make([]string, 0, len(entries))
 	for _, entry := range entries {

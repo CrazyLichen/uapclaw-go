@@ -35,6 +35,10 @@ const (
 	EventTypeChatMedia EventType = "chat.media"
 	// EventTypeChatFile 文件内容
 	EventTypeChatFile EventType = "chat.file"
+	// EventTypeChatOutputPhase 输出相位边界（25.6 补充输入：一批输入对应的输出阶段）
+	EventTypeChatOutputPhase EventType = "chat.output_phase"
+	// EventTypeChatInputReceived 补充输入到达边界（25.6 补充输入）
+	EventTypeChatInputReceived EventType = "chat.input_received"
 
 	// ─── chat 工具 ───
 
@@ -121,6 +125,8 @@ func AllEventTypes() []EventType {
 		EventTypeChatFinal,
 		EventTypeChatMedia,
 		EventTypeChatFile,
+		EventTypeChatOutputPhase,
+		EventTypeChatInputReceived,
 		// chat 工具
 		EventTypeChatToolCall,
 		EventTypeChatToolUpdate,

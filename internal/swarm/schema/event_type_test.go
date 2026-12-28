@@ -5,11 +5,11 @@ import (
 	"testing"
 )
 
-// TestAllEventTypes 验证 AllEventTypes 返回全部 27 个枚举值
+// TestAllEventTypes 验证 AllEventTypes 返回全部 29 个枚举值
 func TestAllEventTypes(t *testing.T) {
 	events := AllEventTypes()
-	if len(events) != 27 {
-		t.Fatalf("AllEventTypes() 返回 %d 个事件，want 27", len(events))
+	if len(events) != 29 {
+		t.Fatalf("AllEventTypes() 返回 %d 个事件，want 29", len(events))
 	}
 
 	// 验证无重复
@@ -167,6 +167,8 @@ func TestEventType常量值与Python对齐(t *testing.T) {
 		{EventTypeChatFinal, "chat.final"},
 		{EventTypeChatMedia, "chat.media"},
 		{EventTypeChatFile, "chat.file"},
+		{EventTypeChatOutputPhase, "chat.output_phase"},
+		{EventTypeChatInputReceived, "chat.input_received"},
 		{EventTypeChatToolCall, "chat.tool_call"},
 		{EventTypeChatToolUpdate, "chat.tool_update"},
 		{EventTypeChatToolResult, "chat.tool_result"},
@@ -191,9 +193,9 @@ func TestEventType常量值与Python对齐(t *testing.T) {
 			t.Errorf("常量值 = %q, want %q", tt.got, tt.want)
 		}
 	}
-	// 验证测试覆盖全部 27 个常量（26 + 10.7.2 新增 1）
-	if len(tests) != 27 {
-		t.Errorf("Python 对齐测试覆盖 %d 个常量，want 27", len(tests))
+	// 验证测试覆盖全部 29 个常量（26 + 10.7.2 新增 1 + 25.6 补充输入相位 2）
+	if len(tests) != 29 {
+		t.Errorf("Python 对齐测试覆盖 %d 个常量，want 29", len(tests))
 	}
 }
 
