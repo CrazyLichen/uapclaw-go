@@ -69,13 +69,19 @@ func systemFakeLLMURL(t *testing.T) string {
 // systemConfig 构造路径隔离的真实 SymphonyConfig + LLMConfig。
 func systemConfig(t *testing.T, apiBase, skillsRoot, graphDir string) (*swarmcommon.SymphonyConfig, *swarmsymphony.LLMConfig) {
 	t.Helper()
+	return systemConfigWithModel(t, apiBase, skillsRoot, graphDir, "fake-model")
+}
+
+// systemConfigWithModel 构造指定模型名的隔离配置（供 LLM 身份失效断言）。
+func systemConfigWithModel(t *testing.T, apiBase, skillsRoot, graphDir, modelName string) (*swarmcommon.SymphonyConfig, *swarmsymphony.LLMConfig) {
+	t.Helper()
 	raw := map[string]any{
 		"paths":         map[string]any{"skills_root": skillsRoot, "graph_dir": graphDir},
 		"orchestration": map[string]any{"mode": "fast", "top_k": 3, "max_depth": 4, "min_edge_confidence": 0.5},
 		"models": map[string]any{"defaults": []any{map[string]any{
 			"is_default":          true,
 			"model_client_config": map[string]any{"client_provider": "llm_OpenAI", "api_key": "k", "api_base": apiBase},
-			"model_config_obj":    map[string]any{"model_name": "fake-model"},
+			"model_config_obj":    map[string]any{"model_name": modelName},
 		}}},
 	}
 	swarmcommon.SetSymphonyConfigLoader(func() (map[string]any, error) { return raw, nil })
@@ -83,9 +89,9 @@ func systemConfig(t *testing.T, apiBase, skillsRoot, graphDir string) (*swarmcom
 	config := swarmcommon.SymphonyConfigFromDict(raw)
 	config.Enabled = true
 	llm := &swarmsymphony.LLMConfig{
-		Model:             "fake-model",
+		Model:             modelName,
 		ModelClientConfig: map[string]any{"client_provider": "llm_OpenAI", "api_key": "k", "api_base": apiBase},
-		ModelConfigObj:    map[string]any{"model_name": "fake-model"},
+		ModelConfigObj:    map[string]any{"model_name": modelName},
 	}
 	return config, llm
 }

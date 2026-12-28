@@ -263,8 +263,16 @@ func dictBoolOr(payload map[string]any, key string, fallback bool) bool {
 
 // dictSlice 取列表值
 func dictSlice(payload map[string]any, key string) []any {
-	if v, ok := payload[key].([]any); ok {
+	switch v := payload[key].(type) {
+	case []any:
 		return v
+	case []map[string]any:
+		out := make([]any, 0, len(v))
+		for i := range v {
+			out = append(out, v[i])
+		}
+		return out
+	default:
+		return nil
 	}
-	return nil
 }

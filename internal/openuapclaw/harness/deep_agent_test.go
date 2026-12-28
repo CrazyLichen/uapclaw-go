@@ -351,6 +351,32 @@ func TestDeepAgent_ConfigureDeepConfig_首次配置(t *testing.T) {
 	}
 }
 
+// TestDeepAgent_内层ReActCardID继承外层 内层 ReActAgent 的 card.id 必须与
+// 外层 DeepAgent 相同（Python deep_agent.py L1256-1260 显式 id=self.card.id），
+// 否则 rail（如 SymphonyOrchestrationRail）在内外层回调间按 ownerID 算出的
+// scope 不一致，挂起状态无法认领。
+func TestDeepAgent_内层ReActCardID继承外层(t *testing.T) {
+	card := agentschema.NewAgentCard(
+		agentschema.WithAgentID("outer-agent-id"),
+		agentschema.WithAgentName("test-deep"),
+		agentschema.WithAgentDescription("测试 DeepAgent"),
+	)
+	d := NewDeepAgent(card)
+	if err := d.ConfigureDeepConfig(context.Background(), schema.NewDeepAgentConfig()); err != nil {
+		t.Fatalf("ConfigureDeepConfig 返回错误: %v", err)
+	}
+	reactAgent := d.ReactAgent()
+	if reactAgent == nil {
+		t.Fatal("ReactAgent 应为非 nil")
+	}
+	if got := reactAgent.Card().ID; got != "outer-agent-id" {
+		t.Fatalf("内层 ReAct card.id = %q，期望继承外层 %q", got, "outer-agent-id")
+	}
+	if got := reactAgent.Card().Name; got != "test-deep_react" {
+		t.Fatalf("内层 ReAct card.name = %q，期望 test-deep_react", got)
+	}
+}
+
 // TestDeepAgent_ConfigureDeepConfig_配置中更新Card Card 字段覆盖
 func TestDeepAgent_ConfigureDeepConfig_配置中更新Card(t *testing.T) {
 	card := agentschema.NewAgentCard(agentschema.WithAgentName("old-name"))

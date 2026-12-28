@@ -157,38 +157,51 @@ func (h *ToolInterruptHandler) Save(intState *saschema.ToolInterruptionState, se
 	}
 }
 
+// ToolInterruptionStateFromValue 将 session state 中的中断态值归一为强类型指针。
+// checkpoint / 持久化往返会把结构体指针降级为 map；按字段 JSON 重建恢复语义
+// （SubAgent 中断条目 / InterruptRequester 接口值需要按字段重建）。
+// 无法识别或非法值返回 nil，供 handler 与只读消费方（rail 等）共享同一恢复语义。
+func ToolInterruptionStateFromValue(val any) *saschema.ToolInterruptionState {
+	var st *saschema.ToolInterruptionState
+	switch typed := val.(type) {
+	case *saschema.ToolInterruptionState:
+		st = typed
+	case saschema.ToolInterruptionState:
+		copied := typed
+		st = &copied
+	case map[string]any:
+		st = rebuildToolInterruptionState(typed)
+	default:
+		return nil
+	}
+	if st == nil {
+		return nil
+	}
+	// 旧持久化数据无 interrupt_id 的请求按其调用派生一个，
+	// 让每个加载方（含子 Agent 的副本）对同一中断取到一致 id。
+	// Python: ToolInterruptEntry.__setstate__（state.py:75-81，
+	// unpickle 恢复路径）；Go 的恢复入口即 Load。
+	for _, entry := range st.InterruptedTools {
+		if entry == nil {
+			continue
+		}
+		for callID, request := range entry.InterruptRequests {
+			if request.GetInterruptID() == "" {
+				request.SetInterruptID("intr_" + callID)
+			}
+		}
+	}
+	return st
+}
+
 // Load 从 session 加载中断状态。
 // Python: load(session)
 func (h *ToolInterruptHandler) Load(sess sessioninterfaces.SessionFacade) *saschema.ToolInterruptionState {
-	if sess != nil {
-		val, _ := sess.GetState(state.StringKey(h.key))
-		var st *saschema.ToolInterruptionState
-		if typed, ok := val.(*saschema.ToolInterruptionState); ok {
-			st = typed
-		} else if val != nil {
-			// checkpoint 往返把结构体指针降级为 map；JSON 重建恢复语义
-			// （SubAgent 中断条目 / InterruptRequester 接口值需要按字段重建）。
-			st = rebuildToolInterruptionState(val)
-		}
-		if st != nil {
-			// 旧持久化数据无 interrupt_id 的请求按其调用派生一个，
-			// 让每个加载方（含子 Agent 的副本）对同一中断取到一致 id。
-			// Python: ToolInterruptEntry.__setstate__（state.py:75-81，
-			// unpickle 恢复路径）；Go 的恢复入口即 Load。
-			for _, entry := range st.InterruptedTools {
-				if entry == nil {
-					continue
-				}
-				for callID, request := range entry.InterruptRequests {
-					if request.GetInterruptID() == "" {
-						request.SetInterruptID("intr_" + callID)
-					}
-				}
-			}
-			return st
-		}
+	if sess == nil {
+		return nil
 	}
-	return nil
+	val, _ := sess.GetState(state.StringKey(h.key))
+	return ToolInterruptionStateFromValue(val)
 }
 
 // Clear 清除 session 中的中断状态。

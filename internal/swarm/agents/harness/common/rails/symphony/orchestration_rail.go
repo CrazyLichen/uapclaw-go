@@ -1102,8 +1102,7 @@ func requestModelReference(cbc *agentinterfaces.AgentCallbackContext) string {
 // asToolInterruptionState 中断状态安全转型（Python pending_interrupts 的
 // isinstance(state, ToolInterruptionState) 等价）。
 func asToolInterruptionState(stateAny any) *saschema.ToolInterruptionState {
-	state, _ := stateAny.(*saschema.ToolInterruptionState)
-	return state
+	return interrupt.ToolInterruptionStateFromValue(stateAny)
 }
 
 // syncOrchestrationGuidance 同步提示词节（Python :790-809）。

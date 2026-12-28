@@ -1062,6 +1062,35 @@ func TestLoad_checkpointMap重建(t *testing.T) {
 	assert.Equal(t, "普通请求", plainReq.Message)
 }
 
+// TestToolInterruptionStateFromValue_checkpointMap重建 验证 rail 等只读消费方
+// 也能从 checkpoint map 归一中断态，并为旧数据补齐缺失的 interrupt_id。
+func TestToolInterruptionStateFromValue_checkpointMap重建(t *testing.T) {
+	orig := &saschema.ToolInterruptionState{
+		InterruptedTools: map[string]*saschema.ToolInterruptEntry{
+			"outer": {
+				InterruptRequests: map[string]saschema.InterruptRequester{
+					"inner": &saschema.InterruptRequest{Message: "缺少 id"},
+				},
+			},
+		},
+	}
+	blob, err := json.Marshal(orig)
+	require.NoError(t, err)
+	var plain map[string]any
+	require.NoError(t, json.Unmarshal(blob, &plain))
+
+	got := ToolInterruptionStateFromValue(plain)
+	require.NotNil(t, got)
+	req := got.InterruptedTools["outer"].InterruptRequests["inner"]
+	require.NotNil(t, req)
+	assert.Equal(t, "intr_inner", req.GetInterruptID())
+
+	// 非中断态值不 panic 且返回 nil
+	assert.Nil(t, ToolInterruptionStateFromValue(nil))
+	assert.Nil(t, ToolInterruptionStateFromValue("not a state"))
+	assert.Nil(t, ToolInterruptionStateFromValue(func() {}))
+}
+
 // TestRebuildInterruptRequester_空与非法输入 验证边界输入返回 nil 不 panic。
 func TestRebuildInterruptRequester_空与非法输入(t *testing.T) {
 	assert.Nil(t, rebuildInterruptRequester(nil))

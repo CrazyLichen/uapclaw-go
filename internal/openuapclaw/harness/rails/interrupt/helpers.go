@@ -51,13 +51,17 @@ func ConvertInteractionsToAskUserQuestion(interactions []map[string]any) map[str
 			continue
 		}
 
-		questions := buildMultiQuestions(questionsRaw)
-		return map[string]any{
+		questions := buildMultiQuestionsWithQuery(questionsRaw, extractAskUserQuery(valueObj))
+		payload := map[string]any{
 			"event_type": "chat.ask_user_question",
 			"request_id": requestID,
 			"questions":  questions,
 			"source":     "ask_user_interrupt",
 		}
+		for key, value := range interruptIdentity(valueObj) {
+			payload[key] = value
+		}
+		return payload
 	}
 
 	// 第二轮：无结构化 questions 的 ask_user（plain query）→ 自由文本问题卡。
@@ -79,12 +83,16 @@ func ConvertInteractionsToAskUserQuestion(interactions []map[string]any) map[str
 			continue
 		}
 
-		return map[string]any{
+		payload := map[string]any{
 			"event_type": "chat.ask_user_question",
 			"request_id": requestID,
 			"questions":  []map[string]any{plainQuestion},
 			"source":     "ask_user_interrupt",
 		}
+		for key, value := range interruptIdentity(valueObj) {
+			payload[key] = value
+		}
+		return payload
 	}
 
 	// 第三轮：遍历所有 interaction，尝试提取 permission_interrupt
@@ -92,7 +100,7 @@ func ConvertInteractionsToAskUserQuestion(interactions []map[string]any) map[str
 		if isLatestInputPlaceholder(interaction) {
 			continue
 		}
-		requestID, _ := extractInteractionParts(interaction)
+		requestID, valueObj := extractInteractionParts(interaction)
 		if requestID == "" {
 			continue
 		}
@@ -102,12 +110,16 @@ func ConvertInteractionsToAskUserQuestion(interactions []map[string]any) map[str
 			continue
 		}
 
-		return map[string]any{
+		payload := map[string]any{
 			"event_type": "chat.ask_user_question",
 			"request_id": requestID,
 			"questions":  []map[string]any{questionData},
 			"source":     "permission_interrupt",
 		}
+		for key, value := range interruptIdentity(valueObj) {
+			payload[key] = value
+		}
+		return payload
 	}
 
 	return nil
@@ -258,11 +270,16 @@ func extractQuestionsFromValue(valueObj any) []any {
 }
 
 // buildMultiQuestions 从 questions 数据构建前端 PendingQuestionItem 列表。
-// Python: _build_multi_questions(questions_data) (line 402-423)
+// Python: _build_multi_questions(questions_data, fallback_query) (interrupt_helpers.py:1483-1525)
 //
 // 有选项的问题：保留原始选项 + 追加 Other（自定义输入）
 // 无选项的问题：不追加 Other，前端应直接进入自由输入模式
 func buildMultiQuestions(questionsData []any) []map[string]any {
+	return buildMultiQuestionsWithQuery(questionsData, "")
+}
+
+// buildMultiQuestionsWithQuery 带 fallback_query 的多问题构建（对齐 Python fallback 链）。
+func buildMultiQuestionsWithQuery(questionsData []any, fallbackQuery string) []map[string]any {
 	questions := make([]map[string]any, 0, len(questionsData))
 	for _, q := range questionsData {
 		qMap, ok := q.(map[string]any)
@@ -270,9 +287,7 @@ func buildMultiQuestions(questionsData []any) []map[string]any {
 			continue
 		}
 
-		rawOptions, _ := qMap["options"].([]any)
-		// 空 options 恒输出 []（非 null）：nil 切片 JSON 序列化为 null，前端判空
-		// 逻辑分叉（2026-12-06 实证 intent 空组件清单时 options:null）。
+		rawOptions, _ := toSlice(qMap["options"])
 		options := []map[string]any{}
 		if len(rawOptions) > 0 {
 			for _, opt := range rawOptions {
@@ -280,10 +295,17 @@ func buildMultiQuestions(questionsData []any) []map[string]any {
 				if !ok {
 					continue
 				}
-				options = append(options, map[string]any{
-					"label":       utils.StrValFromMap(optMap, "label"),
-					"description": utils.StrValFromMap(optMap, "description"),
-				})
+				normalized := map[string]any{
+					"label":       strings.TrimSpace(anyToString(orFirstNonEmpty(optMap["label"], optMap["value"]))),
+					"description": strings.TrimSpace(utils.StrValFromMap(optMap, "description")),
+				}
+				if value, ok := optMap["value"].(string); ok && value != "" {
+					normalized["value"] = value
+				}
+				if preview, ok := optMap["preview"].(string); ok && strings.TrimSpace(preview) != "" {
+					normalized["preview"] = preview
+				}
+				options = append(options, normalized)
 			}
 			// 追加 Other 选项
 			options = append(options, map[string]any{
@@ -297,14 +319,92 @@ func buildMultiQuestions(questionsData []any) []map[string]any {
 			multiSelect = ms
 		}
 
-		questions = append(questions, map[string]any{
-			"question":     utils.StrValFromMap(qMap, "question"),
-			"header":       utils.StrValFromMap(qMap, "header"),
+		item := map[string]any{
+			"question":     resolveQuestionText(qMap, fallbackQuery),
+			"header":       defaultHeader(qMap),
 			"options":      options,
 			"multi_select": multiSelect,
-		})
+		}
+		if declared, ok := qMap["inputs"]; ok {
+			if items, ok := toSlice(declared); ok && len(items) > 0 {
+				item["inputs"] = cloneJSONList(items)
+			}
+		}
+		questions = append(questions, item)
 	}
 	return questions
+}
+
+// resolveQuestionText Python: _resolve_question_text（question → header → fallback_query）。
+func resolveQuestionText(question map[string]any, fallbackQuery string) string {
+	for _, candidate := range []any{question["question"], question["header"], fallbackQuery} {
+		if text, ok := candidate.(string); ok && strings.TrimSpace(text) != "" {
+			return text
+		}
+	}
+	return ""
+}
+
+// defaultHeader Python: q.get("header") or "Question"。
+func defaultHeader(question map[string]any) string {
+	if text, ok := question["header"].(string); ok && text != "" {
+		return text
+	}
+	return "Question"
+}
+
+// extractAskUserQuery 读取 ask_user 调用顶层 query（对齐 Python _extract_ask_user_query）。
+func extractAskUserQuery(valueObj any) string {
+	mapping, ok := valueAsMap(valueObj)
+	if !ok {
+		return ""
+	}
+	if query, ok := mapping["query"].(string); ok && strings.TrimSpace(query) != "" {
+		return query
+	}
+	switch toolArgs := mapping["tool_args"].(type) {
+	case string:
+		if toolArgs != "" {
+			var args map[string]any
+			if err := json.Unmarshal([]byte(toolArgs), &args); err == nil {
+				if query, ok := args["query"].(string); ok && strings.TrimSpace(query) != "" {
+					return query
+				}
+			}
+		}
+	case map[string]any:
+		if query, ok := toolArgs["query"].(string); ok && strings.TrimSpace(query) != "" {
+			return query
+		}
+	}
+	return ""
+}
+
+// cloneJSONList JSON 往返深拷贝（对齐 Python copy.deepcopy 对 questions inputs 的拷贝语义）。
+func cloneJSONList(items []any) []any {
+	raw, err := json.Marshal(items)
+	if err != nil {
+		return nil
+	}
+	var out []any
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil
+	}
+	return out
+}
+
+// orFirstNonEmpty 返回首个非空值（Python option.get("label") or option.get("value")）。
+func orFirstNonEmpty(values ...any) any {
+	for _, value := range values {
+		if value == nil {
+			continue
+		}
+		if text, ok := value.(string); ok && strings.TrimSpace(text) == "" {
+			continue
+		}
+		return value
+	}
+	return ""
 }
 
 // toSlice 将 any 转换为 []any。

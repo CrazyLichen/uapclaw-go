@@ -301,6 +301,275 @@ func (s *SymphonySystemRealSuite) seedRecipe(flowDir, recipeID, packName string)
 	s.Require().NoError(err)
 }
 
+// frameEventName 取 WS 事件帧事件名（兼容 event 与 payload.event_type）。
+func frameEventName(frame map[string]any) string {
+	if event, _ := frame["event"].(string); event != "" {
+		return event
+	}
+	return systemEventName(frame)
+}
+
+// framePayloadMap 取 WS 事件帧载荷 map。
+func framePayloadMap(frame map[string]any) map[string]any {
+	if payload := mapStringMap(frame["payload"]); payload != nil {
+		return payload
+	}
+	if eventType, _ := frame["event_type"].(string); eventType != "" {
+		return frame
+	}
+	return nil
+}
+
+// findToolResultPayload 在 WS 帧中找指定工具的 chat.tool_result 载荷。
+func findToolResultPayload(frames []map[string]any, toolName string) map[string]any {
+	for _, frame := range frames {
+		if frameEventName(frame) != "chat.tool_result" {
+			continue
+		}
+		payload := framePayloadMap(frame)
+		if payload == nil {
+			continue
+		}
+		if name, _ := payload["tool_name"].(string); name == toolName {
+			return payload
+		}
+		if nested := mapStringMap(payload["tool_result"]); nested != nil {
+			if name, _ := nested["tool_name"].(string); name == toolName {
+				return nested
+			}
+		}
+	}
+	return nil
+}
+
+// toolResultRawOutput 提取 tool_result 的 raw_output map（兼容 JSON 字符串形状）。
+func toolResultRawOutput(payload map[string]any) map[string]any {
+	if payload == nil {
+		return nil
+	}
+	if raw := mapStringMap(payload["raw_output"]); raw != nil {
+		return raw
+	}
+	if text, ok := payload["raw_output"].(string); ok && text != "" {
+		var raw map[string]any
+		if json.Unmarshal([]byte(text), &raw) == nil {
+			return raw
+		}
+	}
+	return nil
+}
+
+// plannedGraphStatusOf 由 chat.tool_result 提取 planned_graph.metadata.status。
+func plannedGraphStatusOf(payload map[string]any) (string, map[string]any) {
+	raw := toolResultRawOutput(payload)
+	if raw == nil {
+		return "", nil
+	}
+	planned := mapStringMap(raw["planned_graph"])
+	if planned == nil {
+		return "", nil
+	}
+	graph := mapStringMap(planned["graph"])
+	metadata := mapStringMap(graph["metadata"])
+	status, _ := metadata["status"].(string)
+	return status, planned
+}
+
+// readJSONMapFile 读 JSON 对象文件。
+func (s *SymphonySystemRealSuite) readJSONMapFile(path string) map[string]any {
+	data, err := os.ReadFile(path)
+	s.Require().NoError(err, "读取 %s 失败", path)
+	var out map[string]any
+	s.Require().NoError(json.Unmarshal(data, &out), "解析 %s 失败", path)
+	return out
+}
+
+// assertBuildArtifacts 断言已发布 graph.json / fingerprint.json 的关键内容。
+func (s *SymphonySystemRealSuite) assertBuildArtifacts(graphDir string) {
+	current := s.readJSONMapFile(filepath.Join(graphDir, "current.json"))
+	version, _ := current["version"].(string)
+	s.Require().NotEmpty(version, "current.json 应含 version")
+	versionDir := filepath.Join(graphDir, "versions", version)
+	graph := s.readJSONMapFile(filepath.Join(versionDir, "graph.json"))
+	caps := asAnySlice(graph["capabilities"])
+	s.Require().NotEmpty(caps)
+	byID := map[string]map[string]any{}
+	for _, raw := range caps {
+		capability := mapStringMap(raw)
+		if capability == nil {
+			continue
+		}
+		id, _ := capability["id"].(string)
+		if id == "" {
+			id, _ = capability["capability_id"].(string)
+		}
+		if id != "" {
+			byID[id] = capability
+		}
+	}
+	s.Require().Contains(byID, "docx", "已发布图谱应含 docx")
+	s.Require().Contains(byID, "qr", "已发布图谱应含 qr")
+	s.NotContains(byID, "bad-skill", "坏技能不应进入已发布图谱")
+	foundRequired := false
+	for _, rawInput := range asAnySlice(byID["qr"]["inputs"]) {
+		input := mapStringMap(rawInput)
+		if input == nil {
+			continue
+		}
+		if name, _ := input["name"].(string); name == "target_url" {
+			foundRequired = input["required"] == true
+		}
+	}
+	s.Require().True(foundRequired, "qr 的必填输入 target_url 应进入图谱工件: %v", byID["qr"])
+
+	fingerprint := s.readJSONMapFile(filepath.Join(versionDir, "fingerprint.json"))
+	s.NotEmpty(fingerprint["schema_version"], "fingerprint.json 应含 schema_version")
+	fps := asAnySlice(fingerprint["fingerprints"])
+	s.Require().GreaterOrEqual(len(fps), 2, "fingerprint.json 应含 docx/qr 指纹")
+	fpIDs := map[string]bool{}
+	for _, raw := range fps {
+		item := mapStringMap(raw)
+		if item == nil {
+			continue
+		}
+		for _, key := range []string{"capability_id", "id"} {
+			if id, _ := item[key].(string); id != "" {
+				fpIDs[id] = true
+			}
+		}
+	}
+	s.True(fpIDs["docx"], "指纹应含 docx: %v", fpIDs)
+	s.True(fpIDs["qr"], "指纹应含 qr: %v", fpIDs)
+	s.False(fpIDs["bad-skill"], "指纹不应含坏技能")
+}
+
+// runRealNeedsInputRoundTrip 真实模型 Symphony needs_input → ask_user 中断 → WS 应答 → 恢复 compose ready。
+// 每次尝试使用独立 WS 连接：失败轮次可能仍在运行，同连接上的新请求会被串行阻塞。
+func (s *SymphonySystemRealSuite) runRealNeedsInputRoundTrip(port int, targetURL string) {
+	const maxAttempts = 3
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		attemptConn := s.dialWS(port)
+		passed := s.tryRealNeedsInputAttempt(attemptConn, attempt, targetURL)
+		_ = attemptConn.Close()
+		if passed {
+			return
+		}
+	}
+	s.T().Fatal("真模型 Symphony needs_input → ask_user → 恢复 compose ready 3 次尝试均未命中")
+}
+
+func (s *SymphonySystemRealSuite) tryRealNeedsInputAttempt(conn *websocket.Conn, attempt int, targetURL string) bool {
+	prompt := "任务：先用 docx 处理文档，再用 qr 根据目标链接生成二维码。用户当前没有提供二维码目标链接 target_url。" +
+		"请先调用 symphony_compose_graph 工具为该任务编排计划：query 传上述任务，candidate_skill_ids 传 [\"docx\", \"qr\"]，mode 传 fast。" +
+		"如果返回的 planned_graph.metadata.status 是 needs_input，请按工具要求调用 ask_user 工具向用户询问缺少的 target_url，不要自行编造目标链接；" +
+		"调用 ask_user 时 questions 必须包含 {\"header\":\"缺少目标链接\",\"question\":\"请提供 target_url\",\"options\":[],\"multi_select\":false}。" +
+		"收到用户回答后，必须再次调用 symphony_compose_graph 并继续执行计划。"
+	sid := s.createSession(conn, "agent")
+	reqID := fmt.Sprintf("req-hitl-%d", attempt)
+	s.sendChat(conn, reqID, sid, "agent", prompt)
+	_, frames := s.collectChatFrames(conn, 8*time.Minute, func(f map[string]any) bool {
+		evt := frameEventName(f)
+		return evt == "chat.ask_user_question" || evt == "chat.final" || evt == "chat.error"
+	})
+	var askPayload map[string]any
+	for _, frame := range frames {
+		if frameEventName(frame) == "chat.ask_user_question" {
+			askPayload = framePayloadMap(frame)
+			break
+		}
+	}
+	composeResult := findToolResultPayload(frames, "symphony_compose_graph")
+	initialStatus, initialPlanned := plannedGraphStatusOf(composeResult)
+	if askPayload == nil || composeResult == nil || initialStatus != "needs_input" {
+		s.T().Logf("HITL attempt=%d 未命中 needs_input+ask_user（ask=%v compose=%v status=%q events=%v）",
+			attempt, askPayload != nil, composeResult != nil, initialStatus, summarizeFrameEvents(frames))
+		return false
+	}
+	// 断言中断事件对齐 Python：source/request_id/identity/questions 完整
+	s.Require().Equal("ask_user_interrupt", askPayload["source"], "中断事件 source 不符: %v", askPayload)
+	requestID, _ := askPayload["request_id"].(string)
+	s.Require().NotEmpty(requestID, "需要 request_id: %v", askPayload)
+	interruptID, _ := askPayload["interrupt_id"].(string)
+	s.Require().NotEmpty(interruptID, "需要 interrupt_id（对齐 Python _interrupt_identity）: %v", askPayload)
+	kind, _ := askPayload["kind"].(string)
+	s.NotEmpty(kind, "需要中断 kind（对齐 Python _interrupt_identity）: %v", askPayload)
+	questions := asAnySlice(askPayload["questions"])
+	s.Require().NotEmpty(questions, "ask_user_question 应含问题: %v", askPayload)
+	questionText, _ := mapStringMap(questions[0])["question"].(string)
+	s.Require().NotEmpty(questionText, "问题文本不能为空: %v", questions[0])
+	// 断言结构化 planned_graph 为 needs_input 且有 missing_inputs
+	assertPlannedGraphJGFContract(s.T(), initialPlanned)
+	initialGraph := mapStringMap(initialPlanned["graph"])
+	initialMeta := mapStringMap(initialGraph["metadata"])
+	s.Equal("needs_input", initialMeta["status"])
+	s.NotEmpty(asAnySlice(initialMeta["missing_inputs"]), "needs_input 应带 missing_inputs: %v", initialMeta)
+
+	// 发送 ask_user 应答（带 interrupt_id，对齐 Python chat.send 恢复格式）
+	answerReq := fmt.Sprintf("req-hitl-answer-%d", attempt)
+	answerFrame := map[string]any{
+		"type": "req", "id": answerReq, "method": "chat.send",
+		"params": map[string]any{
+			"session_id": sid, "mode": "agent", "query": "", "content": "",
+			"source": "ask_user_interrupt", "request_id": requestID, "interrupt_id": interruptID,
+			"answers": []any{map[string]any{
+				"question": questionText, "selected_options": []any{}, "custom_input": targetURL,
+			}},
+			"supports_user_interaction": true,
+		},
+	}
+	answerBytes, err := json.Marshal(answerFrame)
+	s.Require().NoError(err)
+	s.Require().NoError(conn.WriteMessage(websocket.TextMessage, answerBytes))
+	resumeRaws, resumeFrames := s.collectChatFrames(conn, 5*time.Minute, func(f map[string]any) bool {
+		evt := frameEventName(f)
+		return evt == "chat.final" || evt == "chat.error" || evt == "chat.ask_user_question"
+	})
+	resumeCompose := findToolResultPayload(resumeFrames, "symphony_compose_graph")
+	resumeStatus, resumePlanned := plannedGraphStatusOf(resumeCompose)
+	var resumeTerminal string
+	for _, frame := range resumeFrames {
+		if evt := frameEventName(frame); evt == "chat.final" || evt == "chat.error" || evt == "chat.ask_user_question" {
+			resumeTerminal = evt
+		}
+	}
+	resumeRaw := strings.Join(resumeRaws, "\n")
+	s.T().Logf("HITL attempt=%d resume status=%q terminal=%q frames=%d hasAnswer=%v hasPrefix=%v events=%v",
+		attempt, resumeStatus, resumeTerminal, len(resumeFrames),
+		strings.Contains(resumeRaw, targetURL), strings.Contains(resumeRaw, "补充信息"),
+		summarizeFrameEvents(resumeFrames))
+	if resumeStatus != "ready" || resumeTerminal == "chat.error" || resumeTerminal == "chat.ask_user_question" {
+		return false
+	}
+	assertPlannedGraphJGFContract(s.T(), resumePlanned)
+	resumeGraph := mapStringMap(resumePlanned["graph"])
+	resumeMeta := mapStringMap(resumeGraph["metadata"])
+	s.Equal("ready", resumeMeta["status"])
+	s.Contains(resumeRaw, targetURL, "恢复轮 query 应携带用户回答拼入的 target_url")
+	s.Contains(resumeRaw, "补充信息", "恢复轮 compose query 应被 rail 重写追加补充信息")
+	return true
+}
+
+// summarizeFrameEvents 汇总帧事件名（用于失败诊断，避免日志刷屏）。
+func summarizeFrameEvents(frames []map[string]any) []string {
+	seen := map[string]int{}
+	order := []string{}
+	for _, frame := range frames {
+		evt := frameEventName(frame)
+		if evt == "" {
+			evt = fmt.Sprintf("type:%v", frame["type"])
+		}
+		if seen[evt] == 0 {
+			order = append(order, evt)
+		}
+		seen[evt]++
+	}
+	out := make([]string, 0, len(order))
+	for _, evt := range order {
+		out = append(out, fmt.Sprintf("%s*%d", evt, seen[evt]))
+	}
+	return out
+}
+
 // TestSystemReal_FullChain 真进程真模型完整闭环。
 func (s *SymphonySystemRealSuite) TestSystemReal_FullChain() {
 	apiKey := os.Getenv("LLM_API_KEY")
@@ -332,9 +601,9 @@ func (s *SymphonySystemRealSuite) TestSystemReal_FullChain() {
 		s.Require().NoError(os.MkdirAll(dir, 0o755))
 	}
 	writeSkillpackE2EFile(s.T(), filepath.Join(skillsRoot, "docx", "SKILL.md"),
-		"---\nname: docx\ndescription: 生成并整理文档\n---\n# docx\n处理文档。\n")
+		"---\nname: docx\ndescription: 处理文档并输出结构化文本\n---\n# docx\n处理文档内容。\n")
 	writeSkillpackE2EFile(s.T(), filepath.Join(skillsRoot, "qr", "SKILL.md"),
-		"---\nname: qr\ndescription: 生成二维码\n---\n# qr\n生成二维码图片。\n")
+		"---\nname: qr\ndescription: 生成二维码图片；必须提供目标链接 target_url，缺少时不得臆造。\ninputs:\n  - name: target_url\n    type: text\n    required: true\n---\n# qr\n根据用户提供的 target_url 生成二维码图片。\n")
 	writeSkillpackE2EFile(s.T(), filepath.Join(skillsRoot, "bad-skill", "SKILL.md"),
 		"---\nname: [unclosed\n---\nbroken")
 
@@ -370,63 +639,24 @@ symphony:
 	s.T().Cleanup(stop)
 	conn := s.dialWS(port)
 	s.T().Cleanup(func() { _ = conn.Close() })
-	sid := s.createSession(conn, "team")
-	s.T().Logf("created system e2e session: %s", sid)
+	sid := s.createSession(conn, "agent")
 
-	// ① 触发真实图谱构建并断言成功（含坏技能隔离诊断）
+	// ① 触发真实图谱构建：坏技能隔离 + 图谱/指纹工件断言
 	buildFrame, _ := s.callWSReq(conn, "req-build", "skills.graph.build", sid, map[string]any{"force": true}, 30*time.Second)
 	s.Require().Equal(true, buildFrame["ok"], "skills.graph.build 失败: %v", buildFrame)
 	statusPayload := s.waitGraphTerminal(conn, sid, 5*time.Minute)
 	s.True(mapStringMap(statusPayload)["exists"] == true || mapStringMap(statusPayload)["success"] == true, "graph status=%v", statusPayload)
+	s.assertBuildArtifacts(graphDir)
 
 	graphFrame, _ := s.callWSReq(conn, "req-graph", "skills.graph.get", sid, map[string]any{}, 60*time.Second)
 	s.Require().Equal(true, graphFrame["ok"], "skills.graph.get 失败: %v", graphFrame)
 	graphPayload := mapStringMap(graphFrame["payload"])
 	s.Require().Equal(true, graphPayload["success"], "graph payload=%v", graphPayload)
-	skillsList := asAnySlice(graphPayload["skills"])
-	names := map[string]bool{}
-	for _, raw := range skillsList {
-		item := mapStringMap(raw)
-		if item == nil {
-			continue
-		}
-		if name, _ := item["id"].(string); name != "" {
-			names[name] = true
-		}
-		if name, _ := item["name"].(string); name != "" {
-			names[name] = true
-		}
-	}
-	s.Require().True(names["docx"] || names["qr"], "真实建图应含 docx/qr: %v", names)
-	s.False(names["bad-skill"], "坏技能不应入图: %v", names)
 
-	// ② 真实模型 chat.send 编排 + 执行（计划明文含 symphony_compose_graph 调用）
-	var hitPlanned bool
-	var chatTerminal string
-	for attempt := 1; attempt <= 3 && !hitPlanned; attempt++ {
-		reqID := fmt.Sprintf("req-chat-%d", attempt)
-		s.sendChat(conn, reqID, sid, "team", "你的工具列表里有 symphony_compose_graph。请直接调用它，为任务「先用 docx 处理文档，再生成 qr 二维码」编排计划并执行磁盘操作能找到的文件。")
-		raws, frames := s.collectChatFrames(conn, 10*time.Minute, func(f map[string]any) bool {
-			evt := systemEventName(f)
-			return evt == "chat.final" || evt == "chat.error"
-		})
-		for _, f := range frames {
-			if evt := systemEventName(f); evt != "" {
-				chatTerminal = evt
-			}
-		}
-		s.T().Logf("chat attempt=%d terminal=%s frames=%d", attempt, chatTerminal, len(raws))
-		for _, raw := range raws {
-			if strings.Contains(raw, "planned_graph") {
-				hitPlanned = true
-				break
-			}
-		}
-	}
-	s.Require().True(hitPlanned, "真实模型 chat.send 未命中 compose/planned_graph 链路 (terminal=%s，检查提示词/模型/配额)", chatTerminal)
+	// ② 真模型 Symphony needs_input → ask_user 中断 → WS 应答 → 锁参续跑 compose ready
+	s.runRealNeedsInputRoundTrip(port, "https://example.invalid/qr-target")
 
 	// ③ 审批安装：真实 LLM 评审门 → SkillPack 安装 → 回执落盘
-	// 使用独立 session_id（对齐 16.11c 真服务 e2e：chat.user_answer 走 stateless session adapter）
 	installSID := "sess-system-real-install"
 	reqID := swarmsymphony.ExperienceRequestID(recipeID, 1)
 	var installPayload map[string]any
@@ -436,7 +666,6 @@ symphony:
 			"evolution_meta": map[string]any{"recipe_id": recipeID, "recipe_version": 1},
 			"answers":        []any{map[string]any{"selected_options": []any{"安装"}}},
 		}, 5*time.Minute)
-		s.T().Logf("chat.user_answer attempt=%d frame=%v", attempt, res)
 		payload := mapStringMap(res["payload"])
 		if payload != nil {
 			installPayload = payload
@@ -450,6 +679,8 @@ symphony:
 	s.Require().Equal(true, installPayload["installed"], "真实 LLM 评审通过后应安装成功: %v", installPayload)
 	_, err := os.Stat(filepath.Join(flowDir, "install_receipts", reqID+".json"))
 	s.Require().NoError(err, "安装回执应落盘")
+	_, err = os.Stat(filepath.Join(skillsRoot, packName, "SKILL.md"))
+	s.Require().NoError(err, "SkillPack 根文档应安装到 skills 目录")
 
 	// ④ 等待安装后图谱刷新并断言总谱 pack 节点与 contains 边
 	s.waitGraphTerminal(conn, sid, 5*time.Minute)
@@ -461,85 +692,30 @@ symphony:
 	s.Equal("pack:"+packName, mapStringMap(packNodes[0])["id"])
 	s.Equal("skill_pack", mapStringMap(packNodes[0])["type"])
 	packEdges := asAnySlice(graphBody["pack_edges"])
-	s.Require().NotEmpty(packEdges)
-	if firstEdge := mapStringMap(packEdges[0]); firstEdge != nil {
-		s.Equal("contains", firstEdge["type"])
+	s.Require().NotEmpty(packEdges, "总谱应含 pack_edges")
+	foundContains := false
+	for _, raw := range packEdges {
+		edge := mapStringMap(raw)
+		if edge != nil && edge["type"] == "contains" && edge["source"] == "pack:"+packName {
+			foundContains = true
+		}
 	}
+	s.True(foundContains, "pack_edges 应含 pack:%s 的 contains 边: %v", packName, packEdges)
 
-	// ⑤ HITL 多轮往返：真实模型调用 ask_user → 用户应答 → 续跑完成
-	// 使用独立 agent 会话（对齐 tests/e2e/stale_ask_user_e2e_test.go 真链范式）
-	hitlSID := s.createSession(conn, "agent")
-	var askPayload map[string]any
-	var hitlTerminal string
-	for attempt := 1; attempt <= 3 && askPayload == nil; attempt++ {
-		reqHitl := fmt.Sprintf("req-hitl-%d", attempt)
-		s.sendChat(conn, reqHitl, hitlSID, "agent", "请立即调用 ask_user 工具向用户提问，问题内容是：二维码的目标链接是什么？必须真实调用 ask_user 工具，不要自己直接回答这个问题。")
-		raws, frames := s.collectChatFrames(conn, 4*time.Minute, func(f map[string]any) bool {
-			evt := systemEventName(f)
-			return evt == "chat.ask_user_question" || evt == "chat.final" || evt == "chat.error"
-		})
-		hitlTerminal = ""
-		for _, f := range frames {
-			evt := systemEventName(f)
-			if evt == "chat.final" || evt == "chat.error" || evt == "chat.ask_user_question" {
-				hitlTerminal = evt
-			}
-			if evt == "chat.ask_user_question" {
-				askPayload = mapStringMap(f["payload"])
-				break
-			}
+	// ⑤ 产物落盘：观测证据 sqlite + 拒绝明文密钥日志
+	evidencePath := filepath.Join(graphDir, "evolution", "evidence.sqlite3")
+	deadline := time.Now().Add(90 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, statErr := os.Stat(evidencePath); statErr == nil {
+			break
 		}
-		s.T().Logf("hitl attempt=%d terminal=%s frames=%d", attempt, hitlTerminal, len(raws))
+		time.Sleep(500 * time.Millisecond)
 	}
-	s.Require().NotNil(askPayload, "真实模型 HITL 未调用 ask_user（terminal=%s，检查提示词/模型/配额）", hitlTerminal)
-	hitlReqID, _ := askPayload["request_id"].(string)
-	if hitlReqID == "" {
-		hitlReqID, _ = askPayload["interrupt_id"].(string)
+	_, err = os.Stat(evidencePath)
+	s.Require().NoError(err, "真任务执行后观测证据库应落盘: %s", evidencePath)
+	logBytes, logErr := os.ReadFile(filepath.Join(dataDir, fmt.Sprintf("app_stderr_%d.log", port)))
+	s.Require().NoError(logErr)
+	if apiKey != "" {
+		s.NotContains(string(logBytes), apiKey, "进程日志不得回显 API key")
 	}
-	if hitlReqID == "" {
-		hitlReqID, _ = askPayload["id"].(string)
-	}
-	s.Require().NotEmpty(hitlReqID, "ask_user 问题应带 request_id: %v", askPayload)
-	hitlQuestion := ""
-	if questions := asAnySlice(askPayload["questions"]); len(questions) > 0 {
-		if first := mapStringMap(questions[0]); first != nil {
-			hitlQuestion, _ = first["question"].(string)
-		}
-	}
-	answerReq := "req-hitl-answer"
-	answerFrame := map[string]any{
-		"type": "req", "id": answerReq, "method": "chat.send",
-		"params": map[string]any{
-			"session_id":                hitlSID,
-			"mode":                      "agent",
-			"query":                     "",
-			"content":                   "",
-			"source":                    "ask_user_interrupt",
-			"request_id":                hitlReqID,
-			"answers":                   []any{map[string]any{"question": hitlQuestion, "selected_options": []any{}, "custom_input": "https://example.invalid/qr-target"}},
-			"supports_user_interaction": true,
-		},
-	}
-	answerBytes, err := json.Marshal(answerFrame)
-	s.Require().NoError(err)
-	s.Require().NoError(conn.WriteMessage(websocket.TextMessage, answerBytes))
-	resumeRaws, resumeFrames := s.collectChatFrames(conn, 4*time.Minute, func(f map[string]any) bool {
-		evt := systemEventName(f)
-		return evt == "chat.final" || evt == "chat.error"
-	})
-	resumeTerminal := ""
-	var finalText string
-	for _, f := range resumeFrames {
-		if evt := systemEventName(f); evt == "chat.final" || evt == "chat.error" {
-			resumeTerminal = evt
-		}
-		if systemEventName(f) == "chat.final" {
-			if payload := mapStringMap(f["payload"]); payload != nil {
-				finalText, _ = payload["content"].(string)
-			}
-		}
-	}
-	s.T().Logf("hitl resume terminal=%s frames=%d finalLen=%d", resumeTerminal, len(resumeRaws), len(finalText))
-	s.Require().Equal("chat.final", resumeTerminal, "ask_user 应答后应完成本轮（非 chat.error）")
-	s.Require().NotEmpty(strings.TrimSpace(finalText), "HITL 应答后续跑应有最终回答")
 }

@@ -28,6 +28,7 @@ import (
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	sessioninterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/interfaces"
 	sessionstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/state"
+	coreinterrupt "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interrupt"
 	saschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/interrupt"
 )
@@ -70,8 +71,8 @@ func IsSavedPendingToolCall(cbc any, toolCall *llmschema.ToolCall) bool {
 	if err != nil || raw == nil {
 		return false
 	}
-	state, ok := raw.(*saschema.ToolInterruptionState)
-	if !ok || state == nil || len(state.InterruptedTools) == 0 {
+	state := coreinterrupt.ToolInterruptionStateFromValue(raw)
+	if state == nil || len(state.InterruptedTools) == 0 {
 		return false
 	}
 	// Python: any(entry.tool_call.id == tool_call.id for entry in state.interrupted_tools)

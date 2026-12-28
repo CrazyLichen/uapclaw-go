@@ -65,7 +65,11 @@ func (s *IncrementalEquivSuite) TestIncrementalEquiv_ForceAndIdentityInvalidates
 	s.Equal(first.Version, second.Version, "同快照增量应短路复用")
 	third := buildSystemGraph(s.T(), context.Background(), skillsRoot, graphDir, cfg, llm, true)
 	s.NotEmpty(third.Version)
-	s.GreaterOrEqual(third.ReusedCount, 0)
+
+	// LLM 身份变化：非同快照的增量构建必须失效缓存并产出新版本
+	cfg2, llm2 := systemConfigWithModel(s.T(), apiBase, skillsRoot, graphDir, "fake-model-v2")
+	changed := buildSystemGraph(s.T(), context.Background(), skillsRoot, graphDir, cfg2, llm2, false)
+	s.NotEqual(first.Version, changed.Version, "LLM 身份变化后增量缓存应失效并重建")
 }
 
 // TestIncrementalEquiv_TreeIndexFullVsIncremental 检索树索引全量/增量等价。

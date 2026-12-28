@@ -2,6 +2,8 @@ package interrupt
 
 import (
 	"testing"
+
+	saschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/schema"
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
@@ -355,5 +357,46 @@ func TestHeaderFromToolName(t *testing.T) {
 	}
 	if headerFromToolName("") != "权限审批" {
 		t.Errorf("空 toolName 时应返回默认 header")
+	}
+}
+
+
+// TestConvertInteractionsToAskUserQuestion_身份字段与fallback 对齐 Python：
+// interrupt_id/kind 透传、question 缺失回落 header/query、inputs 原样带出。
+func TestConvertInteractionsToAskUserQuestion_身份字段与fallback(t *testing.T) {
+	stateOutputs := []map[string]any{
+		{
+			"id": "req_identity",
+			"value": map[string]any{
+				"interrupt_id":   "intr_identity",
+				"interrupt_kind": saschema.InterruptKindAskUser,
+				"tool_name":      "ask_user",
+				"tool_args":      `{"query":"请提供目标链接","questions":[{"inputs":[{"name":"target_url","required":true}]}]}`,
+			},
+		},
+	}
+	result := ConvertInteractionsToAskUserQuestion(stateOutputs)
+	if result == nil {
+		t.Fatal("期望非 nil 结果")
+	}
+	if result["interrupt_id"] != "intr_identity" {
+		t.Errorf("interrupt_id = %v", result["interrupt_id"])
+	}
+	if result["kind"] != saschema.InterruptKindAskUser {
+		t.Errorf("kind = %v", result["kind"])
+	}
+	questions := result["questions"].([]map[string]any)
+	if len(questions) != 1 {
+		t.Fatalf("questions = %v", questions)
+	}
+	if questions[0]["question"] != "请提供目标链接" {
+		t.Errorf("fallback question = %v", questions[0]["question"])
+	}
+	if questions[0]["header"] != "Question" {
+		t.Errorf("header = %v", questions[0]["header"])
+	}
+	inputs, ok := questions[0]["inputs"].([]any)
+	if !ok || len(inputs) != 1 {
+		t.Errorf("inputs 应原样带出: %v", questions[0]["inputs"])
 	}
 }

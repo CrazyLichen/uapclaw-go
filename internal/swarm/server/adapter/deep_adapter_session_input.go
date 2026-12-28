@@ -20,6 +20,7 @@ import (
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	sessstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/state"
+	coreinterrupt "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interrupt"
 	saschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/runtime/session"
@@ -237,12 +238,10 @@ func (d *DeepAdapter) streamCompletionState(hadInteraction bool) string {
 		// Python: get_state 异常/缺席 → completed（getattr(state,"interrupted_tools",None) 空）
 		return "completed"
 	}
-	switch st := val.(type) {
-	case *saschema.ToolInterruptionState:
-		if len(st.InterruptedTools) > 0 {
-			return "suspended"
-		}
-	case *saschema.InterruptionState:
+	if st := coreinterrupt.ToolInterruptionStateFromValue(val); st != nil && len(st.InterruptedTools) > 0 {
+		return "suspended"
+	}
+	if st, ok := val.(*saschema.InterruptionState); ok {
 		// Go 工作流中断态与 Python interrupted_tools 同键承载；
 		// 待处理工作流/组件同样意味着轮次挂起
 		if st.PendingWorkflowID != "" || len(st.InterruptedWorkflows) > 0 {

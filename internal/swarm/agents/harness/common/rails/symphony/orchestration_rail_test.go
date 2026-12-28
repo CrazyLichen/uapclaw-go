@@ -4,6 +4,7 @@ package symphony
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -12,6 +13,7 @@ import (
 	coresession "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/interaction"
 	agentinterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
+	saschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/schema"
 )
 
 // newRailSession 真实 Session（scope 与中断状态真链）。
@@ -110,6 +112,95 @@ func TestOrchestrationRail_NeedsInput挂起与寻址续跑(t *testing.T) {
 	if !ok || len(ids) != 0 {
 		// 首轮 compose 无候选（rail 未注入 shortlist），锁参后应为空列表
 		t.Fatalf("锁参候选应为空列表: %v", args["candidate_skill_ids"])
+	}
+}
+
+// TestOrchestrationRail_持久化Map态中断id寻址 checkpoint 往返把会话中断态
+// 降级为 map 后，InterruptAnswers 仍按 interrupt_id → tool_call_id 映射并认领
+// 挂起的 compose（对齐 Python pending_interrupts）。
+func TestOrchestrationRail_持久化Map态中断id寻址(t *testing.T) {
+	ctx := context.Background()
+	rail := NewSymphonyOrchestrationRail(nil, nil)
+	sess := newRailSession(t)
+
+	// 首轮：compose needs_input → 真实中断结果以 interrupt_ids（inner tool_call_id）挂起
+	invokeCbc1 := newInvokeCBC(sess, "提取PDF发飞书")
+	if err := rail.BeforeInvoke(ctx, invokeCbc1); err != nil {
+		t.Fatalf("BeforeInvoke 首轮: %v", err)
+	}
+	composeCbc := invokeCbc1.ForkForToolCall(&llmschema.ToolCall{
+		ID: "call-compose", Name: "symphony_compose_graph", Arguments: `{"query":"提取PDF发飞书"}`,
+	})
+	composeCbc.Inputs().(*agentinterfaces.ToolCallInputs).ToolResult = needsInputResult()
+	if err := rail.AfterToolCall(ctx, composeCbc); err != nil {
+		t.Fatalf("AfterToolCall: %v", err)
+	}
+	invokeCbc1.Inputs().(*agentinterfaces.InvokeInputs).Result = map[string]any{
+		"result_type":   "interrupt",
+		"interrupt_ids": []any{"call-ask"},
+	}
+	if err := rail.AfterInvoke(ctx, invokeCbc1); err != nil {
+		t.Fatalf("AfterInvoke: %v", err)
+	}
+
+	// 模拟真实中断链：会话中断态为 checkpoint map 往返后的形态
+	toolResult := &saschema.ToolInterruptionState{
+		InterruptedTools: map[string]*saschema.ToolInterruptEntry{
+			"outer-ask": {
+				InterruptRequests: map[string]saschema.InterruptRequester{
+					"call-ask": &saschema.ToolCallInterruptRequest{
+						Request: &saschema.InterruptRequest{
+							Message:       "请提供 target_url",
+							InterruptID:   "intr-ask-1",
+							InterruptKind: "ask_user",
+						},
+						ToolName:   "ask_user",
+						ToolCallID: "call-ask",
+					},
+				},
+			},
+		},
+	}
+	blob, err := json.Marshal(toolResult)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plain map[string]any
+	if err := json.Unmarshal(blob, &plain); err != nil {
+		t.Fatal(err)
+	}
+	sess.UpdateState(map[string]any{saschema.InterruptionKey: plain})
+
+	answers, err := interaction.NewInteractiveInput()
+	if err != nil {
+		t.Fatal(err)
+	}
+	answers.InterruptAnswers = map[string]any{
+		"intr-ask-1": map[string]any{"answers": map[string]any{"请提供 target_url": "https://example.invalid/qr"}},
+	}
+	invokeCbc := agentinterfaces.NewAgentCallbackContext(nil,
+		&agentinterfaces.InvokeInputs{
+			Query:          answers,
+			ConversationID: "rail-sess-1",
+			RunContext:     &agentinterfaces.RunContext{Extra: map[string]any{}},
+		}, sess)
+	if err := rail.BeforeInvoke(ctx, invokeCbc); err != nil {
+		t.Fatalf("BeforeInvoke: %v", err)
+	}
+	if !rail.resumeIsPending(invokeCbc) {
+		t.Fatal("持久化 map 态中断应可被 interrupt_id 认领")
+	}
+	toolCbc := invokeCbc.ForkForToolCall(&llmschema.ToolCall{
+		ID: "call-2", Name: "symphony_compose_graph",
+		Arguments: `{"query":"被模型改写的查询"}`,
+	})
+	if err := rail.BeforeToolCall(ctx, toolCbc); err != nil {
+		t.Fatalf("BeforeToolCall: %v", err)
+	}
+	args := toolCbc.Inputs().(*agentinterfaces.ToolCallInputs).ToolArgs
+	wantQuery := "提取PDF发飞书\n\n补充信息：\n- 请提供 target_url: \"https://example.invalid/qr\""
+	if args["query"] != wantQuery {
+		t.Fatalf("锁参 query 重写不符:\n got %q\nwant %q", args["query"], wantQuery)
 	}
 }
 

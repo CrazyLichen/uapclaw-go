@@ -304,6 +304,37 @@ func TestCoerceFingerprint_来源分派(t *testing.T) {
 	}
 }
 
+// TestCoerceFingerprint_模型IO保留 models.CapabilityFingerprint 经 ToDict 后
+// []map[string]any 形态的 inputs/outputs 必须被 FingerprintFromDict 保留（此前
+// dictSlice 只认 []any 导致图谱能力输入输出恒空）。
+func TestCoerceFingerprint_模型IO保留(t *testing.T) {
+	req := true
+	input, err := models.NewCapabilityIO("target_url", "text", "", &req, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := models.NewCapabilityIO("qr_png", "file", "", nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	desc, err := models.NewCapabilityDescriptor("qr", "skill", "QR", "", "", true,
+		[]models.CapabilityIO{*input}, []models.CapabilityIO{*output}, "", nil, "h", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fp := &models.CapabilityFingerprint{CapabilityDescriptor: desc}
+	coerced, err := CoerceFingerprint(fp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(coerced.Inputs) != 1 || coerced.Inputs[0].Name != "target_url" || !coerced.Inputs[0].Required {
+		t.Fatalf("inputs 丢失: %+v", coerced.Inputs)
+	}
+	if len(coerced.Outputs) != 1 || coerced.Outputs[0].Name != "qr_png" {
+		t.Fatalf("outputs 丢失: %+v", coerced.Outputs)
+	}
+}
+
 // TestResourcesYAML_嵌入内容 词汇表 YAML 嵌入非空且含关键条目
 func TestResourcesYAML_嵌入内容(t *testing.T) {
 	yaml := DataTypesYAML()

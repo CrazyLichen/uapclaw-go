@@ -669,6 +669,7 @@ func (d *DeepAgent) createReactAgent(ctx context.Context) *agents.ReActAgent {
 	}
 
 	innerCard := agentschema.NewAgentCard(
+		agentschema.WithAgentID(d.card.ID),
 		agentschema.WithAgentName(d.card.Name+"_react"),
 		agentschema.WithAgentDescription(d.card.Description),
 	)

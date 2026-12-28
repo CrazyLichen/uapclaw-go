@@ -31,6 +31,9 @@ func (s *BuildIsolationSuite) TestBuildIsolation_BadSkillIsolatedAndGoodPublishe
 	writeSystemSkill(s.T(), skillsRoot, "alpha", "alpha", "alpha 描述", "body alpha")
 	writeSystemSkill(s.T(), skillsRoot, "beta", "beta", "beta 描述", "body beta")
 	writeBadSystemSkill(s.T(), skillsRoot, "bad-frontmatter")
+	// symlink 技能目录应跳过并产生 symlink_skipped 诊断
+	symlinkTarget := writeSystemSkill(s.T(), skillsRoot, "symlink-target", "symlink-target", "目标技能", "target")
+	s.Require().NoError(os.Symlink(symlinkTarget, filepath.Join(skillsRoot, "linked-skill")))
 	// 重复 capability_id 组应整组隔离
 	writeSystemSkillRaw(s.T(), skillsRoot, "dupe-a", "capability_id: same\nname: dupe a\n", "a")
 	writeSystemSkillRaw(s.T(), skillsRoot, "dupe-b", "capability_id: same\nname: dupe b\n", "b")
@@ -43,8 +46,10 @@ func (s *BuildIsolationSuite) TestBuildIsolation_BadSkillIsolatedAndGoodPublishe
 
 	graph := readPublishedGraph(s.T(), graphDir)
 	ids := publishedCapabilityIDs(graph)
-	s.True(ids["alpha"] || ids["beta"], "好技能应进入图谱: %v", ids)
+	s.True(ids["alpha"], "好技能 alpha 应进入图谱: %v", ids)
+	s.True(ids["beta"], "好技能 beta 应进入图谱: %v", ids)
 	s.False(ids["bad-frontmatter"], "非法 frontmatter 技能不应入图")
+	s.False(ids["linked-skill"], "symlink 技能目录应跳过")
 	s.False(ids["dupe-a"], "重复 ID 组应整组拒绝")
 	s.False(ids["dupe-b"], "重复 ID 组应整组拒绝")
 	// 工件可读：current.json 与版本目录同时存在
