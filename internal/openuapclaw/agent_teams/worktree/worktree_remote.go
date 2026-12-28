@@ -48,8 +48,8 @@ type WorktreeRemoteRequest struct {
 	BaseBranch string `json:"base_branch,omitempty"`
 	// WorktreePath 远端节点上的绝对路径（remove/exists 必填）
 	WorktreePath string `json:"worktree_path,omitempty"`
-	// Config 序列化的 WorktreeConfig
-	Config map[string]any `json:"config,omitempty"`
+	// Config 远端 worktree 配置（经 struct json tag 序列化）
+	Config *worktree.WorktreeConfig `json:"config,omitempty"`
 }
 
 // WorktreeRemoteResponse 远端节点 worktree 操作的响应。
@@ -120,12 +120,13 @@ func (b *RemoteWorktreeBackend) Create(ctx context.Context, slug, repoRoot, _ st
 	if err != nil {
 		return nil, err
 	}
+	cfg := b.config
 	request := &WorktreeRemoteRequest{
 		Action:     "create",
 		Slug:       slug,
 		RepoURL:    repoURL,
 		BaseBranch: worktree.GetDefaultBranch(ctx, repoRoot),
-		Config:     worktreeConfigToMap(b.config),
+		Config:     &cfg,
 	}
 	response, err := b.sendAndWait(ctx, request)
 	if err != nil {
@@ -339,22 +340,4 @@ func responseFromPayload(data map[string]any) (*WorktreeRemoteResponse, error) {
 		return nil, fmt.Errorf("unmarshal worktree remote response: %w", err)
 	}
 	return resp, nil
-}
-
-// worktreeConfigToMap WorktreeConfig 序列化（Python model_dump）。
-func worktreeConfigToMap(cfg worktree.WorktreeConfig) map[string]any {
-	return map[string]any{
-		"enabled":                   cfg.Enabled,
-		"base_dir":                  cfg.BaseDir,
-		"base_dir_is_worktrees_dir": cfg.BaseDirIsWorktreesDir,
-		"sparse_paths":              cfg.SparsePaths,
-		"symlink_directories":       cfg.SymlinkDirectories,
-		"include_patterns":          cfg.IncludePatterns,
-		"cleanup_after_days":        cfg.CleanupAfterDays,
-		"auto_cleanup_on_shutdown":  cfg.AutoCleanupOnShutdown,
-		"lifecycle_policy":          string(cfg.LifecyclePolicy),
-		"repo_lock":                 cfg.RepoLock,
-		"repo_lock_timeout":         cfg.RepoLockTimeout,
-		"longpaths_support":         cfg.LongpathsSupport,
-	}
 }

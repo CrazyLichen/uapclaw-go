@@ -217,7 +217,7 @@ func TestResponseFromPayload_类型不符显式报错(t *testing.T) {
 func TestRequestToPayload_roundtrip(t *testing.T) {
 	payload, err := requestToPayload(&WorktreeRemoteRequest{
 		Action: "create", Slug: "agent-x", RepoURL: "https://x/y.git",
-		BaseBranch: "main", Config: map[string]any{"enabled": true},
+		BaseBranch: "main", Config: &worktree.WorktreeConfig{Enabled: true},
 	})
 	require.NoError(t, err)
 	assert.Equal(t, "create", payload["action"])

@@ -82,6 +82,12 @@ import (
 
 // ──────────────────────────── 结构体 ────────────────────────────
 
+// sessionIDProvider 可提供会话标识的对象窄接口。
+// 对齐 Python session.get_session_id() 鸭子类型；供 ctx 补注入与恢复路径复用。
+type sessionIDProvider interface {
+	GetSessionID() string
+}
+
 // TeamAgent 生产级团队 Agent。
 // 组合式架构：包裹内部 DeepAgent 实例，委托给专职 Manager。
 // Python: TeamAgent (openjiuwen/agent_teams/agent/team_agent.py)
@@ -2089,7 +2095,7 @@ func (a *TeamAgent) ensureSessionStateCtx(ctx context.Context, opts ...interface
 		return ctx
 	}
 	sess := a.sessionFromOptsOrCtx(ctx, opts...)
-	idProvider, ok := sess.(interface{ GetSessionID() string })
+	idProvider, ok := sess.(sessionIDProvider)
 	if !ok || idProvider.GetSessionID() == "" {
 		return ctx
 	}
@@ -2313,7 +2319,7 @@ func RecoverFromSession(ctx context.Context, session any, teamName string, runti
 	}
 
 	// 步骤 8: 设置 session_id
-	if sessionIDer, ok := session.(interface{ GetSessionID() string }); ok {
+	if sessionIDer, ok := session.(sessionIDProvider); ok {
 		if state := sessionctx.SessionStateFromCtx(ctx); state != nil {
 			state.SetSessionID(sessionIDer.GetSessionID())
 		}
