@@ -223,7 +223,7 @@ func (s *GatewayServer) InstallDefaultAcpHooks() {
 // Python: register_local_handler（app_gateway.py L324-330）——路由不存在则按
 // channel_id=path.strip("/") 新建一条。Go 侧路由已由 BuildRouteConfigMap 建好，
 // 故仅做「取已有路由 → 写 LocalHandlers」；路由缺失时兜底新建（与 Python 同语义）。
-// 消费方：RouteBinding.Install 回调（TUI 的 5 个 chat/history handler）。
+// 消费方：RouteBinding.Install 回调（TUI 的 5 个 chat/history + 5 个 memory handler）。
 func (s *GatewayServer) RegisterLocalHandler(path, method string, handler LocalHandlerFunc) {
 	s.clientsMu.Lock()
 	defer s.clientsMu.Unlock()

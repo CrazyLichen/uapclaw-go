@@ -53,6 +53,12 @@ func TestGetMemoryManager_ClearCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	ClearMemoryManagerCache()
+	m1.mu.Lock()
+	closed := m1.closed
+	m1.mu.Unlock()
+	if !closed {
+		t.Error("清缓存时应先 Close 旧 manager")
+	}
 	m2, err := GetMemoryManager(context.Background(), "agent-clear-test", dir, nil)
 	if err != nil {
 		t.Fatal(err)

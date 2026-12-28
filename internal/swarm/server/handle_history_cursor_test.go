@@ -48,9 +48,12 @@ func TestHistoryGetStreamCursor_全字段帧(t *testing.T) {
 	if err != nil {
 		t.Fatalf("不应返回 error: %v", err)
 	}
-	// 1 条消息帧 + done 帧（limit=1 → has_more）
-	if len(chunks) != 2 {
-		t.Fatalf("应 2 个 chunk（1 消息 + done），实际 %d", len(chunks))
+	// 1 条消息帧 + 首屏 todo.updated 快照 + done 帧（limit=1 → has_more）
+	if len(chunks) != 3 {
+		t.Fatalf("应 3 个 chunk（1 消息 + todo.updated + done），实际 %d", len(chunks))
+	}
+	if chunks[1].Payload["event_type"] != "todo.updated" {
+		t.Fatalf("第二帧应为 todo.updated 快照，实际 %v", chunks[1].Payload)
 	}
 	msgPayload := chunks[0].Payload
 	if msgPayload["session_id"] != "cur_his" {
@@ -67,7 +70,7 @@ func TestHistoryGetStreamCursor_全字段帧(t *testing.T) {
 	}
 
 	// done 帧：status=done + 游标元数据
-	donePayload := chunks[1].Payload
+	donePayload := chunks[2].Payload
 	if donePayload["status"] != "done" {
 		t.Errorf("终止帧 status 应为 done，实际 %v", donePayload["status"])
 	}

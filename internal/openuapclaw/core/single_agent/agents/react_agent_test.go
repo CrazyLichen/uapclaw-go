@@ -10,8 +10,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/uapclaw/uapclaw-go/internal/common/exception"
 	cschema "github.com/uapclaw/uapclaw-go/internal/common/schema"
 	ceinterface "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/interface"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/token"
@@ -3344,4 +3346,100 @@ func (f *fakeModelClient) SupportsKVCacheAffinity() bool { return false }
 // BuildKVCacheAffinityInvokeKwargs 测试替身：返回空亲和参数。
 func (f *fakeModelClient) BuildKVCacheAffinityInvokeKwargs(_ any, _, _ string, _ int) map[string]any {
 	return map[string]any{}
+}
+
+// TestReActAgent_buildRenderedSystemPrompt_占位符渲染 对齐 Python
+// _build_rendered_system_prompt：inputs 字符串字段替换 {{key}}，非字符串忽略，
+// 未提供的占位符保留；渲染失败时保留原文。
+func TestReActAgent_buildRenderedSystemPrompt_占位符渲染(t *testing.T) {
+	card := agentschema.NewAgentCard(agentschema.WithAgentName("render_prompt"))
+	cfg := saconfig.NewReActAgentConfig(saconfig.WithPromptTemplate([]map[string]any{
+		{"role": "system", "content": "你好 {{query}}，编号 {{n}}，缺省 {{missing}}"},
+		{"role": "user", "content": "不应包含 {{query}}"},
+		{"role": "system", "content": "第二段"},
+	}))
+	agent := NewReActAgent(card, cfg)
+
+	got := agent.buildRenderedSystemPrompt(map[string]any{"query": "世界", "n": 123})
+	want := "你好 世界，编号 {{n}}，缺省 {{missing}}\n\n第二段"
+	if got != want {
+		t.Fatalf("渲染结果不符:\n got=%q\nwant=%q", got, want)
+	}
+
+	raw := agent.buildRenderedSystemPrompt(map[string]any{})
+	if !strings.Contains(raw, "{{query}}") || !strings.Contains(raw, "第二段") {
+		t.Fatalf("无字符串渲染字段时应保留原模板，got=%q", raw)
+	}
+
+	badCard := agentschema.NewAgentCard(agentschema.WithAgentName("render_prompt_bad"))
+	badCfg := saconfig.NewReActAgentConfig(saconfig.WithPromptTemplate([]map[string]any{
+		{"role": "system", "content": "保留 {{query.name}}"},
+	}))
+	badAgent := NewReActAgent(badCard, badCfg)
+	gotBad := badAgent.buildRenderedSystemPrompt(map[string]any{"query": "abc"})
+	if gotBad != "保留 {{query.name}}" {
+		t.Fatalf("渲染失败应保留原文，got=%q", gotBad)
+	}
+}
+
+// newAgentWithErrorModel 注册一个返回固定错误的 fake provider 并构造 agent。
+func newAgentWithErrorModel(t *testing.T, invokeErr error) *ReActAgent {
+	t.Helper()
+	provider := fmt.Sprintf("fake_err_%d", time.Now().UnixNano())
+	model_clients.GetClientRegistry().Register(provider, "llm",
+		func(*llmschema.ModelRequestConfig, *llmschema.ModelClientConfig) (model_clients.BaseModelClient, error) {
+			return &fakeModelClient{invokeErr: invokeErr}, nil
+		})
+	t.Cleanup(func() { _ = model_clients.GetClientRegistry().Unregister(provider, "llm") })
+
+	card := agentschema.NewAgentCard(agentschema.WithAgentName("err_model_agent"))
+	cfg := saconfig.NewReActAgentConfig(
+		saconfig.WithModelClient(provider, "", "", "test-model"),
+		saconfig.WithMaxIterations(1),
+	)
+	agent := NewReActAgent(card, cfg)
+	model, err := llm.NewModel(
+		&llmschema.ModelClientConfig{ClientProvider: provider, ClientID: provider},
+		&llmschema.ModelRequestConfig{ModelName: "test-model"},
+	)
+	if err != nil {
+		t.Fatalf("创建 fake model 失败: %v", err)
+	}
+	agent.llm = model
+	return agent
+}
+
+// TestReActAgent_Invoke_取消原样透传 对齐 Python：取消不记 Error、不包 BaseError、
+// 不包“迭代 %d 模型调用失败”，原样透传取消错误；非取消错误仍按原逻辑包装。
+func TestReActAgent_Invoke_取消原样透传(t *testing.T) {
+	agent := newAgentWithErrorModel(t, context.Canceled)
+	agent.contextEngine = &fakeContextEngine{modelCtx: &fakeModelContext{}}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := agent.Invoke(ctx, map[string]any{"query": "hello"},
+		interfaces.WithSession(session.NewSession(session.WithSessionID("cancel_sess"))))
+	if err == nil {
+		t.Fatal("取消场景应返回错误")
+	}
+	var baseErr *exception.BaseError
+	if errors.As(err, &baseErr) {
+		t.Fatalf("取消错误不应包装为 BaseError: %v", err)
+	}
+	if strings.Contains(err.Error(), "模型调用失败") {
+		t.Fatalf("取消错误不应包成模型调用失败: %v", err)
+	}
+	if !errors.Is(err, context.Canceled) && !strings.Contains(err.Error(), context.Canceled.Error()) {
+		t.Fatalf("应原样透传取消错误， got=%v", err)
+	}
+
+	failAgent := newAgentWithErrorModel(t, errors.New("boom"))
+	failAgent.contextEngine = &fakeContextEngine{modelCtx: &fakeModelContext{}}
+	_, err = failAgent.Invoke(context.Background(), map[string]any{"query": "hello"},
+		interfaces.WithSession(session.NewSession(session.WithSessionID("fail_sess"))))
+	if err == nil {
+		t.Fatal("模型错误场景应返回错误")
+	}
+	if !errors.As(err, &baseErr) {
+		t.Fatalf("非取消错误应包成 BaseError: %v", err)
+	}
 }

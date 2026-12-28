@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -359,4 +360,87 @@ func TestEnqueueHistoryRequestCompletion_心跳会话(t *testing.T) {
 	receipt, err := EnqueueHistoryRequestCompletion("heartbeat_abc", "rid-3", "success")
 	assert.NoError(t, err)
 	assert.Nil(t, receipt)
+}
+
+// TestCollapseFileContentBlocks 对齐 Python collapse_file_content_blocks。
+func TestCollapseFileContentBlocks(t *testing.T) {
+	in := "前面\n<file-content path=\"a/b c.txt\">SECRET BODY\nline2</file-content>\n后面"
+	got := CollapseFileContentBlocks(in)
+	want := "前面\n@\"a/b c.txt\"\n后面"
+	if got != want {
+		t.Fatalf("got=%q want=%q", got, want)
+	}
+	if CollapseFileContentBlocks("普通文本") != "普通文本" {
+		t.Fatal("无 file-content 文本不应改变")
+	}
+}
+
+// TestSubagentHistoryDirName 合法 id 直用，非法 id 哈希为 sub_<16>。
+func TestSubagentHistoryDirName(t *testing.T) {
+	if got := SubagentHistoryDirName(" explore_1 "); got != "explore_1" {
+		t.Fatalf("合法 id 应 trim 后直用，got=%q", got)
+	}
+	bad := SubagentHistoryDirName("../escape")
+	if !strings.HasPrefix(bad, "sub_") || len(bad) != len("sub_")+16 {
+		t.Fatalf("非法 id 应哈希为 sub_<16>, got=%q", bad)
+	}
+	if strings.Contains(bad, "/") || strings.Contains(bad, ".") {
+		t.Fatalf("哈希结果不应含路径字符: %q", bad)
+	}
+	if bad != SubagentHistoryDirName("../escape") {
+		t.Fatal("哈希应确定性")
+	}
+}
+
+// TestHistoryExistsAndReadFor_JSONL与Legacy 覆盖主/子代理历史定位与 JSONL 解析。
+func TestHistoryExistsAndReadFor_JSONL与Legacy(t *testing.T) {
+	tmpDir := t.TempDir()
+	t.Setenv("UAPCLAW_DATA_DIR", tmpDir)
+	resetHistoryWorkspaceCache()
+	t.Cleanup(resetHistoryWorkspaceCache)
+
+	sid := "hist_read_sess"
+	dir := filepath.Join(GetSessionsDir(), sid)
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "subagents", "explore_1"), 0o755))
+	jsonl := strings.Join([]string{
+		`{"role":"user","content":"前\n<file-content path=\"x.md\">BODY</file-content>"}`,
+		`not-json`,
+		`{"role":"assistant","event_type":"chat.final","content":"回答"}`,
+	}, "\n") + "\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "history.jsonl"), []byte(jsonl), 0o644))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(dir, "subagents", "explore_1", "history.jsonl"),
+		[]byte(`{"role":"user","content":"子代理问题"}`+"\n"), 0o644))
+
+	if !HistoryExists(sid, "") {
+		t.Fatal("主会话 JSONL 应存在")
+	}
+	if !HistoryExists(sid, "explore_1") {
+		t.Fatal("子代理历史应存在")
+	}
+	if HistoryExists(sid, "missing_sub") {
+		t.Fatal("不存在的子代理不应判定存在")
+	}
+	records, err := ReadHistoryRecordsFor(sid, "")
+	require.NoError(t, err)
+	require.Len(t, records, 2)
+	content, _ := records[0]["content"].(string)
+	if !strings.Contains(content, "@x.md") || strings.Contains(content, "BODY") {
+		t.Fatalf("user file-content 应折叠为 @path: %q", content)
+	}
+	subRecords, err := ReadHistoryRecordsFor(sid, "explore_1")
+	require.NoError(t, err)
+	require.Len(t, subRecords, 1)
+	if subRecords[0]["content"] != "子代理问题" {
+		t.Fatalf("subRecords = %v", subRecords)
+	}
+	// legacy JSON 兼容
+	legacySid := "hist_legacy_sess"
+	legacyDir := filepath.Join(GetSessionsDir(), legacySid)
+	require.NoError(t, os.MkdirAll(legacyDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(legacyDir, "history.json"),
+		[]byte(`[{"role":"user","content":"legacy"}]`), 0o644))
+	legacyRecords, err := ReadHistoryRecordsFor(legacySid, "")
+	require.NoError(t, err)
+	require.Len(t, legacyRecords, 1)
 }

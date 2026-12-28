@@ -459,9 +459,9 @@ func (s *AppGatewayServer) Start(ctx context.Context) error {
 		}
 	}
 	// ── 路由 binding 工厂链（对齐 Python L1037-1062 route_bindings + _build_route_config_map）──
-	// 顺序与 Python 一致：/acp 在前、/tui 在后。/tui 的 5 个本地 handler 由 Install
+	// 顺序与 Python 一致：/acp 在前、/tui 在后。/tui 的 10 个本地 handler（5 chat/history + 5 memory）由 Install
 	// 回调在 server 构造后注册（对齐 build_cli_route_binding 的 install）；
-	// 纯本地 handler 完整范围（config.*/session.list/memory.*/cron.* 等 27 个）待 11.15 补齐。
+	// 剩余纯本地 handler 完整范围（config.*/session.list/cron.* 等）待 11.15 补齐（memory.* 已对齐）。
 	var routeBindings []*routing.RouteBinding
 	routeBindings = append(routeBindings, BuildACPRouteBinding("/acp", "acp"))
 	if s.msgHandler != nil {

@@ -81,6 +81,36 @@ func TestIsRestorableHistoryRecord(t *testing.T) {
 			record: map[string]any{},
 			want:   false,
 		},
+		{
+			name:   "user 仅媒体也算可恢复",
+			record: map[string]any{"role": "user", "content": "", "media_items": []any{map[string]any{"url": "x"}}},
+			want:   true,
+		},
+		{
+			name:   "user 上传图片文件也算可恢复",
+			record: map[string]any{"role": "user", "content": "", "files": map[string]any{"uploaded_images": []any{"a.png"}}},
+			want:   true,
+		},
+		{
+			name:   "user team 模式非 web/tui 渠道过滤",
+			record: map[string]any{"role": "user", "content": "hi", "mode": "team.work.normal", "channel_id": "acp"},
+			want:   false,
+		},
+		{
+			name:   "user team 模式 web 渠道保留",
+			record: map[string]any{"role": "user", "content": "hi", "mode": "team.work.normal", "channel_id": "web"},
+			want:   true,
+		},
+		{
+			name:   "assistant chat.error 可恢复",
+			record: map[string]any{"role": "assistant", "event_type": "chat.error", "content": "boom"},
+			want:   true,
+		},
+		{
+			name:   "assistant context.usage 可恢复",
+			record: map[string]any{"role": "assistant", "event_type": "context.usage"},
+			want:   true,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -92,7 +122,7 @@ func TestIsRestorableHistoryRecord(t *testing.T) {
 	}
 }
 
-// TestHandleHistoryGet_无SessionID 验证 history.get 无 session_id 时返回空历史。
+// TestHandleHistoryGet_无SessionID 验证 history.get 无 session_id 时返回 ok=false + 协议错误串。
 func TestHandleHistoryGet_无SessionID(t *testing.T) {
 	s, _ := newTestServer(t)
 	req := schema.NewAgentRequest("req-1", "web", schema.ReqMethodHistoryGet, json.RawMessage(`{}`))
@@ -101,17 +131,15 @@ func TestHandleHistoryGet_无SessionID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("handleHistoryGet 返回错误: %v", err)
 	}
-	if !resp.OK {
-		t.Error("resp.OK 应为 true")
+	if resp.OK {
+		t.Error("resp.OK 应为 false（对齐 Python data=None 分支）")
 	}
-	if messages, ok := resp.Payload["messages"]; !ok {
-		t.Error("payload 应包含 messages")
-	} else if arr, ok := messages.([]any); !ok || len(arr) != 0 {
-		t.Errorf("payload.messages 应为空数组, 实际: %v", messages)
+	if resp.Payload["error"] != historyNotFoundError {
+		t.Errorf("payload.error = %v, want %q", resp.Payload["error"], historyNotFoundError)
 	}
 }
 
-// TestHandleHistoryGet_不存在的Session 验证 history.get 不存在的 session 返回空。
+// TestHandleHistoryGet_不存在的Session 验证不存在的 session 返回 ok=false + 协议错误串。
 func TestHandleHistoryGet_不存在的Session(t *testing.T) {
 	s, _ := newTestServer(t)
 	req := schema.NewAgentRequest("req-1", "web", schema.ReqMethodHistoryGet,
@@ -121,11 +149,11 @@ func TestHandleHistoryGet_不存在的Session(t *testing.T) {
 	if err != nil {
 		t.Fatalf("handleHistoryGet 返回错误: %v", err)
 	}
-	if !resp.OK {
-		t.Error("resp.OK 应为 true")
+	if resp.OK {
+		t.Error("resp.OK 应为 false")
 	}
-	if totalPages, ok := resp.Payload["total_pages"]; !ok || totalPages != 0 {
-		t.Errorf("payload.total_pages 应为 0, 实际: %v", totalPages)
+	if resp.Payload["error"] != "invalid page_idx or session history not found" {
+		t.Errorf("payload.error = %v", resp.Payload["error"])
 	}
 }
 
@@ -177,12 +205,12 @@ func TestHandleHistoryGet_有历史数据(t *testing.T) {
 	}
 	setupHistoryTest(t, "test-session", history)
 
-	data := getConversationHistory("test-session", 1)
+	data := getConversationHistory("test-session", 1, "")
 	if data == nil {
 		t.Fatal("getConversationHistory 应返回数据，不应为 nil")
 	}
 
-	messages, _ := data["messages"].([]any)
+	messages, _ := data["messages"].([]map[string]any)
 	totalPages, _ := data["total_pages"].(int)
 	pageIdx, _ := data["page_idx"].(int)
 
@@ -200,51 +228,60 @@ func TestHandleHistoryGet_有历史数据(t *testing.T) {
 
 	// 验证倒序：第一条应为最后一条可恢复记录
 	if len(messages) > 0 {
-		firstMsg, _ := messages[0].(map[string]any)
+		firstMsg := messages[0]
 		if content, _ := firstMsg["content"].(string); content != "fine" {
 			t.Errorf("第一条消息 content 应为 'fine', 实际: %s", content)
 		}
 	}
 }
 
-// TestHandleHistoryGet_分页 验证分页逻辑，对齐 Python math.ceil 计算 total_pages。
+// TestHandleHistoryGet_分页 验证分页逻辑，对齐 Python _HISTORY_PAGE_SIZE=50。
 func TestHandleHistoryGet_分页(t *testing.T) {
-	// 构造 25 条可恢复记录
-	history := make([]any, 25)
-	for i := 0; i < 25; i++ {
+	// 构造 120 条可恢复记录
+	history := make([]any, 120)
+	for i := 0; i < 120; i++ {
 		history[i] = map[string]any{"role": "user", "content": "msg"}
 	}
 	setupHistoryTest(t, "page-session", history)
 
-	// page_idx=1，应返回 20 条
-	data := getConversationHistory("page-session", 1)
+	// page_idx=1，应返回 50 条
+	data := getConversationHistory("page-session", 1, "")
 	if data == nil {
 		t.Fatal("page 1 应返回数据")
 	}
-	messages, _ := data["messages"].([]any)
+	messages, _ := data["messages"].([]map[string]any)
 	totalPages, _ := data["total_pages"].(int)
-	if len(messages) != 20 {
-		t.Errorf("page 1 messages 长度应为 20, 实际: %d", len(messages))
+	if len(messages) != 50 {
+		t.Errorf("page 1 messages 长度应为 50, 实际: %d", len(messages))
 	}
-	// 页数推导：total_pages = ceil(25/20) = 2
-	if totalPages != 2 {
-		t.Errorf("total_pages 应为 2, 实际: %d", totalPages)
+	// 页数推导：total_pages = ceil(120/50) = 3
+	if totalPages != 3 {
+		t.Errorf("total_pages 应为 3, 实际: %d", totalPages)
 	}
 
-	// page_idx=2，应返回 5 条
-	data2 := getConversationHistory("page-session", 2)
+	// page_idx=2，应返回 50 条
+	data2 := getConversationHistory("page-session", 2, "")
 	if data2 == nil {
 		t.Fatal("page 2 应返回数据")
 	}
-	messages2, _ := data2["messages"].([]any)
-	if len(messages2) != 5 {
-		t.Errorf("page 2 messages 长度应为 5, 实际: %d", len(messages2))
+	messages2, _ := data2["messages"].([]map[string]any)
+	if len(messages2) != 50 {
+		t.Errorf("page 2 messages 长度应为 50, 实际: %d", len(messages2))
 	}
 
-	// page_idx=3，超过 total_pages，应返回 nil
-	data3 := getConversationHistory("page-session", 3)
-	if data3 != nil {
-		t.Error("page 3 超过 total_pages，应返回 nil")
+	// page_idx=3，应返回 20 条
+	data3 := getConversationHistory("page-session", 3, "")
+	if data3 == nil {
+		t.Fatal("page 3 应返回数据")
+	}
+	messages3, _ := data3["messages"].([]map[string]any)
+	if len(messages3) != 20 {
+		t.Errorf("page 3 messages 长度应为 20, 实际: %d", len(messages3))
+	}
+
+	// page_idx=4，超过 total_pages，应返回 nil
+	if data4 := getConversationHistory("page-session", 4, ""); data4 != nil {
+		t.Error("page 4 超过 total_pages，应返回 nil")
 	}
 }
 
@@ -300,18 +337,18 @@ func TestHandleHistoryGetStream_错误文案是英文协议串(t *testing.T) {
 // TestGetConversationHistory_参数校验 验证参数校验逻辑，对齐 Python get_conversation_history。
 func TestGetConversationHistory_参数校验(t *testing.T) {
 	// 空 session_id
-	if data := getConversationHistory("", 1); data != nil {
+	if data := getConversationHistory("", 1, ""); data != nil {
 		t.Error("空 session_id 应返回 nil")
 	}
 	// 仅空白 session_id
-	if data := getConversationHistory("   ", 1); data != nil {
+	if data := getConversationHistory("   ", 1, ""); data != nil {
 		t.Error("仅空白 session_id 应返回 nil")
 	}
 	// page_idx <= 0 边界（无效页码）
-	if data := getConversationHistory("some-session", 0); data != nil {
+	if data := getConversationHistory("some-session", 0, ""); data != nil {
 		t.Error("page_idx=0 应返回 nil")
 	}
-	if data := getConversationHistory("some-session", -1); data != nil {
+	if data := getConversationHistory("some-session", -1, ""); data != nil {
 		t.Error("page_idx=-1 应返回 nil")
 	}
 }

@@ -1,14 +1,19 @@
 package session
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
+	common "github.com/uapclaw/uapclaw-go/internal/common"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/common/utils"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
@@ -329,6 +334,145 @@ func AppendCompactHistoryFromPayload(payload map[string]any, sessionID, requestI
 	AppendCompactHistoryRecords(sessionID, requestID, channelID,
 		summaryText, CurrentTimestamp(), "auto",
 		compactStatsFromPayload(payload), mode)
+}
+
+// fileContentBlockPattern 匹配 agent 侧内联的 <file-content path="..."> 块。
+// Python: _FILE_CONTENT_BLOCK_RE（session_history.py:51-54）。
+var fileContentBlockPattern = regexp.MustCompile(`(?s)\n?<file-content\s+path="([^"]*)">.*?</file-content>\n?`)
+
+// collapseBlankLinesPattern 连续 3+ 换行折叠为 2 换行。
+var collapseBlankLinesPattern = regexp.MustCompile(`\n{3,}`)
+
+// CollapseFileContentBlocks 把内联 <file-content> 正文替换为 @path 引用。
+// Python: collapse_file_content_blocks（session_history.py:312-329）。
+func CollapseFileContentBlocks(content string) string {
+	if content == "" || !strings.Contains(content, "<file-content") {
+		return content
+	}
+	collapsed := fileContentBlockPattern.ReplaceAllStringFunc(content, func(match string) string {
+		sub := fileContentBlockPattern.FindStringSubmatch(match)
+		path := ""
+		if len(sub) > 1 {
+			path = sub[1]
+		}
+		if path == "" {
+			return "\n"
+		}
+		ref := "@" + path
+		if strings.IndexFunc(path, unicode.IsSpace) >= 0 {
+			ref = `@"` + path + `"`
+		}
+		return "\n" + ref + "\n"
+	})
+	collapsed = collapseBlankLinesPattern.ReplaceAllString(collapsed, "\n\n")
+	return strings.TrimSpace(collapsed)
+}
+
+// SubagentHistoryDirName 返回子代理历史桶的安全目录名。
+// Python: subagent_history_dir_name（session_history.py:332-341）：
+// 合法 session id 直用，否则 sub_<sha256 前 16 位>，杜绝路径穿越。
+func SubagentHistoryDirName(subagentID string) string {
+	normalized := strings.TrimSpace(subagentID)
+	if common.IsValidSessionID(normalized) {
+		return normalized
+	}
+	digest := sha256.Sum256([]byte(normalized))
+	return "sub_" + hex.EncodeToString(digest[:])[:16]
+}
+
+// resolveHistoryFilePath 解析历史读取文件路径（优先 JSONL，回退 legacy JSON）。
+// Python: get_read_history_path / _history_jsonl_file / resolve_session_dir。
+func resolveHistoryFilePath(sessionID, subagentID string) string {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return ""
+	}
+	sessionDir, _, err := common.ResolveSessionDir(sid, GetSessionsDir())
+	if err != nil || sessionDir == "" {
+		return ""
+	}
+	dir := sessionDir
+	if sub := strings.TrimSpace(subagentID); sub != "" {
+		dir = filepath.Join(sessionDir, "subagents", SubagentHistoryDirName(sub))
+	}
+	jsonlPath := filepath.Join(dir, jsonlHistoryFileName)
+	if _, statErr := os.Stat(jsonlPath); statErr == nil {
+		return jsonlPath
+	}
+	legacyPath := filepath.Join(dir, "history.json")
+	if _, statErr := os.Stat(legacyPath); statErr == nil {
+		return legacyPath
+	}
+	return jsonlPath
+}
+
+// HistoryExists 判断会话（或子代理）历史文件是否存在。
+// Python: history_exists（session_history.py:700-701）。
+func HistoryExists(sessionID, subagentID string) bool {
+	path := resolveHistoryFilePath(sessionID, subagentID)
+	if path == "" {
+		return false
+	}
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir()
+}
+
+// ReadHistoryRecordsFor 读取指定 session（或子代理）的全部 history 记录。
+// Python: load_history_records（session_history.py:771-775）。
+func ReadHistoryRecordsFor(sessionID, subagentID string) ([]map[string]any, error) {
+	path := resolveHistoryFilePath(sessionID, subagentID)
+	if path == "" {
+		return nil, fmt.Errorf("invalid session_id")
+	}
+	if strings.HasSuffix(strings.ToLower(path), ".jsonl") {
+		return readHistoryJSONLFile(path)
+	}
+	records, err := readHistoryFileCompat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return []map[string]any{}, nil
+		}
+		return nil, err
+	}
+	return records, nil
+}
+
+// readHistoryJSONLFile 读取 JSONL 历史文件。
+// Python: _read_history_jsonl（session_history.py:727-768）：按 "\n" 分帧，
+// 跳过坏行与非对象行；user/human 的 <file-content> 内联正文折叠为 @path。
+func readHistoryJSONLFile(path string) ([]map[string]any, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return []map[string]any{}, nil
+		}
+		return nil, err
+	}
+	records := make([]map[string]any, 0)
+	for lineno, rawLine := range strings.Split(string(data), "\n") {
+		line := strings.TrimSpace(strings.TrimRight(rawLine, "\r"))
+		if line == "" {
+			continue
+		}
+		var item map[string]any
+		if unmarshalErr := json.Unmarshal([]byte(line), &item); unmarshalErr != nil {
+			logger.Warn(logComponent).Int("line", lineno+1).Err(unmarshalErr).
+				Msg("failed to parse history.jsonl line, skipped")
+			continue
+		}
+		if item == nil {
+			logger.Warn(logComponent).Int("line", lineno+1).
+				Msg("history.jsonl line is not an object, skipped")
+			continue
+		}
+		if role, _ := item["role"].(string); role == "user" || role == "human" {
+			if content, ok := item["content"].(string); ok && strings.Contains(content, "<file-content") {
+				item["content"] = CollapseFileContentBlocks(content)
+			}
+		}
+		records = append(records, item)
+	}
+	return records, nil
 }
 
 // ReadHistoryRecords 读取指定 session 的全部 history 记录。

@@ -272,7 +272,7 @@ func TestBaseVariable_Eval(t *testing.T) {
 	}
 
 	// Eval 对 baseVariable 而言仅过滤参数并返回 Value（不调用 Update）
-	result := b.Eval(map[string]any{"key1": "value1", "key2": "ignored"})
+	result, _ := b.Eval(map[string]any{"key1": "value1", "key2": "ignored"})
 	if result != "initial" {
 		t.Errorf("Eval() = %v, want %q", result, "initial")
 	}

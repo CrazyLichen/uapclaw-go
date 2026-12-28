@@ -21,56 +21,11 @@ internal/swarm/gateway/app_gateway.go
 # ── 以下为代码声明顺序重排（声明区移动/var→const/分隔线添加），未改变逻辑行为 ──
 # 历史覆盖率不足，本次仅格式调整，后续迭代补充测试
 
-# agent_lifecycle.go — 处理器桩实现，待 9.52/9.53 回填
-internal/agent_teams/agent/coordination/handlers/agent_lifecycle.go
-
-# callback_handler.go — OTel 回调处理器，依赖 OTel SDK provider 初始化
-internal/agent_teams/observability/callback_handler.go
-
-# monitor_handler.go — OTel 团队监控处理器，依赖 OTel SDK provider 初始化
-internal/agent_teams/observability/monitor_handler.go
-
-# team_policy_rail.go — 团队策略 Rail，结构体重排 + Option 类型前移
-internal/agent_teams/rails/team_policy_rail.go
-
-# team_tool_rail.go — 团队工具 Rail，Option 类型前移
-internal/agent_teams/rails/team_tool_rail.go
-
-# team_tools.go — 团队工具集，全局变量声明位置调整
-internal/agent_teams/tools/team_tools.go
-
-# session_memory_manager.go — 会话记忆管理器，模板常量位置调整
-internal/agentcore/context_engine/context/session_memory_manager.go
-
 # stream_event_helpers.go — 流事件辅助函数，分隔线添加
 internal/swarm/agents/harness/common/rails/stream_event_helpers.go
 
 # ── 2026-10-25 gofmt(1.26) import 重排 + 注释中文化，未改变逻辑行为 ──
 # 历史覆盖率不足，本次仅格式/注释调整，后续迭代补充测试
-
-# agent_configurator.go — 注释中文化
-internal/agent_teams/agent/agent_configurator.go
-
-# team_agent.go — ToMap 类型断言移除（接口方法直调，行为等价）+ 注释中文化
-internal/agent_teams/agent/team_agent.go
-
-# harness.go — gofmt import 重排
-internal/agent_teams/harness.go
-
-# team_monitor.go — gofmt import 重排
-internal/agent_teams/monitor/team_monitor.go
-
-# openjiuwen_provider.go — 外部记忆提供者（远程服务依赖），注释中文化
-internal/agentcore/memory/external/openjiuwen_provider.go
-
-# react_invoke.go — gofmt import 重排
-internal/agentcore/single_agent/agents/react_invoke.go
-
-# chroma.go — DefaultChromaCreateClient 声明区块迁移 + gofmt
-internal/agentcore/retrieval/vector_store/chroma.go
-
-# milvus.go — DefaultMilvusCreateClient 声明区块迁移 + gofmt
-internal/agentcore/retrieval/vector_store/milvus.go
 
 # memory/manager.go — gofmt import 重排
 internal/swarm/agents/harness/common/memory/manager.go
@@ -94,28 +49,6 @@ internal/swarm/agents/harness/team/team_manager_monitor.go
 # 生产调用方，是 Python 对齐桩）。
 internal/swarm/agents/harness/team/team_manager_lifecycle.go
 
-# ── 2026-11-01 会话绑定建表 ctx 修复 ──
-# session_manager.go — 本次改动仅把 CreateCurSessionTables 的 ctx 换成 newCtx
-# （1 行，动态表建表依赖 SessionState）。文件基线覆盖率 82.7%，剩余未覆盖
-# 语句是错误传播分支（建表失败、持久化失败），需注入失败的 SQL engine 才能
-# 触达，属「依赖外部运行环境」类豁免。
-internal/agent_teams/agent/session_manager.go
-
-# ── 2026-11-02 2026-11-01 审查处置（M-15） ──
-# team_runner.go — 团队运行器：剩余未覆盖语句全部是「真实团队运行期」路径
-# （RunTeamMember/RunTeamMemberStreaming 的 agent.Invoke、PreRun/PostRun 会话钩子、
-#   FinalizeMember 落库、流式队列消费），需真实 TeamHarness + agent 会话 + 存储才能触达，
-#   属「依赖外部运行环境」类豁免。本次仅把清理 defer 里的单个共享 ctx 拆成两步独立 ctx
-#   （各 8 行），未新增业务分支；拆分后的两个闭包已由既有 runtime 用例覆盖。
-internal/agent_teams/runtime/team_runner.go
-
-# ── 2026-11-02 48h 审查处置（M-02） ──
-# deep_agent.go#L1041：FollowUp 的 publish 失败错误包装。构造该分支需要把 Controller 内部
-# eventQueue（未导出）替换成必定失败的实现，包内单测无法注入；集成层要触发需真实 MQ 故障。
-# 用行级豁免而不是整文件豁免：该文件其余改动行（Steer/FollowUp 的 ctrl==nil 与 no-session
-# 两个错误分支）由 deep_agent_test.go 直接覆盖，后续改动仍按行判定。
-internal/agentcore/harness/deep_agent.go#L1041-L1041
-
 # ── 2026-11-02 模型配置前置校验（04e9fdee 引入，覆盖率门禁改口径后暴露） ──
 # deep_adapter.go#L2513-L2534：defaultModelClientConfig 读 ~/.uapclaw/config.yaml。
 # 路径经 path.getResolvedPaths 的 sync.Once 缓存，进程内无法用 t.Setenv("HOME") 重定向，
@@ -128,28 +61,6 @@ internal/swarm/server/adapter/deep_adapter.go#L2513-L2534
 # 单测无法执行，故该行对 applyWebAddrFlags 的调用无法被覆盖。
 # applyWebAddrFlags 本身的行为由 TestApplyWebAddrFlags 覆盖（含覆盖/不覆盖两条分支）。
 cmd/uapclaw/cmd.go#L263-L263
-
-# ── 2026-11-06 25.1a 团队流程接线（接口方法声明扩展） ──
-# lifecycle_accessors.go — 整文件只有 type interface 声明（无 func/var/const），
-# go tool cover 不产生任何覆盖块，改动行永远判「未被执行」（门禁在 in_total==0
-# 分支不认行级豁免，同 lite/types.go 先例）。本次改动只是给 HarnessAccessor /
-# StreamControllerAccessor 各加一个 Start 方法签名；方法的行为由实现方
-# （*TeamHarness.Start / *StreamController.Start）的测试覆盖（team_harness_protocol_test.go、
-# native_harness_start_test.go / stream_controller_subscribe_test.go）。
-internal/agent_teams/agent/coordination/types/lifecycle_accessors.go
-
-# ── 2026-11-02 记忆工具结果键名对齐 Python（json tag） ──
-# lite/types.go — 整文件只有 type 声明（无 func/var/const），go tool cover 不产生
-# 任何覆盖块，改动行永远判「未被执行」（门禁在 in_total==0 分支不认行级豁免）。
-# 本次改动只是给 7 个结果结构体字段补 json tag；序列化后的键名形状由
-# lite/tool_ops_test.go 的「空结果非nil切片」「Manager返回nil规整为空切片」两条
-# 用例用 json.Marshal 实断言（含 "results":[] 与"不出现大写键"）。
-internal/agentcore/memory/lite/types.go
-
-# lite/tool_ops.go#L79 — MemorySearchWithContext 的 `toolCtx.Manager == nil` 分支：
-# EnsureManager() 返回 true 当且仅当 Manager 非 nil（其余路径 return false），
-# 故该分支在 Go 侧不可达；保留是为了与 Python `if not ctx.manager` 结构一一对应。
-internal/agentcore/memory/lite/tool_ops.go#L79-L79
 
 # ── 2026-11-03 48h 审查处置（快照助手替换直连字段） ──
 # 以下改动行只是把 `d.model` / `d.configCache` 换成快照助手（`modelSnapshot()` 等），
@@ -185,60 +96,15 @@ tests/integration/mockllm/mock_client.go
 # go tool cover 不为其产生覆盖块（同 types.go 的处理方式）。作用由
 # manager_init_test.go 的 TestInitMemoryManagerAsync_透传ctx并建索引 断言。
 
-# manager_impl.go 的剩余未覆盖改动行，按原因分三类：
-#   ① vec0 表创建/重建分支（1237-1261、857）：vec0 扩展需要 dll，CI 的 linux 环境
-#      无此扩展 → vectorAvailable=false 时函数在入口即返回，整段不可达。
-#      判定逻辑已抽成纯函数，由 vec_table_test.go（9 条用例）100% 覆盖。
-#   ② 错误分支日志（761 元数据 JSON 损坏、1079 FTS 插入失败）：需注入 DB 层故障
-#      （损坏 meta 值 / 让 FTS 表不可写）才能触达，属「依赖外部运行环境」。
-#   ③ 重建时同步失败的透传（831）：需 sys_operation 读文件失败，已由
-#      indexFile 的 fsResultError 分支在集成层覆盖。
-# 注：manager.go 改用整文件豁免（见下），行级豁免对「纯结构体字段改动」无效。
-internal/agentcore/memory/lite/manager.go
-internal/agentcore/memory/lite/manager_impl.go#L1237-L1261
-internal/agentcore/memory/lite/manager_impl.go#L857-L857
-internal/agentcore/memory/lite/manager_impl.go#L761-L761
-internal/agentcore/memory/lite/manager_impl.go#L1079-L1079
-internal/agentcore/memory/lite/manager_impl.go#L831-L831
-
-# ── 2026-11-03 Windows 编码修复（GetACP + 子进程/文件 GBK 解码） ──
-# encoding_windows.go — Windows 平台绑定（golang.org/x/sys/windows GetACP），
-# CI linux 无法编译执行，覆盖率恒 0；真实验证依赖 Windows 环境（wine 冒烟/用户端）。
-# 检测语义由 encoding_other.go 占位 + detectShellEncoding 单测（环境变量分支）覆盖。
-internal/agentcore/sys_operation/local/encoding_windows.go
-
-# encoding_other.go — 非 Windows 占位实现（返回空常量），唯一调用点在
-# detectShellEncoding 的 Windows 分支内，linux 上不可达（runtime.GOOS 常量分支，
-# 编译期即消除）。
-internal/agentcore/sys_operation/local/encoding_other.go
-
-# shell_operation.go#L863-L868 — detectShellEncoding 的 Windows 分支：
-# runtime.GOOS 运行期常量，CI linux 上不可达，Windows 语义由 GetACP 平台
-# 实现与 wine 冒烟验证（非 Windows 分支由 detectShellEncoding 单测覆盖）。
-internal/agentcore/sys_operation/local/shell_operation.go#L863-L868
-
 # 2026-11-03 switchModeForState：SwitchMode 失败仅告警不阻断，单测无法稳定构造
 # checkpointer 故障，告警块豁免（防御分支已由 TestSwitchModeForState 覆盖其余路径）
 internal/swarm/server/adapter/deep_adapter_rails.go#L1010-L1015
-
-# ── 2026-11-04 注释规范整理：去重后调用共享实现 ──
-# team_skill_evolution_rail.go#L1328-L1328 — 去重后调用共享 extractToolContentFromInputs，
-# 等价的本地副本删除；所在函数 recordPresentedExperienceDetail 原本即无单测覆盖，
-# 行为由 extractToolContentFromInputs 的单测（两条 rail 共用）保证。
-internal/agentcore/harness/rails/evolution/team_skill_evolution_rail.go#L1328-L1328
 
 # ── 2026-11-04 Prompt Attachment 地基（S1）──
 # testhelpers/context.go：带 integration 标签的测试助手（SessionFacade mock + 真实
 # ContextEngine 构造）。单元测试（无 integration 标签）不编译该文件，故恒为 0%；
 # 其行为由集成用例 IT-1~IT-7 全量驱动（见 tests/integration/agentcore/attachment）。
 tests/integration/testhelpers/context.go
-
-# ── 2026-11-04 上游 A 组同步：CreateDeepAgentParams 新增守卫/技能预算字段 ──
-# params.go 是纯参数结构体（99 行、0 个函数、无任何可执行语句），覆盖剖面里
-# 不存在该文件的行，改动行恒为 0%。字段的语义由工厂装配链路验证：
-# 同为本次改动的 factory.go 改动行覆盖率 100%（集成）/ 单测覆盖
-# TestDeepAgent_createReactAgent_迭代上限语义 等用例驱动。
-internal/agentcore/harness/harness_config/params.go
 
 # ── 2026-11-04 S3 Plan/Runtime 层对齐：handle_envelope.go 拆为 handle_message.go + handle_chat.go ──
 # handle_message.go#L96-L252 — 纯 ReqMethod 分发 switch（原 handle_envelope.go 内容按计划
@@ -274,25 +140,10 @@ tests/integration/testhelpers/server_env.go
 # 达不到 85%。代码行为零改动，语义由对应包的既有单测保证。
 #
 # team_skill_evolution_rail.go — dumpTrajectoryDebug（调试导出，仅 DEBUG 环境触发）
-internal/agentcore/harness/rails/evolution/team_skill_evolution_rail.go#L1605-L1695
 # experience/common.go — ExecuteSimplifyActions（简化动作执行）
-internal/evolving/experience/common.go#L115-L198
 # experience_sharer.go — FlushPendingUploads（上传批处理，部分分支需真实网络失败）
-internal/evolving/sharing/experience_sharer.go#L230-L323
 # distributed_runtime.go — EnsurePostgresqlForLeader（需真实 PostgreSQL 服务）
 internal/swarm/agents/harness/team/distributed_runtime.go#L472-L557
-
-# ── 2026-11-04 context_evolver 轨迹成功判定 ──
-# context_evolving_react_agent.go L240-L246 — 调用点（invoke 返回后构造
-# TrajectoryResult）。该分支要真实跑一次带错误结果的 invoke，需完整 LLM + 记忆
-# 服务装配，单测成本过高；判定逻辑本身（L476-L485 trajectorySuccess）由
-# TestTrajectorySuccess 五例 100% 覆盖。
-internal/agentcore/context_evolver/context_evolving_react_agent.go#L240-L246
-
-# ── 2026-11-04 技能预算配置字段 ──
-# config.go L218-L223 — 两个纯字段声明（无语句），覆盖剖面里没有可执行行，改动行
-# 必然 0%。读取方是工厂默认 SkillUseRail 装配（factory.go 改动行 86.4% OK）。
-internal/agentcore/harness/schema/config.go#L218-L223
 
 # ── 2026-11-05 27-A B1a 收口（handler 全转原生 methodHandler，帧级错误） ──
 # app_web_handlers.go L795-L796 / L1181-L1182 — config.save_all 与 models.replace_all 的
@@ -316,12 +167,6 @@ internal/swarm/gateway/channel_manager/web/app_web_handlers.go#L1300
 # 属进程/网络边界，需起假 AgentServer 才能触达。
 internal/swarm/gateway/channel_manager/web/app_web_handlers.go#L1790-L1799
 
-# ── 2026-11-05 27-A B1b-2 九个 IM 平台配置 ──
-# app_web_handlers.go L3569-L3571 / L3587-L3589 — config.New("") 失败分支。默认路径
-# 由 workspace 解析，测试进程下不可能失败（同 config.New 其他调用点的既有口径）。
-internal/swarm/gateway/channel_manager/web/app_web_handlers.go#L3569-L3571
-internal/swarm/gateway/channel_manager/web/app_web_handlers.go#L3587-L3589
-
 # ── 2026-11-05 27-A B1b-3 探活配置 ──
 # app_web_handlers.go L2198-L2200 — feishuHasPushTarget 里 config.New("") 失败分支。
 # 默认路径由 workspace 解析，测试进程下不可能失败（同既有 config.New 调用点口径）。
@@ -336,70 +181,7 @@ internal/common/config/roundtrip.go#L217-L223
 internal/common/config/roundtrip.go#L250-L252
 internal/common/config/roundtrip.go#L262-L264
 
-# ── 2026-11-05 27-A B1b-5 external_cli ──
-# app_web_handlers.go L4046-L4048 / L4055-L4057 — Windows 专用的 windows_script 分支，
-# 需 runtime.GOOS=="windows" 才可达（CI 与本地均为 linux）；后缀判定 isWindowsScriptPath
-# 已由 TestIsWindowsScriptPath_后缀判定 覆盖。
-# L4104-L4106 — prune 里 config.New("") 失败分支，默认路径由 workspace 解析，测试进程下不可能失败。
-# L4148-L4150 / L4153-L4155 — SetRoundTrip 失败分支：配置不可写时前面的 Load 已先失败
-# （TestExternalCLIPrune_写回失败 走的就是 Load 失败路径）。
-internal/swarm/gateway/channel_manager/web/app_web_handlers.go#L4046-L4048
-internal/swarm/gateway/channel_manager/web/app_web_handlers.go#L4055-L4057
-internal/swarm/gateway/channel_manager/web/app_web_handlers.go#L4104-L4106
-internal/swarm/gateway/channel_manager/web/app_web_handlers.go#L4148-L4150
-internal/swarm/gateway/channel_manager/web/app_web_handlers.go#L4153-L4155
-
-# ── 2026-11-05 27-A B1b-6/B1b-7 path.select_file + session 薄代理 ──
-# app_web_handlers.go L4255-L4278 — selectFileNative 的平台分支：darwin 走 osascript、
-# windows 直接不支持、linux 依次拉起 zenity/kdialog。三者都是「依赖外部运行环境」：
-# CI 无 GUI（zenity 会因无 DISPLAY 失败）、本地是否安装对话框不确定，测试无法稳定断言
-# 选中/取消；选择器之后的响应分支（取消 / 选中 / 不可用）已由注入桩全覆盖。
-# L4339-L4370 — sessionProxyForward 的 E2A 转发体：需真实 AgentServer 客户端与进程间
-# 往返（同 permissions.* E2A 分支口径）。
-internal/swarm/gateway/channel_manager/web/app_web_handlers.go#L4255-L4278
-internal/swarm/gateway/channel_manager/web/app_web_handlers.go#L4339-L4370
-
-# ── 2026-11-05 skill 会话基线（9.19-23 回填）──
-# prompts/tools/skill_tool.go 的工具描述是包级 map 字面量（纯双语文案，无语句），
-# Go 覆盖率不插桩包级 var 初始化，改文案必然判成「改动行未被执行」。
-# 文案正确性由 tools_test.go 的注册表断言与 skills_test.go 的行为用例保证。
-internal/agentcore/harness/prompts/tools/skill_tool.go#L15-L24
-
 # code_adapter.go 的 setupTools 步骤 "skill_toolkit" 分支：单行钩子接线，
 # 所在分支要求完整 CodeAdapter 装配（agent card/configBase/沙箱路径齐全），
 # 与 deep 侧同一接线已由 TestGetToolCards_SkillToolkit接线 覆盖。
 internal/swarm/server/adapter/code_adapter.go#L954
-
-# ── 9.87 交互监督器（2026-11-06）──
-# interfaces/deep_agent.go — DeepAgentInterface 的交互方法（10 个）是**纯接口声明**，
-# 接口方法签名没有可执行语句，go tool cover 不会为它们插桩，改动行恒为 0%。
-# 同文件的 UnimplementedDeepAgentInteraction 是仅供测试替身嵌入的空实现，
-# 其方法只有 fake 调用，单测覆盖不可控（覆盖它是替身的职责，不是接口文件的职责）。
-# 该接口的实现侧（*DeepAgent）由 internal/agentcore/harness/deep_agent_interaction_test.go
-# 的 30+ 用例覆盖，此处豁免仅为消除「声明行不可插桩」造成的假红。
-internal/agentcore/harness/interfaces/deep_agent.go
-
-# ── 25.1a StreamController 订阅驱动 ──
-# stream_controller.go forwardOutputs 核心循环：读 TeamHarness.Outputs() 的
-# OutputIterator（native.queue 由 native.forwardOutputs 从 session 流泵入），
-# 只有真 TeamHarness + 真模型驱动（Send 一轮产 chunk）才能让 it.Next 返回非空
-# chunk。agent 包单测无法构造 native 运行态 + session 流，属「依赖外部运行环境」
-# 类豁免，由 tests/integration/agentteams/harness 集成测试覆盖。
-internal/agent_teams/agent/stream_controller.go#L446-L469
-# stream_controller.go CancelAgent/CooperativeCancel 的 Abort 转发分支：
-# 前置 HasInFlightRound()==true 需要 TeamHarness.State()==RUNNING（真模型驱动一轮），
-# agent 包单测无法构造 running 运行态，由集成测试覆盖。
-internal/agent_teams/agent/stream_controller.go#L214
-internal/agent_teams/agent/stream_controller.go#L278-L280
-
-# ── 25.1a TeamHarness 迁包 ──
-# resources.go 仅改 import 行 + 字段类型引用（TeamHarness 父包→harness 子包），
-# 纯类型声明改动，无可执行语句、无覆盖块。行级豁免对声明行无效，须整文件豁免。
-internal/agent_teams/agent/resources.go
-
-# ── 15.5 CLI 入口层 ──
-# harness/cli/commands/root.go — cobra 命令树装配：runChat / runOnce 的
-# 错误分支全部 os.Exit(1)（进程级退出无法在测试中回收），TTY 分派经
-# isTerminalFn 可注入后已测。可测部分覆盖 70%（成功骨架 / 管道报错 /
-# help / auto-harness 骨架拒绝），剩余 30% 是 os.Exit 分支。
-internal/agentcore/harness/cli/commands/root.go

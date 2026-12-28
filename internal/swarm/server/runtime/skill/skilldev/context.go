@@ -175,6 +175,13 @@ func (c *SkillDevContext) CreateStageAgent(
 		return nil, fmt.Errorf("阶段 Agent 模型配置无效: %w", err)
 	}
 
+	// 阶段 Agent 独立持有 SysOperation：在构造 cfg / NewReActAgent 之前一次性
+	// 取好，避免事后改 cfg 字段依赖指针别名。
+	stageSysOp, sysOpID, err := c.ensureStageSysOperation(stageName)
+	if err != nil {
+		return nil, err
+	}
+
 	agentID := fmt.Sprintf("skilldev_%s_%s", c.TaskID, stageName)
 	card := agentschema.NewAgentCard(
 		agentschema.WithAgentID(agentID),
@@ -182,13 +189,17 @@ func (c *SkillDevContext) CreateStageAgent(
 		agentschema.WithAgentDescription(fmt.Sprintf("SkillDev %s stage agent", stageName)),
 	)
 
-	cfg := saconfig.NewReActAgentConfig(
+	cfgOpts := []saconfig.ReActAgentConfigOption{
 		saconfig.WithModelName(c.Deps.ModelName),
 		saconfig.WithModelClientConfig(clientConfig),
 		saconfig.WithModelRequestConfig(&llmschema.ModelRequestConfig{ModelName: c.Deps.ModelName}),
 		saconfig.WithMaxIterations(maxIterations),
 		saconfig.WithPromptTemplate([]map[string]any{{"role": "system", "content": systemPrompt}}),
-	)
+	}
+	if sysOpID != "" {
+		cfgOpts = append(cfgOpts, saconfig.WithSysOperationID(sysOpID))
+	}
+	cfg := saconfig.NewReActAgentConfig(cfgOpts...)
 
 	agent := agents.NewReActAgent(card, cfg)
 
@@ -201,10 +212,8 @@ func (c *SkillDevContext) CreateStageAgent(
 		ceConfig = cfg.ContextEngineConfig
 	}
 	var ceOpts []ceinterface.ContextEngineOption
-	if sysOpCard := c.Deps.SysOpConfig; sysOpCard != nil {
-		if op, opErr := sysop.NewSysOperation(sysOpCard); opErr == nil {
-			ceOpts = append(ceOpts, ceinterface.WithEngineSysOperation(op))
-		}
+	if stageSysOp != nil {
+		ceOpts = append(ceOpts, ceinterface.WithEngineSysOperation(stageSysOp))
 	}
 	agent.SetContextEngine(context_engine.NewContextEngine(ceConfig, ceOpts...))
 
@@ -222,13 +231,6 @@ func (c *SkillDevContext) CreateStageAgent(
 		return nil, fmt.Errorf("阶段 Agent 模型创建失败: %w", modelErr)
 	}
 	agent.SetLLM(model)
-
-	// 阶段 Agent 独立持有 SysOperation：文件/命令工具按需构造，避免跨阶段串用。
-	_, sysOpID, err := c.ensureStageSysOperation(stageName)
-	if err != nil {
-		return nil, err
-	}
-	cfg.SysOperationID = sysOpID
 
 	if err := c.RegisterTools(agent, tools); err != nil {
 		return nil, err

@@ -148,7 +148,7 @@ func TestTextableVariable_Eval_Normal(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewTextableVariable 失败: %v", err)
 	}
-	result := v.Eval(map[string]any{"domain": "science"})
+	result, _ := v.Eval(map[string]any{"domain": "science"})
 	if result != "You're an expert in the domain of science." {
 		t.Errorf("Eval() = %q, want替换后文本", result)
 	}
@@ -160,7 +160,7 @@ func TestTextableVariable_Eval_Nested(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewTextableVariable 失败: %v", err)
 	}
-	result := v.Eval(map[string]any{"user": map[string]any{"name": "Alice"}})
+	result, _ := v.Eval(map[string]any{"user": map[string]any{"name": "Alice"}})
 	if result != "Hello, Alice!" {
 		t.Errorf("Eval() = %q, want 'Hello, Alice!'", result)
 	}
@@ -172,7 +172,7 @@ func TestTextableVariable_Eval_Multiple(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewTextableVariable 失败: %v", err)
 	}
-	result := v.Eval(map[string]any{
+	result, _ := v.Eval(map[string]any{
 		"greeting": "Hi",
 		"user":     map[string]any{"name": "Bob"},
 		"count":    3,
@@ -188,7 +188,7 @@ func TestTextableVariable_Eval_FilterExtraKeys(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewTextableVariable 失败: %v", err)
 	}
-	result := v.Eval(map[string]any{"name": "Bob", "age": 20})
+	result, _ := v.Eval(map[string]any{"name": "Bob", "age": 20})
 	if result != "Hi Bob" {
 		t.Errorf("Eval() = %q, want 'Hi Bob'", result)
 	}
@@ -203,7 +203,7 @@ func TestTextableVariable_Eval_CustomDelimiters(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewTextableVariable 失败: %v", err)
 	}
-	result := v.Eval(map[string]any{"domain": "科学"})
+	result, _ := v.Eval(map[string]any{"domain": "科学"})
 	if result != "你是一个精通科学领域的问答助手。" {
 		t.Errorf("Eval() = %q, want替换后文本", result)
 	}
@@ -216,7 +216,7 @@ func TestTextableVariable_Eval_CurlyBraceDelimiters(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewTextableVariable 失败: %v", err)
 	}
-	result := v.Eval(map[string]any{"domain": "天文"})
+	result, _ := v.Eval(map[string]any{"domain": "天文"})
 	if result != "你是一个精通天文领域的问答助手。" {
 		t.Errorf("Eval() = %q, want替换后文本", result)
 	}
@@ -230,7 +230,7 @@ func TestTextableVariable_Eval_Float64(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewTextableVariable 失败: %v", err)
 	}
-	result := v.Eval(map[string]any{"price": 3.14})
+	result, _ := v.Eval(map[string]any{"price": 3.14})
 	if result != "Price: 3.14" {
 		t.Errorf("Eval() = %q, want 'Price: 3.14'", result)
 	}
@@ -242,7 +242,7 @@ func TestTextableVariable_Eval_Int64(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewTextableVariable 失败: %v", err)
 	}
-	result := v.Eval(map[string]any{"count": int64(100)})
+	result, _ := v.Eval(map[string]any{"count": int64(100)})
 	if result != "Count: 100" {
 		t.Errorf("Eval() = %q, want 'Count: 100'", result)
 	}
@@ -254,7 +254,7 @@ func TestTextableVariable_Eval_Float32(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewTextableVariable 失败: %v", err)
 	}
-	result := v.Eval(map[string]any{"rate": float32(1.5)})
+	result, _ := v.Eval(map[string]any{"rate": float32(1.5)})
 	if result != "Rate: 1.5" {
 		t.Errorf("Eval() = %q, want 'Rate: 1.5'", result)
 	}
@@ -266,7 +266,7 @@ func TestTextableVariable_Eval_NonPrimitiveType(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewTextableVariable 失败: %v", err)
 	}
-	result := v.Eval(map[string]any{"items": []string{"a", "b"}})
+	result, _ := v.Eval(map[string]any{"items": []string{"a", "b"}})
 	if result != "Items: [a b]" {
 		t.Errorf("Eval() = %q, want 'Items: [a b]'", result)
 	}
@@ -306,7 +306,7 @@ func TestTextableVariable_DuplicatePlaceholder(t *testing.T) {
 	if len(v.Placeholders()) != 1 {
 		t.Errorf("Placeholders() = %v, want len 1 (去重)", v.Placeholders())
 	}
-	result := v.Eval(map[string]any{"name": "Alice"})
+	result, _ := v.Eval(map[string]any{"name": "Alice"})
 	if result != "Alice and Alice" {
 		t.Errorf("Eval() = %q, want 'Alice and Alice'", result)
 	}

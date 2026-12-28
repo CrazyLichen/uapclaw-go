@@ -103,7 +103,7 @@ func (dv *DictableVariable) Placeholders() []string {
 
 // Eval 求值：覆盖 baseVariable.Eval，确保调用自身的 Update。
 // Python: Variable.eval()
-func (dv *DictableVariable) Eval(kwargs map[string]any) any {
+func (dv *DictableVariable) Eval(kwargs map[string]any) (any, error) {
 	return evalBase(&dv.baseVariable, dv, kwargs)
 }
 

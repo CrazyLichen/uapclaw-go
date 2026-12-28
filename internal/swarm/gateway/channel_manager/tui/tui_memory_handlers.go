@@ -7,6 +7,7 @@ import (
 	"github.com/gorilla/websocket"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	"github.com/uapclaw/uapclaw-go/internal/common/utils"
 	"github.com/uapclaw/uapclaw-go/internal/common/workspace"
 	memoryrpc "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/memoryrpc"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/gateway/routing"
@@ -104,14 +105,21 @@ func memoryMode(params map[string]any) string {
 }
 
 // resolveProjectDir 解析项目目录。
-// Python: _resolve_project_dir —— params.project_dir → params.trusted_dirs[0] → params.cwd
+// Python: memory_adapter._resolve_project_dir —— params.project_dir → params.trusted_dirs[0] → params.cwd
+// 注意 trusted_dirs 是非空 list 即 early-return str(trusted_dirs[0])（可为空串/None/数字转字符串），
+// 不再回退 cwd；与 Python 的 `if isinstance(trusted_dirs, list) and trusted_dirs:` 一致。
 func resolveProjectDir(params map[string]any) string {
 	if projectDir, ok := params["project_dir"].(string); ok && projectDir != "" {
 		return projectDir
 	}
-	if dirs, ok := params["trusted_dirs"].([]any); ok && len(dirs) > 0 {
-		if projectDir, ok := dirs[0].(string); ok && projectDir != "" {
-			return projectDir
+	switch dirs := params["trusted_dirs"].(type) {
+	case []any:
+		if len(dirs) > 0 {
+			return utils.PyStr(dirs[0])
+		}
+	case []string:
+		if len(dirs) > 0 {
+			return dirs[0]
 		}
 	}
 	if cwd, ok := params["cwd"].(string); ok && cwd != "" {

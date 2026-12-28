@@ -128,7 +128,7 @@ func (v *TextableVariable) Placeholders() []string {
 
 // Eval 求值：覆盖 baseVariable.Eval，确保调用自身的 Update。
 // Python: Variable.eval()
-func (v *TextableVariable) Eval(kwargs map[string]any) any {
+func (v *TextableVariable) Eval(kwargs map[string]any) (any, error) {
 	return evalBase(&v.baseVariable, v, kwargs)
 }
 

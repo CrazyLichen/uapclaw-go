@@ -6,12 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"os"
+	"reflect"
 	"strings"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
+	serverutils "github.com/uapclaw/uapclaw-go/internal/swarm/server/utils"
 )
 
 // ──────────────────────────── 常量 ────────────────────────────
@@ -20,8 +21,8 @@ const (
 	// historyCursorPageSize cursor 协议页大小与 limit 上限（Python _HISTORY_PAGE_SIZE=50，
 	// wire_truncate.py:33；Go 既有 page_idx 分页 20 为历史行为，维持不变）
 	historyCursorPageSize = 50
-	// historyPageSize 历史记录每页大小，对齐 Python _HISTORY_PAGE_SIZE
-	historyPageSize = 20
+	// historyPageSize 历史记录每页大小，对齐 Python _HISTORY_PAGE_SIZE（50）
+	historyPageSize = 50
 	// historyNotFoundError 历史不可用时的错误文案。
 	// 这是**协议约定串**，不是给人看的说明文字：Web 前端按它做白名单过滤
 	// （frontend/src/hooks/useWebSocket.ts:1566 用 includes 判定后静默吞掉，
@@ -34,19 +35,25 @@ const (
 // ──────────────────────────── 全局变量 ────────────────────────────
 
 var (
-	// restorableAssistantEventTypes 可恢复的助手事件类型集合，对齐 Python _HISTORY_RESTORABLE_ASSISTANT_EVENT_TYPES
+	// restorableAssistantEventTypes 可恢复的助手事件类型集合。
+	// Python: _HISTORY_RESTORABLE_ASSISTANT_EVENT_TYPES（wire_truncate.py:84-110）。
 	restorableAssistantEventTypes = map[string]bool{
+		"chat.reasoning":           true,
 		"chat.final":               true,
 		"chat.tool_call":           true,
 		"chat.tool_result":         true,
+		"chat.subtask_update":      true,
+		"chat.subagent_activity":   true,
 		"chat.usage_summary":       true,
 		"chat.file":                true,
+		"chat.ask_user_question":   true,
+		"chat.ask_user_answer":     true,
+		"chat.error":               true,
 		"team.message":             true,
+		"context.usage":            true,
 		"context.compact_boundary": true,
 		"context.compact_summary":  true,
-		// 31.10 诊断模式：挂起卡入历史恢复面（主 spec §4.2③——history.get
-		// 为断线重连兜底，AskUserQuestionPayload 前端已有渲染且历史恢复可重弹）
-		"chat.ask_user_question": true,
+		"context.rewind_summary":   true,
 	}
 )
 
@@ -62,10 +69,20 @@ func isRestorableHistoryRecord(record map[string]any) bool {
 	role, _ := record["role"].(string)
 	content, _ := record["content"].(string)
 	hasContent := strings.TrimSpace(content) != ""
+	hasMedia := isNonEmptySlice(record["media_items"]) || isNonEmptySlice(record["mediaItems"])
+	if files, ok := record["files"].(map[string]any); ok {
+		hasMedia = hasMedia || isNonEmptySlice(files["uploaded_images"])
+	}
 
-	// role == "user" 时，需要 content 非空
 	if role == "user" {
-		return hasContent
+		mode, _ := record["mode"].(string)
+		if schema.IsTeamMode(mode) {
+			channelID, _ := record["channel_id"].(string)
+			if channelID != "web" && channelID != "tui" {
+				return false
+			}
+		}
+		return hasContent || hasMedia
 	}
 
 	// 检查 event_type
@@ -79,43 +96,65 @@ func isRestorableHistoryRecord(record map[string]any) bool {
 	return restorableAssistantEventTypes[eventType]
 }
 
+// isNonEmptySlice 判断值是否为非空列表（对齐 Python isinstance(v,list) and bool(v)）。
+func isNonEmptySlice(value any) bool {
+	if value == nil {
+		return false
+	}
+	rv := reflect.ValueOf(value)
+	switch rv.Kind() {
+	case reflect.Slice, reflect.Array:
+		return rv.Len() > 0
+	default:
+		return false
+	}
+}
+
 // getConversationHistory 获取会话历史记录，对齐 Python get_conversation_history。
-// 流程：校验参数 → 读取 history.json → 过滤可恢复记录 → 倒序 → 按 page_idx(1-indexed) 和 historyPageSize 分页。
-// 返回 nil 表示参数无效或文件不存在。
-func getConversationHistory(sessionID string, pageIdx int) map[string]any {
-	// 1. 校验 session_id
+// 流程：校验参数 → 校验历史存在 → 读取（JSONL/legacy JSON，支持 subagent）→
+// 过滤可恢复记录 → 倒序 → 按 page_idx(1-indexed) 和 historyPageSize 分页。
+// 返回 nil 表示参数无效或主会话历史不存在/解析失败；子代理历史不存在时按 Python
+// 返回空消息页（total_pages=1 + subagent_id）。
+func getConversationHistory(sessionID string, pageIdx int, subagentID string) map[string]any {
+	// 1. 校验 session_id / page_idx
 	if strings.TrimSpace(sessionID) == "" {
 		return nil
 	}
-	// 2. 校验 page_idx
 	if pageIdx <= 0 {
 		return nil
 	}
+	sid := strings.TrimSpace(sessionID)
+	normalizedSubagent := strings.TrimSpace(subagentID)
 
-	// 3. 读取 history.json（对齐 Python: get_agent_sessions_dir() 全局函数）
-	sessionsDir := session.GetSessionsDir()
-	historyPath := sessionsDir + "/" + strings.TrimSpace(sessionID) + "/history.json"
+	// 2. 历史存在性校验（Python: history_exists）
+	if normalizedSubagent != "" {
+		if !session.HistoryExists(sid, normalizedSubagent) {
+			return map[string]any{
+				"messages":    []map[string]any{},
+				"total_pages": 1,
+				"page_idx":    pageIdx,
+				"subagent_id": normalizedSubagent,
+			}
+		}
+	} else if !session.HistoryExists(sid, "") {
+		return nil
+	}
 
-	data, err := os.ReadFile(historyPath)
+	// 3. 读取记录（Python: load_history_records；解析失败返回 None）
+	raw, err := session.ReadHistoryRecordsFor(sid, normalizedSubagent)
 	if err != nil {
 		return nil
 	}
 
-	// 4. 解析 JSON
-	var raw []any
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return nil
-	}
-
-	// 5. 过滤可恢复记录
-	var restorable []any
+	// 4. 过滤可恢复记录
+	restorable := make([]map[string]any, 0, len(raw))
 	for _, item := range raw {
-		if m, ok := item.(map[string]any); ok && isRestorableHistoryRecord(m) {
+		if isRestorableHistoryRecord(item) {
 			restorable = append(restorable, item)
 		}
 	}
 
-	// 6. 计算分页
+	// 5. 计算分页（total_pages = max(1, ceil(total / page_size))）
 	total := len(restorable)
 	totalPages := int(math.Ceil(float64(total) / float64(historyPageSize)))
 	if totalPages < 1 {
@@ -125,13 +164,11 @@ func getConversationHistory(sessionID string, pageIdx int) map[string]any {
 		return nil
 	}
 
-	// 7. 倒序
-	ordered := make([]any, total)
+	// 6. 倒序 + 分页
+	ordered := make([]map[string]any, total)
 	for i, item := range restorable {
 		ordered[total-1-i] = item
 	}
-
-	// 8. 分页
 	start := (pageIdx - 1) * historyPageSize
 	end := start + historyPageSize
 	if end > total {
@@ -139,20 +176,26 @@ func getConversationHistory(sessionID string, pageIdx int) map[string]any {
 	}
 	pageMessages := ordered[start:end]
 
-	return map[string]any{
+	result := map[string]any{
 		"messages":    pageMessages,
 		"total_pages": totalPages,
 		"page_idx":    pageIdx,
 	}
+	if normalizedSubagent != "" {
+		result["subagent_id"] = normalizedSubagent
+	}
+	return result
 }
 
 // handleHistoryGet 处理 history.get 非流式请求，对齐 Python _handle_history_get。
-// 从 request.Params 读取 session_id 和 page_idx，调用 getConversationHistory 分页返回。
+// 非流式整页塞进单个 wire 帧：所有通道统一走 sanitizeHistoryRecordForWire 裁剪。
 func (s *AgentServer) handleHistoryGet(_ context.Context, request *schema.AgentRequest) (*schema.AgentResponse, error) {
-	// 1. 解析 params
+	// 1. 解析 params（缺失但类型错误由 unmarshal 失败兜底为 0/空；page_idx 不再默认 1，
+	//    与 Python get_conversation_history 对无效 page_idx 返回 None 一致）
 	var params struct {
-		SessionID string `json:"session_id"`
-		PageIdx   int    `json:"page_idx"`
+		SessionID  string `json:"session_id"`
+		PageIdx    int    `json:"page_idx"`
+		SubagentID string `json:"subagent_id"`
 	}
 	if request.Params != nil {
 		if err := json.Unmarshal(request.Params, &params); err != nil {
@@ -163,22 +206,23 @@ func (s *AgentServer) handleHistoryGet(_ context.Context, request *schema.AgentR
 		}
 	}
 
-	// 2. 默认 page_idx=1
-	if params.PageIdx <= 0 {
-		params.PageIdx = 1
+	// 2. 调用 getConversationHistory
+	data := getConversationHistory(params.SessionID, params.PageIdx, params.SubagentID)
+	if data == nil {
+		// Python: ok=False, payload={"error": "invalid page_idx or session history not found"}
+		return schema.NewAgentResponse(request.RequestID, request.ChannelID,
+			schema.WithResponseOK(false),
+			schema.WithPayload(map[string]any{"error": historyNotFoundError}),
+		), nil
 	}
 
-	// 3. 调用 getConversationHistory
-	data := getConversationHistory(params.SessionID, params.PageIdx)
-	if data == nil {
-		// 参数无效或文件不存在，返回空历史（对齐 Python：session_id 无效/文件不存在返回 None，Go 统一返回空）
-		return schema.NewAgentResponse(request.RequestID, request.ChannelID,
-			schema.WithPayload(map[string]any{
-				"messages":    []any{},
-				"total_pages": 0,
-				"page_idx":    params.PageIdx,
-			}),
-		), nil
+	// 3. 逐条 sanitize（仅保留对象记录，与 Python list comprehension 一致）
+	if messages, ok := data["messages"].([]map[string]any); ok {
+		sanitized := make([]map[string]any, 0, len(messages))
+		for _, record := range messages {
+			sanitized = append(sanitized, sanitizeHistoryRecordForWire(record))
+		}
+		data["messages"] = sanitized
 	}
 
 	return schema.NewAgentResponse(request.RequestID, request.ChannelID,
@@ -187,8 +231,9 @@ func (s *AgentServer) handleHistoryGet(_ context.Context, request *schema.AgentR
 }
 
 // handleHistoryGetStream 处理 history.get 流式请求，对齐 Python _handle_history_get_stream。
-// 调用 getConversationHistory 获取数据，逐条发送 AgentResponseChunk（event_type=history.message），
-// 最后发送 done chunk。
+// 调用 getConversationHistory 获取数据，按通道裁剪（web 切片 / 其他 sanitize），
+// 逐条发送 AgentResponseChunk（event_type=history.message），首屏补 todo.updated
+// 快照，最后发送 done chunk（主会话带 session_usage）。
 func (s *AgentServer) handleHistoryGetStream(_ context.Context, request *schema.AgentRequest) ([]*schema.AgentResponseChunk, error) {
 	// 1. 解析 params
 	var params struct {
@@ -224,13 +269,8 @@ func (s *AgentServer) handleHistoryGetStream(_ context.Context, request *schema.
 		return s.handleHistoryGetStreamCursor(request, params.SessionID, requestCursor, params.Limit, params.SubagentID)
 	}
 
-	// 2b. 旧 page_idx 协议（Python :8601-8608 get_conversation_history 分支）
-	if params.PageIdx <= 0 {
-		params.PageIdx = 1
-	}
-
-	// 3. 调用 getConversationHistory
-	data := getConversationHistory(params.SessionID, params.PageIdx)
+	// 3. 旧 page_idx 协议（Python get_conversation_history 分支）
+	data := getConversationHistory(params.SessionID, params.PageIdx, params.SubagentID)
 	if data == nil {
 		// 参数无效或文件不存在，发送错误 chunk
 		// 文案必须是英文协议串（见 historyNotFoundError）：前端靠它识别「新会话正常态」
@@ -245,60 +285,121 @@ func (s *AgentServer) handleHistoryGetStream(_ context.Context, request *schema.
 	}
 
 	// 4. 提取数据
-	messages, _ := data["messages"].([]any)
+	messages, _ := data["messages"].([]map[string]any)
 	totalPages, _ := data["total_pages"].(int)
 	pageIdx, _ := data["page_idx"].(int)
-
-	// 5. 逐条发送 history.message chunk（web 渠道分帧字段对齐 Python
-	// handlers/session.py:1300-1320：session_id/subagent_id/cursor 游标字段；
-	// 旧协议 cursor_protocol=false → cursor 字段为 nil）
-	chunks := make([]*schema.AgentResponseChunk, 0, len(messages)+1)
-	for _, item := range messages {
-		chunk := schema.NewAgentResponseChunk(request.RequestID, request.ChannelID,
-			map[string]any{
-				"event_type":   "history.message",
-				"message":      item,
-				"session_id":   params.SessionID,
-				"subagent_id":  params.SubagentID,
-				"total_pages":  totalPages,
-				"page_idx":     pageIdx,
-				"cursor":       nil,
-				"next_cursor":  nil,
-				"has_more":     false,
-				"snapshot_id":  nil,
-				"snapshot_end": 0,
-			},
-			schema.WithChunkIsComplete(false),
-		)
-		chunks = append(chunks, chunk)
+	responseSubagentID, _ := data["subagent_id"].(string)
+	if responseSubagentID == "" {
+		responseSubagentID = params.SubagentID
 	}
 
-	// 6. 完成消息块（字段同上，Python handlers/session.py:1365-1382）
+	// 5. 逐条发送 history.message（web 通道切片，其他通道 sanitize 单帧）
+	chunks := make([]*schema.AgentResponseChunk, 0, len(messages)+2)
+	for _, item := range messages {
+		for _, chunkRecord := range historyRecordsForStream(item, request.ChannelID) {
+			chunk := schema.NewAgentResponseChunk(request.RequestID, request.ChannelID,
+				map[string]any{
+					"event_type":   "history.message",
+					"message":      chunkRecord,
+					"session_id":   params.SessionID,
+					"subagent_id":  responseSubagentID,
+					"total_pages":  totalPages,
+					"page_idx":     pageIdx,
+					"cursor":       nil,
+					"next_cursor":  nil,
+					"has_more":     false,
+					"snapshot_id":  nil,
+					"snapshot_end": 0,
+				},
+				schema.WithChunkIsComplete(false),
+			)
+			chunks = append(chunks, chunk)
+		}
+	}
+
+	// 6. 首屏（page_idx=1）补 todo.updated 快照
+	if params.PageIdx == 1 && strings.TrimSpace(params.SessionID) != "" {
+		sid := strings.TrimSpace(params.SessionID)
+		chunks = append(chunks, schema.NewAgentResponseChunk(request.RequestID, request.ChannelID,
+			map[string]any{
+				"event_type": "todo.updated",
+				"todos":      loadHistoryTodoSnapshot(sid),
+				"session_id": sid,
+			},
+			schema.WithChunkIsComplete(false),
+		))
+	}
+
+	// 7. 完成消息块（主会话带累计 session_usage）
+	donePayload := map[string]any{
+		"event_type":   "history.message",
+		"status":       "done",
+		"session_id":   params.SessionID,
+		"subagent_id":  responseSubagentID,
+		"total_pages":  totalPages,
+		"page_idx":     pageIdx,
+		"cursor":       nil,
+		"next_cursor":  nil,
+		"has_more":     false,
+		"snapshot_id":  nil,
+		"snapshot_end": 0,
+	}
+	if strings.TrimSpace(params.SubagentID) == "" && strings.TrimSpace(params.SessionID) != "" {
+		if usage := historySessionUsageForDone(strings.TrimSpace(params.SessionID)); usage != nil {
+			donePayload["session_usage"] = usage
+		}
+	}
 	doneChunk := schema.NewAgentResponseChunk(request.RequestID, request.ChannelID,
-		map[string]any{
-			"event_type":   "history.message",
-			"status":       "done",
-			"session_id":   params.SessionID,
-			"subagent_id":  params.SubagentID,
-			"total_pages":  totalPages,
-			"page_idx":     pageIdx,
-			"cursor":       nil,
-			"next_cursor":  nil,
-			"has_more":     false,
-			"snapshot_id":  nil,
-			"snapshot_end": 0,
-		},
+		donePayload,
 		schema.WithChunkIsComplete(true),
 	)
 	chunks = append(chunks, doneChunk)
-
 	return chunks, nil
+}
+
+// historyRecordsForStream 按通道裁剪单条记录：web 走切片（_part 重组），
+// 其他通道走 sanitize 单帧。Python: handlers/session.py handle_history_get_stream。
+func historyRecordsForStream(record map[string]any, channelID string) []map[string]any {
+	if channelID == "web" {
+		return splitHistoryRecordForStream(record)
+	}
+	return []map[string]any{sanitizeHistoryRecordForWire(record)}
+}
+
+// loadHistoryTodoSnapshot 读取会话待办快照（元数据定位 project_dir/work_mode/mode）。
+func loadHistoryTodoSnapshot(sessionID string) []map[string]any {
+	meta := session.GetSessionMetadata(sessionID)
+	projectDir, workMode, mode := "", "", ""
+	if meta != nil {
+		if s, ok := meta["project_dir"].(string); ok {
+			projectDir = strings.TrimSpace(s)
+		}
+		if s, ok := meta["work_mode"].(string); ok {
+			workMode = s
+		}
+		if s, ok := meta["mode"].(string); ok {
+			mode = s
+		}
+	}
+	return serverutils.LoadTodoSnapshotForFrontend(sessionID, projectDir, workMode, mode)
+}
+
+// historySessionUsageForDone 读取累计用量快照（仅 revision>0 时附带）。
+func historySessionUsageForDone(sessionID string) map[string]any {
+	usage := session.GetSessionTokenUsage(sessionID)
+	if usage == nil {
+		return nil
+	}
+	revision, ok := usage["revision"].(int)
+	if !ok || revision <= 0 {
+		return nil
+	}
+	return usage
 }
 
 // handleHistoryGetStreamCursor cursor 协议流式响应。
 // Python: _handle_history_get_stream cursor 分支（:8591-8643）+
-// handlers/session.py:1281-1390（帧字段/错误帧/done 帧）。
-// session_usage / todo.updated 前置快照：Go 无等价来源，跳过（spec 偏差登记）。
+// handlers/session.py:1281-1390（帧字段/通道裁剪/首屏 todo.updated/error 帧/done 帧）。
 func (s *AgentServer) handleHistoryGetStreamCursor(
 	request *schema.AgentRequest, sessionID, requestCursor string, limit int, subagentID string,
 ) ([]*schema.AgentResponseChunk, error) {
@@ -323,7 +424,7 @@ func (s *AgentServer) handleHistoryGetStreamCursor(
 				"code":        code,
 				"session_id":  sessionID,
 				"subagent_id": subagentID,
-				"cursor":      requestCursor,
+				"cursor":      cursorWireValue(requestCursor, requestCursor),
 			},
 			schema.WithChunkIsComplete(true),
 		)}, nil
@@ -337,43 +438,69 @@ func (s *AgentServer) handleHistoryGetStreamCursor(
 	hasMore := data["has_more"]
 	snapshotID := data["snapshot_id"]
 	snapshotEnd := data["snapshot_end"]
-
-	chunks := make([]*schema.AgentResponseChunk, 0)
-	// Python: use_split（web 通道 _part 分片 + HistoryRecordReassembler 重组）
-	// —— Go 无 split_history_record_for_stream 等价物，单帧直发（偏差登记）。
-	for _, item := range messages {
-		chunk := schema.NewAgentResponseChunk(request.RequestID, request.ChannelID,
-			map[string]any{
-				"event_type":   "history.message",
-				"message":      item,
-				"session_id":   sessionID,
-				"subagent_id":  subagentID,
-				"cursor":       cursorWireValue(requestCursor, requestCursor),
-				"next_cursor":  nextCursor,
-				"has_more":     hasMore,
-				"snapshot_id":  snapshotID,
-				"snapshot_end": snapshotEnd,
-			},
-			schema.WithChunkIsComplete(false),
-		)
-		chunks = append(chunks, chunk)
+	responseSubagentID, _ := data["subagent_id"].(string)
+	if responseSubagentID == "" {
+		responseSubagentID = subagentID
 	}
 
-	doneChunk := schema.NewAgentResponseChunk(request.RequestID, request.ChannelID,
-		map[string]any{
-			"event_type":   "history.message",
-			"status":       "done",
-			"session_id":   sessionID,
-			"subagent_id":  subagentID,
-			"cursor":       cursorWireValue(requestCursor, requestCursor),
-			"next_cursor":  nextCursor,
-			"has_more":     hasMore,
-			"snapshot_id":  snapshotID,
-			"snapshot_end": snapshotEnd,
-		},
+	chunks := make([]*schema.AgentResponseChunk, 0, len(messages)+2)
+	for _, item := range messages {
+		for _, chunkRecord := range historyRecordsForStream(item, request.ChannelID) {
+			chunk := schema.NewAgentResponseChunk(request.RequestID, request.ChannelID,
+				map[string]any{
+					"event_type":   "history.message",
+					"message":      chunkRecord,
+					"session_id":   sessionID,
+					"subagent_id":  responseSubagentID,
+					"total_pages":  nil,
+					"page_idx":     nil,
+					"cursor":       cursorWireValue(requestCursor, requestCursor),
+					"next_cursor":  nextCursor,
+					"has_more":     hasMore,
+					"snapshot_id":  snapshotID,
+					"snapshot_end": snapshotEnd,
+				},
+				schema.WithChunkIsComplete(false),
+			)
+			chunks = append(chunks, chunk)
+		}
+	}
+
+	// 首屏（cursor 首页）补 todo.updated 快照
+	if strings.TrimSpace(requestCursor) == "" && strings.TrimSpace(sessionID) != "" {
+		sid := strings.TrimSpace(sessionID)
+		chunks = append(chunks, schema.NewAgentResponseChunk(request.RequestID, request.ChannelID,
+			map[string]any{
+				"event_type": "todo.updated",
+				"todos":      loadHistoryTodoSnapshot(sid),
+				"session_id": sid,
+			},
+			schema.WithChunkIsComplete(false),
+		))
+	}
+
+	donePayload := map[string]any{
+		"event_type":   "history.message",
+		"status":       "done",
+		"session_id":   sessionID,
+		"subagent_id":  responseSubagentID,
+		"total_pages":  nil,
+		"page_idx":     nil,
+		"cursor":       cursorWireValue(requestCursor, requestCursor),
+		"next_cursor":  nextCursor,
+		"has_more":     hasMore,
+		"snapshot_id":  snapshotID,
+		"snapshot_end": snapshotEnd,
+	}
+	if strings.TrimSpace(subagentID) == "" && strings.TrimSpace(sessionID) != "" {
+		if usage := historySessionUsageForDone(strings.TrimSpace(sessionID)); usage != nil {
+			donePayload["session_usage"] = usage
+		}
+	}
+	chunks = append(chunks, schema.NewAgentResponseChunk(request.RequestID, request.ChannelID,
+		donePayload,
 		schema.WithChunkIsComplete(true),
-	)
-	chunks = append(chunks, doneChunk)
+	))
 	return chunks, nil
 }
 

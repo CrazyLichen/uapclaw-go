@@ -1,6 +1,7 @@
 package session
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -168,4 +169,23 @@ func stringsContains(s, substr string) bool {
 		}
 	}
 	return false
+}
+
+// TestSerializeValue_不可序列化值降级为文本 对齐 Python json.dumps 失败 fallback。
+func TestSerializeValue_不可序列化值降级为文本(t *testing.T) {
+	bad := map[any]any{"k": func() {}}
+	result := SerializeValue(bad)
+	if _, ok := result.(string); !ok {
+		t.Fatalf("不可序列化值应降级为 string, 实际: %T (%v)", result, result)
+	}
+	if _, err := json.Marshal(result); err != nil {
+		t.Fatalf("降级结果应可 JSON 序列化: %v", err)
+	}
+
+	// 可序列化的类型化切片原样保留
+	typed := []map[string]string{{"id": "1"}}
+	got := SerializeValue(typed)
+	if _, ok := got.([]map[string]string); !ok {
+		t.Fatalf("可序列化 typed slice 应原样保留, 实际: %T", got)
+	}
 }

@@ -17,7 +17,8 @@
 //	├── event_base.go    # HookEventBase 钩子事件基类 + BuildEventName/ParseEventName
 //	├── agent_port.go    # ChatAgentPort/PlanStateAccessor 执行能力契约 + PlanState
 //	├── interrupt_payload.go # 工具策略提示与中断续答载荷判定（无状态纯函数）
-//	└── permission.go    # PermissionContext 权限上下文 + 派生方法 + 序列化 + 工厂函数 + Validate
+//	├── permission.go    # PermissionContext 权限上下文 + 派生方法 + 序列化 + 工厂函数 + Validate
+//	└── payload.go       # ExtractMapSliceFromPayload payload 对象列表统一归一化
 //
 // 对应 Python 代码：jiuwenswarm/common/schema/
 package schema

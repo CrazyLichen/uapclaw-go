@@ -1,6 +1,7 @@
 package utils
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -326,7 +327,7 @@ func TestParseStreamChunk_todoUpdated(t *testing.T) {
 	if result["event_type"] != "todo.updated" {
 		t.Errorf("期望 todo.updated, 实际 %v", result["event_type"])
 	}
-	todos, ok := result["todos"].([]any)
+	todos, ok := result["todos"].([]map[string]any)
 	if !ok || len(todos) != 1 {
 		t.Errorf("期望 todos 列表长度 1, 实际 %v", result["todos"])
 	}
@@ -338,7 +339,7 @@ func TestParseStreamChunk_todoUpdated_无todos(t *testing.T) {
 	if result["event_type"] != "todo.updated" {
 		t.Errorf("期望 todo.updated, 实际 %v", result["event_type"])
 	}
-	todos, ok := result["todos"].([]any)
+	todos, ok := result["todos"].([]map[string]any)
 	if !ok || len(todos) != 0 {
 		t.Errorf("无 todos 应返回空列表, 实际 %v", result["todos"])
 	}
@@ -358,15 +359,15 @@ func TestParseStreamChunk_todoUpdated_结构体切片todos(t *testing.T) {
 	if result["event_type"] != "todo.updated" {
 		t.Fatalf("期望 todo.updated, 实际 %v", result["event_type"])
 	}
-	todos, ok := result["todos"].([]any)
+	todos, ok := result["todos"].([]map[string]any)
 	if !ok {
-		t.Fatalf("todos 类型 = %T, want []any", result["todos"])
+		t.Fatalf("todos 类型 = %T, want []map[string]any", result["todos"])
 	}
 	if len(todos) != 2 {
 		t.Fatalf("期望 todos 列表长度 2, 实际 %v", result["todos"])
 	}
-	first, isMap := todos[0].(map[string]any)
-	if !isMap || first["id"] != "1" || first["status"] != "in_progress" {
+	first := todos[0]
+	if first["id"] != "1" || first["status"] != "in_progress" {
 		t.Errorf("todos[0] = %v, want map[id:1 status:in_progress]", todos[0])
 	}
 }
@@ -378,9 +379,9 @@ func TestParseStreamChunk_todoUpdated_非法形态(t *testing.T) {
 	if result["event_type"] != "todo.updated" {
 		t.Fatalf("期望 todo.updated, 实际 %v", result["event_type"])
 	}
-	todos, ok := result["todos"].([]any)
+	todos, ok := result["todos"].([]map[string]any)
 	if !ok {
-		t.Fatalf("todos 类型 = %T, want []any", result["todos"])
+		t.Fatalf("todos 类型 = %T, want []map[string]any", result["todos"])
 	}
 	if len(todos) != 0 {
 		t.Errorf("非法形态应下发空列表, 实际 %v", todos)
@@ -861,11 +862,9 @@ func TestFindInteractionPayload_无匹配(t *testing.T) {
 	}
 }
 
-// TestExtractAnySliceFromPayload 覆盖 payload 列表字段的两种真实形态与非法形态。
-// payload 里的 list 在进程内有两种类型：JSON 反序列化得到 []any，
-// 业务代码直接构造得到 []map[string]any（如 todo.updated 的 todos）。
-// 只断言其中一种都会让另一种整块丢失。
-func TestExtractAnySliceFromPayload(t *testing.T) {
+// TestExtractMapSliceFromPayload 覆盖规范 []map 形态、JSON 边界 []any/RawMessage
+// 形态与非法形态。
+func TestExtractMapSliceFromPayload(t *testing.T) {
 	anyItems := []any{map[string]any{"id": "1"}}
 	mapItems := []map[string]any{{"id": "1"}, {"id": "2"}}
 
@@ -880,27 +879,21 @@ func TestExtractAnySliceFromPayload(t *testing.T) {
 		{name: "值为nil", payload: map[string]any{"todos": nil}, wantLen: 0, wantOK: true},
 		{name: "any切片", payload: map[string]any{"todos": anyItems}, wantLen: 1, wantOK: true, wantID: "1"},
 		{name: "结构体切片", payload: map[string]any{"todos": mapItems}, wantLen: 2, wantOK: true, wantID: "1"},
+		{name: "RawMessage", payload: map[string]any{"todos": json.RawMessage(`[{"id":"7"}]`)}, wantLen: 1, wantOK: true, wantID: "7"},
 		{name: "非法形态", payload: map[string]any{"todos": "not-a-list"}, wantLen: 0, wantOK: false},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, ok := ExtractAnySliceFromPayload(tt.payload, "todos")
+			got, ok := ExtractMapSliceFromPayload(tt.payload, "todos")
 			if ok != tt.wantOK {
 				t.Fatalf("ok = %v, want %v", ok, tt.wantOK)
 			}
 			if len(got) != tt.wantLen {
 				t.Fatalf("len(got) = %d, want %d", len(got), tt.wantLen)
 			}
-			if tt.wantID == "" {
-				return
-			}
-			first, isMap := got[0].(map[string]any)
-			if !isMap {
-				t.Fatalf("got[0] 类型 = %T, want map[string]any", got[0])
-			}
-			if first["id"] != tt.wantID {
-				t.Errorf("got[0][id] = %v, want %v", first["id"], tt.wantID)
+			if tt.wantID != "" && got[0]["id"] != tt.wantID {
+				t.Fatalf("got[0][id] = %v, want %v", got[0]["id"], tt.wantID)
 			}
 		})
 	}

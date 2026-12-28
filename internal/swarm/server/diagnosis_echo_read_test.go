@@ -62,18 +62,17 @@ func TestDiagnosisSessionEcho_读取侧验证(t *testing.T) {
 		json.RawMessage(`{"session_id":"`+sid+`","page_idx":1}`))
 	resp, err := s.handleHistoryGet(t.Context(), req)
 	require.NoError(t, err)
-	msgs, _ := resp.Payload["messages"].([]any)
+	msgs, _ := resp.Payload["messages"].([]map[string]any)
 	require.Len(t, msgs, 2, "user+chat.final 均应可恢复")
 	if len(msgs) == 2 {
-		first, _ := msgs[0].(map[string]any)
-		role, _ := first["role"].(string)
+		role, _ := msgs[0]["role"].(string)
 		require.Equal(t, "assistant", role, "倒序：最新在前")
 	}
 
-	// 3. cursor 协议（新前端走 cursor）：2 message 帧 + 1 done 帧
+	// 3. cursor 协议（新前端走 cursor）：2 message 帧 + 1 todo.updated 首屏快照 + 1 done 帧
 	chunks, err := s.handleHistoryGetStream(t.Context(), schema.NewAgentRequest("req-2", "web",
 		schema.ReqMethodHistoryGet,
 		json.RawMessage(`{"session_id":"`+sid+`","cursor":null,"limit":50}`)))
 	require.NoError(t, err)
-	require.Len(t, chunks, 3, "2 message 帧 + 1 done 帧")
+	require.Len(t, chunks, 4, "2 message 帧 + todo.updated 快照 + done 帧")
 }

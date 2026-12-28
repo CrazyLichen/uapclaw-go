@@ -10,6 +10,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	commonutils "github.com/uapclaw/uapclaw-go/internal/common/utils"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/stream"
+	swarmschema "github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -326,14 +327,14 @@ func ParseStreamChunk(output *stream.OutputSchema, usage *UsageAccumulator, emit
 		// 可能是 []any（JSON 反序列化）或 []map[string]any（formatTodosForFrontend
 		// 直接构造），只断言 []any 会让后者被兜成空列表——前端任务栏因此永远
 		// 显示「暂无任务」（2026-11-03 修复）。
-		todos, ok := ExtractAnySliceFromPayload(payload, "todos")
+		todos, ok := ExtractMapSliceFromPayload(payload, "todos")
 		if !ok {
 			logger.Warn(logComponent).
 				Str("event_type", "todo.updated").
 				Str("key", "todos").
 				Str("actual_type", fmt.Sprintf("%T", payload["todos"])).
 				Msg("todo.updated todos type assertion failed, using empty list")
-			todos = []any{}
+			todos = []map[string]any{}
 		}
 		return map[string]any{
 			"event_type": "todo.updated",
@@ -689,33 +690,13 @@ func ExtractFloatFromPayload(payload map[string]any, key string) float64 {
 	}
 }
 
-// ExtractAnySliceFromPayload 从 payload 提取列表字段，收敛为 []any。
-// payload 里的 list 在进程内有两种形态：
-//   - []any：JSON 反序列化产物（跨进程 chunk、落盘重放、测试夹具）；
-//   - []map[string]any：业务代码直接构造（todo.updated 的 todos 由
-//     stream_event_emit.formatTodosForFrontend 产出）。
-//
-// 只断言 []any 会把后者整块吞成空列表（前端右侧任务栏「永远暂无任务」）；
-// 只断言 []map[string]any 又会让前者塌陷。两条路径都真实存在，故两者都接受。
-// 返回 ok=false 表示键存在、值非 nil，但不是上述两种形态——调用方据此记
-// Warn，避免再次静默降级为空列表。
-func ExtractAnySliceFromPayload(payload map[string]any, key string) ([]any, bool) {
-	v, ok := payload[key]
-	if !ok || v == nil {
-		return []any{}, true
-	}
-	switch items := v.(type) {
-	case []any:
-		return items, true
-	case []map[string]any:
-		out := make([]any, len(items))
-		for i, item := range items {
-			out[i] = item
-		}
-		return out, true
-	default:
-		return nil, false
-	}
+// ExtractMapSliceFromPayload 从 payload 提取对象列表字段，统一为 []map[string]any。
+// 规范类型是 []map[string]any（业务直接构造与前端消费统一），JSON 反序列化
+// 产生的 []any 与 json.RawMessage 在 schema.ExtractMapSliceFromPayload 唯一边界
+// 归一化。返回 ok=false 表示键存在、值非 nil 但不是合法对象列表——调用方据
+// 此记 Warn，避免静默降级为空列表。
+func ExtractMapSliceFromPayload(payload map[string]any, key string) ([]map[string]any, bool) {
+	return swarmschema.ExtractMapSliceFromPayload(payload, key)
 }
 
 // SerializeValue 将非 JSON 原生值序列化为前端安全的 payload。

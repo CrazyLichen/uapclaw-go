@@ -1,6 +1,6 @@
 // Package tui 提供 /tui CLI 通道的路由装配：转发方法集合定义与本地 handler 注册。
 // 本包是 channel_manager 下的通道实现之一，与 web 包平级：web 负责 Web 渠道的
-// WebSocket 服务端，本包负责 TUI（CLI）渠道的路由 binding 与 5 个本地 ack handler。
+// WebSocket 服务端，本包负责 TUI（CLI）渠道的路由 binding 与 10 个本地 handler（5 个 chat/history + 5 个 memory RPC）。
 // 依赖方向（重要）：本包**不 import gateway 包**。Install 阶段需要往 GatewayServer
 // 注册 handler、handler 需要发送 res 帧，两者都以接口表达（RouteServer /
 // ResponseSender），由装配点 app_gateway.go 传入 gateway.GatewayServer 实例。

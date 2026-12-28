@@ -2,6 +2,7 @@ package session
 
 import (
 	"crypto/rand"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -35,11 +36,19 @@ func AutoTitle(content string) string {
 }
 
 // SerializeValue 递归序列化值，确保 JSON 可序列化。
-// Python: _serialize_value(obj): time.Time→ISO string, map/slice 递归
+// Python: _serialize_value / _serialize_value_with_flag（session_history.py:554-593）：
+// datetime→isoformat、dict/list→递归、其余 json.dumps 失败时降级为字符串（repr）。
 func SerializeValue(obj any) any {
 	switch v := obj.(type) {
+	case nil:
+		return nil
 	case time.Time:
 		return v.Format(time.RFC3339Nano)
+	case string, bool,
+		int, int8, int16, int32, int64,
+		uint, uint8, uint16, uint32, uint64,
+		float32, float64, json.Number:
+		return v
 	case map[string]any:
 		result := make(map[string]any, len(v))
 		for k, val := range v {
@@ -53,7 +62,12 @@ func SerializeValue(obj any) any {
 		}
 		return result
 	default:
-		return v
+		// 未覆盖类型：能 JSON 序列化则原样保留（切片/结构体/typed map 交给
+		// encoding/json），否则降级为文本，避免整个 history 写入因单条值失败。
+		if _, err := json.Marshal(v); err == nil {
+			return v
+		}
+		return fmt.Sprint(v)
 	}
 }
 

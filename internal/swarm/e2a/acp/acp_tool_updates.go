@@ -3,6 +3,8 @@ package acp
 import (
 	"encoding/json"
 	"strings"
+
+	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -303,14 +305,19 @@ func BuildAcpToolResultUpdate(payload map[string]any, cache map[string]map[strin
 
 // BuildAcpTodoUpdate 构造 todo_update session/update。
 // Python: build_acp_todo_update (L266-281)
+// payload 可能来自 JSON wire 解码（todos 为 []any），统一经 schema 边界归一化为 []map[string]any。
 func BuildAcpTodoUpdate(payload map[string]any) map[string]any {
-	todos, ok := payload["todos"].([]any)
+	v, exists := payload["todos"]
+	if !exists || v == nil {
+		return nil
+	}
+	todos, ok := schema.ExtractMapSliceFromPayload(payload, "todos")
 	if !ok {
 		return nil
 	}
 	return map[string]any{
 		"sessionUpdate": "todo_update",
-		"todos":         append([]any{}, todos...),
+		"todos":         append([]map[string]any{}, todos...),
 	}
 }
 

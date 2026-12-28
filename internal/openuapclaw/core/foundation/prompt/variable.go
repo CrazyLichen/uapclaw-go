@@ -25,8 +25,8 @@ type Variable interface {
 	Value() any
 
 	// Eval 求值：按 InputKeys 过滤 kwargs → 调用 Update → 返回 Value。
-	// Python: Variable.eval()
-	Eval(kwargs map[string]any) any
+	// Python: Variable.eval()——Update 抛出的错误原样上抛（不吞）。
+	Eval(kwargs map[string]any) (any, error)
 
 	// Update 根据传入的键值对更新变量值。
 	// Python: Variable.update()
@@ -64,12 +64,12 @@ func (b *baseVariable) Value() any {
 // 注意：由于 Go 嵌入结构体不支持多态调用子类方法，
 // Eval 的实现需要放在各子类型中（调用自身的 Update），
 // 此处提供 evalBase 辅助函数统一实现模板方法逻辑。
-func (b *baseVariable) Eval(kwargs map[string]any) any {
+func (b *baseVariable) Eval(kwargs map[string]any) (any, error) {
 	// baseVariable 本身不应直接被使用，此处仅提供兼容实现
 	// 实际的 Eval 逻辑在各子类型中通过 evalBase 调用
 	filtered := prepareInputs(b.inputKeys, kwargs)
 	_ = filtered // 子类应调用 evalBase
-	return b.Value()
+	return b.Value(), nil
 }
 
 // PrepareInputs 按 inputKeys 过滤无关参数，仅保留键名匹配的键值对。
@@ -82,10 +82,12 @@ func PrepareInputs(inputKeys []string, kwargs map[string]any) map[string]any {
 
 // evalBase 提供 Eval 的模板方法逻辑，由子类型的 Eval 方法调用。
 // 参数 v 是 Variable 接口，确保调用的是子类型的 Update 方法。
-func evalBase(b *baseVariable, v Variable, kwargs map[string]any) any {
+func evalBase(b *baseVariable, v Variable, kwargs map[string]any) (any, error) {
 	filtered := prepareInputs(b.inputKeys, kwargs)
-	_ = v.Update(filtered)
-	return b.Value()
+	if err := v.Update(filtered); err != nil {
+		return nil, err
+	}
+	return b.Value(), nil
 }
 
 // prepareInputs 按 inputKeys 过滤无关参数。

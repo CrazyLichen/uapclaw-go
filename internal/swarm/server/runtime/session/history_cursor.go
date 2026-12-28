@@ -244,6 +244,12 @@ func ReadHistoryCursorPage(
 			nextPosition = lineEnd
 			break
 		}
+		// Python: user/human 记录的 <file-content> 内联正文折叠为 @path（:1057-1063）
+		if role, _ := item["role"].(string); role == "user" || role == "human" {
+			if content, ok := item["content"].(string); ok && strings.Contains(content, "<file-content") {
+				item["content"] = CollapseFileContentBlocks(content)
+			}
+		}
 		records = append(records, item)
 	}
 
@@ -394,7 +400,7 @@ func historyDirFor(sessionID, subagentID string) string {
 	if strings.TrimSpace(subagentID) == "" {
 		return filepath.Join(GetSessionsDir(), sessionID)
 	}
-	return filepath.Join(GetSessionsDir(), sessionID, "subagents", subagentID)
+	return filepath.Join(GetSessionsDir(), sessionID, "subagents", SubagentHistoryDirName(subagentID))
 }
 
 // historyFilePathFor 兼容读取路径：legacy history.json 优先，其次 JSONL。
@@ -404,16 +410,23 @@ func historyFilePathFor(sessionID, subagentID string) string {
 }
 
 // readHistoryFileCompat 读 legacy JSON 数组文件。
+// 非对象元素跳过（Python _read_history 返回原列表，随后 restorable 过滤掉非 dict）。
 func readHistoryFileCompat(path string) ([]map[string]any, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	var raw []map[string]any
+	var raw []any
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return nil, err
 	}
-	return raw, nil
+	out := make([]map[string]any, 0, len(raw))
+	for _, item := range raw {
+		if m, ok := item.(map[string]any); ok {
+			out = append(out, m)
+		}
+	}
+	return out, nil
 }
 
 // writeRecordsToJSONL 把 legacy 记录整体落成 JSONL（一行一条）。

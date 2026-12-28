@@ -87,7 +87,7 @@ func (p *SkillDevPipeline) Run(ctx context.Context) (<-chan SkillDevEvent, error
 			// 命中挂起点：推送确认请求 → checkpoint → 暂停
 			if suspension, ok := SuspensionPoints[p.State.Stage]; ok {
 				p.emit(eventCh, SkillDevEventTypeTodosUpdate, map[string]any{
-					"todos": ComputeTodos(p.State.Stage, &p.State.Mode),
+					"todos": todosForPayload(p.State.Stage, &p.State.Mode),
 				})
 				p.emit(eventCh, SkillDevEventTypeConfirmRequest, map[string]any{
 					"confirm_type": suspension.ConfirmType,
@@ -140,7 +140,7 @@ func (p *SkillDevPipeline) Run(ctx context.Context) (<-chan SkillDevEvent, error
 				"iteration": p.State.Iteration,
 			})
 			p.emit(eventCh, SkillDevEventTypeTodosUpdate, map[string]any{
-				"todos": ComputeTodos(p.State.Stage, &p.State.Mode),
+				"todos": todosForPayload(p.State.Stage, &p.State.Mode),
 			})
 
 			// 启动事件转发 goroutine，将 Context 的事件转发到 Pipeline 的 eventCh
@@ -245,4 +245,19 @@ func (p *SkillDevPipeline) checkpoint() error {
 		Str("stage", string(p.State.Stage)).
 		Msg("[Pipeline] checkpoint")
 	return nil
+}
+
+// todosForPayload 把领域类型 []map[string]string 转为事件 payload 的规范
+// 列表类型 []map[string]any（T-26：payload 列表统一 []map[string]any）。
+func todosForPayload(stage SkillDevStage, mode *SkillDevTaskMode) []map[string]any {
+	raw := ComputeTodos(stage, mode)
+	out := make([]map[string]any, len(raw))
+	for i, item := range raw {
+		entry := make(map[string]any, len(item))
+		for k, v := range item {
+			entry[k] = v
+		}
+		out[i] = entry
+	}
+	return out
 }

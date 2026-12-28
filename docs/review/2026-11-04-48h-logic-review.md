@@ -450,27 +450,27 @@
 | T-08 | `min_score=0` / `max_results=0` 被零值吞掉 | `manager_impl.go:237-245` 显式 0 被替换成默认值；Python `manager.py:876-877` 用 `"min_score" in opts` 保留显式 0。工具参数 `min_score=0`（要全部）实际仍按 0.3 过滤 |
 | T-09 | contentless FTS `DELETE ... WHERE path=?` 可能删不掉（**待核**，存量） | `manager_impl.go:682-684` 建 `content='' contentless_delete=1` 表，`:1021-1023` 按 `path` 删且忽略错误；contentless 表不保存列值，按非 rowid 过滤匹配不到行 → 文件更新后 FTS 死行无界增长，挤占 `ORDER BY rank LIMIT candidates` 窗口 |
 | T-10 | gse 分词器并发与预热 | `segmenter.go:39-49` 全局单例 + `sync.Once`，`Cut` 被所有 manager 共用；读源码看当前路径只读字典（大概率安全），但 gse 未声明并发安全，建议补一个 `-race` 并发 Cut 用例。`memory_rail.go:91` 无条件预热（35.9MB 词典），`MEMORY_ENABLED=false` 时也加载；coding memory 无预热，首次索引在事务内同步加载。kill switch 注释「无需重启」与实现（`segOnce` 一次性）冲突 |
-| T-11 | 两份 memory 实现语义分叉 | `internal/agentcore/memory/lite`（本轮修好：分词 + AND + 5 token）vs `internal/swarm/agents/harness/common/memory/internal.go:221-233`（仍 `\w+` + 前 10 OR + 原文索引），而 `deep_adapter.go:711` 在用的是后者 → 同一产品不同 agent 检索表现不一致，需确认主路径 |
-| T-12 | `buildRenderedSystemPrompt` 缺占位符渲染 | `react_invoke.go:762-782` 只拼接 `config.PromptTemplate` 里 `role=system` 的原始 content；Python `react_agent.py:582-601` + `:813-844` 先用 `PromptTemplate(content).format(render_fields)` 渲染 `inputs`/`query` 占位符。当前模板多为静态文本（`deep_agent.go:1795` 的快照、skilldev 静态 prompt）故未暴露；一旦内容含 `{var}` 会原样泄漏。另：本次修复靠「渲染源换成固定快照」消除自我嵌套，语义正确但对 deep 主链路而言写入的是创建期快照，建议在注释里点明 |
+| T-11 | ✅ 已消除 | 复核：`common/memory` 已随 E-03/E-04 同步为 trigram + 长短 token + LIKE 兜底 + OR（与 lite 检索语义一致），主路径深度对齐；无需再改 |
+| T-12 | ✅ 已修 | `buildRenderedSystemPrompt(inputs)` 按 Python 收集 `inputs` 字符串字段用 `prompt.PromptTemplate.Format` 渲染 `{{var}}`（非字符串忽略、未提供占位符保留、失败 Warn 保留原文）；`PromptTemplate`/`Variable.Eval` 改为向上传播错误（不再静默吞掉失败）；`memory_variables` 等 MemoryRail 落地后再接；补单测 |
 | T-13 | 每次 LLM 请求新建 `http.Transport`（既有，本轮影响放大） | `openai/request_builder.go:123-158` 每次 `BuildHTTPRequest` 都 `&http.Transport{}` + 新 `http.Client`：无连接复用（每轮多次 LLM 调用都要重新 TCP+TLS 握手）、`ForceAttemptHTTP2` 失效、idle 连接与 readLoop 只能等 GC。`c6cd13aa` 让配置 timeout(1800s) 真正生效后，长流的总超时语义与 Python 的 read-idle 语义也不同（建议用 `ResponseHeaderTimeout` + 逐块读超时） |
-| T-14 | 每条消息都跑一次 session 生命周期与 rail 装卸 | `227895fb` 使 `updateRailsForMode` 每请求调用 `SwitchMode`（`deep_adapter_rails.go:1002-1012`）→ `Session.PreRun/PostRun`（`session/agent.go`，含 checkpointer 与 Commit）。这是对 Python 的有意偏离（注释已说明），但请注意 plan/normal 反复切换时的 I/O 与状态覆盖成本，以及 `PrePlanMode` 记账被逐条消息重置的语义变化 |
-| T-15 | 覆盖豁免文件高频增长 | 48h 内 23 次改动 `.coverage-exempt` / `.integration-coverage-exempt`，现为 219 + 181 行。抽查（`3f07b835` 的 `manager.go`/`vec_table.go`）理由充分、可复核，但「改动行覆盖」门禁的有效性正被逐轮削弱，建议定期复核整文件级豁免（尤其 `vec_table.go` 这类可单测文件） |
-| T-16 | `resolveProjectDir` 回退语义与 Python 不同 | `tui_memory_handlers.go:117-125` 在 `trusted_dirs[0]` 为空串/非字符串时**继续回退 cwd**；Python `tui_connect.py:1835-1837` 只要是非空 list 就直接 `return str(trusted_dirs[0])`（可为空）。差异后果：`memory.list/status` 可能扫到 cwd 而非 workspace，且 `memory.edit` 白名单会因 `getAllowedDirs` 追加 cwd（`memory_rpc.go:476-479`）而放宽。Go 方向更"有结果"，但属读错目录类风险，建议按 Python early-return 收敛 |
-| T-17 | 文档漂移：仍写「5 个本地 handler」 | `/tui` 现注册 10 个（5 chat/history + 5 memory，`1b40d1d0`），但 `tui/doc.go:4`、`tui_connect.go:232,253`、`app_gateway.go:446-448`（还写着「memory.* 待 11.15 补齐」）、`gateway_server.go:228` 未同步。违反项目规则 1「修改包功能时须更新包功能概述」 |
-| T-18 | 集成用例触发全局 MemoryIndexManager 未回收 | `tests/integration/swarm/gateway/tui_cli_route_test.go:522` 发 `memory.status{detailed:true}` → `commmem.GetMemoryManager`；默认 `Sync.Watch=true` 会起 watcher + sqlite，`TearDownSuite` 无 `ClearMemoryManagerCache`/`Close`。TempDir 被删后定时器仍可能刷错误日志（`memory/manager_test.go:49-66` 有回收先例） |
+| T-14 | ✅ 已消除 | 复核：`UpdateAgentRails` 已改为幂等 ensure（plan/fast 合并后不再每请求 `SwitchMode → PreRun/PostRun`），`updateRuntimeConfig` 每消息仅刷新配置 rail，不再重置 session 生命周期；问题随重构消失 |
+| T-15 | ✅ 已处置（流程项） | 轻量审计：清理 `.coverage-exempt` / `.integration-coverage-exempt` 中失效旧路径与越界行号豁免 53 + 45 条，条目 92→39 / 78→33（文件 187 / 156 行）；剩余条目均存在且行号有效，后续按季度复核 |
+| T-16 | ✅ 已修 | `resolveProjectDir` 对齐 Python early-return：`trusted_dirs` 为非空 list 即返回 `utils.PyStr(dirs[0])`（可为空串/`None`/数字，不再回退 cwd），兼容 `[]any`/`[]string`；补表驱动单测 |
+| T-17 | ✅ 已修 | 6 处文案统一为 10 个本地 handler（5 chat/history + 5 memory RPC）；`app_gateway.go` 剩余待 11.15 清单移除已完成的 `memory.*` |
+| T-18 | ✅ 已修 | `TearDownSuite` 调 `commmem.ClearMemoryManagerCache()`；common `ClearMemoryManagerCache` 改为先 `Close()` 再删缓存（对齐 lite，释放 watcher/SQLite） |
 | T-19 | web 失败帧 `error` 缺 `handler error: ` 前缀且重复记日志 | `web_connect.go:260-266` 直接 `err.Error()`，Python `web_connect.py:532-537` 为 `f"handler error: {e}"`（键名/类型/错误码一致，仅文案）；同时 `Dispatch`（`web_handlers.go:580-585`）与本 handler 各记一次 Warn。建议对齐文案并去掉重复日志 |
-| T-20 | skilldev 阶段工具「隔离」在 ID 冲突时静默退化 | `skilldev/context.go:296-306`：`rm.AddTool(stageTool)` 失败时**只记 Debug**，随后仍 `agent.AbilityManager().Add(stageTool.Card())` —— 卡片指向的 ID 在 ResourceMrg 里可能是**另一个阶段**的实例（不同 `SysOperation`/workspace），工具隔离静默失效且无告警。另 `cfg.SysOperationID = sysOpID`（`:238`）在 `NewReActAgent(card, cfg)` 之后才赋值，依赖 cfg 指针别名生效（`:206-210` 构造 → `:228` 注入 CE → `:238` 补 SysOperationID），建议构造前一次填全。上游 `create_stage_agent` 目前是 `NotImplementedError` 桩（`context.go:158` 注释），本实现为 Go 先行，后续需按上游实际实现回归 |
+| T-20 | ✅ 已修 | 工具隔离由 `AddAbility` 统一入口解决（`869fadd77`）；`createStageAgent` 时空构造前取好阶段 SysOperation 并用 `WithSysOperationID` 传入、`ceOpts` 复用同一实例（消除事后改 cfg 依赖指针别名与两份实例）；补断言 |
 | T-21 | `context.usage` 的 `rate` 无上界 | `stream_event_emit.go:222-231` `rate = tokens_used / context_max * 100`，未夹紧：单次响应大于窗口时 `rate > 100%`，前端直接按百分比展示。口径本身（`total_tokens` 含输出，`39eef1de`）已论证充分且同步了设计稿修订说明，仅建议展示层夹紧或加「>100%」文案 |
 
 **另附提交纪律（不计级别）**：
 
 - `58e81205`（注释整理 + 消除重复实现）删/改了 `formatTodosForFrontend`、`formatTodosForFrontendLocal` 但测试引用未同步提交 → main 红灯（CI 41683132472 Lint + Unit Test `undefined: formatTodosForFrontend`），由 `7b1a3ae2` 补齐。根因是把「重命名另一半」留在工作区未提交。
 - `bcbfa0b2`→`98292369` 的 gofmt 顺序提交同样触发了 main 红灯（41682480785）。建议推送前跑一次全量 `go build ./... && go vet ./...`（本轮 269 提交里两次红灯都是编译错误，成本极低可拦截）。
-| T-22 | 取消仍以 Error 记录并包装成「模型调用失败」 | `react_invoke.go:66-73` 对任意 err 记 `logger.Error "Agent invoke error"`，`:685` 包成 `迭代 %d 模型调用失败: context canceled`。与「取消不是错误」的口径冲突，排障会把正常打断当故障 |
-| T-23 | ACP 把用户取消报成正常结束 | 抑制 `chat.error` 后取消轮次只剩 terminal `is_complete`（`uapclaw.go:419`）→ `e2a/gateway_normalize.go:376-392` 空 result → `acp_channel.go:1235-1244` 以 `end_turn` 收尾。若产品需要 `stopReason=cancelled`，需单独补帧（Python 侧是否同样**待核**） |
-| T-24 | 非流式 `history.get` 与 Python 不一致 | `handle_history.go:176-186` 返回 ok=true + 空 messages；Python `agent_ws_server.py:1830-1841` 返回 `ok=False` + 同一协议串。`5e742b78` 的修复只覆盖流式入口，新用例也只锁流式 |
-| T-25 | `SerializeValue` 非递归，与注释不符 | `session_history.go:135-141` 注释称「SerializeValue 递归序列化」，实际 `stream_utils.go:699-705` 只转顶层 `time.Time`；Python `session_history.py:22-32` 是真递归（datetime/date/list）。当前未找到必然不可序列化的生产者（**待核**），但 team `event` 整块入盘放大了暴露面；`writeHistoryFile` 失败会让 `writeHistoryItem` 丢掉整条记录（`session_history.go:391-402,440-445`） |
-| T-26 | `ExtractAnySliceFromPayload` 名不副实 | `stream_utils.go:678-706` 只接受 `[]any` / `[]map[string]any`，不支持 `[]map[string]string`（skilldev `ComputeTodos` 实际产出，`skilldev/schema.go:674`）与 `json.RawMessage`。当前 skilldev 走独立 chunk 路径（`skilldev/service.go:476-482`）故无触发，但「统一 payload 列表读取」的入口若被复用会再次吞成空列表 |
+| T-22 | ✅ 已修 | 取消语义对齐 Python：`Invoke`/`Stream`/`reactLoop` 对 `utils.Canceled(ctx)` 不记 Error、不包 `BaseError`、不包「迭代 %d 模型调用失败」原样透传；非取消路径保持包装；补单测 |
+| T-23 | ✅ 已消除 | 复核：取消链路已发 `chat.interrupt_result`，ACP `acp_channel` 有 `cancelled` 终态分支与用例，与 Python `acp_connect.py` 一致；问题不成立 |
+| T-24 | ✅ 已修（全量对齐） | 非流式 `data==nil` 改 `ok=false` + 协议错误串；新增 `wire_truncate.go`（16KB/100/8 限额、64KB collapse、mcp_app 保留、`split_history_record_for_stream` 32KB 字符切片 + `_part`）；`getConversationHistory` 对齐 subagent_id（安全目录哈希）/JSONL 优先/50 条分页/restorable 媒体与 team 渠道及事件白名单；流式两条通道按 web 切片、非 web 裁剪；首屏补 `todo.updated` 快照（`utils/todo_snapshot.go`）与 done `session_usage`；旧测试对齐 + 新增单测 + 真实服务 e2e（`tests/e2e/history_get_e2e_test.go`）。`wire_truncate.py` 的 workflow/team 分页段不属于 history.get 流程，未纳入 |
+| T-25 | ✅ 已修 | `SerializeValue` 已为真递归（session_utils.go）；本次补 Python `json.dumps` 失败降级兜底（不可序列化值转文本）+ 嵌套/降级单测；写盘失败丢弃语义与 Python worker 一致 |
+| T-26 | ✅ 已修 | 统一 payload 对象列表规范类型为 `[]map[string]any`：新增 `schema.ExtractMapSliceFromPayload` 唯一边界归一化（`[]map` 直返 / `[]any` 边界转 / `json.RawMessage` 解码）；`stream_utils` 更名同返回值；skilldev `todosForPayload` 生产处转 `[]map`；ACP/video 消费方同步；旧测试对齐+新增单测 |
 
 
 ---
@@ -571,22 +571,22 @@ M-18（StreamController.cancelRound 并发）：**复核不成立（2026-12-30�
 | T-08 | ✅ 已修 | `SearchOpts.MinScore *float64` / `MaxResults *int`（nil=用默认，显式 0=Python 语义 `"key" in opts`）；`types.go` 已落 |
 | T-09 | ✅ 已修 | indexFile 旧索引清理改：先 `SELECT rowid FROM chunks WHERE path=?` → 按 rowid 删 FTS → 再 `DELETE FROM chunks WHERE path=?`，错误不再 `_ =` 吞掉（T-09 A1）；新增回归测试 `TestIndexFile_FTS按rowid删旧行`（旧代码下 FTS 23 vs chunks 1 失败） |
 | T-10 | 📝 结案 | 见 8.4：memory 侧 gse 已随 E-04 删除、无残留；bleve 侧维持全局单例 |
-| T-11 | ⏭️ 待续 | 尚未讨论 |
-| T-12 | ⏭️ 待续 | 尚未讨论 |
+| T-11 | ✅ 已消除 | 复核：`common/memory` 已随 E-03/E-04 同步为 trigram + 长短 token + LIKE 兜底 + OR（与 lite 检索语义一致），主路径深度对齐；无需再改 |
+| T-12 | ✅ 已修 | `buildRenderedSystemPrompt(inputs)` 按 Python 收集 `inputs` 字符串字段用 `prompt.PromptTemplate.Format` 渲染 `{{var}}`（非字符串忽略、未提供占位符保留、失败 Warn 保留原文）；`PromptTemplate`/`Variable.Eval` 改为向上传播错误（不再静默吞掉失败）；`memory_variables` 等 MemoryRail 落地后再接；补单测 |
 | T-13 | 📝 已确认已修 | 已改 `GetSharedTransport`（共享连接池），不再每次建 Transport |
-| T-14 | ⏭️ 待续 | 尚未讨论 |
-| T-15 | ⏭️ 待续 | 尚未讨论（流程项） |
-| T-16 | ⏭️ 待续 | 尚未讨论 |
-| T-17 | ⏭️ 待续 | 尚未讨论 |
-| T-18 | ⏭️ 待续 | 尚未讨论 |
+| T-14 | ✅ 已消除 | 复核：`UpdateAgentRails` 已改为幂等 ensure（plan/fast 合并后不再每请求 `SwitchMode → PreRun/PostRun`），`updateRuntimeConfig` 每消息仅刷新配置 rail，不再重置 session 生命周期；问题随重构消失 |
+| T-15 | ✅ 已处置（流程项） | 轻量审计：清理 `.coverage-exempt` / `.integration-coverage-exempt` 中失效旧路径与越界行号豁免 53 + 45 条，条目 92→39 / 78→33（文件 187 / 156 行）；剩余条目均存在且行号有效，后续按季度复核 |
+| T-16 | ✅ 已修 | `resolveProjectDir` 对齐 Python early-return：`trusted_dirs` 为非空 list 即返回 `utils.PyStr(dirs[0])`（可为空串/`None`/数字，不再回退 cwd），兼容 `[]any`/`[]string`；补表驱动单测 |
+| T-17 | ✅ 已修 | 6 处文案统一为 10 个本地 handler（5 chat/history + 5 memory RPC）；`app_gateway.go` 剩余待 11.15 清单移除已完成的 `memory.*` |
+| T-18 | ✅ 已修 | `TearDownSuite` 调 `commmem.ClearMemoryManagerCache()`；common `ClearMemoryManagerCache` 改为先 `Close()` 再删缓存（对齐 lite，释放 watcher/SQLite） |
 | T-19 | 📝 已确认已修 | `web_connect.go:145` 已有 `handler error: %v` 前缀 |
-| T-20 | ⏭️ 待续 | 尚未讨论 |
+| T-20 | ✅ 已修 | 工具隔离由 `AddAbility` 统一入口解决（`869fadd77`）；`createStageAgent` 时空构造前取好阶段 SysOperation 并用 `WithSysOperationID` 传入、`ceOpts` 复用同一实例（消除事后改 cfg 依赖指针别名与两份实例）；补断言 |
 | T-21 | 📝 已确认已消失 | `rate` 键已随 context-usage.v1 快照改版不存在 |
-| T-22 | ⏭️ 待续 | 尚未讨论 |
-| T-23 | ⏭️ 待续 | 尚未讨论 |
-| T-24 | ⏭️ 待续 | 尚未讨论 |
-| T-25 | ⏭️ 待续 | 尚未讨论 |
-| T-26 | ⏭️ 待续 | 尚未讨论 |
+| T-22 | ✅ 已修 | 取消语义对齐 Python：`Invoke`/`Stream`/`reactLoop` 对 `utils.Canceled(ctx)` 不记 Error、不包 `BaseError`、不包「迭代 %d 模型调用失败」原样透传；非取消路径保持包装；补单测 |
+| T-23 | ✅ 已消除 | 复核：取消链路已发 `chat.interrupt_result`，ACP `acp_channel` 有 `cancelled` 终态分支与用例，与 Python `acp_connect.py` 一致；问题不成立 |
+| T-24 | ✅ 已修（全量对齐） | 非流式 `data==nil` 改 `ok=false` + 协议错误串；新增 `wire_truncate.go`（16KB/100/8 限额、64KB collapse、mcp_app 保留、`split_history_record_for_stream` 32KB 字符切片 + `_part`）；`getConversationHistory` 对齐 subagent_id（安全目录哈希）/JSONL 优先/50 条分页/restorable 媒体与 team 渠道及事件白名单；流式两条通道按 web 切片、非 web 裁剪；首屏补 `todo.updated` 快照（`utils/todo_snapshot.go`）与 done `session_usage`；旧测试对齐 + 新增单测 + 真实服务 e2e（`tests/e2e/history_get_e2e_test.go`）。`wire_truncate.py` 的 workflow/team 分页段不属于 history.get 流程，未纳入 |
+| T-25 | ✅ 已修 | `SerializeValue` 已为真递归（session_utils.go）；本次补 Python `json.dumps` 失败降级兜底（不可序列化值转文本）+ 嵌套/降级单测；写盘失败丢弃语义与 Python worker 一致 |
+| T-26 | ✅ 已修 | 统一 payload 对象列表规范类型为 `[]map[string]any`：新增 `schema.ExtractMapSliceFromPayload` 唯一边界归一化（`[]map` 直返 / `[]any` 边界转 / `json.RawMessage` 解码）；`stream_utils` 更名同返回值；skilldev `todosForPayload` 生产处转 `[]map`；ACP/video 消费方同步；旧测试对齐+新增单测 |
 
 ### 8.4 T-10 结案：gse 分词器
 
@@ -602,3 +602,18 @@ M-18（StreamController.cancelRound 并发）：**复核不成立（2026-12-30�
   保留全局单例：加载成本高（一次加载、进程内共享）、实例只读（词级查表）、bleve analyzer 按**名词**
   从全局 registry 取（无 per-store 实例）。
 - **未做**：`-race` 并发 Cut 用例尚未补（gse 未声明并发安全，当前仅「大概率安全」判断）。
+
+
+### 8.5 T-11~T-26 复核与修复（2026-12-29）
+
+- **T-11/T-14/T-23**：逐项复核后确认已随后续重构消除（memory 检索对齐 / UpdateAgentRails 幂等 ensure / ACP interrupt_result→cancelled），本次无代码改动。
+- **T-12**：`react_invoke.go` 渲染 `inputs` 字符串字段；`core/foundation/prompt` 的 `Variable.Eval`/`PromptAssembler.updateVariables` 补齐错误传播（否则嵌套占位符失败会被吞成空串）；`memory_variables` 待 MemoryRail 落地后补，注释已标 ⤵️。
+- **T-15**：轻量审计清理失效豁免条目（命中旧 `internal/agentcore`、`internal/agent_teams` 等重命名前路径及越界行号），未动仍有效的豁免。
+- **T-16/T-17/T-18/T-20/T-22/T-25/T-26**：按逐项确认的裁决落地（详见上表）；新增/更新单测覆盖。
+- **T-24 全量对齐**：
+  - 新增 `internal/swarm/server/wire_truncate.go` + `wire_truncate_test.go`（历史记录的 sanitize/collapse/split，Python `wire_truncate.py:84-343` 历史段）。
+  - `internal/swarm/server/runtime/session/session_history.go` 新增 `SubagentHistoryDirName`（非法 id `sub_<sha16>`）、`HistoryExists`/`ReadHistoryRecordsFor`（JSONL 优先、legacy 回退、`<file-content>` 折叠）；cursor 读取同步折叠。
+  - `handle_history.go`：非流式 `ok=false` + sanitize；流式 page_idx/cursor 双通道按 web 切片 / 非 web 裁剪；subagent 历史与空页语义；首屏 `todo.updated`（`server/utils/todo_snapshot.go`）与 `done.session_usage`；分页 50；restorable 规则对齐（媒体/上传图/team 渠道/事件白名单）。
+  - 测试：`handle_history_t24_test.go`、`session_history_test.go`、`todo_snapshot_test.go`；真实服务 e2e `tests/e2e/history_get_e2e_test.go`（构建并拉起 `uapclaw app`，WS `/ws` 验证 web 切片重组、裁剪、todo 快照、subagent 历史、非流式协议错误串）。
+  - 备注：游标与 page_idx 路径的 `session.list`/`session_usage` 之外字段维持既有约定；本批未移植 `wire_truncate.py` 的 workflow 快照/team 历史分页段（属其他 handler）。
+

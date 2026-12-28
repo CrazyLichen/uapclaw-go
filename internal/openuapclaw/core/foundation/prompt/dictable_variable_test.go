@@ -182,7 +182,7 @@ func TestDictableVariable_Eval(t *testing.T) {
 		t.Fatalf("NewDictableVariable 失败: %v", err)
 	}
 
-	result := v.Eval(map[string]any{"user": "Alice"})
+	result, _ := v.Eval(map[string]any{"user": "Alice"})
 	resultMap, ok := result.(map[string]any)
 	if !ok {
 		t.Fatalf("Eval() 类型错误: %T", result)

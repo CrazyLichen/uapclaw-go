@@ -19,6 +19,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/config"
 	pathutil "github.com/uapclaw/uapclaw-go/internal/common/utils/path"
 	model_clients "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
+	commmem "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/memory"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/gateway"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/gateway/channel_manager"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/gateway/channel_manager/tui"
@@ -156,6 +157,9 @@ func (s *CliRouteFullChainSuite) TearDownSuite() {
 	if s.providerName != "" {
 		_ = model_clients.GetClientRegistry().Unregister(s.providerName, "llm")
 	}
+	// memory.status(detailed) 会创建带 watcher/SQLite 的进程级 MemoryIndexManager；
+	// 关停服务后先关闭并清缓存，避免 TempDir 清理后残留监听/定时器刷错误日志。
+	commmem.ClearMemoryManagerCache()
 	pathutil.ResetCache()
 	s.restoreEnv()
 	s.BaseIntegrationSuite.TearDownSuite()

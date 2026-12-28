@@ -269,17 +269,13 @@ func CoreAgentProgress(payload map[string]any) map[string]any {
 		}
 	}
 	if eventType == "todo.updated" {
-		todos, ok := payload["todos"].([]any)
+		todos, ok := schema.ExtractMapSliceFromPayload(payload, "todos")
 		if !ok || len(todos) == 0 {
 			return nil
 		}
 		completed := 0
 		todoItems := []map[string]any{}
-		for index, item := range todos {
-			todo, isMap := item.(map[string]any)
-			if !isMap {
-				continue
-			}
+		for index, todo := range todos {
 			status := strings.ToLower(toString(todo["status"]))
 			if status == "completed" {
 				completed++

@@ -143,7 +143,7 @@ func TestBuildRouteBinding_Install非RouteServer时跳过(t *testing.T) {
 	rb.Install(struct{}{}) // 不满足 RouteServer，跳过且不 panic
 }
 
-// TestLocalHandlersAck 5 个本地 handler 的 res 帧内容（走注入的发送器，无需真实 WS）。
+// TestLocalHandlersAck 10 个本地 handler 的 res 帧内容（走注入的发送器，无需真实 WS）。
 func TestLocalHandlersAck(t *testing.T) {
 	cases := []struct {
 		name       string

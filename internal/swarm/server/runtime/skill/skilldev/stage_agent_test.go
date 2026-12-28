@@ -100,6 +100,8 @@ func TestCreateStageAgent_构造并注册文件工具(t *testing.T) {
 	assert.Equal(t, "mock-model", stageAgentConfig(t, agent).ModelNameVal)
 	assert.NotNil(t, stageAgentConfig(t, agent).ModelClientConfig)
 	assert.Equal(t, deps.ModelClientConfig["client_provider"], stageAgentConfig(t, agent).ModelClientConfig.ClientProvider)
+	assert.Equal(t, "skilldev_task-1_generate", stageAgentConfig(t, agent).SysOperationID)
+	assert.NotNil(t, ctx.stageSysOp, "阶段 SysOperation 应复用同一实例")
 	assert.Equal(t, "task-1", ctx.TaskID)
 
 	// 别名映射：file_read/file_write → read_file/write_file

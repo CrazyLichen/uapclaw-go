@@ -199,9 +199,14 @@ func GetMemoryManager(ctx context.Context, agentID, workspaceDir string, setting
 }
 
 // ClearMemoryManagerCache 清除管理器缓存，使下次 GetMemoryManager 用最新配置创建新实例。
-// 对齐 Python clear_memory_manager_cache（manager.py L1212-1214）
+// 对齐 Python clear_memory_manager_cache（manager.py L1212-1214）；关闭语义与 lite
+// clearMemoryManagerCache 一致：先 Close 释放 watcher/SQLite/定时器再摘缓存，
+// 避免只删引用留下指向旧目录的监听 goroutine。
 func ClearMemoryManagerCache() {
-	indexCache.Range(func(key, _ any) bool {
+	indexCache.Range(func(key, value any) bool {
+		if mgr, ok := value.(*MemoryIndexManager); ok && mgr != nil {
+			_ = mgr.Close()
+		}
 		indexCache.Delete(key)
 		return true
 	})

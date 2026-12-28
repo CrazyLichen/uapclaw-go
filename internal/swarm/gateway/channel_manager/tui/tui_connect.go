@@ -223,7 +223,7 @@ var ForwardNoLocalHandlerMethods = map[string]bool{
 // 对齐 Python build_cli_route_binding（tui_connect.py L2093-2119）：
 // forward 集合 80 项、no-local 集合 75 项（差集=5 个 chat 类方法，
 // 计数已机器核对 2026-10-28，见 spec 附录 A）；
-// install 回调在 GatewayServer 构造后注册 5 个本地 handler
+// install 回调在 GatewayServer 构造后注册 10 个本地 handler（5 个 chat/history + 5 个 memory RPC）
 // （对应 Python register_cli_handlers 的 channel 注入：handler 用的 channel 与
 // 注册用的 channel 是同一个对象，故此处由 Install 的 server 统一提供）；
 // disconnect_handler 桥接 CancelAgentSessionsOnDisconnect。
@@ -243,8 +243,8 @@ func BuildRouteBinding(params RouteParams) *routing.RouteBinding {
 			// 也被 handler 用来 send_response。
 			rs, ok := server.(RouteServer)
 			if !ok {
-				// 断言失败会让 /tui 的 5 个本地 handler（chat.send/resume/interrupt/
-				// user_answer、history.get）全部不注册，消息改走转发路径，现象是
+				// 断言失败会让 /tui 的 10 个本地 handler（chat.send/resume/interrupt/
+				// user_answer、history.get、memory.list/edit/status/toggle/open）全部不注册，消息改走转发路径，现象是
 				// "ack 变慢/行为变了"而日志里毫无线索。RouteServer 是 ResponseSender
 				// 与 RegisterLocalHandler 的组合接口，任一处签名漂移都会走到这里。
 				logger.Warn(logComponent).Str("server_type", fmt.Sprintf("%T", server)).

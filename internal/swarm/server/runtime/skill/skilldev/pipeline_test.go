@@ -339,3 +339,18 @@ func TestPipeline_checkpoint(t *testing.T) {
 		t.Errorf("期望阶段 plan, 实际: %s", loaded.Stage)
 	}
 }
+
+// TestTodosForPayload_统一map形态 验证事件 payload 的 todos 统一为 []map[string]any。
+func TestTodosForPayload_统一map形态(t *testing.T) {
+	mode := SkillDevTaskModeCreate
+	got := todosForPayload(SkillDevStageGenerate, &mode)
+	if _, ok := any(got).([]map[string]any); !ok {
+		t.Fatalf("期望 []map[string]any，实际 %T", got)
+	}
+	if len(got) == 0 {
+		t.Fatal("应返回非空待办列表")
+	}
+	if _, ok := got[0]["status"].(string); !ok {
+		t.Fatalf("status 应为 string: %v", got[0])
+	}
+}

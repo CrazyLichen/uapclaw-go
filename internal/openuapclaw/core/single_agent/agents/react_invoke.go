@@ -12,6 +12,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/utils"
 	ceinterface "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/interface"
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/prompt"
 	mcptool "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/tool/mcp/types"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/kv_cache"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner/callback"
@@ -79,6 +80,12 @@ func (a *ReActAgent) Invoke(ctx context.Context, inputs map[string]any, opts ...
 	result, err := a.invokeImpl(ctx, inputs, opts...)
 	if err != nil {
 		if _, ok := err.(*exception.BaseError); ok {
+			return nil, err
+		}
+		// Python: 取消是 CancelledError（BaseException 子类），不进入 BaseAgent 的
+		// except Exception 分支——不记 Error、不包 AGENT_CONTROLLER_RUNTIME_ERROR，
+		// 原样透传给上层。
+		if utils.Canceled(ctx) {
 			return nil, err
 		}
 		logger.Error(logComponent).
@@ -151,6 +158,9 @@ func (a *ReActAgent) Stream(ctx context.Context, inputs map[string]any, opts ...
 	ch, err := a.streamImpl(ctx, inputs, opts...)
 	if err != nil {
 		if _, ok := err.(*exception.BaseError); ok {
+			return nil, err
+		}
+		if utils.Canceled(ctx) {
 			return nil, err
 		}
 		logger.Error(logComponent).
@@ -742,7 +752,7 @@ func (a *ReActAgent) invokeImpl(ctx context.Context, inputs map[string]any, opts
 		// （react_agent.py L582-601）；若从 builder 渲染，上一轮写回 identity 的
 		// 全文会被再次包含，逐轮自我嵌套膨胀（2026-11-03：模式切换后 identity
 		// 3990→10921、系统提示词整段重复即此因）。
-		renderedPrompt := a.buildRenderedSystemPrompt()
+		renderedPrompt := a.buildRenderedSystemPrompt(inputs)
 		if renderedPrompt != "" {
 			a.AddPromptBuilderSection(identitySection, renderedPrompt, identitySectionPriority)
 		}
@@ -1095,6 +1105,10 @@ func (a *ReActAgent) reactLoop(
 		// 调用 LLM
 		aiMsg, err := a.callModel(ctx, cbc, modelCtx, tools, sess)
 		if err != nil {
+			// Python: 取消是 CancelledError，原样传播，不包成模型调用失败。
+			if utils.Canceled(ctx) {
+				return nil, err
+			}
 			return nil, fmt.Errorf("迭代 %d 模型调用失败: %w", iteration, err)
 		}
 
@@ -1295,13 +1309,23 @@ func (a *ReActAgent) reactLoop(
 }
 
 // buildRenderedSystemPrompt 从配置的 PromptTemplate 渲染系统提示词（固定源）。
-// Python: _build_rendered_system_prompt (react_agent.py L582-601)。
+// Python: _build_rendered_system_prompt / _render_system_messages (react_agent.py L873-921)。
 // 只取 role=system 且内容非空的消息，按序拼接——渲染源绝不能用
 // promptBuilder，否则上一轮写回 identity 的全文会被再次包含，逐轮自我嵌套。
-func (a *ReActAgent) buildRenderedSystemPrompt() string {
+//
+// 渲染字段来源：inputs 中所有字符串值（Python 另有 extra_render_fields=
+// ctx.extra["memory_variables"]，Go 侧 MemoryRail 尚未写入该键，⤵️ 待 MemoryRail
+// 落地时补传并合并）。
+func (a *ReActAgent) buildRenderedSystemPrompt(inputs map[string]any) string {
 	cfg := a.config
 	if cfg == nil {
 		return ""
+	}
+	renderFields := make(map[string]any)
+	for k, v := range inputs {
+		if s, ok := v.(string); ok {
+			renderFields[k] = s
+		}
 	}
 	parts := make([]string, 0, len(cfg.PromptTemplate))
 	for _, msg := range cfg.PromptTemplate {
@@ -1310,9 +1334,20 @@ func (a *ReActAgent) buildRenderedSystemPrompt() string {
 			continue
 		}
 		content, _ := msg["content"].(string)
-		if content != "" {
-			parts = append(parts, content)
+		if content == "" {
+			continue
 		}
+		if len(renderFields) > 0 {
+			rendered, err := prompt.NewPromptTemplate("", content).Format(renderFields)
+			if err != nil {
+				logger.Warn(logComponent).
+					Err(err).
+					Msg("Failed to render system message placeholder")
+			} else if text, ok := rendered.Content.(string); ok {
+				content = text
+			}
+		}
+		parts = append(parts, content)
 	}
 	return strings.Join(parts, "\n\n")
 }

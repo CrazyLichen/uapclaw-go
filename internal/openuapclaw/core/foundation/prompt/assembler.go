@@ -123,7 +123,7 @@ func (a *PromptAssembler) Assemble(kwargs map[string]any) (any, error) {
 	}
 
 	// 渲染模板
-	return a.format(), nil
+	return a.format()
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
@@ -278,7 +278,9 @@ func (a *PromptAssembler) updateVariables(kwargs map[string]any) error {
 	// 对每个 variable 按 inputKeys 过滤 kwargs 后调 Eval
 	for _, variable := range a.variables {
 		filtered := prepareInputs(variable.InputKeys(), kwargs)
-		variable.Eval(filtered)
+		if _, err := variable.Eval(filtered); err != nil {
+			return err
+		}
 	}
 
 	return nil
@@ -286,7 +288,7 @@ func (a *PromptAssembler) updateVariables(kwargs map[string]any) error {
 
 // format 将 Variable 求值结果回填到 templateContent。
 // Python: PromptAssembler._format()
-func (a *PromptAssembler) format() any {
+func (a *PromptAssembler) format() (any, error) {
 	// 构建格式化参数：变量名 → 变量值
 	formatKwargs := make(map[string]any, len(a.variables))
 	for name, variable := range a.variables {
@@ -299,27 +301,33 @@ func (a *PromptAssembler) format() any {
 			if formatter == nil {
 				continue
 			}
-			result := formatter.Eval(formatKwargs)
+			result, err := formatter.Eval(formatKwargs)
+			if err != nil {
+				return nil, err
+			}
 			if s, ok := result.(string); ok {
 				a.templateContent = s
-				return s
+				return s, nil
 			}
 		}
-		return a.templateContent
+		return a.templateContent, nil
 
 	case []schema.BaseMessage:
 		for idx, formatter := range a.formatters {
 			if formatter == nil {
 				continue
 			}
-			result := formatter.Eval(formatKwargs)
+			result, err := formatter.Eval(formatKwargs)
+			if err != nil {
+				return nil, err
+			}
 			// 将结果回填到对应 Message 的 content
 			a.assignMessageContent(content[idx], result)
 		}
-		return content
+		return content, nil
 
 	default:
-		return a.templateContent
+		return a.templateContent, nil
 	}
 }
 

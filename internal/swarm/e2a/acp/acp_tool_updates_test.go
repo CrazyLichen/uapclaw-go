@@ -145,11 +145,14 @@ func TestIsReasoningEvent(t *testing.T) {
 }
 
 func TestBuildAcpTodoUpdate(t *testing.T) {
-	u := BuildAcpTodoUpdate(map[string]any{
-		"todos": []any{map[string]any{"id": "1"}},
-	})
-	if u["sessionUpdate"] != "todo_update" {
-		t.Errorf("sessionUpdate = %v", u["sessionUpdate"])
+	for name, todos := range map[string]any{
+		"规范map切片":     []map[string]any{{"id": "1"}},
+		"wire解码any切片": []any{map[string]any{"id": "1"}},
+	} {
+		u := BuildAcpTodoUpdate(map[string]any{"todos": todos})
+		if u == nil || u["sessionUpdate"] != "todo_update" {
+			t.Fatalf("%s: sessionUpdate = %v", name, u)
+		}
 	}
 	if BuildAcpTodoUpdate(map[string]any{"todos": "not-iterable"}) != nil {
 		t.Error("非可迭代 todos 应返回 nil")

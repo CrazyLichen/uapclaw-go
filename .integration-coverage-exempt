@@ -13,10 +13,6 @@
 # 集成层没有独立入口；改动行由包内单测覆盖（整文件 89.0%）。
 internal/swarm/server/utils/stream_utils.go
 
-# tool_call.go — ToolCall 数据结构与 Option 构造函数（无 IO、无装配），无独立集成入口；
-# 增量帧聚合语义由 model_clients 单测（缺省 type 的增量帧）覆盖。
-internal/agentcore/foundation/llm/schema/tool_call.go
-
 # deep_adapter_team.go — 团队适配器（4000+ 行，整文件集成覆盖 3.7%，结构性达不到阈值）。
 # 本次改动是把 tool_call 分支的"碎片帧守卫"整段删除（改为与 Python 一致的原样透传），
 # 该分支需真实模型流式帧才能触发：由 llm tag 的 team 套件 + 单测
@@ -29,15 +25,6 @@ internal/swarm/server/adapter/deep_adapter_team.go
 # （tests/integration 下无 A2A 用例），本次改动是停机顺序、终态保底槽与启停状态机，
 # 全部由包内单测覆盖（Start 幂等/非法路由/Stop 启动窗口/终态覆盖/队列满唤醒）。
 internal/swarm/gateway/channel_manager/protocol/a2a/a2a_channel.go
-
-# stream_controller.go — 团队轮次调度器。集成层 team 套件走的是 TeamAgent/Swarm 入口，
-# 不直接驱动 StreamController 的轮次收尾路径；本次改动为「判断+入队/判断+快照」合并持锁，
-# 由包内单测覆盖（EnqueueOrStart 三条分支、markRoundFinished、轮询回调）。
-internal/agent_teams/agent/stream_controller.go
-
-# team_runner.go — 团队运行器。已知豁免（见 .coverage-exempt）：真实团队运行期路径需
-# TeamHarness + agent 会话 + 存储；本次仅把清理 defer 的共享 ctx 拆成两步独立 ctx。
-internal/agent_teams/runtime/team_runner.go
 
 # ── 2026-11-02 2026-11-01 审查处置（T-15） ──
 # protocol.go — ACP JSON-RPC 标量归一化工具（id/sessionId 字符串化），纯函数、无 IO 与装配，
@@ -65,43 +52,8 @@ internal/swarm/server/handle_history.go
 # 文件整体集成覆盖基线本就 12.7%，真实覆盖需完整 agent 会话 + 真实模型服务。
 internal/swarm/server/adapter/deep_adapter.go
 
-# session_history.go — history.json 读写与写队列。集成层不直接驱动该文件
-# （经 AgentServer → runtime 间接调用，仅 history.get 读路径）；本次改动仅把
-# json.MarshalIndent 换成 utils.MarshalIndentNoEscape（序列化对齐 Python
-# ensure_ascii=False），行为等价，由 session 包单测覆盖。
-internal/swarm/server/session/session_history.go
-
 # ── 2026-11-02 48h 审查处置（S-01/S-02/S-03/M-02/M-03/M-07/M-08） ──
 # 以下 5 个文件的改动行在集成层没有可达入口，改动行由包内单测覆盖（数字为实测）：
-
-# payload.go — SpawnPayloadBuilder 的端口分配器（纯结构体 + 计算，无 IO）。集成层
-# 走 in-process spawn，只用到 coordination/query 组装，不触碰 messager 端口分配路径；
-# 改动行单测覆盖 100%（含新增的并发分配用例，-race 下验证端口唯一性与稳定性）。
-internal/agent_teams/agent/payload.go
-
-# session_manager.go — BindSession 的 ctx 注入判定。该函数其余步骤依赖真实 TeamBackend
-# （建动态表 + Leader 配置持久化），集成层没有"团队会话绑定"入口；改动行单测 100%
-# （新增「ctx 带其他会话 state 时覆盖注入」用例）。
-internal/agent_teams/agent/session_manager.go
-
-# team_agent.go — TeamAgent 门面（整文件 46%，已知豁免见 .coverage-exempt）。集成层经
-# Swarm 入口间接使用，但不驱动 deliver_input 的轮次边界降级分支；该分支由
-# deliver_input_internal_test.go 2 例直接覆盖（ErrNoActiveLoop 入队 / 其他错误上抛）。
-internal/agent_teams/agent/team_agent.go
-
-# inprocess_handle.go — ForceKill 的等待超时分支需要"不响应取消的真实协程"，集成层
-# 无法构造；由包内单测注入 forceKillTimeout 覆盖（超时返回错误 / 正常退出两条路径）。
-internal/agent_teams/spawn/inprocess_handle.go
-
-# router.go — pregel 8.4/8.5 尚未接入（PregelLoop 不存在，New*Router 生产零调用方），
-# 集成层没有任何入口；改动行单测 100%（nil→error、显式空切片→END、typed-nil 三例）。
-internal/agentcore/graph/pregel/router.go
-
-# ── 2026-11-02 48h 审查处置（M-03/T-03/T-07） ──
-# channels.go — 通道抽象与 ChannelManager（就绪判定/CNF 汇聚/检查点快照）。与 router.go
-# 同一处境：PregelLoop 尚未实现（8.3b），生产零调用方，集成层没有任何入口；
-# 本批次改动行（Snapshot 空形状、nil 守卫）由 pregel 包内单测 100% 覆盖。
-internal/agentcore/graph/pregel/channels.go
 
 # file_api.go — file-api 的 5 个 HTTP handler 与路径白名单解析。tests/integration 下
 # 没有任何 file-api 用例（grep "file-api|HandleFileContent" 零命中），集成层无入口；
@@ -119,18 +71,6 @@ cmd/uapclaw/acp_cmd.go#L60-L60
 # 键名形状由集成用例 tests/integration/agentcore/harness/rails/memory 的
 # TestMemoryRail_运行时RegisterRail后read_memory可真实读取 实断言
 # （results 必须是数组、渲染为 {'k': 'v'} 且不含 map[...]）。
-internal/agentcore/memory/lite/types.go
-
-# ── 2026-11-02 收敛重复的 Python 格式化助手到 utils ──
-# 下列 3 个文件本次改动是「删掉包内私有 pyStr/pyFloatStr/isPureIntegerLiteral，
-# 调用点改调 utils.PyStr / utils.PyFloatStr」。这些包（抽取器 / 表格解析 / agentic
-# 检索）在集成层没有入口：tests/integration 只 import 了 retrieval/embedding，
-# 因此它们根本不在 -coverpkg 里（整文件显示 "-"），改动行必然判 0%。
-# 语义由各包单测逐条覆盖（pyStr 数字三态、超界整数字面、f/e 记法、cellStr 全族），
-# utils 侧另有 pystr_test.go 覆盖同一批锚点。
-internal/agentcore/retrieval/indexing/processor/extractor/triple_extractor.go
-internal/agentcore/retrieval/indexing/processor/parser/excel_value.go
-internal/agentcore/retrieval/retriever/agentic_retriever.go
 
 # ── 2026-11-03 48h 审查处置 ──
 # deep_adapter_evolution#L551 — callModelForRecap 的模型调用。集成 job 使用 MockLLM，
@@ -147,49 +87,13 @@ tests/integration/mockllm/mock_client.go
 
 # ── 2026-11-03 memory 检索三处修复 ──
 
-# manager.go — 本次只新增 MemoryManagerParams.Ctx 一个结构体字段。字段声明不是可执行
-# 语句，go tool cover 不产生覆盖块（门禁在 in_total==0 分支不认行级豁免，同 types.go）。
-# 作用由单测 TestInitMemoryManagerAsync_透传ctx并建索引 与集成
-# TestMemory_中文检索命中_真实索引 双向断言。
-internal/agentcore/memory/lite/manager.go
-
-# vec_table.go — 纯函数（parseVecTableDims / needVecTableRebuild），唯一调用点是
-# ensureVectorTable，而该函数在无 vec0 扩展的环境（CI linux）入口即返回 →
-# 集成层永不执行。语义由 vec_table_test.go 9 条用例覆盖（含维度变化重建判定）。
-internal/agentcore/memory/lite/vec_table.go
-
-# ── 2026-11-03 Windows 编码修复（GetACP + 子进程/文件 GBK 解码） ──
-# encoding_windows.go — Windows 平台绑定（GetACP），CI linux 无法编译执行。
-internal/agentcore/sys_operation/local/encoding_windows.go
-
-# encoding_other.go — 非 Windows 占位实现，唯一调用点在 Windows 分支内（不可达）。
-internal/agentcore/sys_operation/local/encoding_other.go
-
-# shell_operation.go#L863-L868 — detectShellEncoding 的 Windows 分支（linux 不可达）。
-internal/agentcore/sys_operation/local/shell_operation.go#L863-L868
-
 # ── 2026-11-04 注释规范/去重整理 ──
-
-# audio.go — 音频工具参数 Schema 构造函数（纯数据拼装，无 IO、无装配），集成层
-# 没有独立入口；本次把三份重复 Schema 合并为 buildAudioInputParams，行为由
-# prompts/tools 包单测覆盖（整文件 96.9%）。
-internal/agentcore/harness/prompts/tools/audio.go
-
-# trajectory/types.go — 轨迹数据结构与消息转换（ToMessages 等），集成套件不直接
-# 驱动该入口；本次把重复的 baseMessageToMap 下沉为 llmschema.BaseMessageToMap，
-# 行为由 schema 包单测与 signal 包 ParseMessages 用例覆盖（内部调用同一函数）。
-internal/evolving/trajectory/types.go
 
 # ── 2026-11-04 Prompt Attachment 地基（S1）──
 # testhelpers/context.go：集成测试助手。CI 的 COVER_PKGS 只枚举 internal/* 前缀，
 # tests/integration/testhelpers 不在 coverpkg 内故不被插桩；其自身逻辑由
 # tests/integration/agentcore/attachment 的 IT-1~IT-7 调用驱动。
 tests/integration/testhelpers/context.go
-
-# ── 2026-11-04 上游 A 组同步：CreateDeepAgentParams 新增守卫/技能预算字段 ──
-# params.go 为纯参数结构体（99 行、0 个函数、无可执行语句），集成覆盖剖面中
-# 不存在该文件的行；字段语义由 factory.go 装配链路验证（该文件改动行 100% OK）。
-internal/agentcore/harness/harness_config/params.go
 
 
 
@@ -208,46 +112,12 @@ internal/swarm/server/agent_server.go#L113-L120
 # 恒为 0%；其行为由使用它的 plan/envelope 集成用例全量驱动。
 tests/integration/testhelpers/server_env.go
 
-# ── 2026-11-04 风格审查：长函数内插入纯段落注释（零代码行改动） ──
-# 下列文件本次只新增中文注释行，用于说明长函数的逻辑分段。注释行落在覆盖块内部
-# （Go 覆盖块跨行，块内注释行会被算作「改动行」），而这些函数没有集成入口、
-# 集成套件从不执行它们，于是改动行必然 0%。代码行为零改动，行为正确性由包内
-# 单测负责（各文件整文件单测覆盖率见单测门禁表）。
-#
-# intent_toolkits.go — initToolSchemaChoices 的 schema 表逐项说明
-internal/agentcore/controller/modules/intent_toolkits.go#L255-L439
-# team_skill_evolution_rail.go — dumpTrajectoryDebug 的调试导出分段说明
-internal/agentcore/harness/rails/evolution/team_skill_evolution_rail.go#L1605-L1695
-# browser_move/service.go — updateProgressFromWorkerResult 的进度解析分段说明
-internal/agentcore/harness/tools/browser_move/service.go#L825-L915
-# tool_adapter.go — dispatchFsMethod 的方法分发分段说明
-internal/agentcore/sys_operation/tool_adapter.go#L210-L314
-# experience/common.go — ExecuteSimplifyActions 的动作执行分段说明
-internal/evolving/experience/common.go#L115-L198
-# team_optimizer.go — GenerateUserPatch / GenerateTrajectoryPatch 分段说明
-internal/evolving/optimizer/skill_call/team_optimizer.go#L265-L468
-
-# ── 2026-11-04 context_evolver 轨迹成功判定 ──
-# context_evolving_react_agent.go L240-L246 / L476-L485 — context_evolver 没有集成
-# 链路（tests/integration 下无该扩展的用例，整文件在集成剖面里不存在行），改动行
-# 必然 0%。判定逻辑由 context_evolving_react_agent_test.go 的 TestTrajectorySuccess
-# 五例覆盖（answer/error/大写/nil/无 result_type）。
-internal/agentcore/context_evolver/context_evolving_react_agent.go#L240-L246
-internal/agentcore/context_evolver/context_evolving_react_agent.go#L476-L485
-
-# ── 2026-11-04 技能预算配置字段 ──
-# config.go L218-L223 — 两个纯字段声明（无语句），集成剖面里没有可执行行，改动行
-# 必然 0%。字段的读取方是工厂默认 SkillUseRail 装配（factory.go 改动行 8.1% OK），
-# 语义由 TestCreateDeepAgent_默认装配SkillUseRail 覆盖。
-internal/agentcore/harness/schema/config.go#L218-L223
-
 # ── 2026-11-05 27-A B1b-3 cron.job.meta ──
 # cron/models.go L10-L63 / L455-L467 与 cron/controller.go L45-L51 —— 纯 schema 常量
 # （22 个 mode 字面量、3 个超时常量）与两行转发方法，语义由 gate 单测 100% 覆盖
 # （TestCronJobMetadata_字段与上游一致 / TestCronControllerJobMetadata）；集成套件
 # 没有 cron 门面的 RPC 入口，这些声明行在集成剖面里恒为 0%。
 internal/swarm/gateway/cron/models.go#L10-L63
-internal/swarm/gateway/cron/models.go#L455-L467
 internal/swarm/gateway/cron/controller.go#L45-L51
 
 # ── 2026-11-06 注释规范化 ──
@@ -266,71 +136,10 @@ internal/swarm/server/runtime/skill/skill_manager.go#L392-392
 internal/swarm/server/runtime/skill/skill_manager.go#L400-400
 internal/swarm/server/runtime/skill/skill_manager.go#L459-459
 
-# ── 2026-11-06 vector_store 适配器 ──
-# chroma.go / milvus.go 的改动行（switch 分支标签）需要真实 Chroma/Milvus 服务才能
-# 执行，集成套件没有这两个外部服务，改动行在集成剖面里恒为 0%。单测门禁已按同一
-# 理由整文件豁免（.coverage-exempt 中同名条目）。
-internal/agentcore/retrieval/vector_store/chroma.go
-internal/agentcore/retrieval/vector_store/milvus.go
-
-# openai/client.go#L554-L604：HTTP 错误映射（httpErrorParams + HandleHTTPError 三处 WithParams）。
-# 集成测试的模型调用经 ClientRegistry 注入 MockModelClient，不经过 HTTP 传输层，
-# 没有任何集成用例能触发 provider 的非 200 响应；该段由 openai 包单测
-# TestHandleHTTPError_* 全覆盖（改动行单测覆盖率 100%），集成层无独立入口。
-internal/agentcore/foundation/llm/model_clients/openai/client.go#L554-L604
-
-# model_anomaly.go#L455-L460：尾窗状态类型不符的告警分支。
-# 只在 extra["_model_anomaly_detection_state"] 被外部写成别的类型时触发，
-# 正常装配路径（BeforeModelCall 自己写入 *anomalyState）永远不会进入；
-# 该分支由单测 TestAnomalyState_类型不符重建 覆盖（改动行单测 100%）。
-internal/agentcore/harness/rails/model_anomaly.go#L455-L460
-
-# harness/interfaces/deep_agent.go：DeepAgentInterface 的交互方法（10 个）是纯接口声明，
-# 集成测试同样无法覆盖（接口签名无语句、go tool cover 不插桩），改动行恒 0%。
-# 实现侧由 tests/integration/agentcore/harness/interaction_supervisor_test.go 覆盖；
-# 同文件的 UnimplementedDeepAgentInteraction 只被单测 fake 嵌入，集成层无调用方。
-internal/agentcore/harness/interfaces/deep_agent.go
-
-# ── 2026-11-06 25.1a 团队流程接线（coordination 包不在集成 -coverpkg 追踪范围） ──
-# agent_teams/agent/coordination 包没有任何集成测试直接 import（tests/integration 下
-# 0 命中），CI 集成 job 的 -coverpkg 只追踪集成测试 import 的 internal 包，故该包
-# 在集成剖面里恒为 0 覆盖块。kernel.go 的 harness.Start 接线（步骤 6.5）与
-# lifecycle_accessors.go 的接口方法声明均无法被集成覆盖率统计；语义由单测覆盖
-# （kernel_test.go TestCoordinationKernel_Start启动成员运行时 91.6% / 接口方法签名
-# 由 *TeamHarness.Start、*StreamController.Start 实现侧测试覆盖）。
-internal/agent_teams/agent/coordination/kernel.go
-internal/agent_teams/agent/coordination/types/lifecycle_accessors.go
-
 # ── 2026-11-06 C 组 LLM 客户端对齐（C-A~C-G）──
 # 下列文件的改动行均为「声明/装配」性质，集成层无独立入口；改动行由包内单测覆盖
 # （包覆盖率见下），集成套件已覆盖全部可驱动的 HTTP 链路（见
 # tests/integration/agentcore/foundation/llm_client，7 用例 / 跨度 3）。
-
-# types.go — 纯结构体字段声明（ResponseUsage.completion_tokens_details、
-# ResponseCompletionTokensDetails、ChunkDelta/ResponseMessage 的 reasoning 三字段）。
-# 声明行不可"被执行"；解析行为由 parse_response/parse_stream_chunk 的集成+单测覆盖。
-internal/agentcore/foundation/llm/model_clients/openai/types.go
-
-# usage_metadata.go — UsageMetadata 新增 8 个字段的结构体声明 + NewUsageMetadata()。
-# 整文件单测覆盖 100%（含序列化/omitempty 语义）；集成层只需消费产物，不需构造。
-internal/agentcore/foundation/llm/schema/usage_metadata.go
-
-# init_model.go — 工厂装配（WithTemperature 改值便捷形）。仅 1 行调用变更，
-# 集成套件不提供 InitModel 入口；包内单测覆盖 InitModel 全选项（95.9%）。
-internal/agentcore/foundation/llm/init_model.go
-
-# llm_wrapper.go — context_evolver 的 LLM 客户端装配（Temperature 取址）。
-# 仅 1 行结构体字面量变更；集成层无 context_evolver 的 LLM 装配链路。
-# 包覆盖率 82.8%。
-internal/agentcore/context_evolver/service/llm_wrapper.go
-
-# pool.go — 团队模型池（Temperature 取址 + 默认断言）。仅 1 行赋值变更；
-# 池条目装配无集成入口，包覆盖率 93.5%。
-internal/agent_teams/models/pool.go
-
-# query_rewriter.go — 检索查询改写器的 LLM 装配（WithTemperatureValue）。
-# 仅 1 行调用变更；集成层无改写器装配链路，改动行由包内单测覆盖。
-internal/agentcore/retrieval/query_rewriter/query_rewriter.go
 
 # app_web_handlers.go — Web 端模型保存/校验 handler（api_base 归一 + Temperature 取址）。
 # 整文件集成覆盖 27.4%，本次改动 2 处均在 WebSocket 模型校验分支，需前端链路驱动；

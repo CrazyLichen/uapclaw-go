@@ -23,6 +23,11 @@ func TestResolveProjectDir_三级回退(t *testing.T) {
 		{"cwd 兜底", map[string]any{"cwd": "/c"}, "/c"},
 		{"全缺省返回空", map[string]any{}, ""},
 		{"空字符串视为缺省", map[string]any{"project_dir": "", "cwd": ""}, ""},
+		{"trusted_dirs 非空 list 首元素空串仍 early-return", map[string]any{"trusted_dirs": []any{""}, "cwd": "/c"}, ""},
+		{"trusted_dirs 首元素 nil 转 PyStr", map[string]any{"trusted_dirs": []any{nil}, "cwd": "/c"}, "None"},
+		{"trusted_dirs 首元素数字转 PyStr", map[string]any{"trusted_dirs": []any{123}, "cwd": "/c"}, "123"},
+		{"trusted_dirs 空 list 回退 cwd", map[string]any{"trusted_dirs": []any{}, "cwd": "/c"}, "/c"},
+		{"trusted_dirs []string 受支持", map[string]any{"trusted_dirs": []string{"/s"}, "cwd": "/c"}, "/s"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
