@@ -281,6 +281,11 @@ func insertCamelBoundaries(s string) string {
 	return b.String()
 }
 
+// isUpperRune 判断是否为 ASCII 大写字母。
 func isUpperRune(r rune) bool { return r >= 'A' && r <= 'Z' }
+
+// isLowerRune 判断是否为 ASCII 小写字母。
 func isLowerRune(r rune) bool { return r >= 'a' && r <= 'z' }
+
+// isDigitRune 判断是否为 ASCII 数字。
 func isDigitRune(r rune) bool { return r >= '0' && r <= '9' }

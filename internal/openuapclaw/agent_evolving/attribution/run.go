@@ -655,6 +655,7 @@ func dumpRunMetaDebug(runMeta map[string]any) {
 	_ = os.WriteFile("/tmp/reward_run_meta_debug.json", []byte(fmt.Sprintf("%v", runMeta)), 0o644)
 }
 
+// RunDiagnosis 执行归因诊断的完整流程（关键词信号 → Reward 判定 → 结果汇总）。
 func RunDiagnosis(
 	runID string,
 	language string,

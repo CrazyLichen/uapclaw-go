@@ -35,6 +35,7 @@ func acquireFileLock(path string, timeout time.Duration) (func(), error) {
 	}
 }
 
+// dirOf 返回路径的父目录（无分隔符时返回当前目录）。
 func dirOf(path string) string {
 	for i := len(path) - 1; i >= 0; i-- {
 		if path[i] == '/' || path[i] == '\\' {

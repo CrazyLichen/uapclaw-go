@@ -71,6 +71,7 @@ func canonicalSourceHandle(value string) string {
 	return ""
 }
 
+// isSourceHandleShaped 判断字符串是否为合法的来源句柄形态。
 func isSourceHandleShaped(value string) bool {
 	return canonicalSourceHandle(value) != ""
 }
@@ -132,6 +133,7 @@ func (r *sourceRegistry) durableTextForHandle(handle string) string {
 	}
 }
 
+// rewriteHandleTokens 按回调重写文本中的来源句柄 token。
 func (r *sourceRegistry) rewriteHandleTokens(text string, rewrite func(token, handle string) string) string {
 	if text == "" || !strings.Contains(text, "://") {
 		return text
@@ -200,6 +202,7 @@ func (r *sourceRegistry) EncodeDurableURIs(text string) string {
 	})
 }
 
+// registerDurable 按持久类型注册来源，返回模型句柄。
 func (r *sourceRegistry) registerDurable(kind, id string) string {
 	switch kind {
 	case durableKindKnowledgeBase:
@@ -258,6 +261,7 @@ func sourceHandleHoldLen(combined string) int {
 	return hold
 }
 
+// atTokenBoundary 判断下标处是否处于 token 边界（前一个字节不是标识符字符）。
 func atTokenBoundary(text string, idx int) bool {
 	if idx == 0 {
 		return true
@@ -273,6 +277,7 @@ type sourceHandleStreamDecoder struct {
 	hold streamHold
 }
 
+// newSourceHandleStreamDecoder 创建流式来源句柄解码器。
 func newSourceHandleStreamDecoder(registry *sourceRegistry) *sourceHandleStreamDecoder {
 	return &sourceHandleStreamDecoder{hold: streamHold{
 		holdLen: sourceHandleHoldLen,
@@ -281,6 +286,7 @@ func newSourceHandleStreamDecoder(registry *sourceRegistry) *sourceHandleStreamD
 	}}
 }
 
+// Feed 送入一段文本，返回可安全输出的部分。
 func (d *sourceHandleStreamDecoder) Feed(chunk string) string {
 	if d == nil {
 		return chunk
@@ -288,6 +294,7 @@ func (d *sourceHandleStreamDecoder) Feed(chunk string) string {
 	return d.hold.Feed(chunk)
 }
 
+// Flush 冲刷剩余缓冲文本。
 func (d *sourceHandleStreamDecoder) Flush() string {
 	if d == nil {
 		return ""

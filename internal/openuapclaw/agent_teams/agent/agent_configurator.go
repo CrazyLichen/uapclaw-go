@@ -106,17 +106,28 @@ type worktreeLifecycleProvider struct {
 	c *AgentConfigurator
 }
 
+// TeamBackend 返回团队后端访问入口。
 func (w worktreeLifecycleProvider) TeamBackend() agentworktree.TeamBackendAccess {
 	return w.c.TeamBackend()
 }
-func (w worktreeLifecycleProvider) TeamName() string              { return w.c.TeamName() }
+
+// TeamName 返回团队名称。
+func (w worktreeLifecycleProvider) TeamName() string { return w.c.TeamName() }
+
+// Spec 返回团队 Agent 规格。
 func (w worktreeLifecycleProvider) Spec() *atschema.TeamAgentSpec { return w.c.Spec() }
+
+// WorktreeManager 返回当前工作树管理器。
 func (w worktreeLifecycleProvider) WorktreeManager() *worktree.WorktreeManager {
 	return w.c.WorktreeManager()
 }
+
+// CreateWorktreeManager 按团队规格创建工作树管理器。
 func (w worktreeLifecycleProvider) CreateWorktreeManager(spec *atschema.TeamAgentSpec) *worktree.WorktreeManager {
 	return w.c.CreateWorktreeManager(*spec)
 }
+
+// SetWorktreeManager 设置工作树管理器。
 func (w worktreeLifecycleProvider) SetWorktreeManager(manager *worktree.WorktreeManager) {
 	w.c.SetWorktreeManager(manager)
 }

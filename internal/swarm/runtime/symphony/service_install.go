@@ -366,10 +366,12 @@ func resolveFlowRoot(flowEngine *flow.SymphonyFlowEngine) (string, error) {
 	return abs, nil
 }
 
+// installReceiptPath 返回安装回执文件路径。
 func installReceiptPath(flowRoot string, requestID string) string {
 	return filepath.Join(flowRoot, "install_receipts", requestID+".json")
 }
 
+// readInstallReceipt 读取并校验安装回执（缺失或不合法返回 nil）。
 func readInstallReceipt(flowRoot string, requestID string) *InstallReceipt {
 	path := installReceiptPath(flowRoot, requestID)
 	data, err := os.ReadFile(path)
@@ -403,6 +405,7 @@ func readInstallReceipt(flowRoot string, requestID string) *InstallReceipt {
 	return &receipt
 }
 
+// saveInstallReceipt 原子写入安装回执。
 func saveInstallReceipt(flowRoot string, receipt InstallReceipt) error {
 	requestID := receipt.RequestID
 	if requestID == "" {
@@ -446,6 +449,7 @@ func saveInstallReceipt(flowRoot string, receipt InstallReceipt) error {
 	return nil
 }
 
+// mapInstallError 把安装错误映射为候选安装结果（不可安装/失败/未命中返回 nil）。
 func mapInstallError(err error) *InstallCandidateResult {
 	var coded codedInstallError
 	if errors.As(err, &coded) {
@@ -473,6 +477,7 @@ func mapInstallError(err error) *InstallCandidateResult {
 	return nil
 }
 
+// acknowledgeCandidate 向流程引擎确认候选已安装（失败仅记调试日志）。
 func acknowledgeCandidate(flowEngine *flow.SymphonyFlowEngine, recipeID string, version int) {
 	if flowEngine == nil {
 		return
@@ -485,6 +490,7 @@ func acknowledgeCandidate(flowEngine *flow.SymphonyFlowEngine, recipeID string, 
 	}
 }
 
+// mapStringValue 取 map 中指定键的字符串值。
 func mapStringValue(values map[string]any, key string) string {
 	if values == nil {
 		return ""
@@ -495,6 +501,7 @@ func mapStringValue(values map[string]any, key string) string {
 	return ""
 }
 
+// installedSkillFromMap 从 map 形态还原已安装技能。
 func installedSkillFromMap(installed map[string]any) *InstalledSkill {
 	if installed == nil {
 		return nil

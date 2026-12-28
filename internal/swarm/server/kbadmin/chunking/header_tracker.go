@@ -197,12 +197,14 @@ func extractSeparatorLine(header string) string {
 	return ""
 }
 
+// clearTableHeader 清除当前跟踪的表头，并标记表头已结束。
 func (ht *headerTracker) clearTableHeader() {
 	ht.endedHeaders[markdownTableHookPriority] = true
 	delete(ht.activeHeaders, markdownTableHookPriority)
 	delete(ht.pendingExtend, markdownTableHookPriority)
 }
 
+// endTableHeaderOnColumnMismatch 当新行与表头列数不一致时结束表头跟踪。
 func (ht *headerTracker) endTableHeaderOnColumnMismatch(split string) {
 	header, ok := ht.activeHeaders[markdownTableHookPriority]
 	if !ok {
@@ -216,11 +218,13 @@ func (ht *headerTracker) endTableHeaderOnColumnMismatch(split string) {
 	}
 }
 
+// splitEndsWithParagraphBreak 判断分块文本是否以空行（段落分隔）结尾。
 func splitEndsWithParagraphBreak(split string) bool {
 	trimmed := strings.TrimRight(split, " \t\r")
 	return strings.HasSuffix(trimmed, "\n\n") || strings.HasSuffix(trimmed, "\r\n\r\n")
 }
 
+// tableRowColumnCount 统计表格行的列数（按未转义竖线切分）。
 func tableRowColumnCount(line string) int {
 	line = strings.TrimSpace(line)
 	if !strings.HasPrefix(line, "|") {
@@ -257,6 +261,7 @@ func splitTableCells(line string) []string {
 	return append(parts, line[start:])
 }
 
+// firstTableRowColumnCount 返回文本中第一条表格行的列数。
 func firstTableRowColumnCount(text string) int {
 	for _, line := range strings.Split(text, "\n") {
 		line = strings.TrimSpace(line)
@@ -267,6 +272,7 @@ func firstTableRowColumnCount(text string) int {
 	return 0
 }
 
+// headerTableColumnCount 返回表头文本中第一行有效表格行的列数。
 func headerTableColumnCount(header string) int {
 	for _, line := range strings.Split(header, "\n") {
 		line = strings.TrimSpace(line)

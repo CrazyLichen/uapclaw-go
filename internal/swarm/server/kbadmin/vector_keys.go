@@ -74,6 +74,7 @@ func SourceIDIsGeneratedQuestion(chunkID, sourceID string) bool {
 	return len(sourceID) > len(chunkID)+1 && sourceID[:len(chunkID)+1] == chunkID+"-"
 }
 
+// strVal 取 map 中的字符串值（int 转字符串，其余返回空串）。
 func strVal(m map[string]any, k string) string {
 	if v, ok := m[k].(string); ok {
 		return v

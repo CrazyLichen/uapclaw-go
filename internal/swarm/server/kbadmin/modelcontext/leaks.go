@@ -62,6 +62,7 @@ func (r *Registry) LeakedIdentifiers(messages []Message) []IdentifierLeak {
 	return leaks
 }
 
+// appendLeak 提取文本中的标识符并追加到泄漏列表（已注册/未注册分类）。
 func (r *Registry) appendLeak(
 	leaks []IdentifierLeak, index int, role, toolName, field, text string,
 ) []IdentifierLeak {
@@ -125,6 +126,7 @@ func SummarizeLeaks(leaks []IdentifierLeak) string {
 	return strings.Join(lines, "; ")
 }
 
+// sampleIDs 将标识符列表格式化为最多 maxLeakSamples 个的采样串。
 func sampleIDs(ids []string) string {
 	if len(ids) == 0 {
 		return "[]"

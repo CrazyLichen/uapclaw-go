@@ -20,6 +20,7 @@ import (
 // stringError 简单 error 包装。
 type stringError struct{ msg string }
 
+// Error 返回错误消息。
 func (e *stringError) Error() string { return e.msg }
 
 // ──────────────────────────── 全局变量 ────────────────────────────
@@ -292,6 +293,7 @@ func lifecycleStringOf(m map[string]any, key string) string {
 	return ""
 }
 
+// lifecycleBoolOf 取 map 中布尔字段（缺失返回 false）。
 func lifecycleBoolOf(m map[string]any, key string) bool {
 	if v, ok := m[key].(bool); ok {
 		return v
@@ -299,6 +301,7 @@ func lifecycleBoolOf(m map[string]any, key string) bool {
 	return false
 }
 
+// lifecycleFirstNonEmpty 返回首个非空白字符串。
 func lifecycleFirstNonEmpty(values ...string) string {
 	for _, v := range values {
 		if strings.TrimSpace(v) != "" {
@@ -308,6 +311,7 @@ func lifecycleFirstNonEmpty(values ...string) string {
 	return ""
 }
 
+// lifecycleToString 将值转为字符串（非字符串返回空串）。
 func lifecycleToString(v any) string {
 	if s, ok := v.(string); ok {
 		return s

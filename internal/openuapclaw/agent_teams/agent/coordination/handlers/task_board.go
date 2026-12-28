@@ -44,14 +44,25 @@ type taskSummaryLike struct {
 	s *tools.TaskSummary
 }
 
+// TaskID 返回任务 ID。
 func (a taskSummaryLike) TaskID() string { return a.s.TaskID }
+
+// Status 返回任务状态。
 func (a taskSummaryLike) Status() string { return a.s.Status }
-func (a taskSummaryLike) Title() string  { return a.s.Title }
+
+// Title 返回任务标题。
+func (a taskSummaryLike) Title() string { return a.s.Title }
+
+// Content 返回任务正文（摘要视图不带正文）。
 func (a taskSummaryLike) Content() string {
 	// leader 行 with_content=false，正文不被消费；上游 summary 无正文列。
 	return ""
 }
+
+// Assignee 返回任务负责人。
 func (a taskSummaryLike) Assignee() string { return a.s.Assignee }
+
+// UpdatedAtMs 返回更新时间（摘要视图不带时间戳，恒为 nil）。
 func (a taskSummaryLike) UpdatedAtMs() *int64 {
 	// 上游 render_task_line 的 now_ms 由任务行 updated_at 计算；摘要视图未带
 	// 时间戳（list_tasks_with_deps 无该列），nil → FormatTimeContext 兜底。
@@ -63,16 +74,27 @@ type taskBaseLike struct {
 	t *database.TeamTaskBase
 }
 
-func (a taskBaseLike) TaskID() string  { return a.t.TaskID }
-func (a taskBaseLike) Status() string  { return a.t.Status }
-func (a taskBaseLike) Title() string   { return a.t.Title }
+// TaskID 返回任务 ID。
+func (a taskBaseLike) TaskID() string { return a.t.TaskID }
+
+// Status 返回任务状态。
+func (a taskBaseLike) Status() string { return a.t.Status }
+
+// Title 返回任务标题。
+func (a taskBaseLike) Title() string { return a.t.Title }
+
+// Content 返回任务正文。
 func (a taskBaseLike) Content() string { return a.t.Content }
+
+// Assignee 返回任务负责人（空值返回空串）。
 func (a taskBaseLike) Assignee() string {
 	if a.t.Assignee != nil {
 		return *a.t.Assignee
 	}
 	return ""
 }
+
+// UpdatedAtMs 返回更新时间（任务基类不带时间戳，恒为 nil）。
 func (a taskBaseLike) UpdatedAtMs() *int64 { return nil }
 
 // ──────────────────────────── 常量 ────────────────────────────

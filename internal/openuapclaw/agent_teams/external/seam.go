@@ -6,6 +6,7 @@ package external
 
 import "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/tools"
 
+// init 回填 tools 包消费的外部依赖函数（lazy import 注入）。
 func init() {
 	tools.SetExternalSeams(tools.ExternalSeams{
 		CLIAgentForProvider:              CLIAgentForProvider,

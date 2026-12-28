@@ -116,6 +116,7 @@ func ProjectSymphonyEvaluationCases(prepared *SymphonyGraphEvolutionInput) (case
 	return result
 }
 
+// fragmentSuccess 根据片段执行结果计算成功标记（成功 true、失败 false、其余 nil）。
 func fragmentSuccess(outcome string, fragmentError bool) *bool {
 	if fragmentError {
 		value := false
@@ -133,6 +134,7 @@ func fragmentSuccess(outcome string, fragmentError bool) *bool {
 	}
 }
 
+// evaluationCaseID 按轨迹/会话/片段/能力身份生成稳定的评估用例 ID。
 func evaluationCaseID(prepared *SymphonyGraphEvolutionInput, fragment SymphonyExecutionFragment, identity *CapabilityIdentity) string {
 	payload := map[string]any{
 		"trace_id":        fragment.TraceID,
@@ -146,6 +148,7 @@ func evaluationCaseID(prepared *SymphonyGraphEvolutionInput, fragment SymphonyEx
 	return "symphony_" + hex.EncodeToString(sum[:])[:32]
 }
 
+// sanitizeEvaluationMessages 对消息列表逐条脱敏。
 func sanitizeEvaluationMessages(messages []map[string]any) []map[string]any {
 	if len(messages) == 0 {
 		return []map[string]any{}
@@ -161,6 +164,7 @@ func sanitizeEvaluationMessages(messages []map[string]any) []map[string]any {
 	return out
 }
 
+// sanitizeEvaluationValue 递归脱敏值中的敏感字段（敏感键替换为 <redacted>）。
 func sanitizeEvaluationValue(value any) any {
 	switch typed := value.(type) {
 	case map[string]any:

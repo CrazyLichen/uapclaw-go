@@ -15,6 +15,7 @@ package main
 
 import "os"
 
+// main 运行进程入口并以其返回值作为退出码。
 func main() {
 	os.Exit(Execute())
 }

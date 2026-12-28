@@ -673,6 +673,7 @@ func readJSON(path string) (map[string]any, error) {
 	return payload, nil
 }
 
+// writeImmutableJSON 写入不可变 JSON（已存在且内容一致则跳过）。
 func writeImmutableJSON(path string, payload any) error {
 	if info, err := os.Stat(path); err == nil && !info.IsDir() {
 		existing, readErr := readJSON(path)
@@ -704,6 +705,7 @@ func writeImmutableJSON(path string, payload any) error {
 	return writeJSONAtomic(path, payload)
 }
 
+// writeJSONAtomic 先写临时文件再原子重命名写入 JSON。
 func writeJSONAtomic(path string, payload any) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
@@ -725,6 +727,7 @@ func writeJSONAtomic(path string, payload any) error {
 	return nil
 }
 
+// marshalIndentedNoEscape 以 Python 风格缩进 JSON 序列化（不转义 HTML 字符）。
 func marshalIndentedNoEscape(payload any) ([]byte, error) {
 	normalized, err := normalizeJSONValue(payload)
 	if err != nil {
@@ -797,6 +800,7 @@ func (s EdgeStats) toMap() map[string]any {
 	}
 }
 
+// writePythonJSON 按 Python json.dumps 风格递归写出 JSON。
 func writePythonJSON(builder *strings.Builder, value any, level int) error {
 	switch typed := value.(type) {
 	case map[string]any:
@@ -908,12 +912,14 @@ func writePythonJSON(builder *strings.Builder, value any, level int) error {
 	}
 }
 
+// writeIndent 写入指定层级的两空格缩进。
 func writeIndent(builder *strings.Builder, level int) {
 	for i := 0; i < level; i++ {
 		builder.WriteString("  ")
 	}
 }
 
+// randomHex 生成随机十六进制串（失败时退回时间戳）。
 func randomHex(byteCount int) string {
 	buffer := make([]byte, byteCount)
 	if _, err := rand.Read(buffer); err != nil {
@@ -922,6 +928,7 @@ func randomHex(byteCount int) string {
 	return hex.EncodeToString(buffer)
 }
 
+// boolToInt 将布尔值转为 0/1。
 func boolToInt(value bool) int {
 	if value {
 		return 1
@@ -929,6 +936,7 @@ func boolToInt(value bool) int {
 	return 0
 }
 
+// copyMap 浅拷贝 map。
 func copyMap(source map[string]any) map[string]any {
 	out := make(map[string]any, len(source))
 	for key, value := range source {

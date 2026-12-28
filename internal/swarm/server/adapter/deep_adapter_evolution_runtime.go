@@ -29,21 +29,32 @@ type deepAgentEvolutionConfigurable struct {
 	agent *harness.DeepAgent
 }
 
+// FindRailsByType 按类型查找已注册的 rail。
 func (w *deepAgentEvolutionConfigurable) FindRailsByType(railTypes ...reflect.Type) []agentinterfaces.AgentRail {
 	return w.agent.FindRailsByType(railTypes...)
 }
+
+// AddRail 向代理添加一个 rail。
 func (w *deepAgentEvolutionConfigurable) AddRail(rail agentinterfaces.AgentRail) {
 	w.agent.AddRail(rail)
 }
+
+// StripRailsByType 按类型移除 rail，返回移除数量。
 func (w *deepAgentEvolutionConfigurable) StripRailsByType(railTypes ...reflect.Type) int {
 	return w.agent.StripRailsByType(railTypes...)
 }
+
+// PendingRails 返回待注册的 rail 列表。
 func (w *deepAgentEvolutionConfigurable) PendingRails() []agentinterfaces.AgentRail {
 	return w.agent.PendingRails()
 }
+
+// RemovePendingRail 移除待注册的 rail。
 func (w *deepAgentEvolutionConfigurable) RemovePendingRail(rail agentinterfaces.AgentRail) {
 	w.agent.RemovePendingRail(rail)
 }
+
+// RegisterRail 注册一个 rail。
 func (w *deepAgentEvolutionConfigurable) RegisterRail(ctx context.Context, rail agentinterfaces.AgentRail) error {
 	return w.agent.RegisterRail(ctx, rail)
 }

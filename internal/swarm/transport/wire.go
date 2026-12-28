@@ -69,7 +69,7 @@ func buildServerPushWireWithResponseKind(msg map[string]any, responseKind string
 	e2aResp.ResponseKind = responseKind
 	e2aResp.EnsureTimestamp()
 
-	// Python: Provenance(converter, converted_at, details)
+	// 来源信息（Provenance，字段：转换器/转换时间/明细）
 	e2aResp.Provenance = e2a.E2AProvenance{
 		SourceProtocol: e2a.E2ASourceProtocolE2A,
 		Converter:      "uapclaw-go/internal/swarm/transport/wire:BuildServerPushWire",

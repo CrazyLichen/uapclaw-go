@@ -483,6 +483,14 @@ func rebuildToolInterruptionState(val any) *saschema.ToolInterruptionState {
 		logger.Warn(logComponent).Err(err).Msg("load: unmarshal persisted tool interruption state failed")
 		return nil
 	}
+	// 同一中断键（InterruptionKey）既可能存工具中断态 ToolInterruptionState，
+	// 也可能存工作流中断态 InterruptionState（两者在 Python 是不同类型的对象，
+	// 由 isinstance 区分）。后者没有 InterruptedTools 字段，JSON 往返后会被
+	// 解成空壳；若当作工具中断态返回，调用方会绕过
+	// loadInterruptionState 的恢复分支。形态不含该键即判定为「不是工具中断态」。
+	if raw.InterruptedTools == nil {
+		return nil
+	}
 	st := &saschema.ToolInterruptionState{
 		BaseInterruptionState: saschema.BaseInterruptionState{
 			AIMessage:     raw.AIMessage,

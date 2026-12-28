@@ -69,6 +69,7 @@ func (r *Registry) StreamDecoder() *StreamDecoder {
 	}
 }
 
+// RegisterChunk 注册一个可被模型引用的检索片段，返回模型句柄。
 func (r *Registry) RegisterChunk(ref ChunkReference) string {
 	if r == nil || r.sources == nil {
 		return ""
@@ -85,6 +86,7 @@ func (r *Registry) RegisterContextChunk(ref ChunkReference) string {
 	return r.sources.registerChunk(ref, false)
 }
 
+// RegisterDocument 注册文档 ID，返回模型句柄。
 func (r *Registry) RegisterDocument(id string) string {
 	if r == nil || r.sources == nil {
 		return ""
@@ -92,6 +94,7 @@ func (r *Registry) RegisterDocument(id string) string {
 	return r.sources.RegisterDocument(id)
 }
 
+// RegisterKnowledgeBase 注册知识库 ID，返回模型句柄。
 func (r *Registry) RegisterKnowledgeBase(id string) string {
 	if r == nil || r.sources == nil {
 		return ""
@@ -99,6 +102,7 @@ func (r *Registry) RegisterKnowledgeBase(id string) string {
 	return r.sources.RegisterKnowledgeBase(id)
 }
 
+// RegisterWeb 注册一个网页来源，返回模型句柄。
 func (r *Registry) RegisterWeb(rawURL, title string) string {
 	if r == nil || r.sources == nil {
 		return ""
@@ -106,6 +110,7 @@ func (r *Registry) RegisterWeb(rawURL, title string) string {
 	return r.sources.RegisterWeb(rawURL, title)
 }
 
+// RegisterSearchResults 批量注册检索结果来源。
 func (r *Registry) RegisterSearchResults(results []*SearchResult) {
 	if r == nil || r.sources == nil {
 		return
@@ -113,6 +118,7 @@ func (r *Registry) RegisterSearchResults(results []*SearchResult) {
 	r.sources.RegisterSearchResults(results)
 }
 
+// ChunkHandle 将片段 ID 转为模型句柄（未注册返回空串）。
 func (r *Registry) ChunkHandle(id string) string {
 	if r == nil || r.sources == nil {
 		return ""

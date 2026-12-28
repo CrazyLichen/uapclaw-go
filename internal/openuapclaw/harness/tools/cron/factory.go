@@ -277,10 +277,12 @@ func makeLegacyTool[I any](
 	return invokeFn
 }
 
+// registerCardProperties 按函数指针登记工具卡属性。
 func registerCardProperties(fn any, properties map[string]any) {
 	cardPropertyRegistry[reflect.ValueOf(fn).Pointer()] = properties
 }
 
+// cardPropertiesOf 读取已登记的工具卡属性。
 func cardPropertiesOf(fn any) (map[string]any, bool) {
 	properties, ok := cardPropertyRegistry[reflect.ValueOf(fn).Pointer()]
 	return properties, ok

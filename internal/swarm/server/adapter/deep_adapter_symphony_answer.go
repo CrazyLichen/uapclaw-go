@@ -103,6 +103,7 @@ func (d *DeepAdapter) handleSymphonyExperienceAnswer(ctx context.Context, reques
 	return result
 }
 
+// evolutionMetaFromParams 从参数中提取演化元数据（优先 evolution_meta，其次 _evolution_meta）。
 func evolutionMetaFromParams(params map[string]any) map[string]any {
 	if params == nil {
 		return map[string]any{}
@@ -119,10 +120,12 @@ func evolutionMetaFromParams(params map[string]any) map[string]any {
 	return map[string]any{}
 }
 
+// containsClientArtifactField 判断参数顶层是否含客户端产物字段。
 func containsClientArtifactField(params map[string]any) bool {
 	return containsArtifactValue(params, true)
 }
 
+// containsArtifactValue 递归判断值中是否含禁止出现的产物字段（顶层跳过允许的传输上下文键）。
 func containsArtifactValue(value any, topLevel bool) bool {
 	switch typed := value.(type) {
 	case map[string]any:
@@ -151,6 +154,7 @@ func containsArtifactValue(value any, topLevel bool) bool {
 	return false
 }
 
+// answersSelectOption 判断审批答案是否选择了给定标签之一（忽略大小写与空白）。
 func answersSelectOption(answers []ApprovalAnswer, labels []string) bool {
 	normalized := make(map[string]bool, len(labels))
 	for _, label := range labels {
@@ -166,6 +170,7 @@ func answersSelectOption(answers []ApprovalAnswer, labels []string) bool {
 	return false
 }
 
+// toStringSymphony 把任意值转为字符串（nil 返回空串）。
 func toStringSymphony(value any) string {
 	if value == nil {
 		return ""

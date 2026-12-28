@@ -213,16 +213,19 @@ func renderRecallContent(result map[string]any, language string) string {
 	return strings.Join(parts, "")
 }
 
+// stringField 取 map 中的字符串字段（缺失返回空串）。
 func stringField(m map[string]any, key string) string {
 	v, _ := m[key].(string)
 	return v
 }
 
+// floatField 取 map 中的 float64 字段（缺失返回 0）。
 func floatField(m map[string]any, key string) float64 {
 	v, _ := m[key].(float64)
 	return v
 }
 
+// orDash 来源为空时返回按语言本地化的占位描述。
 func orDash(source string, language string) string {
 	if source == "" {
 		if language == "en" {

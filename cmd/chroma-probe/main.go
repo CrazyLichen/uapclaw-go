@@ -16,6 +16,7 @@ func step(format string, args ...any) {
 	_ = os.Stdout.Sync()
 }
 
+// main 运行 chroma 探针并打印各阶段状态。
 func main() {
 	ctx := context.Background()
 	mode := "emb"

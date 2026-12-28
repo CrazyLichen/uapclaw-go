@@ -705,6 +705,7 @@ func validateGraphContract(value *GraphEvolutionInput) error {
 	return nil
 }
 
+// validateExecutionNodeMetadata 校验执行节点元数据字段集合。
 func validateExecutionNodeMetadata(metadata map[string]any, label string) error {
 	if metadata == nil {
 		return fmt.Errorf("execution_graph node metadata must be an object")
@@ -743,6 +744,7 @@ func validateExecutionNodeMetadata(metadata map[string]any, label string) error 
 	return nil
 }
 
+// validateCapabilityPort 校验能力端口对象字段集合。
 func validateCapabilityPort(value any) error {
 	port, ok := value.(map[string]any)
 	if !ok {
@@ -773,6 +775,7 @@ func validateCapabilityPort(value any) error {
 	return nil
 }
 
+// validContractText 判断文本为合法合约文本（非空、首尾无空白、无控制字符）。
 func validContractText(value any) bool {
 	text, ok := value.(string)
 	if !ok || text == "" || text != strings.TrimSpace(text) {
@@ -786,6 +789,7 @@ func validContractText(value any) bool {
 	return utf8.ValidString(text)
 }
 
+// firstAliasValue 返回主/备别名字段中第一个非 nil 的值。
 func firstAliasValue(primary, fallback *string, name string) (string, error) {
 	if primary != nil {
 		return *primary, nil
@@ -811,6 +815,7 @@ func decodeStrictJSON(data []byte, target any) error {
 	return nil
 }
 
+// nonEmptyStringSlice 校验并规范化字符串列表（空切片视为空列表）。
 func nonEmptyStringSlice(field string, values []string) ([]string, error) {
 	if values == nil {
 		return []string{}, nil
@@ -826,6 +831,7 @@ func nonEmptyStringSlice(field string, values []string) ([]string, error) {
 	return out, nil
 }
 
+// isEvidenceStrength 判断证据强度取值是否合法。
 func isEvidenceStrength(value EvidenceStrength) bool {
 	switch value {
 	case EvidenceStrengthStrong, EvidenceStrengthWeak, EvidenceStrengthNone:
@@ -834,6 +840,7 @@ func isEvidenceStrength(value EvidenceStrength) bool {
 	return false
 }
 
+// isTaskOutcomeLabel 判断任务结果标签取值是否合法。
 func isTaskOutcomeLabel(value TaskOutcomeLabel) bool {
 	switch value {
 	case TaskOutcomeVerifiedSuccess, TaskOutcomeVerifiedFailure, TaskOutcomePartial, TaskOutcomeCancelled, TaskOutcomeUnknown:
@@ -842,6 +849,7 @@ func isTaskOutcomeLabel(value TaskOutcomeLabel) bool {
 	return false
 }
 
+// isFailureDomain 判断失败域取值是否合法。
 func isFailureDomain(value FailureDomain) bool {
 	switch value {
 	case FailureDomainOrchestration, FailureDomainSkillInput, FailureDomainSkillLogic, FailureDomainPermission,
@@ -851,6 +859,7 @@ func isFailureDomain(value FailureDomain) bool {
 	return false
 }
 
+// sortedStrings 对字符串切片做原地插入排序并返回。
 func sortedStrings(values []string) []string {
 	for i := 1; i < len(values); i++ {
 		for j := i; j > 0 && values[j] < values[j-1]; j-- {

@@ -795,6 +795,7 @@ func anyValue(value any, coldStart bool) any {
 	return value
 }
 
+// mapsToAny 将 map 切片转为 []any。
 func mapsToAny(maps []map[string]any) []any {
 	if maps == nil {
 		return []any{}
@@ -806,6 +807,7 @@ func mapsToAny(maps []map[string]any) []any {
 	return out
 }
 
+// anyToMaps 将 []any 转为 map 切片（跳过非 map 元素）。
 func anyToMaps(value any) []map[string]any {
 	list, ok := value.([]any)
 	if !ok {
@@ -835,6 +837,7 @@ func anyToLocatorSlices(value any) [][]any {
 	return out
 }
 
+// anyToStrings 将 []any 转为字符串切片（跳过非字符串元素）。
 func anyToStrings(value any) []string {
 	list, ok := value.([]any)
 	if !ok {
@@ -849,6 +852,7 @@ func anyToStrings(value any) []string {
 	return out
 }
 
+// anyValueMapOfMaps 将 map[string]map[string]any 浅拷贝为 map[string]any。
 func anyValueMapOfMaps(m map[string]map[string]any) map[string]any {
 	out := make(map[string]any, len(m))
 	for k, v := range m {
@@ -857,6 +861,7 @@ func anyValueMapOfMaps(m map[string]map[string]any) map[string]any {
 	return out
 }
 
+// mapKeysOfSet 返回集合的全部键。
 func mapKeysOfSet(set map[string]struct{}) []string {
 	out := make([]string, 0, len(set))
 	for k := range set {
@@ -882,6 +887,7 @@ func exactKeys(m map[string]any, keys []string) bool {
 	return true
 }
 
+// intOf 将值转为 int（支持 int 与 float64，其余返回 0）。
 func intOf(value any) int {
 	switch v := value.(type) {
 	case int:
@@ -893,6 +899,7 @@ func intOf(value any) int {
 	}
 }
 
+// intMapsEqual 判断两个 int map 的键值是否完全一致。
 func intMapsEqual(got, expected map[string]int) bool {
 	if len(got) != len(expected) {
 		return false
@@ -926,6 +933,7 @@ func anySliceEqual(a, b any) bool {
 	return true
 }
 
+// anyScalarEqual 比较两个标量值是否相等。
 func anyScalarEqual(a, b any) bool {
 	switch av := a.(type) {
 	case string:

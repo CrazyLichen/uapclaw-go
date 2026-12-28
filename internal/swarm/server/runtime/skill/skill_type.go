@@ -65,6 +65,7 @@ func frontmatterKindIsSwarm(skillDir string) bool {
 	return swarmSkillKinds[readFrontmatterKind(skillDir)]
 }
 
+// readFrontmatterKind 读取技能 SKILL.md 的 YAML frontmatter 中的 kind 字段。
 func readFrontmatterKind(skillDir string) string {
 	var skillMD string
 	for _, name := range []string{"SKILL.md", "skill.md"} {
@@ -114,6 +115,7 @@ func readFrontmatterKind(skillDir string) string {
 	return ""
 }
 
+// anyToStringForType 把 YAML 值转为字符串（仅支持字符串，其余返回空串）。
 func anyToStringForType(value any) string {
 	if value == nil {
 		return ""
@@ -124,6 +126,7 @@ func anyToStringForType(value any) string {
 	return ""
 }
 
+// hasMultimediaAsset 判断技能目录（含归档）中是否存在多媒体资源文件。
 func hasMultimediaAsset(skillDir string) bool {
 	archive := filepath.Join(skillDir, archiveDirname)
 	archiveResolved, _ := filepath.Abs(archive)
