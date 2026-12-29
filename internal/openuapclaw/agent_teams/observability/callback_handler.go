@@ -1394,45 +1394,14 @@ func jsonCompatible(value any, depth int, seen map[uintptr]bool) any {
 		}
 		return result
 	default:
-		// 具名切片/数组/字符串键 map（如 tool_calls 的 []map[string]any）按 JSON
-		// 结构递归展开，不落入字符串化：Python _json_compatible 对 list/tuple/dict
-		// 恒保留结构；Go 侧仅断言 []any/map[string]any 会把 typed slice 变成
-		// fmt.Sprint 文本（真实服务 TTSE 链 CountToolCalls=0 根因）。
-		rv := reflect.ValueOf(value)
-		switch rv.Kind() {
-		case reflect.Slice, reflect.Array:
-			if rv.Kind() == reflect.Slice && rv.IsNil() {
-				return nil
-			}
-			key := rv.Pointer()
-			if rv.Kind() == reflect.Slice && key != 0 {
-				if seen[key] {
-					return fmt.Sprintf("<recursive:%T>", value)
-				}
-				seen[key] = true
-				defer delete(seen, key)
-			}
-			result := make([]any, 0, rv.Len())
-			for i := 0; i < rv.Len(); i++ {
-				result = append(result, jsonCompatible(rv.Index(i).Interface(), depth+1, seen))
-			}
-			return result
-		case reflect.Map:
-			if rv.Type().Key().Kind() == reflect.String {
-				key := rv.Pointer()
-				if key != 0 {
-					if seen[key] {
-						return fmt.Sprintf("<recursive:%T>", value)
-					}
-					seen[key] = true
-					defer delete(seen, key)
-				}
-				normalized := make(map[string]any, rv.Len())
-				iter := rv.MapRange()
-				for iter.Next() {
-					normalized[controlledString(iter.Key().String())] = jsonCompatible(iter.Value().Interface(), depth+1, seen)
-				}
-				return normalized
+		// 具名切片/数组/字符串键 map/结构体（如 tool_calls 的 []map[string]any、
+		// 带 json tag 的模型结构）统一走标准 JSON 编码再递归归一：等价于
+		// trajectory.toJsonCompatible 的兜底，json tag 自动生效；失败回落
+		// controlledString，不再用反射枚举具体类型。
+		if raw, err := json.Marshal(value); err == nil {
+			var decoded any
+			if json.Unmarshal(raw, &decoded) == nil {
+				return jsonCompatible(decoded, depth+1, seen)
 			}
 		}
 		return controlledString(value)

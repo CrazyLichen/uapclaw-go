@@ -137,6 +137,7 @@ func newTestTracerOnly(t *testing.T) trace.Tracer {
 
 // TestJSONCompatible_TypedToolCallsSliceKeepsStructure 验证 []map[string]any 形态
 // 的 tool_calls 不被字符串化（真实服务 TTSE 写路径 CountToolCalls=0 根因回归）。
+// default 分支走 encoding/json：具名切片/结构体按 JSON 形态展开，json tag 生效。
 func TestJSONCompatible_TypedToolCallsSliceKeepsStructure(t *testing.T) {
 	toolCalls := []map[string]any{{
 		"id":   "call_1",
@@ -167,5 +168,18 @@ func TestJSONCompatible_TypedToolCallsSliceKeepsStructure(t *testing.T) {
 	arr := jsonCompatible([]string{"a", "b"}, 0, map[uintptr]bool{})
 	if list, ok := arr.([]any); !ok || len(list) != 2 {
 		t.Fatalf("[]string 应保持列表: %T %#v", arr, arr)
+	}
+	// 结构体走 encoding/json，json tag 生效且被忽略字段不出现。
+	type taggedValue struct {
+		Name    string `json:"name"`
+		Ignored string `json:"-"`
+	}
+	tagged := jsonCompatible(taggedValue{Name: "n", Ignored: "x"}, 0, map[uintptr]bool{})
+	tm, ok := tagged.(map[string]any)
+	if !ok || tm["name"] != "n" {
+		t.Fatalf("结构体 json tag 归一异常: %T %#v", tagged, tagged)
+	}
+	if _, exists := tm["Ignored"]; exists {
+		t.Fatalf("json 忽略字段不应出现: %#v", tm)
 	}
 }

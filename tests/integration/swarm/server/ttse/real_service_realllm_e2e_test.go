@@ -411,23 +411,20 @@ func (s *TTSERailRealServiceSuite) TestB_真实服务写路径与目录产物() 
 	catalogPath := filepath.Join(s.workspaceDir, ".ttse", "work", "CATALOG.md")
 	indexPath := filepath.Join(s.workspaceDir, ".ttse", "work", "index.json")
 	deadline := time.Now().Add(150 * time.Second)
-	var lastLog string
 	for time.Now().Before(deadline) {
-		if _, err := os.Stat(catalogPath); err == nil {
-			break
-		}
-		lastLog = s.readAppLog()
-		if strings.Contains(lastLog, "[TTSERail] induce() done") || strings.Contains(lastLog, "induce() done") {
-			// 再等目录投影落盘。
-			time.Sleep(500 * time.Millisecond)
+		_, catalogErr := os.Stat(catalogPath)
+		_, indexErr := os.Stat(indexPath)
+		if catalogErr == nil && indexErr == nil {
 			break
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
 	_, err := os.Stat(catalogPath)
 	require.NoError(s.T(), err, "真实服务写路径应生成 CATALOG.md；app log=%s", s.readAppLog())
+	_, err = os.Stat(indexPath)
+	require.NoError(s.T(), err, "真实服务写路径应生成 index.json；app log=%s", s.readAppLog())
 	rawIndex, err := os.ReadFile(indexPath)
-	require.NoError(s.T(), err, "真实服务写路径应生成 index.json")
+	require.NoError(s.T(), err)
 	var index map[string]any
 	require.NoError(s.T(), json.Unmarshal(rawIndex, &index), "index.json 应为合法 JSON")
 	logText := s.readAppLog()
