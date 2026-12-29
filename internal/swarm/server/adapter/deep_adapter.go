@@ -1750,6 +1750,10 @@ func (d *DeepAdapter) ProcessMessageImpl(ctx context.Context, req *schema.AgentR
 //	Python: 20. except asyncio.CancelledError: ...
 //	Python: 21. finally: 清理
 func (d *DeepAdapter) ProcessMessageStreamImpl(ctx context.Context, req *schema.AgentRequest, inputs map[string]any) (<-chan *schema.AgentResponseChunk, error) {
+	// 输入边界时间戳：捕获在本轮流式处理入口（chat.output_phase.input_timestamp）。
+	// Python: interface_deep.py:19104 input_timestamp_ms = time.time() * 1000
+	streamInputTimestampMs := float64(time.Now().UnixMilli())
+
 	// 步骤 0: 根分流
 	// Python: process_message_stream_impl :18963 → _get_session_adapter_for_request
 	if !d.isSessionScoped {
@@ -2113,10 +2117,6 @@ func (d *DeepAdapter) ProcessMessageStreamImpl(ctx context.Context, req *schema.
 		return ch, nil
 	}
 
-	// 输入边界时间戳：捕获在本轮流式处理入口（chat.output_phase.input_timestamp）。
-	// Python: interface_deep.py:19104 input_timestamp_ms = time.time() * 1000
-	streamInputTimestampMs := float64(time.Now().UnixMilli())
-
 	// goroutine 从 rawCh 读取，parseStreamChunk 转换，写入 outCh
 	outCh := make(chan *schema.AgentResponseChunk, 64)
 
@@ -2163,6 +2163,7 @@ func (d *DeepAdapter) ProcessMessageStreamImpl(ctx context.Context, req *schema.
 		// usage 累加器 / askUser 去重集合 / has_streamed_content / 累积文本与推理。
 		st := newStreamParseState()
 		streamGate := newSessionOutputStreamGate(req.RequestID, d.sessionInputGuard)
+		emptyRunGuardArmed := false
 		emitChunk := func(payload map[string]any) {
 			if payload == nil {
 				return
@@ -2362,6 +2363,43 @@ func (d *DeepAdapter) ProcessMessageStreamImpl(ctx context.Context, req *schema.
 				"event_type": "chat.final",
 				"content":    text,
 			})
+		}
+
+		// 空 LLM 运行守卫（Issue #1447）：本轮消耗 0 token、无 assistant/tool 输出、
+		// 无错误、无取消/交互挂起/Goal 活跃/中止请求时，说明模型根本没被调用。
+		// Python: interface_deep.py:20463 _detect_empty_llm_run
+		streamConsumerCancelled := ctx.Err() != nil
+		railAborted := d.streamEventRail != nil && d.streamEventRail.IsAbortRequested(sessionID)
+		emptyLLMRun := isEmptyLLMRun(st, streamGate, status, streamConsumerCancelled,
+			d.goalRecordIsActive(), d.hasActiveGoalRound(), railAborted)
+		if emptyLLMRun {
+			emptyRunGuardArmed = true
+			logger.Warn(logComponent).
+				Str("event_type", "empty_llm_run").
+				Str("session_id", sessionID).
+				Str("request_id", req.RequestID).
+				Msg("0-token empty run: LLM was never called and nothing was streamed")
+			// Python yield 直发，不经 note_chat_payload（无相位盖章）
+			outCh <- schema.NewAgentResponseChunk(req.RequestID, req.ChannelID, map[string]any{
+				"event_type": "chat.error",
+				"error":      "会话状态异常：本轮请求未调用模型且无任何输出，该会话可能已损坏，请新建会话重试。",
+				"error_type": "EmptyLLMRun",
+			})
+		}
+
+		// 流末尾兜底 chat.final：pause→clear 等取消路径正常结束但没有模型 final，
+		// 需补一帧让前端停止流式；带 streamEnd=true 保证不被 pending steer 抑制。
+		// Python: interface_deep.py:20500 _should_emit_stream_end_chat_final
+		if streamGate.shouldEmitStreamEndChatFinal(emptyRunGuardArmed, d.goalRecordIsActive(),
+			status == "error", streamConsumerCancelled) {
+			synthetic := streamGate.noteChatPayload(map[string]any{
+				"event_type": "chat.final",
+				"content":    "",
+			}, true)
+			// 正文在 noteChatPayload 之后回填：避免消费 steering_generation_start
+			// （对齐 Python interface_deep.py:20509-20514）。
+			synthetic["content"] = strings.Join(streamGate.visibleAnswerDeltas, "")
+			outCh <- schema.NewAgentResponseChunk(req.RequestID, req.ChannelID, synthetic)
 		}
 
 		// 用量摘要

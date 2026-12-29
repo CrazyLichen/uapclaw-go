@@ -552,6 +552,8 @@ func (uc *UapClawSwarm) runMessageStreamDirect(ctx context.Context, request *sch
 		defer close(resultCh)
 		var finalAnswerContent string
 		var finalAnswerChunks []string
+		recorder := newStreamHistoryRecorder(sessionID, request, streamRequestMode(request))
+		defer recorder.finish()
 
 		// 顺序消费 outCh 直至关闭（对齐 Python 异步队列 + 哨兵的顺序语义：
 		// 每个 chunk 都完整经过 history 记录与 finalAnswer 收集，不存在跳过路径）
@@ -564,27 +566,9 @@ func (uc *UapClawSwarm) runMessageStreamDirect(ctx context.Context, request *sch
 					if eventType == "chat.error" && utils.Canceled(ctx) {
 						continue
 					}
-					switch eventType {
-					case "chat.input_received":
-						// 补充输入用户记录由输入边界事件落盘（Python interface.py:4677
-						// _persist_input_boundary）；不作为 assistant 事件记录。
-						uc.recordStreamInputBoundaryHistory(sessionID, request, payload)
-					case "chat.output_phase":
-						// 相位边界标记只下发前端做气泡分段，不落 assistant 历史
-						// （Python interface.py:5035-5053）。
-					default:
-						if shouldRecordHistory(eventType) {
-							// Python: 补传 mode
-							streamMode := streamRequestMode(request)
-							// Python: extra_fields = payload 去掉 event_type/content 后的全部字段
-							// （对齐 interface.py:1063/1102；team.message 额外展平 event 子字段）
-							extraFields := payloadExtras(payload)
-							extraFields = mergeTeamEventExtras(extraFields, payload)
-							session.AppendHistoryRecord(sessionID, request.RequestID, request.ChannelID,
-								"assistant", extractChunkContent(payload), float64(time.Now().UnixMilli())/1000,
-								eventType, extraFields, nil, streamMode)
-						}
-					}
+					// 历史缓冲记录器（Python interface.py process_message_stream 消费段）：
+					// 聚合 delta/reasoning、处理输入/输出相位与边界冲刷、落盘各事件。
+					recorder.handlePayload(payload)
 					// Python: context_compression_state 事件写入 compact history
 					if eventType == "context_compression_state" {
 						compMode := ""
@@ -1340,41 +1324,6 @@ func streamRequestMode(request *schema.AgentRequest) string {
 		}
 	}
 	return "unknown"
-}
-
-// recordStreamInputBoundaryHistory 把 chat.input_received 边界记为 user 历史。
-// Python: interface.py:4677-4706 _persist_input_boundary
-func (uc *UapClawSwarm) recordStreamInputBoundaryHistory(
-	sessionID string, request *schema.AgentRequest, payload map[string]any,
-) {
-	inputRequestID, _ := payload["input_request_id"].(string)
-	if inputRequestID == "" {
-		inputRequestID = request.RequestID
-	}
-	content, _ := payload["content"].(string)
-	timestamp := float64(time.Now().UnixMilli()) / 1000
-	switch raw := payload["timestamp"].(type) {
-	case float64:
-		if raw > 0 {
-			timestamp = raw / 1000
-		}
-	case int64:
-		if raw > 0 {
-			timestamp = float64(raw) / 1000
-		}
-	case int:
-		if raw > 0 {
-			timestamp = float64(raw) / 1000
-		}
-	}
-	extra := map[string]any{"is_supplemental_input": true}
-	for _, key := range []string{"message_origin", "session_message_id", "cross_session", "media_items", "output_order"} {
-		if v, ok := payload[key]; ok && v != nil {
-			extra[key] = v
-		}
-	}
-	session.AppendHistoryRecord(sessionID, inputRequestID, request.ChannelID,
-		"user", content, timestamp, "", extra, nil, streamRequestMode(request))
 }
 
 // shouldRecordHistory 判断 event_type 是否需要记录到 history。

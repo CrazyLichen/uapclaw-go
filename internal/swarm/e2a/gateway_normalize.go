@@ -10,6 +10,19 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 )
 
+// e2aChatDeltaPassthroughKeys chat.delta 经 E2A 线传输时保留的字段
+// （对齐 Python openjiuwen_protocol.gateway_normalize 与 Web 通道字段契约）。
+var e2aChatDeltaPassthroughKeys = []string{
+	"role", "member_name", "member_action", "source_channel", "user_id", "display_name",
+	"request_id", "turn_request_id", "execution_id", "final_mode", "segment_id",
+	"output_phase_id", "output_suppressed", "output_order", "timestamp",
+	"steering_generation_start", "delivery_reconciled", "delivery_reconciliation_pending",
+	"message_origin", "session_message_id", "cross_session",
+	"team_name", "team_id",
+	"source", "proactive_type", "proactive_target", "proactive_rec_id", "automation",
+	"agent_template_name", "cron_session_stream",
+}
+
 // ──────────────────────────── 结构体 ────────────────────────────
 
 type responseNormConfig struct {
@@ -474,8 +487,9 @@ func E2AResponseFromAgentChunk(chunk *schema.AgentResponseChunk, responseID stri
 			"event_type":        eventType,
 			"source_chunk_type": sct,
 		}
-		// 保留 team-member 归属字段供前端显示
-		for _, key := range []string{"role", "member_name"} {
+		// 保留相位/顺序/抑制/跨会话/proactive/team 等透传字段（对齐 Python
+		// gateway_normalize 与 Web _build_event_payload 的外部可见字段契约）
+		for _, key := range e2aChatDeltaPassthroughKeys {
 			if v, ok := pl[key]; ok {
 				bodyChunk[key] = v
 			}
@@ -659,8 +673,8 @@ func E2AResponseToAgentChunk(e2a *E2AResponse) (*schema.AgentResponseChunk, erro
 			if sct != nil {
 				pl["source_chunk_type"] = sct
 			}
-			// 保留 team-member 归属字段供前端显示
-			for _, key := range []string{"role", "member_name"} {
+			// 还原 chat.delta 透传字段（相位/顺序/抑制/跨会话/proactive/team）
+			for _, key := range e2aChatDeltaPassthroughKeys {
 				if v, ok := body[key]; ok {
 					pl[key] = v
 				}

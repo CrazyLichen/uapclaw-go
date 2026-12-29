@@ -1064,3 +1064,60 @@ func TestWithFieldTimestamp(t *testing.T) {
 		t.Error("WithFieldTimestamp 应设置 timestamp=1.5")
 	}
 }
+
+// TestE2AChatDelta_相位与透传字段往返 对齐 Python
+// test_phase_boundary_and_order_survive_both_wire_conversions：
+// chat.delta 经 E2A 正反转换后 output_phase_id/output_suppressed/output_order/
+// timestamp/steering_generation_start/跨会话/proactive 字段不丢失。
+func TestE2AChatDelta_相位与透传字段往返(t *testing.T) {
+	fields := map[string]any{
+		"output_phase_id":           "phase-1",
+		"output_suppressed":         true,
+		"output_order":              map[string]any{"request_id": "req-origin", "sequence": float64(42)},
+		"timestamp":                 float64(1800000000042),
+		"steering_generation_start": true,
+		"turn_request_id":           "turn-A",
+		"message_origin":            "cross_session_agent",
+		"session_message_id":        "sm-A",
+		"cross_session":             map[string]any{"message_id": "sm-A"},
+		"source":                    "proactive_recommendation",
+		"proactive_type":            "skill_recommend",
+		"proactive_target":          "docx-pro",
+		"proactive_rec_id":          "rec-1",
+		"team_name":                 "team-a",
+		"team_id":                   "tid-1",
+	}
+	payload := map[string]any{"event_type": "chat.delta", "content": "增量文本"}
+	for k, v := range fields {
+		payload[k] = v
+	}
+	chunk := schema.NewAgentResponseChunk("req-origin", "web", payload)
+	wire := E2AResponseFromAgentChunk(chunk, "req-origin", 1, true)
+	restored, err := E2AResponseToAgentChunk(wire)
+	if err != nil {
+		t.Fatalf("还原 chunk 失败: %v", err)
+	}
+	if restored.Payload["event_type"] != "chat.delta" || restored.Payload["content"] != "增量文本" {
+		t.Fatalf("基础字段不符: %+v", restored.Payload)
+	}
+	for key, want := range fields {
+		got, exists := restored.Payload[key]
+		if !exists {
+			t.Errorf("chat.delta 线往返丢失字段 %s", key)
+			continue
+		}
+		if gotJSON, wantJSON := mustJSONString(t, got), mustJSONString(t, want); gotJSON != wantJSON {
+			t.Errorf("字段 %s 不一致: got=%s want=%s", key, gotJSON, wantJSON)
+		}
+	}
+}
+
+// mustJSONString 序列化值便于跨类型比较（JSON 数字统一 float64）。
+func mustJSONString(t *testing.T, v any) string {
+	t.Helper()
+	data, err := json.Marshal(v)
+	if err != nil {
+		t.Fatalf("json marshal 失败: %v", err)
+	}
+	return string(data)
+}

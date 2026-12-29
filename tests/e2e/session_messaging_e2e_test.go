@@ -10,7 +10,9 @@
 //  3. 会话补充输入（steer）：活跃轮插话（runtime.accepted input_boundary=stream）
 //     与空闲分流（input_delivery=chat）；
 //  4. 团队暂停收尾链：chat.interrupt intent=pause → 真实 TeamManager →
-//     chat.processing_status is_complete=true 出站帧。
+//     chat.processing_status is_complete=true 出站帧；
+//  5. 普通对话相位/历史缓冲：output_phase 首帧与 chat.* 盖章、stable/
+//     output_order/timestamp 透传、历史聚合（无原始 delta/output_phase 记录）。
 //
 // 运行方式（需真实 Key，不入库）：
 //
@@ -261,6 +263,8 @@ func (s *SessionMessagingE2ESuite) Test03_会话补充输入steer() {
 		finalText         string
 		inputBoundarySeen bool
 		appliedPhaseSeen  bool
+		inputPayload      map[string]any
+		appliedPhaseBody  map[string]any
 	)
 	deadline := time.Now().Add(4 * time.Minute)
 	for time.Now().Before(deadline) && !finalSeen {
@@ -295,6 +299,7 @@ func (s *SessionMessagingE2ESuite) Test03_会话补充输入steer() {
 				payload, _ := frame["payload"].(map[string]any)
 				if got, _ := payload["input_request_id"].(string); got == steerReqID {
 					inputBoundarySeen = true
+					inputPayload = payload
 					s.T().Logf("steer input_received: req=%s content=%q", got, payload["content"])
 				}
 			case "chat.output_phase":
@@ -303,6 +308,7 @@ func (s *SessionMessagingE2ESuite) Test03_会话补充输入steer() {
 				for _, id := range ids {
 					if id == steerReqID {
 						appliedPhaseSeen = true
+						appliedPhaseBody = payload
 						s.T().Logf("steer output_phase applied: phase=%v ids=%v", payload["output_phase_id"], ids)
 					}
 				}
@@ -326,6 +332,53 @@ func (s *SessionMessagingE2ESuite) Test03_会话补充输入steer() {
 	s.Require().True(inputBoundarySeen, "活跃轮 steer 应收到 chat.input_received 输入边界帧")
 	s.Require().True(appliedPhaseSeen, "steer 被下一轮模型调用消费时应出现带 applied_input_ids 的 chat.output_phase 帧")
 	s.Require().True(activeTokenSeen, "最终输出应吸收 steer 令牌；final=%q", finalText)
+	// 输入边界帧字段：content + 相位盖章（output_phase_id/output_order/timestamp）
+	s.Require().NotEmpty(payloadStringMap(inputPayload, "content"), "input_received 应带用户补充正文")
+	s.Require().NotEmpty(payloadStringMap(inputPayload, "output_phase_id"), "input_received 应带当前输出相位 id")
+	s.Require().NotNil(inputPayload["output_order"], "input_received 应带 output_order")
+	if _, ok := inputPayload["timestamp"].(float64); !ok {
+		s.T().Errorf("input_received 应带毫秒 timestamp，实际 %#v", inputPayload["timestamp"])
+	}
+	s.Require().NotEmpty(payloadStringMap(appliedPhaseBody, "output_phase_id"), "applied output_phase 应带 output_phase_id")
+	if ts, ok := appliedPhaseBody["input_timestamp"].(float64); !ok || ts <= 0 {
+		s.T().Errorf("chat.output_phase 应带正整数 input_timestamp，实际 %#v", appliedPhaseBody["input_timestamp"])
+	}
+	// 真实服务历史落盘：补充输入 user 记录 + 聚合后的 chat.final
+	historyMsgs := s.readHistoryViaGet(sessionID)
+	supplementFound := false
+	finalWithToken := false
+	rawDeltaRecord := false
+	for _, msg := range historyMsgs {
+		et, _ := msg["event_type"].(string)
+		if et == "chat.delta" {
+			rawDeltaRecord = true
+		}
+		if role, _ := msg["role"].(string); role == "user" {
+			if rid, _ := msg["request_id"].(string); rid == steerReqID {
+				supplementFound = true
+				if v, _ := msg["is_supplemental_input"].(bool); !v {
+					s.T().Errorf("补充输入历史记录应标 is_supplemental_input=true: %#v", msg)
+				}
+				if _, ok := msg["output_order"].(map[string]any); !ok {
+					s.T().Errorf("补充输入历史记录应带 output_order: %#v", msg)
+				}
+			}
+		}
+		if et == "chat.final" {
+			if content, _ := msg["content"].(string); strings.Contains(content, activeToken) {
+				finalWithToken = true
+				if phase, _ := msg["output_phase_id"].(string); phase == "" {
+					s.T().Errorf("历史 chat.final 应保留 output_phase_id: %#v", msg)
+				}
+				if _, ok := msg["completed_at"].(float64); !ok {
+					s.T().Errorf("历史 chat.final 应带 completed_at（毫秒流时间换算秒）: %#v", msg)
+				}
+			}
+		}
+	}
+	s.Require().True(supplementFound, "历史应落补充输入 user 记录（request_id=%s）", steerReqID)
+	s.Require().True(finalWithToken, "历史应有包含 steer 令牌的 chat.final 聚合记录")
+	s.Require().False(rawDeltaRecord, "历史不应落原始 chat.delta（应缓冲聚合为 chat.final）")
 	_ = frameCh
 	_ = readErrCh
 
@@ -341,6 +394,126 @@ func (s *SessionMessagingE2ESuite) Test03_会话补充输入steer() {
 	s.Require().Empty(idleTurn.chatError, "空闲 steer 不应出现 chat.error: %s", idleTurn.chatError)
 	s.Require().True(idleAcceptedChat(idleTurn), "空闲 steer 应收到 runtime.accepted input_delivery=chat；events=%v", idleTurn.events)
 	s.Require().Contains(idleTurn.finalText, idleToken, "空闲 steer 应作为新轮产出令牌")
+}
+
+// Test05_普通对话相位与历史缓冲 普通 chat.send（无 steer）也发首帧 output_phase
+// （applied_input_ids=[]），chat.delta/final 携带 output_phase_id/output_order/
+// timestamp；无 chat.input_received；历史缓冲聚合为 chat.final 且不落原始 delta。
+func (s *SessionMessagingE2ESuite) Test05_普通对话相位与历史缓冲() {
+	conn := s.dialWS()
+	defer func() { _ = conn.Close() }()
+
+	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
+	sessionID := s.createSession(conn, "sm-phase-"+suffix, "agent", "SM-PHASE-"+suffix)
+	const token = "NORMAL-PHASE-5821"
+	s.sendChatSendReq(conn, "sm-phase-main-1", sessionID, map[string]any{
+		"query":   "只回复令牌 " + token + "，不要调用任何工具，也不要输出其他内容。",
+		"content": "只回复令牌 " + token + "，不要调用任何工具，也不要输出其他内容。",
+		"mode":    "agent.work.normal",
+	})
+
+	var (
+		outputPhaseSeen  bool
+		phaseID          string
+		appliedIDsEmpty  bool
+		inputTimestampOK bool
+		deltaStamped     bool
+		finalStamped     bool
+		sawInputReceived bool
+		sawSuppressed    bool
+		finalSeen        bool
+		finalText        string
+		chatErr          string
+	)
+	deadline := time.Now().Add(2 * time.Minute)
+	for time.Now().Before(deadline) && !finalSeen {
+		_ = conn.SetReadDeadline(deadline)
+		_, data, err := conn.ReadMessage()
+		if err != nil {
+			s.Failf("WS 读取中断", "%v", err)
+			break
+		}
+		var frame map[string]any
+		if json.Unmarshal(data, &frame) != nil {
+			continue
+		}
+		if sid := payloadString(frame, "session_id"); sid != "" && sid != sessionID {
+			continue
+		}
+		evt := staleEventName(frame)
+		payload, _ := frame["payload"].(map[string]any)
+		switch evt {
+		case "chat.output_phase":
+			outputPhaseSeen = true
+			phaseID, _ = payload["output_phase_id"].(string)
+			if ids := smStringSlice(payload["applied_input_ids"]); len(ids) == 0 {
+				appliedIDsEmpty = true
+			}
+			if ts, ok := payload["input_timestamp"].(float64); ok && ts > 0 {
+				inputTimestampOK = true
+			}
+			s.T().Logf("normal output_phase: phase=%s applied=%v", phaseID, payload["applied_input_ids"])
+		case "chat.input_received":
+			sawInputReceived = true
+		case "chat.delta":
+			if payloadBool(frame, "output_suppressed") {
+				sawSuppressed = true
+			}
+			if p, _ := payload["output_phase_id"].(string); p == phaseID && p != "" {
+				if _, ok := payload["output_order"].(map[string]any); ok {
+					if ts, ok := payload["timestamp"].(float64); ok && ts > 0 {
+						deltaStamped = true
+					}
+				}
+			}
+		case "chat.final":
+			finalText = extractFinalText(frame)
+			finalSeen = true
+			if p, _ := payload["output_phase_id"].(string); p == phaseID && p != "" {
+				if _, ok := payload["output_order"].(map[string]any); ok {
+					if ts, ok := payload["timestamp"].(float64); ok && ts > 0 {
+						finalStamped = true
+					}
+				}
+			}
+			s.T().Logf("normal chat.final: %s", staleTruncateJSON(payload, 400))
+		case "chat.error":
+			chatErr = extractErrorText(frame)
+			finalSeen = true
+		}
+	}
+	s.Require().Empty(chatErr, "普通对话不应出现 chat.error: %s", chatErr)
+	s.Require().True(finalSeen, "普通对话应有 chat.final")
+	s.Require().True(outputPhaseSeen, "普通对话首帧模型调用也应发 chat.output_phase")
+	s.Require().Len(phaseID, 32, "output_phase_id 应为 32 位 hex（uuid4().hex 对齐）")
+	s.Require().True(appliedIDsEmpty, "普通对话首帧 output_phase 的 applied_input_ids 应为空")
+	s.Require().True(inputTimestampOK, "chat.output_phase 应带正整数 input_timestamp")
+	s.Require().True(deltaStamped, "普通对话 chat.delta 应携带 output_phase_id/output_order/timestamp")
+	s.Require().True(finalStamped, "普通对话 chat.final 应携带 output_phase_id/output_order/timestamp")
+	s.Require().False(sawInputReceived, "普通 chat.send 不应发 chat.input_received")
+	s.Require().False(sawSuppressed, "普通对话不应出现 output_suppressed")
+	s.Require().Contains(finalText, token, "普通对话最终输出应含令牌")
+
+	historyMsgs := s.readHistoryViaGet(sessionID)
+	finalHistoryFound := false
+	for _, msg := range historyMsgs {
+		et, _ := msg["event_type"].(string)
+		if et == "chat.delta" || et == "chat.output_phase" || et == "chat.input_received" {
+			s.T().Errorf("普通对话历史不应落 %s 原始记录: %#v", et, msg)
+		}
+		if et == "chat.final" {
+			if content, _ := msg["content"].(string); strings.Contains(content, token) {
+				finalHistoryFound = true
+				if p, _ := msg["output_phase_id"].(string); p == "" {
+					s.T().Errorf("普通对话历史 chat.final 应保留 output_phase_id: %#v", msg)
+				}
+				if _, ok := msg["completed_at"].(float64); !ok {
+					s.T().Errorf("普通对话历史 chat.final 应带 completed_at: %#v", msg)
+				}
+			}
+		}
+	}
+	s.Require().True(finalHistoryFound, "普通对话历史应有聚合 chat.final（含令牌）")
 }
 
 // Test04_团队暂停收尾链 chat.interrupt pause → processing_status complete 帧。
@@ -945,4 +1118,58 @@ func smStringSlice(raw any) []string {
 		return out
 	}
 	return nil
+}
+
+// payloadStringMap 取 payload 字符串字段（map 入参版本）。
+func payloadStringMap(payload map[string]any, key string) string {
+	if payload == nil {
+		return ""
+	}
+	v, _ := payload[key].(string)
+	return v
+}
+
+// readHistoryViaGet 通过独立 WS 连接经 history.get 流式读取会话历史记录。
+func (s *SessionMessagingE2ESuite) readHistoryViaGet(sessionID string) []map[string]any {
+	conn := s.dialWS()
+	defer func() { _ = conn.Close() }()
+	reqID := "sm-hist-get-" + fmt.Sprintf("%d", time.Now().UnixNano())
+	frame := map[string]any{
+		"type": "req", "id": reqID, "method": "history.get", "is_stream": true,
+		"params": map[string]any{"session_id": sessionID, "page_idx": 1},
+	}
+	raw, err := json.Marshal(frame)
+	s.Require().NoError(err)
+	s.Require().NoError(conn.WriteMessage(websocket.TextMessage, raw))
+	var msgs []map[string]any
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		_ = conn.SetReadDeadline(deadline)
+		_, data, err := conn.ReadMessage()
+		if err != nil {
+			break
+		}
+		var resp map[string]any
+		if json.Unmarshal(data, &resp) != nil {
+			continue
+		}
+		evt := staleEventName(resp)
+		if evt == "chat.error" {
+			s.T().Fatalf("history.get 返回错误: %s", extractErrorText(resp))
+		}
+		if evt != "history.message" {
+			continue
+		}
+		payload, _ := resp["payload"].(map[string]any)
+		if payload == nil {
+			continue
+		}
+		if payload["status"] == "done" {
+			break
+		}
+		if msg, ok := payload["message"].(map[string]any); ok {
+			msgs = append(msgs, msg)
+		}
+	}
+	return msgs
 }

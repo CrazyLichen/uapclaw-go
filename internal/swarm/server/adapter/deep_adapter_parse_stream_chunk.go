@@ -156,6 +156,14 @@ type sessionOutputStreamGate struct {
 	outputSequence int
 	// guard 会话补充输入守卫（取一次 generation boundary 标记；可 nil）
 	guard *SessionInputGuard
+	// hadAssistantOutput 是否出现过 assistant 可见/流式输出（Python: had_assistant_output）
+	hadAssistantOutput bool
+	// hadToolOutput 是否出现过工具事件（Python: had_tool_output）
+	hadToolOutput bool
+	// emittedTerminalChatFinal 是否发过未被抑制的最终 chat.final（Python: emitted_terminal_chat_final）
+	emittedTerminalChatFinal bool
+	// visibleAnswerDeltas 前端实际渲染过的 delta 文本（Python: visible_answer_deltas）
+	visibleAnswerDeltas []string
 }
 
 // newSessionOutputStreamGate 创建流出口门控。
@@ -224,6 +232,12 @@ func (g *sessionOutputStreamGate) noteChatPayload(payload map[string]any, stream
 			out["output_suppressed"] = true
 		}
 	}
+	if eventType == "chat.delta" || eventType == "chat.reasoning" || eventType == "chat.final" {
+		g.hadAssistantOutput = true
+	}
+	if eventType == "chat.tool_call" || eventType == "chat.tool_update" || eventType == "chat.tool_result" {
+		g.hadToolOutput = true
+	}
 	content, _ := payload["content"].(string)
 	if eventType == "chat.delta" || (eventType == "chat.final" && content != "") {
 		if g.guard != nil && g.guard.ConsumeGenerationBoundary() {
@@ -234,7 +248,54 @@ func (g *sessionOutputStreamGate) noteChatPayload(payload map[string]any, stream
 			out["steering_generation_start"] = true
 		}
 	}
+	// Python: chat.final 且未被抑制 → 记录已发终态 final；
+	// chat.delta 且内容非空且未被抑制 → 记入 visible_answer_deltas（兜底 final 正文）。
+	suppressedOut, _ := out["output_suppressed"].(bool)
+	if eventType == "chat.final" && !suppressedOut {
+		g.emittedTerminalChatFinal = true
+	}
+	if eventType == "chat.delta" && content != "" && !suppressedOut {
+		g.visibleAnswerDeltas = append(g.visibleAnswerDeltas, content)
+	}
 	return out
+}
+
+// isEmptyLLMRun 判定 0-token 空 LLM 运行（Issue #1447）。
+// Python: interface_deep.py:15665 _detect_empty_llm_run
+func isEmptyLLMRun(
+	st *streamParseState, gate *sessionOutputStreamGate, status string,
+	consumerCancelled bool, goalActive, activeGoalRound, railAborted bool,
+) bool {
+	if st == nil || gate == nil {
+		return false
+	}
+	if st.usage.TotalTokens > 0 || gate.hadAssistantOutput || gate.hadToolOutput {
+		return false
+	}
+	if status == "error" || consumerCancelled {
+		return false
+	}
+	if len(st.emittedAskUserIDs) > 0 {
+		return false
+	}
+	if goalActive || activeGoalRound || railAborted {
+		return false
+	}
+	return true
+}
+
+// shouldEmitStreamEndChatFinal 判定流末尾是否补发收尾 chat.final。
+// Python: interface_deep.py:15638 _should_emit_stream_end_chat_final
+func (g *sessionOutputStreamGate) shouldEmitStreamEndChatFinal(
+	emptyRunGuardArmed, goalActive, runFailed, consumerCancelled bool,
+) bool {
+	if g == nil || g.emittedTerminalChatFinal || emptyRunGuardArmed {
+		return false
+	}
+	if runFailed || consumerCancelled {
+		return false
+	}
+	return !goalActive
 }
 
 // appliedInputIDsFromAny 归一 []string / []any / 单 string 形态的 applied_input_ids。

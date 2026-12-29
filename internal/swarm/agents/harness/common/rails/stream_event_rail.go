@@ -764,6 +764,12 @@ func (r *JiuClawStreamEventRail) GetCallbacks() map[sainterfaces.AgentCallbackEv
 	)
 }
 
+// IsAbortRequested 查询指定会话是否已请求终止（空运行守卫用）。
+// Python: interface_deep.py:15704 rail.is_abort_requested(session_id)
+func (r *JiuClawStreamEventRail) IsAbortRequested(sid string) bool {
+	return r.isAbortRequested(sid)
+}
+
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
 // newPauseCond 创建暂停条件变量，初始为未暂停状态（对齐 Python: asyncio.Event 初始 set）

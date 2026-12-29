@@ -330,8 +330,8 @@ func TestSessionInputGuard_输出相位发送条件(t *testing.T) {
 	}
 	payload, _ := events[0]["payload"].(map[string]any)
 	phase1, _ := payload["output_phase_id"].(string)
-	if phase1 == "" {
-		t.Fatal("phase1 不应为空")
+	if len(phase1) != 32 {
+		t.Fatalf("phase1 应为 uuid4().hex 形态的 32 位十六进制，实际 %q", phase1)
 	}
 	ids, ok := payload["applied_input_ids"].([]string)
 	if !ok || len(ids) != 0 {

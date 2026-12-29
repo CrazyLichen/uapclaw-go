@@ -130,3 +130,113 @@ func assertOrderPhase(t *testing.T, payload map[string]any, requestID, phaseID s
 		t.Fatalf("timestamp 应正数，实际 %#v", payload["timestamp"])
 	}
 }
+
+// TestSessionOutputStreamGate_记账字段 note_chat_payload 完整记账：
+// had_assistant_output / had_tool_output / emitted_terminal_chat_final /
+// visible_answer_deltas（抑制输出不计入可见正文）。
+func TestSessionOutputStreamGate_记账字段(t *testing.T) {
+	gate := newSessionOutputStreamGate("req-book", nil)
+	_ = gate.handleMarker("session_output_phase", map[string]any{
+		"output_phase_id":   "ph-1",
+		"applied_input_ids": []string{},
+	}, 1)
+
+	gate.noteChatPayload(map[string]any{"event_type": "chat.delta", "content": "可见"}, false)
+	if !gate.hadAssistantOutput || len(gate.visibleAnswerDeltas) != 1 || gate.visibleAnswerDeltas[0] != "可见" {
+		t.Fatalf("可见 delta 记账不符: %+v", gate)
+	}
+	_ = gate.handleMarker("session_input_received", map[string]any{"input_request_id": "in-1"}, 1)
+	suppressed := gate.noteChatPayload(map[string]any{"event_type": "chat.delta", "content": "隐藏"}, false)
+	if v, _ := suppressed["output_suppressed"].(bool); !v {
+		t.Fatal("pending 期间 delta 应被抑制")
+	}
+	if len(gate.visibleAnswerDeltas) != 1 {
+		t.Fatalf("被抑制 delta 不得进入 visible_answer_deltas: %v", gate.visibleAnswerDeltas)
+	}
+	gate.noteChatPayload(map[string]any{"event_type": "chat.reasoning", "content": "想"}, false)
+	gate.noteChatPayload(map[string]any{"event_type": "chat.tool_call", "tool_call": map[string]any{}}, false)
+	if !gate.hadToolOutput {
+		t.Fatal("tool_call 应置 hadToolOutput")
+	}
+	gate.noteChatPayload(map[string]any{"event_type": "chat.final", "content": "隐藏答"}, false)
+	if gate.emittedTerminalChatFinal {
+		t.Fatal("被抑制 final 不得置 emittedTerminalChatFinal")
+	}
+	// 新相位应用输入后可见 final
+	_ = gate.handleMarker("session_output_phase", map[string]any{
+		"output_phase_id":   "ph-2",
+		"applied_input_ids": []string{"in-1"},
+	}, 1)
+	gate.noteChatPayload(map[string]any{"event_type": "chat.final", "content": "新答"}, false)
+	if !gate.emittedTerminalChatFinal {
+		t.Fatal("可见 final 应置 emittedTerminalChatFinal")
+	}
+}
+
+// TestSessionOutputStreamGate_流末尾兜底final判定
+// 对齐 Python _should_emit_stream_end_chat_final：已发终态 final / 空 run 守卫 /
+// 运行失败 / 消费取消 / Goal 活跃均不补发。
+func TestSessionOutputStreamGate_流末尾兜底final判定(t *testing.T) {
+	gate := newSessionOutputStreamGate("req-end", nil)
+	if !gate.shouldEmitStreamEndChatFinal(false, false, false, false) {
+		t.Fatal("正常流结束且无终态 final 应补发")
+	}
+	gate.emittedTerminalChatFinal = true
+	if gate.shouldEmitStreamEndChatFinal(false, false, false, false) {
+		t.Fatal("已发终态 final 不应补发")
+	}
+	fresh := newSessionOutputStreamGate("req-end2", nil)
+	if fresh.shouldEmitStreamEndChatFinal(true, false, false, false) {
+		t.Fatal("空 run 守卫武装后不应补发")
+	}
+	if fresh.shouldEmitStreamEndChatFinal(false, true, false, false) {
+		t.Fatal("Goal 活跃不应补发")
+	}
+	if fresh.shouldEmitStreamEndChatFinal(false, false, true, false) {
+		t.Fatal("运行失败不应补发")
+	}
+	if fresh.shouldEmitStreamEndChatFinal(false, false, false, true) {
+		t.Fatal("消费者取消不应补发")
+	}
+}
+
+// TestIsEmptyLLMRun_判定条件 对齐 Python _detect_empty_llm_run 的全部豁免条件。
+func TestIsEmptyLLMRun_判定条件(t *testing.T) {
+	gate := newSessionOutputStreamGate("req-empty", nil)
+	st := newStreamParseState()
+	if !isEmptyLLMRun(st, gate, "success", false, false, false, false) {
+		t.Fatal("0 token 无输出应判空 run")
+	}
+	// 逐项豁免
+	stTokens := newStreamParseState()
+	stTokens.usage.TotalTokens = 1
+	if isEmptyLLMRun(stTokens, gate, "success", false, false, false, false) {
+		t.Fatal("有 token 不判空")
+	}
+	withAssistant := newSessionOutputStreamGate("r", nil)
+	withAssistant.hadAssistantOutput = true
+	if isEmptyLLMRun(st, withAssistant, "success", false, false, false, false) {
+		t.Fatal("有 assistant 输出不判空")
+	}
+	withTool := newSessionOutputStreamGate("r", nil)
+	withTool.hadToolOutput = true
+	if isEmptyLLMRun(st, withTool, "success", false, false, false, false) {
+		t.Fatal("有工具输出不判空")
+	}
+	if isEmptyLLMRun(st, gate, "error", false, false, false, false) {
+		t.Fatal("status=error 不判空")
+	}
+	if isEmptyLLMRun(st, gate, "success", true, false, false, false) {
+		t.Fatal("消费者取消不判空")
+	}
+	withAsk := newStreamParseState()
+	withAsk.emittedAskUserIDs["q1"] = true
+	if isEmptyLLMRun(withAsk, gate, "success", false, false, false, false) {
+		t.Fatal("交互挂起不判空")
+	}
+	for i, flags := range [][3]bool{{true, false, false}, {false, true, false}, {false, false, true}} {
+		if isEmptyLLMRun(st, gate, "success", false, flags[0], flags[1], flags[2]) {
+			t.Fatalf("豁免条件 %d 未生效: %+v", i, flags)
+		}
+	}
+}

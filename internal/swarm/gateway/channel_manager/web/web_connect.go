@@ -817,11 +817,11 @@ func extractPureTextPayload(msg *schema.Message, eventName string) map[string]an
 		if memberName, ok := msg.Payload["member_name"]; ok {
 			payload["member_name"] = memberName
 		}
-		// cron 字段（对齐 Python L387-390）
 		// 结构字段透传白名单（对齐 Python _build_event_payload 纯文本分支）：
 		// 否则 chat.delta/final 的 output_phase_id / output_suppressed /
 		// output_order / timestamp 全丢，前端无法按相位忽略旧阶段输出。
 		for _, key := range []string{
+			"member_action", "source_channel", "user_id", "display_name",
 			"request_id", "turn_request_id", "execution_id", "final_mode", "segment_id",
 			"output_phase_id", "output_suppressed", "output_order", "timestamp",
 			"delivery_reconciled",
@@ -840,6 +840,7 @@ func extractPureTextPayload(msg *schema.Message, eventName string) map[string]an
 			}
 		}
 		if eventName == "chat.final" {
+			// cron 字段（对齐 Python L387-390）
 			if cron, ok := msg.Payload["cron"]; ok {
 				if _, isDict := cron.(map[string]any); isDict {
 					payload["cron"] = cron

@@ -10,7 +10,9 @@ package adapter
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -549,7 +551,7 @@ func (g *SessionInputGuard) beforeModelCall(ctx context.Context, cbc *agentinter
 	// 首次模型调用即使无补充输入也发一帧（applied_input_ids=[]）；
 	// 每批 entries 被消费时重发新 phase（即使本次 invoke 已有 phase）。
 	if len(entries) > 0 || !extraHasKey(cbc, "session_output_phase") {
-		phaseID := fmt.Sprintf("%x", time.Now().UnixNano())
+		phaseID := newOutputPhaseID()
 		cbc.SetExtra("session_output_phase", phaseID)
 		if g.sessionRef != nil {
 			_ = writeStreamNow(ctx, g.sessionRef, "session_output_phase", map[string]any{
@@ -1022,6 +1024,16 @@ func mixedBatchMessages(parts []string, source string) []llmschema.BaseMessage {
 func routeHop(route map[string]any) int {
 	hop, _ := route["hop_count"].(float64)
 	return int(hop)
+}
+
+// newOutputPhaseID 生成输出相位 id（16 字节随机十六进制，对齐 Python uuid4().hex）。
+func newOutputPhaseID() string {
+	buf := make([]byte, 16)
+	if _, err := rand.Read(buf); err != nil {
+		// 随机源不可用时退回纳秒时间戳，仍保证非空标识
+		return fmt.Sprintf("%x", time.Now().UnixNano())
+	}
+	return hex.EncodeToString(buf)
 }
 
 // extraHasKey cbc.Extra 是否含指定键（读侧 nil 安全）。
