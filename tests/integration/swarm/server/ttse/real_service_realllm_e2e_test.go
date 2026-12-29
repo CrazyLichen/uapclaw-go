@@ -111,9 +111,7 @@ func (s *TTSERailRealServiceSuite) seedBank() {
 }
 
 func (s *TTSERailRealServiceSuite) writeConfig() {
-	configYaml := fmt.Sprintf(`workspace:
-  path: %s
-models:
+	configYaml := fmt.Sprintf(`models:
   defaults:
     - model_id: "ttse_real_e2e"
       name: "ttse-real-model"
@@ -130,6 +128,7 @@ models:
         model: "${LLM_MODEL_NAME:-deepseek-v4.1-flash}"
       is_default: true
 react:
+  workspace_dir: %s
   ttse:
     enabled: true
     evolve_enabled: true
@@ -269,29 +268,80 @@ func (c *ttseRealWSClient) createSession(title string) string {
 
 func (c *ttseRealWSClient) sendChat(sessionID, query string) {
 	c.t.Helper()
-	c.frames = nil
+	from := len(c.frames)
 	c.call("chat.send", sessionID, map[string]any{"query": query}, 240*time.Second)
+	c.waitProcessingDone(sessionID, from, 300*time.Second)
 }
 
-func collectToolEvents(node any, calls *[]map[string]any, results *[]map[string]any) {
-	switch v := node.(type) {
-	case map[string]any:
-		for key, val := range v {
-			switch key {
-			case "tool_call":
-				if m, ok := val.(map[string]any); ok {
-					*calls = append(*calls, m)
-				}
-			case "tool_result":
-				if m, ok := val.(map[string]any); ok {
-					*results = append(*results, m)
-				}
-			}
-			collectToolEvents(val, calls, results)
+// waitProcessingDone 等待本会话的 chat.processing_status is_processing=false 事件。
+// chat.send 的 res 是即时 ack（web_connect handlerBeforeCallbackMethods），
+// 真正的轮次事件在其后推进；与 context_evolve 真实服务套件同款等待方式。
+func (c *ttseRealWSClient) waitProcessingDone(sessionID string, fromFrame int, timeout time.Duration) {
+	c.t.Helper()
+	checkFrame := func(frame map[string]any) bool {
+		if frame["type"] != "event" || frame["event"] != "chat.processing_status" {
+			return false
 		}
-	case []any:
-		for _, item := range v {
-			collectToolEvents(item, calls, results)
+		payload, _ := frame["payload"].(map[string]any)
+		if payload == nil {
+			return false
+		}
+		if sid, _ := payload["session_id"].(string); sid != "" && sid != sessionID {
+			return false
+		}
+		isProc, _ := payload["is_processing"].(bool)
+		if isProc {
+			return false
+		}
+		complete, hasComplete := payload["is_complete"].(bool)
+		return !hasComplete || complete
+	}
+	for i := fromFrame; i < len(c.frames); i++ {
+		if checkFrame(c.frames[i]) {
+			return
+		}
+	}
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		_ = c.conn.SetReadDeadline(deadline)
+		_, raw, err := c.conn.ReadMessage()
+		require.NoError(c.t, err, "等待 chat.processing_status 读帧失败 session=%s", sessionID)
+		var frame map[string]any
+		require.NoError(c.t, json.Unmarshal(raw, &frame))
+		c.frames = append(c.frames, frame)
+		if checkFrame(frame) {
+			return
+		}
+	}
+	c.t.Fatalf("%s 内未收到 chat.processing_status is_processing=false（%s）；frames=%d", timeout, sessionID, len(c.frames))
+}
+
+func collectToolEvents(frames []map[string]any, calls *[]map[string]any, results *[]map[string]any) {
+	for _, frame := range frames {
+		eventName, _ := frame["event"].(string)
+		payload, _ := frame["payload"].(map[string]any)
+		if eventName == "" && payload != nil {
+			eventName, _ = payload["event_type"].(string)
+		}
+		if eventName == "" {
+			eventName, _ = frame["event_type"].(string)
+		}
+		if payload == nil {
+			payload = frame
+		}
+		switch eventName {
+		case "chat.tool_call":
+			if tc, ok := payload["tool_call"].(map[string]any); ok && tc != nil {
+				*calls = append(*calls, tc)
+			} else {
+				*calls = append(*calls, payload)
+			}
+		case "chat.tool_result":
+			if tr, ok := payload["tool_result"].(map[string]any); ok && tr != nil {
+				*results = append(*results, tr)
+			} else {
+				*results = append(*results, payload)
+			}
 		}
 	}
 }
@@ -381,7 +431,15 @@ func (s *TTSERailRealServiceSuite) TestB_真实服务写路径与目录产物() 
 	var index map[string]any
 	require.NoError(s.T(), json.Unmarshal(rawIndex, &index), "index.json 应为合法 JSON")
 	logText := s.readAppLog()
+	for _, line := range strings.Split(logText, "\n") {
+		if strings.Contains(line, "detect tool_calls gate") ||
+			strings.Contains(line, "induce() done") || strings.Contains(line, "induced new rule") ||
+			strings.Contains(line, "run_evolution started") {
+			s.T().Logf("TTSE-TRACE %s", line)
+		}
+	}
 	require.Contains(s.T(), logText, "[TTSERail]", "app log 应包含 TTSERail 装配/执行日志")
+	require.Contains(s.T(), logText, "[TTSERail] induce() done", "真实写路径应执行到 induce() done")
 	require.NotContains(s.T(), logText, "panic:", "app log 不应出现 panic")
 	fmt.Printf("[ttse-e2e] 写路径/目录投影 PASS sid=%s catalog=%s\n", sid, catalogPath)
 }
