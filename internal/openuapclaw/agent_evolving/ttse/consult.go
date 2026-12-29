@@ -6,6 +6,10 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+
+	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	"github.com/uapclaw/uapclaw-go/internal/common/schema"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/tool"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -17,6 +21,28 @@ type consultScope struct {
 	unknown  []string
 	blocking []string
 	wantsAll bool
+}
+
+// ConsultToolOptions consult 工具构造选项（零值回落 24.5a 默认）。
+// Python: consult.py create_ttse_consult_tool 默认参数
+type ConsultToolOptions struct {
+	// MaxChars 返回正文最大字符数（<=0 回落 8000）
+	MaxChars int
+	// MaxRules 每轨最大规则数（<=0 回落 40）
+	MaxRules int
+	// DefaultTopK 每轨默认 top_k（<=0 回落 8）
+	DefaultTopK int
+	// RRFK RRF 融合常数（<=0 回落 60）
+	RRFK int
+}
+
+// ttseConsultToolInput ttse_consult 工具输入边界。
+// Python: consult.py create_ttse_consult_tool input_params
+type ttseConsultToolInput struct {
+	// Category 单类目/逗号多类目/all
+	Category string `json:"category" jsonschema:"description=One catalog id, several related ids separated by commas, or all to search the whole bank (all is not a stored class and must not be mixed with catalog ids),required"`
+	// Query 检索自然语言查询
+	Query string `json:"query" jsonschema:"description=Natural-language query used to rank FACT/TIP rules,required"`
 }
 
 // ──────────────────────────── 全局变量 ────────────────────────────
@@ -201,6 +227,82 @@ func RenderConsultResultAsync(
 		bodies = append(bodies, retrieveOne(store, cid, queryText, limit, maxRules, effectiveRRFK, markInjected, cid))
 	}
 	return joinConsultBlocks(notes, bodies, maxChars)
+}
+
+// DefaultConsultToolOptions 返回 consult 工具缺省选项。
+// Python: consult.py create_ttse_consult_tool 默认值
+func DefaultConsultToolOptions() ConsultToolOptions {
+	return ConsultToolOptions{
+		MaxChars:    DefaultConsultMaxChars,
+		MaxRules:    DefaultConsultMaxRules,
+		DefaultTopK: DefaultConsultTopK,
+		RRFK:        DefaultConsultRRFK,
+	}
+}
+
+// CreateTTSEConsultTool 构造绑定 store 的 ttse_consult 工具。
+// Python: consult.py:355-398 create_ttse_consult_tool
+func CreateTTSEConsultTool(store *TTSERecordStore, opts ...ConsultToolOptions) tool.Tool {
+	o := DefaultConsultToolOptions()
+	if len(opts) > 0 {
+		if opts[0].MaxChars > 0 {
+			o.MaxChars = opts[0].MaxChars
+		}
+		if opts[0].MaxRules > 0 {
+			o.MaxRules = opts[0].MaxRules
+		}
+		if opts[0].DefaultTopK > 0 {
+			o.DefaultTopK = opts[0].DefaultTopK
+		}
+		if opts[0].RRFK > 0 {
+			o.RRFK = opts[0].RRFK
+		}
+	}
+	params := []*schema.Param{
+		{
+			Name:        "category",
+			Description: "One catalog id, several related ids separated by commas, or `all` to search the whole bank. `all` is not a stored class and must not be mixed with catalog ids.",
+			Type:        schema.ParamTypeString,
+			Required:    true,
+		},
+		{
+			Name:        "query",
+			Description: QueryGuidanceEN,
+			Type:        schema.ParamTypeString,
+			Required:    true,
+		},
+	}
+	card := tool.NewToolCardWithID(TTSEConsultToolName, TTSEConsultToolName, consultDescription(), params, nil)
+	card.Idempotent = true
+	card.Stateless = false
+	parallelSafe := true
+	card.ParallelSafe = &parallelSafe
+	fn := func(ctx context.Context, in ttseConsultToolInput, _ ...tool.ToolOption) (map[string]any, error) {
+		text := RenderConsultResultAsync(ctx, store, in.Category, in.Query, nil,
+			o.MaxChars, o.MaxRules, o.DefaultTopK, o.RRFK, true)
+		return map[string]any{"result": text}, nil
+	}
+	invokeFn, err := tool.NewTool(fn,
+		tool.WithToolName(TTSEConsultToolName),
+		tool.WithToolDescription(consultDescription()),
+		tool.WithToolInputParams(params),
+		tool.WithToolCard(card),
+	)
+	if err != nil {
+		logger.Error(logComponent).Err(err).Msg("[TTSERail] create ttse_consult tool failed")
+		return nil
+	}
+	return invokeFn
+}
+
+// CreateTTSEConsultTools 构造 rail 持有的 consult 工具列表（单工具）。
+// Python: consult.py:400-416 create_ttse_consult_tools
+func CreateTTSEConsultTools(store *TTSERecordStore, opts ...ConsultToolOptions) []tool.Tool {
+	t := CreateTTSEConsultTool(store, opts...)
+	if t == nil {
+		return nil
+	}
+	return []tool.Tool{t}
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
