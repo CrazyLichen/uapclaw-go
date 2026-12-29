@@ -31,10 +31,17 @@ type snapshotReadOnlySpan struct {
 	links  []sdktrace.Link
 }
 
+// Attributes 返回只读快照 span 的属性集合。
 func (s *snapshotReadOnlySpan) Attributes() []attribute.KeyValue { return s.attrs }
-func (s *snapshotReadOnlySpan) Events() []sdktrace.Event         { return s.events }
-func (s *snapshotReadOnlySpan) Links() []sdktrace.Link           { return s.links }
-func (s *snapshotReadOnlySpan) EndTime() time.Time               { return time.Time{} }
+
+// Events 返回只读快照 span 的事件列表。
+func (s *snapshotReadOnlySpan) Events() []sdktrace.Event { return s.events }
+
+// Links 返回只读快照 span 的链接列表。
+func (s *snapshotReadOnlySpan) Links() []sdktrace.Link { return s.links }
+
+// EndTime 返回零值时间（只读快照无结束时间）。
+func (s *snapshotReadOnlySpan) EndTime() time.Time { return time.Time{} }
 
 // ──────────────────────────── 全局变量 ────────────────────────────
 // hexIDKeys OTLP JSON 中需由 base64 重写为小写 hex 的标识字段。

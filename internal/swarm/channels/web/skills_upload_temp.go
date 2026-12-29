@@ -36,6 +36,7 @@ type skillRPCError struct {
 	Message string
 }
 
+// Error 返回技能 RPC 错误的错误消息（实现 error 接口）。
 func (e *skillRPCError) Error() string { return e.Message }
 
 // ──────────────────────────── 常量 ────────────────────────────

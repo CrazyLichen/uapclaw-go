@@ -150,7 +150,6 @@ type Projection struct {
 }
 
 // ApplyTo 将投影字段写入 RPC 响应载荷（保持与 Python dict 字段兼容）
-// ApplyTo 将技能包投影字段写入响应载荷。
 func (p Projection) ApplyTo(payload map[string]any) {
 	if payload == nil {
 		return
@@ -199,7 +198,6 @@ type containerPackRoot struct {
 // ──────────────────────────── 导出函数 ────────────────────────────
 
 // NewService 创建 SkillPack 服务
-// NewService 创建 SkillPack 服务。
 func NewService(skillsDir string, enabledFor func(string) bool, resolveSkillDir func(string) string) *Service {
 	return &Service{
 		SkillsDir:       skillsDir,
@@ -209,7 +207,6 @@ func NewService(skillsDir string, enabledFor func(string) bool, resolveSkillDir 
 }
 
 // DefinitionStatus 加载根定义并计算当前成员状态
-// DefinitionStatus 加载技能包定义并计算状态。
 func (s *Service) DefinitionStatus(skillDir string, expectedName string) (Definition, Status, error) {
 	definition, err := LoadSkillpack(skillDir, expectedName)
 	if err != nil {
@@ -220,7 +217,6 @@ func (s *Service) DefinitionStatus(skillDir string, expectedName string) (Defini
 }
 
 // ApplyProjection 将包状态与可选成员详情写入响应载荷
-// ApplyProjection 将技能包状态投影写入响应载荷。
 func (s *Service) ApplyProjection(payload map[string]any, skillDir string, includeMembers bool, expectedName string) error {
 	definition, status, err := s.DefinitionStatus(skillDir, expectedName)
 	if err != nil {
@@ -244,7 +240,6 @@ func (s *Service) EnsureOperationSupported(skillName string, operation string) e
 }
 
 // Impacts 重新计算成员变化影响的技能包阻塞状态
-// Impacts 计算成员变化对技能包阻塞状态的影响。
 func (s *Service) Impacts(skillpackNames []string) []map[string]any {
 	impacts := make([]map[string]any, 0, len(skillpackNames))
 	for _, name := range skillpackNames {
@@ -279,7 +274,6 @@ func (s *Service) Impacts(skillpackNames []string) []map[string]any {
 }
 
 // ReadSkillKind 读取根 SKILL.md frontmatter kind（不接受非根文档回退）
-// ReadSkillKind 读取技能目录的类型标记。
 func ReadSkillKind(skillDir string) string {
 	if skillDir == "" {
 		return ""
@@ -315,13 +309,11 @@ func ReadSkillKind(skillDir string) string {
 }
 
 // IsSkillpack 根文档是否声明 kind: skillpack
-// IsSkillpack 判断目录是否为技能包。
 func IsSkillpack(skillDir string) bool {
 	return ReadSkillKind(skillDir) == SkillPackKind
 }
 
 // LoadSkillpack 解析校验收到的 SkillPack 根目录
-// LoadSkillpack 读取并校验技能包定义。
 func LoadSkillpack(skillDir string, expectedName string) (Definition, error) {
 	frontmatter, body, err := readSkillDocument(filepath.Join(skillDir, "SKILL.md"))
 	if err != nil {
@@ -412,7 +404,6 @@ func LoadSkillpack(skillDir string, expectedName string) (Definition, error) {
 }
 
 // ComputeSkillpackStatus 解析有序成员摘要与聚合启用状态
-// ComputeSkillpackStatus 计算技能包成员启用状态。
 func ComputeSkillpackStatus(definition Definition, skillsDir string, enabledFor func(string) bool) Status {
 	summaries := make([]map[string]any, 0, len(definition.Members))
 	blocked := make([]map[string]any, 0)
@@ -440,7 +431,6 @@ func ComputeSkillpackStatus(definition Definition, skillsDir string, enabledFor 
 }
 
 // ProjectSkillpack 构造 skills.list / skills.get 的附加响应字段
-// ProjectSkillpack 构造技能包投影。
 func ProjectSkillpack(definition Definition, status Status, includeMembers bool) Projection {
 	blocked := make([]BlockedMember, 0, len(status.BlockedMembers))
 	for _, item := range status.BlockedMembers {
@@ -474,7 +464,6 @@ func ProjectSkillpack(definition Definition, status Status, includeMembers bool)
 }
 
 // UnavailableSkillpacks 返回不可执行的已安装 SkillPack 名称列表
-// UnavailableSkillpacks 列出不可用的技能包。
 func UnavailableSkillpacks(skillsDir string, enabledFor func(string) bool) []string {
 	if !dirExists(skillsDir) {
 		return []string{}
@@ -520,7 +509,6 @@ func UnavailableSkillpacks(skillsDir string, enabledFor func(string) bool) []str
 }
 
 // ScanSkillpacks 扫描已安装标准 SkillPack（按名称排序，无效包跳过）
-// ScanSkillpacks 扫描目录下的全部技能包。
 func ScanSkillpacks(skillsDir string) []Definition {
 	packs := make([]Definition, 0)
 	if !dirExists(skillsDir) {
@@ -550,7 +538,6 @@ func ScanSkillpacks(skillsDir string) []Definition {
 }
 
 // ReadSkillpackSection 返回 SKILL.md 指定 ## 章节正文，不存在返回空串
-// ReadSkillpackSection 读取技能包定义中的指定分节。
 func ReadSkillpackSection(skillDir string, section string) string {
 	if skillDir == "" || !dirExists(skillDir) {
 		return ""
@@ -580,7 +567,6 @@ func ReadSkillpackSection(skillDir string, section string) string {
 }
 
 // ReferencingSkillpacks 返回声明了 memberName 的合法已安装 SkillPack
-// ReferencingSkillpacks 查找引用了指定成员的技能包。
 func ReferencingSkillpacks(skillsDir string, memberName string) []string {
 	if !dirExists(skillsDir) || memberName == "" {
 		return []string{}
@@ -618,7 +604,6 @@ func ReferencingSkillpacks(skillsDir string, memberName string) []string {
 }
 
 // DirHasRootSkillMD 目录是否包含根 SKILL.md/skill.md
-// DirHasRootSkillMD 判断目录根是否存在 SKILL.md。
 func DirHasRootSkillMD(directory string) bool {
 	if fileExists(filepath.Join(directory, "SKILL.md")) {
 		return true
@@ -627,7 +612,6 @@ func DirHasRootSkillMD(directory string) bool {
 }
 
 // ContainerMembersRoot 返回容器直接子目录为成员的成员根
-// ContainerMembersRoot 返回容器型技能包的成员根目录。
 func ContainerMembersRoot(containerDir string) string {
 	inner := filepath.Join(containerDir, ContainerSkillsDirname)
 	if dirExists(inner) {
@@ -650,7 +634,6 @@ func ContainerMembersRoot(containerDir string) string {
 }
 
 // IsContainerSkillpack 目录是否为 zip 原样解压的容器型技能包
-// IsContainerSkillpack 判断目录是否为容器型技能包。
 func IsContainerSkillpack(skillDir string) bool {
 	if skillDir == "" || !dirExists(skillDir) {
 		return false
@@ -662,13 +645,11 @@ func IsContainerSkillpack(skillDir string) bool {
 }
 
 // ContainerMemberBackupDir 容器包成员备份根
-// ContainerMemberBackupDir 返回容器成员备份目录。
 func ContainerMemberBackupDir(containerDir string) string {
 	return filepath.Join(containerDir, ContainerSkillsDirname, MemberBackupDirname)
 }
 
 // MemberBackupDir 标准包/容器包成员备份根
-// MemberBackupDir 返回成员备份目录。
 func MemberBackupDir(packDir string) string {
 	if IsContainerSkillpack(packDir) {
 		return ContainerMemberBackupDir(packDir)
@@ -677,7 +658,6 @@ func MemberBackupDir(packDir string) string {
 }
 
 // SummarizeMemberDir 构造单个成员摘要
-// SummarizeMemberDir 汇总成员目录的元数据。
 func SummarizeMemberDir(memberDir string, enabled bool) map[string]any {
 	invalid := map[string]any{
 		"name":            filepath.Base(memberDir),
@@ -724,7 +704,6 @@ func SummarizeMemberDir(memberDir string, enabled bool) map[string]any {
 }
 
 // FindContainerMemberDir 在容器包内按目录名或 frontmatter name 查找成员目录
-// FindContainerMemberDir 查找容器内的指定成员目录。
 func FindContainerMemberDir(containerDir string, memberName string) string {
 	if memberName == "" {
 		return ""
@@ -758,7 +737,6 @@ func FindContainerMemberDir(containerDir string, memberName string) string {
 }
 
 // ContainerPackMembers 收集容器包成员摘要（含卸载备份成员）
-// ContainerPackMembers 列出容器型技能包的成员。
 func ContainerPackMembers(containerDir string, enabledFor func(string) bool) []map[string]any {
 	root := ContainerMembersRoot(containerDir)
 	members := make([]map[string]any, 0)

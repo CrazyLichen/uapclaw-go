@@ -60,24 +60,28 @@ type collectionScopedRetriever struct {
 	name  string
 }
 
+// Retrieve 先切回本腿 collection 再委托内层执行检索。
 func (c *collectionScopedRetriever) Retrieve(ctx context.Context, query string, topK int,
 	scoreThreshold *float64, mode RetrievalMode, opts ...RetrieveOption) ([]common.RetrievalResult, error) {
 	c.store.SetCollectionName(c.name)
 	return c.inner.Retrieve(ctx, query, topK, scoreThreshold, mode, opts...)
 }
 
+// BatchRetrieve 先切回本腿 collection 再委托内层批量检索。
 func (c *collectionScopedRetriever) BatchRetrieve(ctx context.Context, queries []string, topK int,
 	opts ...RetrieveOption) ([][]common.RetrievalResult, error) {
 	c.store.SetCollectionName(c.name)
 	return c.inner.BatchRetrieve(ctx, queries, topK, opts...)
 }
 
+// RetrieveSearchResults 先切回本腿 collection 再委托内层返回搜索结果。
 func (c *collectionScopedRetriever) RetrieveSearchResults(ctx context.Context, query string, topK int,
 	mode RetrievalMode, opts ...RetrieveOption) ([]common.SearchResult, error) {
 	c.store.SetCollectionName(c.name)
 	return c.inner.RetrieveSearchResults(ctx, query, topK, mode, opts...)
 }
 
+// Close 关闭内层检索器。
 func (c *collectionScopedRetriever) Close() error { return c.inner.Close() }
 
 // SetIndexType IndexTypeCarrier 透传（index_type 注入到达内层检索器）

@@ -26,7 +26,6 @@ type RankedInterest struct {
 }
 
 // AsPayload 对齐 Python asdict(RankedInterest)（I4 payload 中使用）
-// AsPayload 将排名兴趣转为负载映射。
 func (r RankedInterest) AsPayload() map[string]any {
 	return map[string]any{
 		"interest_summary_id": r.InterestSummaryID,
@@ -161,37 +160,31 @@ var freshnessClasses = map[string]struct{}{
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 // NewArkInterestRankingAdapter 构造（Python __init__ :125-127）
-// NewArkInterestRankingAdapter 创建兴趣排序适配器。
 func NewArkInterestRankingAdapter(invokeStage StageInvokerFunc) *ArkInterestRankingAdapter {
 	return &ArkInterestRankingAdapter{invokeStage: invokeStage}
 }
 
 // Invoke 调用 interest_ranker 阶段（Python __call__ :128-133）
-// Invoke 调用底层阶段执行兴趣排序。
 func (a *ArkInterestRankingAdapter) Invoke(ctx context.Context, payload map[string]any) (any, error) {
 	return a.invokeStage(ctx, "interest_ranker", i2SystemPrompt, marshalCompactPayload(payload))
 }
 
 // NewArkCandidateGenerationAdapter 构造（Python __init__ :137-139）
-// NewArkCandidateGenerationAdapter 创建候选生成适配器。
 func NewArkCandidateGenerationAdapter(invokeStage StageInvokerFunc) *ArkCandidateGenerationAdapter {
 	return &ArkCandidateGenerationAdapter{invokeStage: invokeStage}
 }
 
 // Invoke 调用 starter_candidate_generator 阶段（Python __call__ :140-145）
-// Invoke 调用底层阶段执行候选生成。
 func (a *ArkCandidateGenerationAdapter) Invoke(ctx context.Context, payload map[string]any) (any, error) {
 	return a.invokeStage(ctx, "starter_candidate_generator", i4SystemPrompt, marshalCompactPayload(payload))
 }
 
 // NewArkSlateSelectionAdapter 构造（Python __init__ :149-151）
-// NewArkSlateSelectionAdapter 创建候选筛选适配器。
 func NewArkSlateSelectionAdapter(invokeStage StageInvokerFunc) *ArkSlateSelectionAdapter {
 	return &ArkSlateSelectionAdapter{invokeStage: invokeStage}
 }
 
 // Invoke 调用 starter_slate_selector 阶段（Python __call__ :152-157）
-// Invoke 调用底层阶段执行候选筛选。
 func (a *ArkSlateSelectionAdapter) Invoke(ctx context.Context, payload map[string]any) (any, error) {
 	return a.invokeStage(ctx, "starter_slate_selector", i5SystemPrompt, marshalCompactPayload(payload))
 }
@@ -544,7 +537,6 @@ func SelectStarterSlate(ctx context.Context, groundedCandidates []map[string]any
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 // marshalCompactPayload 对齐 Python json.dumps(payload, ensure_ascii=False)
-// marshalCompactPayload 将负载序列化为紧凑 JSON。
 func marshalCompactPayload(payload map[string]any) string {
 	data, err := json.Marshal(payload)
 	if err != nil {
@@ -554,7 +546,6 @@ func marshalCompactPayload(payload map[string]any) string {
 }
 
 // finiteNullableScore 对齐 Python _finite_nullable_score（:159-165）
-// finiteNullableScore 读取有限分数值，非法时返回 nil。
 func finiteNullableScore(value any) (bool, *float64) {
 	if value == nil {
 		return true, nil
@@ -584,7 +575,6 @@ func nullableFloatValue(p *float64) any {
 }
 
 // validCandidateShape 对齐 Python _valid_candidate_shape（:234-273）
-// validCandidateShape 校验候选的形状是否合法。
 func validCandidateShape(candidate map[string]any) bool {
 	if candidate == nil || !exactKeys(candidate, mapKeysOfSet(candidateFields)) {
 		return false
@@ -651,7 +641,6 @@ func validCandidateShape(candidate map[string]any) bool {
 }
 
 // validCandidateSemantics 对齐 Python _valid_candidate_semantics（:276-306）
-// validCandidateSemantics 校验候选语义是否合法。
 func validCandidateSemantics(candidate map[string]any, coldStart bool,
 	rankedInterestIDs map[string]struct{}, interestContextByID map[string]map[string]any) bool {
 	lane := candidate["lane"].(string)

@@ -77,6 +77,7 @@ type ExpandGetters struct {
 // Python: RefUnresolved（message_template.py L209-221）
 type refUnresolvedError struct{ msg string }
 
+// Error 返回引用无法解析的错误消息（实现 error 接口）。
 func (e *refUnresolvedError) Error() string { return e.msg }
 
 // ──────────────────────────── 常量 ────────────────────────────

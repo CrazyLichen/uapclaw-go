@@ -276,6 +276,7 @@ func (s *Session) BindParentSessionID(parentSessionID string) error {
 // Python: AgentSession 无 get_team_id（duck-typing 缺席语义 → 空串承载）。
 func (s *Session) GetTeamID() string { return "" }
 
+// SetTeamCacheScope 绑定成员会话推导缓存身份所需的团队作用域（两参数缺一即忽略）。
 func (s *Session) SetTeamCacheScope(teamID, agentID string) {
 	if teamID == "" || agentID == "" {
 		return

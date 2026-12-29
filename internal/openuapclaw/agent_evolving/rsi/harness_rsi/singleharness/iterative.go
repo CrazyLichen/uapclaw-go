@@ -1969,10 +1969,15 @@ func (o *SingleHarnessIterativeOptimizationOrchestrator) candidateGate(
 // evaluatorConfigView 供 llmJudgeProtocol 读取的配置面。
 type evaluatorConfigView configpkg.EvaluatorConfig
 
+// GetEvaluationMethod 返回评估方法名（实现评估配置读取面）。
 func (v evaluatorConfigView) GetEvaluationMethod() string {
 	return configpkg.EvaluatorConfig(v).EvaluationMethod
 }
+
+// GetScoreMode 返回打分模式（实现评估配置读取面）。
 func (v evaluatorConfigView) GetScoreMode() string { return configpkg.EvaluatorConfig(v).ScoreMode }
+
+// GetJudgeBaselineComparison 返回判分基线比较配置（实现评估配置读取面）。
 func (v evaluatorConfigView) GetJudgeBaselineComparison() any {
 	return configpkg.EvaluatorConfig(v).JudgeBaselineComparison
 }

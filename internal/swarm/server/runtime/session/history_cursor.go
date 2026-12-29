@@ -24,12 +24,14 @@ import (
 // Python: session_history.py InvalidHistoryCursor(ValueError)（:59）
 type InvalidHistoryCursor struct{ msg string }
 
+// Error 返回游标非法的错误消息（实现 error 接口）。
 func (e *InvalidHistoryCursor) Error() string { return e.msg }
 
 // HistorySnapshotChanged 快照文件在恢复期间被替换/截断。
 // Python: session_history.py HistorySnapshotChanged(RuntimeError)（:63）
 type HistorySnapshotChanged struct{ msg string }
 
+// Error 返回快照被替换或截断的错误消息（实现 error 接口）。
 func (e *HistorySnapshotChanged) Error() string { return e.msg }
 
 // NextCursorIsNull next_cursor 是否语义为 null（无更多页）。

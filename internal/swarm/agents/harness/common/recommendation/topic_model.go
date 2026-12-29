@@ -61,10 +61,17 @@ type ProviderFailureError struct {
 	ParamName  string
 }
 
-func (e *ProviderFailureError) Error() string   { return e.Msg }
-func (e *ProviderFailureError) Code() string    { return e.CodeStr }
+// Error 返回上游提供方调用失败的错误消息（实现 error 接口）。
+func (e *ProviderFailureError) Error() string { return e.Msg }
+
+// Code 返回上游提供方返回的错误码。
+func (e *ProviderFailureError) Code() string { return e.CodeStr }
+
+// StatusCode 返回上游提供方返回的 HTTP 状态码。
 func (e *ProviderFailureError) StatusCode() int { return e.HTTPStatus }
-func (e *ProviderFailureError) Param() string   { return e.ParamName }
+
+// Param 返回上游提供方指出的参数名。
+func (e *ProviderFailureError) Param() string { return e.ParamName }
 
 // ChatClient OpenAI 兼容 chat completions 客户端（对齐 _default_client_factory 返回的
 // AsyncOpenAI 的被使用面：chat.completions.create / close）。

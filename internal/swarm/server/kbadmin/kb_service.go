@@ -253,6 +253,7 @@ func (f *RetrievalKBFactory) CreateKnowledgeBaseForSettle(_ context.Context, kbI
 	return f.createKnowledgeBase(kbID, kbType, extra...)
 }
 
+// CreateKnowledgeBase 按 kbID/kbType 创建知识库实例（用于检索测试）。
 func (f *RetrievalKBFactory) CreateKnowledgeBase(_ context.Context, kbID, kbType string) (knowledgebase.KnowledgeBase, error) {
 	return f.createKnowledgeBase(kbID, kbType)
 }
@@ -978,6 +979,7 @@ func (f *RetrievalKBFactory) SetChunkEnrichProvider(p knowledgebase.ChunkEnrichP
 	f.enrichProvider = p
 }
 
+// SetParentContentProvider 注入父块内容提供者（31.5r）。
 func (f *RetrievalKBFactory) SetParentContentProvider(p knowledgebase.ParentContentProvider) {
 	f.parentProvider = p
 }

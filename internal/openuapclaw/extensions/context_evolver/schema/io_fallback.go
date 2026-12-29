@@ -11,7 +11,6 @@ import (
 
 // InferStoredMemoryAlgorithm 根据 node.id 前缀推断写入算法。
 // Python: io_fallback.py:20 infer_stored_memory_algorithm
-// InferStoredMemoryAlgorithm 推断节点已存储的记忆算法。
 func InferStoredMemoryAlgorithm(node *coreschema.VectorNode) *string {
 	if node == nil {
 		return nil
@@ -33,7 +32,6 @@ func InferStoredMemoryAlgorithm(node *coreschema.VectorNode) *string {
 
 // DeserializationTargetAlgorithm 返回 memory 类型对应的目标算法名。
 // Python: io_fallback.py:38 deserialization_target_algorithm
-// DeserializationTargetAlgorithm 返回反序列化目标算法。
 func DeserializationTargetAlgorithm(memoryClass string) string {
 	switch memoryClass {
 	case "ReMeMemory", "OursMemory":
@@ -51,7 +49,6 @@ func DeserializationTargetAlgorithm(memoryClass string) string {
 
 // UseCrossAlgorithmFallback 判断是否需要跨算法字段映射回退。
 // Python: io_fallback.py:52 use_cross_algorithm_fallback
-// UseCrossAlgorithmFallback 判断是否需要走跨算法回退。
 func UseCrossAlgorithmFallback(node *coreschema.VectorNode, targetAlgorithm string) bool {
 	stored := InferStoredMemoryAlgorithm(node)
 	if stored == nil {
@@ -62,7 +59,6 @@ func UseCrossAlgorithmFallback(node *coreschema.VectorNode, targetAlgorithm stri
 
 // ReasoningBankItemDictsFromMetadata 从元数据构建 ReasoningBank 条目字典。
 // Python: io_fallback.py:166 reasoning_bank_item_dicts_from_metadata
-// ReasoningBankItemDictsFromMetadata 从元数据还原 ReasoningBank 条目。
 func ReasoningBankItemDictsFromMetadata(metadata map[string]any, node *coreschema.VectorNode) []map[string]string {
 	md := metadata
 	native := memoryItemDicts(md)
@@ -166,7 +162,6 @@ func ReasoningBankItemDictsFromMetadata(metadata map[string]any, node *coreschem
 
 // ReasoningBankQueryFromMetadata 返回 ReasoningBank 的 embedding/主查询串。
 // Python: io_fallback.py:232 reasoning_bank_query_from_metadata
-// ReasoningBankQueryFromMetadata 从元数据还原 ReasoningBank 查询文本。
 func ReasoningBankQueryFromMetadata(metadata map[string]any, node *coreschema.VectorNode, items []map[string]string) string {
 	md := metadata
 	if looksLikeReMe(md) && strings.TrimSpace(asString(md["when_to_use"])) != "" {
@@ -198,7 +193,6 @@ func ReasoningBankQueryFromMetadata(metadata map[string]any, node *coreschema.Ve
 
 // ACESectionAndContentFromMetadata 从任意算法元数据映射出 ACE section/content。
 // Python: io_fallback.py:262 ace_section_and_content_from_metadata
-// ACESectionAndContentFromMetadata 从元数据还原 ACE 分节与正文。
 func ACESectionAndContentFromMetadata(metadata map[string]any, node *coreschema.VectorNode) (string, string) {
 	md := metadata
 	memItems := memoryItemDicts(md)
@@ -255,7 +249,6 @@ func ACESectionAndContentFromMetadata(metadata map[string]any, node *coreschema.
 
 // ReMeWhenAndContentFromMetadata 从任意算法元数据映射出 ReMe when_to_use/content。
 // Python: io_fallback.py:298 reme_when_and_content_from_metadata
-// ReMeWhenAndContentFromMetadata 从元数据还原 ReMe 的适用场景与正文。
 func ReMeWhenAndContentFromMetadata(metadata map[string]any, node *coreschema.VectorNode) (string, string) {
 	md := metadata
 	memItems := memoryItemDicts(md)
@@ -313,7 +306,6 @@ func ReMeWhenAndContentFromMetadata(metadata map[string]any, node *coreschema.Ve
 
 // CognitionFieldsFromMetadata 从任意算法元数据映射出 Cognition 四字段。
 // Python: io_fallback.py:331 cognition_fields_from_metadata
-// CognitionFieldsFromMetadata 从元数据还原认知记忆字段。
 func CognitionFieldsFromMetadata(metadata map[string]any, node *coreschema.VectorNode) (string, string, []string, map[string]any) {
 	md := metadata
 	attributes := map[string]any{}

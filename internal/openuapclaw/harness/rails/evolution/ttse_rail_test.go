@@ -103,7 +103,9 @@ func newTTSETestFixture(t *testing.T, detector ttse.SuccessDetector) (*TTSERail,
 func TestTTSERail_构造与访问器(t *testing.T) {
 	det := &ttseFakeDetector{}
 	rail, cfg, _, _ := newTTSETestFixture(t, det)
-	_ = cfg
+	if cfg == nil {
+		t.Fatal("cfg nil")
+	}
 	assert.True(t, rail.EvolveEnabled())
 	assert.InDelta(t, cfg.SuccessThreshold, rail.SuccessThreshold(), 1e-9)
 	assert.Equal(t, "", rail.LastCapabilities())
@@ -117,9 +119,6 @@ func TestTTSERail_构造与访问器(t *testing.T) {
 		agentinterfaces.CallbackBeforeModelCall,
 	} {
 		assert.Contains(t, callbacks, ev)
-	}
-	if cfg == nil {
-		t.Fatal("cfg nil")
 	}
 }
 

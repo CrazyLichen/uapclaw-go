@@ -2988,6 +2988,7 @@ func (d *DeepAdapter) StartTeamEvolutionWatcherForTest(ctx context.Context, chan
 	go d.watchTeamEvolutionAndPushTeam(ctx, channelID, sessionID, rail)
 }
 
+// SetModelForTest 注入测试用模型并重建模型缓存（仅测试使用）。
 func (d *DeepAdapter) SetModelForTest(model *llm.Model, modelName string) {
 	d.stateMu.Lock()
 	d.model = model

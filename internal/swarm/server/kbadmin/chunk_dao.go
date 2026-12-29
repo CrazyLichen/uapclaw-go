@@ -94,6 +94,7 @@ func (d *ChunkDAO) DeleteByKB(kbID string) error {
 	})
 }
 
+// DeleteByDoc 删除指定文档的全部知识块元数据记录。
 func (d *ChunkDAO) DeleteByDoc(docID string) error {
 	return d.db.Delete(&KBChunkMeta{}, "doc_id = ?", docID).Error
 }

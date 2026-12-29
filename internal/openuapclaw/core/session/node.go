@@ -128,6 +128,7 @@ func (f *NodeSessionFacade) GetAgentID() string { return "" }
 // GetTeamID 返回团队标识（Node 会话 Python 无该方法 → 空串承载）。
 func (f *NodeSessionFacade) GetTeamID() string { return "" }
 
+// GetSessionID 返回底层会话标识（委托 inner）。
 func (f *NodeSessionFacade) GetSessionID() string {
 	return f.inner.SessionID()
 }

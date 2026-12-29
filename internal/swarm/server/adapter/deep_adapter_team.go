@@ -39,6 +39,7 @@ type sendPushFuncTransport struct {
 	d *DeepAdapter
 }
 
+// SendPush 动态解析实例级 sendPushFunc 并推送消息，未注入时报错。
 func (t sendPushFuncTransport) SendPush(ctx context.Context, msg map[string]any) error {
 	sendPush := t.d.getSendPushFunc()
 	if sendPush == nil {

@@ -59,6 +59,7 @@ type RailOptions struct {
 
 type errInvalidNoticeMaxChars struct{}
 
+// Error 返回通知最大字符数配置非法的错误消息（实现 error 接口）。
 func (errInvalidNoticeMaxChars) Error() string {
 	return "incremental_notice_max_chars must be positive"
 }

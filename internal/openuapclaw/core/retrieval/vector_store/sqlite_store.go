@@ -321,6 +321,7 @@ func (s *SQLiteVectorStore) Get(ctx context.Context, ids []string) ([]map[string
 	return out, nil
 }
 
+// Delete 删除指定 id 且满足过滤条件的向量记录（加锁后执行）。
 func (s *SQLiteVectorStore) Delete(ctx context.Context, ids []string, filterExpr query.QueryExpr) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

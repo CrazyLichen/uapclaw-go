@@ -249,7 +249,6 @@ type RevisionStore struct {
 // ──────────────────────────── 导出函数 ────────────────────────────
 
 // NewEvidenceStore 构造证据日志存储（root/evolution/evidence.sqlite3）。
-// NewEvidenceStore 按根目录创建证据存储。
 func NewEvidenceStore(root string) *EvidenceStore {
 	evolutionRoot := filepath.Join(root, "evolution")
 	return &EvidenceStore{
@@ -260,7 +259,6 @@ func NewEvidenceStore(root string) *EvidenceStore {
 }
 
 // Append 追加一条证据；同 scope+evidence_id 同内容幂等返回 duplicate，不同内容报错。
-// Append 追加一条证据记录并返回写入结果。
 func (s *EvidenceStore) Append(graphScopeID, evidenceID, observedAt string, eligible bool, reason string, payload NormalizedEvidence) (EvidenceAppendResult, error) {
 	if err := s.ensureSchema(); err != nil {
 		return EvidenceAppendResult{}, err
@@ -312,7 +310,6 @@ func (s *EvidenceStore) Append(graphScopeID, evidenceID, observedAt string, elig
 }
 
 // IterAfter 返回指定 scope 中序号严格大于 sequence 的证据（按序号升序）。
-// IterAfter 读取指定序号之后的证据记录。
 func (s *EvidenceStore) IterAfter(graphScopeID string, sequence int) ([]EvidenceRecord, error) {
 	if err := s.ensureSchema(); err != nil {
 		return nil, err
@@ -351,7 +348,6 @@ func (s *EvidenceStore) IterAfter(graphScopeID string, sequence int) ([]Evidence
 }
 
 // ScopeIDs 返回证据日志中出现过的所有 scope（升序去重）。
-// ScopeIDs 列出所有已存在的作用域标识。
 func (s *EvidenceStore) ScopeIDs() ([]string, error) {
 	if err := s.ensureSchema(); err != nil {
 		return nil, err
@@ -378,14 +374,12 @@ func (s *EvidenceStore) ScopeIDs() ([]string, error) {
 }
 
 // NewRevisionStore 构造 revision 存储。
-// NewRevisionStore 按根目录创建版本存储。
 func NewRevisionStore(root string) *RevisionStore {
 	evolutionRoot := filepath.Join(root, "evolution")
 	return &RevisionStore{root: evolutionRoot, lockPath: filepath.Join(evolutionRoot, ".revision.lock")}
 }
 
 // ProjectionLock 获取指定 scope 的投影事务锁（对齐 store.py:153）。
-// ProjectionLock 获取指定作用域的投影锁，返回解锁函数。
 func (s *RevisionStore) ProjectionLock(graphScopeID string) (func(), error) {
 	scopeRoot := s.scopeRoot(graphScopeID)
 	if err := os.MkdirAll(scopeRoot, 0o755); err != nil {
@@ -395,7 +389,6 @@ func (s *RevisionStore) ProjectionLock(graphScopeID string) (func(), error) {
 }
 
 // ReadOverlay 读取指定 scope 当前观测 overlay；无 current 或 revision 空返回 nil。
-// ReadOverlay 读取指定作用域的观测叠加层。
 func (s *RevisionStore) ReadOverlay(graphScopeID string) (*ObservationOverlay, error) {
 	current, err := s.readCurrent(graphScopeID)
 	if err != nil || current == nil {
@@ -410,7 +403,6 @@ func (s *RevisionStore) ReadOverlay(graphScopeID string) (*ObservationOverlay, e
 }
 
 // ReadSnapshot 读取指定 scope 的不可变静态+观测快照（mergedRevision 空表示当前版本）。
-// ReadSnapshot 读取指定合并版本的快照。
 func (s *RevisionStore) ReadSnapshot(graphScopeID, mergedRevision string) (*GraphSnapshot, error) {
 	pointer, err := s.readCurrent(graphScopeID)
 	if err != nil || pointer == nil {
@@ -446,7 +438,6 @@ func (s *RevisionStore) ReadSnapshot(graphScopeID, mergedRevision string) (*Grap
 }
 
 // Publish 发布不可变 observation/merged revision 并原子更新 current.json。
-// Publish 发布一次投影结果并生成新快照。
 func (s *RevisionStore) Publish(graphScopeID, staticRevision string, highWaterSequence int, edges map[string]*EdgeStats, generatedAt, projectionStatus string, diagnostics []string) (*GraphSnapshot, error) {
 	if projectionStatus == "" {
 		projectionStatus = "ready"

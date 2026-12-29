@@ -31,11 +31,13 @@ import (
 // diagnosisOutputFormatError 有界 JSON 修复后仍是普通文本（Python _DiagnosisOutputFormatError）
 type diagnosisOutputFormatError struct{ message string }
 
+// Error 返回错误消息（实现 error 接口）。
 func (e *diagnosisOutputFormatError) Error() string { return e.message }
 
 // diagnosisContentError 解析出的 JSON 无可用诊断（Python _DiagnosisContentError）
 type diagnosisContentError struct{ message string }
 
+// Error 返回错误消息（实现 error 接口）。
 func (e *diagnosisContentError) Error() string { return e.message }
 
 // DiagnosisAgentStrategy 全链路 DeepAgent 策略：拥有读取、提取与诊断。

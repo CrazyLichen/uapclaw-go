@@ -23,6 +23,7 @@ type RequestExtCodecError struct {
 	Msg string
 }
 
+// Error 返回请求扩展编解码错误的错误消息（实现 error 接口）。
 func (e *RequestExtCodecError) Error() string { return e.Msg }
 
 // ──────────────────────────── 常量 ────────────────────────────

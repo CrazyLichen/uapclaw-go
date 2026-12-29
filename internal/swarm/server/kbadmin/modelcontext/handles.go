@@ -48,10 +48,12 @@ func (t *HandleTable) Resolve(handle string) (string, bool) {
 	return value, ok
 }
 
+// Empty 判断句柄表是否为空（nil 表视为空）。
 func (t *HandleTable) Empty() bool {
 	return t == nil || t.table.size() == 0
 }
 
+// Len 返回句柄表内的条目数量（nil 表返回 0）。
 func (t *HandleTable) Len() int {
 	if t == nil {
 		return 0

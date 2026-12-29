@@ -48,8 +48,13 @@ type reliableRouterView struct {
 	r *llmrouter.ReliableRouter
 }
 
+// Deployments 返回路由器的部署列表（实现 routing.RouterView）。
 func (v *reliableRouterView) Deployments() []*intelliroutercore.Deployment { return v.r.Deployments }
-func (v *reliableRouterView) ModelGroupID() string                         { return derefStr(v.r.ModelGroupID) }
+
+// ModelGroupID 返回路由器所属模型组 ID（实现 routing.RouterView）。
+func (v *reliableRouterView) ModelGroupID() string { return derefStr(v.r.ModelGroupID) }
+
+// PinnedRouteTag 返回固定路由标签：仅带标签过滤策略时取回退标签，否则为空。
 func (v *reliableRouterView) PinnedRouteTag() string {
 	if v.r.Strategy == nil {
 		return ""
@@ -59,6 +64,8 @@ func (v *reliableRouterView) PinnedRouteTag() string {
 	}
 	return ""
 }
+
+// State 返回路由器的本地路由状态（实现 routing.RouterView）。
 func (v *reliableRouterView) State() *intelliroutercore.LocalRouterState { return v.r.State }
 
 // ──────────────────────────── 常量 ────────────────────────────

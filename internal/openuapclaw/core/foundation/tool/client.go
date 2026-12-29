@@ -77,6 +77,7 @@ type ClientToolUnavailable struct {
 	Retryable bool
 }
 
+// Error 返回客户端工具不可用的错误消息（实现 error 接口）。
 func (e *ClientToolUnavailable) Error() string { return e.Message }
 
 // ClientTool 客户端执行的工具基类。

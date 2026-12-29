@@ -66,7 +66,6 @@ func (r *sourceRegistry) Count() int {
 
 // knownHandle 实现句柄形态注册输入的共用守卫：模型回显的句柄只有在已存在
 // 时才原样返回，绝不作为新的持久身份被接受。
-// knownHandle 在句柄表中查找并返回已知句柄。
 func knownHandle[M any](table *handleTable[M], id string) string {
 	handle := canonicalSourceHandle(id)
 	if table.has(handle) {
@@ -229,7 +228,6 @@ type toolArgumentPolicy func(toolName, key string) bool
 // 唯一 key→源空间分派。由 sourceKeySpaces 驱动——与门禁句柄解码的是
 // 同一张表，因此识别的键集合（及 web 引用的 http/https 守卫）
 // 在注册与解码之间不会漂移。
-// registerSourceIDByKey 按键注册来源 ID 并返回句柄。
 func (r *sourceRegistry) registerSourceIDByKey(key, value string, evidence bool) {
 	value = strings.TrimSpace(value)
 	if _, id, ok := parseDurableURI(value); ok {

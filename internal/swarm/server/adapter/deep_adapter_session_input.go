@@ -287,6 +287,7 @@ func (d *DeepAdapter) recordSupplementalHistory(request *schema.AgentRequest, pa
 // sessionInputPlainError 普通错误载体（非拒收语义，直接上抛给调用方）。
 type sessionInputPlainError struct{ msg string }
 
+// Error 返回会话输入明文错误的错误消息（实现 error 接口）。
 func (e *sessionInputPlainError) Error() string { return e.msg }
 
 // ──────────────────────────── 常量 ────────────────────────────

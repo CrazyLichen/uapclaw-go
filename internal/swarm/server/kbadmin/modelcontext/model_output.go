@@ -220,7 +220,6 @@ func (r *sourceRegistry) modelKnowledgeOutput(mode string, rows []map[string]int
 }
 
 // modelChunksFromRows 注册每一行的句柄并转换成渲染器的块模型。
-// modelChunksFromRows 从结果行提取知识块列表。
 func (r *sourceRegistry) modelChunksFromRows(mode string, rows []map[string]interface{}) []modelChunk {
 	chunks := make([]modelChunk, 0, len(rows))
 	for idx, row := range rows {
@@ -273,7 +272,6 @@ func (r *sourceRegistry) modelChunksFromRows(mode string, rows []map[string]inte
 
 // annotateModeFallbacks 写入请求的 mode，并给每个被用不同检索路径搜索过的
 // 知识库加一个 <mode_fallback>。
-// annotateModeFallbacks 为模式回退结果补充说明。
 func (r *sourceRegistry) annotateModeFallbacks(output string, data map[string]interface{}) string {
 	fallbacks := mapsValue(data["mode_fallbacks"])
 	requested := stringValue(data, "requested_mode")
@@ -296,7 +294,6 @@ func (r *sourceRegistry) annotateModeFallbacks(output string, data map[string]in
 // matchAddsToContent 判断 match 片段是否提供了块 content 之外的信息：
 // 无 content（仅片段视图）时成立，或片段不是 content 的摘录时成立。
 // 把摘录与整段内容并列渲染等于每行重复至多 800 字符。
-// matchAddsToContent 判断匹配片段是否已包含在正文中。
 func matchAddsToContent(match, content string) bool {
 	if content == "" {
 		return true
@@ -312,7 +309,6 @@ func matchAddsToContent(match, content string) bool {
 // 追加到图谱查询的块视图。前两者原本只存在于 Output——一旦有可渲染的
 // 块行，模型就看不到 Output；被截断的关系列表同理，没有标记时会被当成
 // 实体的全部邻居。
-// annotateGraphResult 为图谱结果补充截断说明。
 func annotateGraphResult(output string, data map[string]interface{}) string {
 	relations := mapsValue(data["relations"])
 	failures := stringSliceValue(data["errors"])
@@ -338,7 +334,6 @@ func annotateGraphResult(output string, data map[string]interface{}) string {
 // shownRelations 是该视图携带的关系数；工具在 relations_total /
 // graph_chunks_total / query_terms_total 下报告总量。
 // 校验上限触发的标记独立于这些计数存在，包括未找到任何有效证据时。
-// graphTruncationNote 生成图谱结果被截断时的提示文本。
 func graphTruncationNote(data map[string]interface{}, shownRelations int) string {
 	totalRelations := intValue(data, "relations_total")
 	totalChunks := intValue(data, "graph_chunks_total")
@@ -397,7 +392,6 @@ func graphTruncationNote(data map[string]interface{}, shownRelations int) string
 // 为满足工具输出预算而省略了多少条低排名结果（使其收窄查询或调低 limit，
 // 而不是断定再无匹配）、渲染出的段落占排序候选池的多大比例，
 // 以及哪些知识库未能被搜索（使失败不被读作证据缺席）。
-// annotateSearchNotes 为检索说明补充提示。
 func annotateSearchNotes(output string, data map[string]interface{}) string {
 	omitted := intValue(data, "omitted_for_budget")
 	failures := stringSliceValue(data["partial_failures"])
@@ -437,7 +431,6 @@ func annotateSearchNotes(output string, data map[string]interface{}) string {
 // web_search 也会把该提示写进 ToolResult.Output，但只要有至少一行结果，
 // 模型就只看到这份渲染视图，因此提示必须随 Data 传递——
 // 与 annotateSearchNotes 读 Data 而非 Output 是同一个原因。
-// annotateWebSearchNotes 为网页搜索说明补充提示。
 func annotateWebSearchNotes(output string, data map[string]interface{}) string {
 	if !boolValue(data, "count_clamped") || !strings.HasSuffix(output, "</retrieval>") {
 		return output
@@ -541,7 +534,6 @@ func (r *sourceRegistry) modelKnowledgeChunksOutput(data map[string]interface{},
 
 // writeDocumentInfo 把 read_document 的元数据头渲染为文档下的一个
 // <info> 元素。
-// writeDocumentInfo 写入文档信息段落。
 func writeDocumentInfo(b *strings.Builder, info map[string]interface{}) {
 	if len(info) == 0 {
 		return
@@ -838,7 +830,6 @@ func (r *sourceRegistry) modelWebFetchOutput(rows []map[string]interface{}, fall
 
 // writeWebPageFileHint 中的文件地址保持字面量，read_file 才能重新打开同一
 // 份不可变快照。
-// writeWebPageFileHint 写入网页内容已保存为文件的提示。
 func writeWebPageFileHint(b *strings.Builder, row map[string]interface{}) {
 	if path := stringValue(row, "full_output_path"); path != "" {
 		fmt.Fprintf(b, "    <full_page path=\"%s\" tool=\"read_file\" offset=\"1\">"+
@@ -889,7 +880,6 @@ func truncateModelEvidence(value string, maxRunes int) (string, bool) {
 // 脚本与 shell 失败把有用的诊断放在 Output（stdout/stderr）；
 // Error 往往只有 "exited with code 1" 加一句重试提示。
 // Output 放在前面，"[Analyze the error above ...]" 才能指到真实的输出流。
-// failedToolModelText 生成工具失败的模型可读文本。
 func failedToolModelText(output, errMsg string) string {
 	output = strings.TrimSpace(output)
 	errMsg = strings.TrimSpace(errMsg)

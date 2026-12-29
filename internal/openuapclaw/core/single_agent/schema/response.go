@@ -259,6 +259,7 @@ func (r *ToolCallInterruptRequest) SetInterruptID(id string) {
 	}
 }
 
+// GetInterruptKind 返回中断类型：请求非空时委托请求，否则返回空串。
 func (r *ToolCallInterruptRequest) GetInterruptKind() string {
 	if r.Request != nil {
 		return r.Request.GetInterruptKind()

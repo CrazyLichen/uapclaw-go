@@ -117,6 +117,7 @@ func (ws *WorkflowSession) GetAgentID() string { return "" }
 // GetTeamID 返回团队标识（Workflow 会话 Python 无该方法 → 空串承载）。
 func (ws *WorkflowSession) GetTeamID() string { return "" }
 
+// GetSessionID 返回工作流会话标识。
 func (ws *WorkflowSession) GetSessionID() string {
 	if ws.inner == nil {
 		return ""

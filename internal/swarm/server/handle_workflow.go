@@ -48,6 +48,7 @@ func (d *diagnosisEventSink) AppendHistory(sessionID string, record map[string]a
 // simpleError 简单 error 实现。
 type simpleError struct{ msg string }
 
+// Error 返回简单错误的错误消息（实现 error 接口）。
 func (e *simpleError) Error() string { return e.msg }
 
 // ──────────────────────────── 常量 ────────────────────────────

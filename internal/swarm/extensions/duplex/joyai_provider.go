@@ -29,6 +29,7 @@ import (
 // 对齐 joyai_provider.py:64-65 JoyAIRateLimitError。
 type JoyAIRateLimitError struct{ Err error }
 
+// Error 返回 JoyAI 限流错误的错误消息（实现 error 接口）。
 func (e *JoyAIRateLimitError) Error() string { return e.Err.Error() }
 
 // JoyAIAction parse_action 归一化后的动作结果。

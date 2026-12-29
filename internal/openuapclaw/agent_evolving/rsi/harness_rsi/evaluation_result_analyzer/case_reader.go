@@ -244,6 +244,7 @@ type evalRefPathError struct {
 	path string
 }
 
+// Error 返回 eval_ref 路径不存在的错误信息（实现 error 接口）。
 func (e *evalRefPathError) Error() string {
 	return "eval_ref path not found: " + e.path
 }

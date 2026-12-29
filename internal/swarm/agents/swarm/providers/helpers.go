@@ -24,6 +24,7 @@ import (
 // providersError providers 包内共享错误类型。
 type providersError string
 
+// Error 返回提供方错误的字符串内容（实现 error 接口）。
 func (e providersError) Error() string { return string(e) }
 
 // ──────────────────────────── 常量 ────────────────────────────

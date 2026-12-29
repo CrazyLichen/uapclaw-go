@@ -162,6 +162,7 @@ func (c *CodeAdapter) ttseBankRoot() string {
 	return codeTTSEBankRoot(c.deep.projectDir, c.deep.agentWorkspaceDir)
 }
 
+// NewCodeAdapter 构造 CodeAdapter：在 DeepAdapter 基础上置 code-agent 标记并接管运行时配置更新。
 func NewCodeAdapter() *CodeAdapter {
 	deep := NewDeepAdapter()
 	deep.isCodeAgent = true // 单点 source-of-truth：code-agent → project_dir
@@ -517,6 +518,7 @@ func (c *CodeAdapter) DeliverSessionInput(
 	return nil, fmt.Errorf("active agent does not support supplemental input")
 }
 
+// ProcessMessageStreamImpl 委托 DeepAdapter 处理后端流式消息。
 func (c *CodeAdapter) ProcessMessageStreamImpl(ctx context.Context, req *schema.AgentRequest, inputs map[string]any) (<-chan *schema.AgentResponseChunk, error) {
 	return c.deep.ProcessMessageStreamImpl(ctx, req, inputs)
 }

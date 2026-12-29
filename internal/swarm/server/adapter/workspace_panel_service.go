@@ -25,6 +25,7 @@ type WorkspaceError struct {
 	Details map[string]any
 }
 
+// Error 返回工作区错误的错误消息（实现 error 接口）。
 func (e *WorkspaceError) Error() string { return e.Message }
 
 // WorkspaceService 对单一工作区根目录提供 list / delete / preview / du。

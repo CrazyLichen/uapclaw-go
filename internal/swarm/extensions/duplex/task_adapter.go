@@ -22,6 +22,7 @@ import (
 // 对齐 task_adapter.py:28-31 AgentRequestTimeoutError。
 type AgentRequestTimeoutError struct{}
 
+// Error 返回 agent 请求超时的错误码文本（实现 error 接口）。
 func (e *AgentRequestTimeoutError) Error() string { return "AGENT_SERVER_TIMEOUT" }
 
 // AgentTaskExecutor Video RPC 与 Agent RPC 的适配器（共享 Host 任务服务）。

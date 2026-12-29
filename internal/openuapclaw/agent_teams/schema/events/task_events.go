@@ -109,6 +109,7 @@ type TaskStartedEvent struct {
 	MemberName string
 }
 
+// EventTypeName 返回任务开始事件的事件类型名。
 func (e TaskStartedEvent) EventTypeName() string { return TeamEventTaskStarted }
 
 // ToPayload 转换为事件载荷。

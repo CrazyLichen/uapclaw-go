@@ -280,5 +280,9 @@ func (d *teamSpanDecoration) Park(cbc *agentinterfaces.AgentCallbackContext) {
 // 供 harness rail 的 CollectDecoration 鸭子识别（跨包类型别不可行，
 // 见文件头说明）。
 func (d *teamSpanDecoration) DecorationAttributes() []attribute.KeyValue { return d.attributes }
-func (d *teamSpanDecoration) DecorationInputKeys() []string              { return d.inputAttributeKeys }
-func (d *teamSpanDecoration) DecorationOutputKeys() []string             { return d.outputAttributeKeys }
+
+// DecorationInputKeys 返回需装饰的输入属性键列表。
+func (d *teamSpanDecoration) DecorationInputKeys() []string { return d.inputAttributeKeys }
+
+// DecorationOutputKeys 返回需装饰的输出属性键列表。
+func (d *teamSpanDecoration) DecorationOutputKeys() []string { return d.outputAttributeKeys }

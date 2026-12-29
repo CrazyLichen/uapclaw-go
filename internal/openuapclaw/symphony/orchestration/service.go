@@ -124,23 +124,28 @@ type shortCircuitResult struct {
 	result *artifactstore.GraphBuildResult
 }
 
+// Error 返回短路错误标记文本（实现 error 接口）。
 func (e shortCircuitResult) Error() string { return "short-circuit" }
 
 // matcherResolverAdapter OntologyMatcher → graph.RelationResolver 适配。
 type matcherResolverAdapter struct{ inner *matcher.OntologyMatcher }
 
+// Match 委托内部匹配器执行候选匹配。
 func (a matcherResolverAdapter) Match(ctx context.Context, registry *graph.SkillRegistry, candidates []*graph.RelationCandidate) ([]*graph.LLMMatch, error) {
 	return a.inner.Match(ctx, registry, candidates)
 }
 
+// ManifestMetadata 返回匹配器的清单元数据。
 func (a matcherResolverAdapter) ManifestMetadata() (map[string]any, error) {
 	return a.inner.ManifestMetadata()
 }
 
+// ResolverThresholds 返回解析器使用的阈值配置。
 func (a matcherResolverAdapter) ResolverThresholds() map[string]float64 {
 	return a.inner.ResolverThresholds()
 }
 
+// ResolverDiagnostics 返回解析器诊断信息。
 func (a matcherResolverAdapter) ResolverDiagnostics() []graph.GraphDiagnostic {
 	return a.inner.ResolverDiagnostics()
 }

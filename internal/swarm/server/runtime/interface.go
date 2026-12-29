@@ -857,6 +857,7 @@ func (uc *UapClawSwarm) SetAdapterForTest(a adapter.AgentAdapter) {
 	uc.adapterMu.Unlock()
 }
 
+// GetInstance 返回当前适配器持有的 DeepAgent 实例（无适配器时返回 nil）。
 func (uc *UapClawSwarm) GetInstance() *harness.DeepAgent {
 	if uc == nil {
 		return nil

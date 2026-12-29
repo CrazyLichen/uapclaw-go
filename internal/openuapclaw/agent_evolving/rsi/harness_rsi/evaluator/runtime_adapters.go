@@ -237,30 +237,37 @@ func (e *rsiTrajectoryExt) OnBeforeInvoke(ctx context.Context, cbc *agentinterfa
 	return e.inner.OnBeforeInvoke(ctx, cbc)
 }
 
+// OnAfterInvoke 委托内层执行 invoke 结束回调。
 func (e *rsiTrajectoryExt) OnAfterInvoke(ctx context.Context, cbc *agentinterfaces.AgentCallbackContext) error {
 	return e.inner.OnAfterInvoke(ctx, cbc)
 }
 
+// OnAfterTaskIteration 委托内层执行任务迭代结束回调。
 func (e *rsiTrajectoryExt) OnAfterTaskIteration(ctx context.Context, cbc *agentinterfaces.AgentCallbackContext) error {
 	return e.inner.OnAfterTaskIteration(ctx, cbc)
 }
 
+// OnAfterEvolutionTriggered 委托内层执行演化触发后回调。
 func (e *rsiTrajectoryExt) OnAfterEvolutionTriggered(ctx context.Context, traj *trajectory.Trajectory, cbc *agentinterfaces.AgentCallbackContext) error {
 	return e.inner.OnAfterEvolutionTriggered(ctx, traj, cbc)
 }
 
+// AllowEvolutionTrigger 委托内层判断是否允许触发演化。
 func (e *rsiTrajectoryExt) AllowEvolutionTrigger(trigger evolution.EvolutionTriggerPoint, cbc *agentinterfaces.AgentCallbackContext) bool {
 	return e.inner.AllowEvolutionTrigger(trigger, cbc)
 }
 
+// SnapshotForEvolution 委托内层生成演化所需快照。
 func (e *rsiTrajectoryExt) SnapshotForEvolution(ctx context.Context, traj *trajectory.Trajectory, cbc *agentinterfaces.AgentCallbackContext) *evolution.EvolutionSnapshot {
 	return e.inner.SnapshotForEvolution(ctx, traj, cbc)
 }
 
+// RunEvolution 委托内层执行演化流程。
 func (e *rsiTrajectoryExt) RunEvolution(ctx context.Context, traj *trajectory.Trajectory, snapshot *evolution.EvolutionSnapshot) error {
 	return e.inner.RunEvolution(ctx, traj, snapshot)
 }
 
+// GetEvolutionTotalTimeoutSecs 返回演化总超时秒数（委托内层）。
 func (e *rsiTrajectoryExt) GetEvolutionTotalTimeoutSecs() float64 {
 	return e.inner.GetEvolutionTotalTimeoutSecs()
 }

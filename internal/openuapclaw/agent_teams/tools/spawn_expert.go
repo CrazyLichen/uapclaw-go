@@ -70,6 +70,7 @@ type expertMemberIdentity struct {
 // Python: ExpertUnavailable (:726-727)
 type expertUnavailable struct{ msg string }
 
+// Error 返回专家不可用的错误消息（实现 error 接口）。
 func (e *expertUnavailable) Error() string { return e.msg }
 
 // ExpertTemplateResolver 为新成员解析专家模板：spawn_expert 与 scheduled

@@ -128,7 +128,6 @@ func (ce *contextEngine) PendingFingerprint() string {
 func (ce *contextEngine) AppliedRuntimeConfig() (schema.ContextEngineConfig, []iface.ProcessorSpec) {
 	ce.mu.RLock()
 	defer ce.mu.RUnlock()
-	println("[DBG-READ]", "model=", ce.config.ModelName, "specs=", len(ce.appliedSpecs))
 	specs := make([]iface.ProcessorSpec, len(ce.appliedSpecs))
 	copy(specs, ce.appliedSpecs)
 	return ce.config, specs

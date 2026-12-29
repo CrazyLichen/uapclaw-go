@@ -532,7 +532,10 @@ type pathQueueItem struct {
 // pathPriorityQueue 最小堆（等价 Python heapq 元组序）。
 type pathPriorityQueue []*pathQueueItem
 
+// Len 返回堆中元素个数（实现 heap.Interface）。
 func (q pathPriorityQueue) Len() int { return len(q) }
+
+// Less 按 Python heapq 元组序比较两个堆元素（跳数→最小代价→总代价→节点字典序）。
 func (q pathPriorityQueue) Less(i, j int) bool {
 	a, b := q[i], q[j]
 	if a.hops != b.hops {
@@ -551,8 +554,14 @@ func (q pathPriorityQueue) Less(i, j int) bool {
 	}
 	return len(a.nodes) < len(b.nodes)
 }
+
+// Swap 交换堆中两个元素（实现 heap.Interface）。
 func (q pathPriorityQueue) Swap(i, j int) { q[i], q[j] = q[j], q[i] }
-func (q *pathPriorityQueue) Push(x any)   { *q = append(*q, x.(*pathQueueItem)) }
+
+// Push 向堆中压入一个元素（实现 heap.Interface）。
+func (q *pathPriorityQueue) Push(x any) { *q = append(*q, x.(*pathQueueItem)) }
+
+// Pop 弹出堆顶元素（实现 heap.Interface）。
 func (q *pathPriorityQueue) Pop() any {
 	old := *q
 	n := len(old)

@@ -676,7 +676,6 @@ func NewEnd(conf *EndConfig) (*End, error) {
 // render 批渲染：懒建 batchTemplate →（mix 首拍条件等待）→ 渲染 → notifyAll → 清空。
 // Python: _render（end_comp.py:214-245）一比一，mix 分支内联（规则 12.2）。
 func (e *End) render(ctx context.Context, inputs map[string]any, timeout float64, sess *session.NodeSessionFacade) (map[string]any, error) {
-	println("DBG render inputs=", fmt.Sprint(inputs))
 	e.btMu.Lock()
 	if e.batchTemplate == nil {
 		e.batchTemplate = &TemplateBatchProcessor{template: e.template, inputs: inputs, notify: make(chan struct{})}

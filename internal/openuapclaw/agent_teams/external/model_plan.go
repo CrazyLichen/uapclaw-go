@@ -23,6 +23,7 @@ type PlanError struct {
 	Message string
 }
 
+// Error 返回错误消息（实现 error 接口）。
 func (e *PlanError) Error() string { return e.Message }
 
 // ExternalModelPlan 一次第三方调用的模型解析结果。

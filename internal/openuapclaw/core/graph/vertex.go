@@ -11,7 +11,6 @@ package graph
 import (
 	"context"
 	"errors"
-	"fmt"
 	"reflect"
 	"strings"
 	"sync"
@@ -536,10 +535,8 @@ func (v *Vertex) preInvoke(ctx context.Context) map[string]any {
 	}
 	// ④ End 节点批量输入清洗（vertex.py:429-430）
 	if inputs != nil {
-		println("DBG sanitize gate execType=", fmt.Sprintf("%T", v.executable), " isEndNode=", v.isEndNode, " tplNil=", v.executableTemplate() == nil)
 		if sd, ok := inputsSchema.(map[string]any); ok && v.isEndNode {
 			inputs = v.sanitizeEndNodeInputs(ctx, inputs, sd)
-			println("DBG sanitized inputs=", inputs)
 		}
 	}
 	// ⑤ 输入埋点（vertex.py:431）

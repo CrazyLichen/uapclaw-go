@@ -51,6 +51,7 @@ type kbPolishCache struct {
 	domain *kbadmin.Domain
 }
 
+// GetPolish 按 docID 读取案例润色文本，仅当哈希匹配时命中。
 func (c kbPolishCache) GetPolish(ctx context.Context, docID, hash string) (string, bool) {
 	v, h, ok := c.domain.GetCasePolish(ctx, docID)
 	if !ok || h != hash {
@@ -59,6 +60,7 @@ func (c kbPolishCache) GetPolish(ctx context.Context, docID, hash string) (strin
 	return v, true
 }
 
+// PutPolish 写入指定 docID 的案例润色文本及其哈希。
 func (c kbPolishCache) PutPolish(ctx context.Context, docID, hash, text string) error {
 	return c.domain.SetCasePolish(ctx, docID, hash, text)
 }

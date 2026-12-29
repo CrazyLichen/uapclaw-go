@@ -38,7 +38,7 @@ func NewDiagnosisWorkflow(cfg *diagstate.WorkflowConfig,
 	if agentDeps == nil {
 		return nil, fmt.Errorf("diagnosis assembly: agent deps nil")
 	}
-	w := workflow.NewWorkflow(nil) // DBG-REVERT-CHECK
+	w := workflow.NewWorkflow(nil)
 
 	// 节点注册（真实三节点；vision extractor 本批 nil 降级——31.10 装配侧注入）。
 	// start 流式起点中转（恢复重放防应答串扰）+ intent 裸引用 dict schema

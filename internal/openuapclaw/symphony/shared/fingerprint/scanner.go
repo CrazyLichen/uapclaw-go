@@ -289,6 +289,7 @@ type ScanDiagnostic = ManifestDiagnostic
 // 错误哨兵
 type sentinelError string
 
+// Error 返回哨兵错误的字符串内容（实现 error 接口）。
 func (e sentinelError) Error() string { return string(e) }
 
 // ──────────────────────────── 常量 ────────────────────────────

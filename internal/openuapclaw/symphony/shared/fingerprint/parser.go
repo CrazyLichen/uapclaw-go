@@ -139,6 +139,7 @@ type SkillManifestParser struct {
 // manifestTooLargeError 超限信号（对齐 _ManifestTooLargeError）
 type manifestTooLargeError struct{}
 
+// Error 返回清单过大的错误消息（实现 error 接口）。
 func (*manifestTooLargeError) Error() string { return "manifest too large" }
 
 // jsonConvState 转换状态
@@ -151,6 +152,7 @@ type jsonConvState struct {
 // structureError 结构错误信号（对齐 _ManifestStructureError）
 type structureError struct{}
 
+// Error 返回结构不安全（如路径穿越）的错误消息（实现 error 接口）。
 func (*structureError) Error() string { return "unsafe structure" }
 
 // ──────────────────────────── 常量 ────────────────────────────

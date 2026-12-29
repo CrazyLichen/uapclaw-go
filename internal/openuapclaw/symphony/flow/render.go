@@ -19,11 +19,13 @@ import (
 // UnsupportedTargetException target_kind 暂不支持（v1 仅 skill；对齐 render.py:14）。
 type UnsupportedTargetException struct{ msg string }
 
+// Error 返回不受支持目标异常的错误消息（实现 error 接口）。
 func (e *UnsupportedTargetException) Error() string { return e.msg }
 
 // SkillPackNotInstallableError 已评审包无法表示为 SDD-0010 SkillPack（对齐 render.py:18）。
 type SkillPackNotInstallableError struct{ msg string }
 
+// Error 返回技能包不可安装异常的错误消息（实现 error 接口）。
 func (e *SkillPackNotInstallableError) Error() string { return e.msg }
 
 // ──────────────────────────── 接口 ────────────────────────────

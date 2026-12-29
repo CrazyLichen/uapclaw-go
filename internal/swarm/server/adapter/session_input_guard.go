@@ -41,6 +41,7 @@ import (
 // Python: session_input.py SessionInputDeliveryUnknown
 type SessionInputDeliveryUnknown struct{ Message string }
 
+// Error 返回会话输入投递结果未知的错误消息（实现 error 接口）。
 func (e *SessionInputDeliveryUnknown) Error() string { return e.Message }
 
 // SessionInputImageUnavailableError 活跃宿主没有可通过工具读图的能力。
@@ -48,6 +49,7 @@ func (e *SessionInputDeliveryUnknown) Error() string { return e.Message }
 // code = SESSION_INPUT_IMAGE_UNAVAILABLE（REJECTED 子类）。
 type SessionInputImageUnavailableError struct{ Message string }
 
+// Error 返回会话输入图片不可用的错误消息（实现 error 接口）。
 func (e *SessionInputImageUnavailableError) Error() string { return e.Message }
 
 // SessionInputLedger 在途补充输入条目账本（display 文本 → 条目）。

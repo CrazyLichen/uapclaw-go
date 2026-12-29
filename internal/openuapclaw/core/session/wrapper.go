@@ -64,6 +64,7 @@ func (r *RouterSessionFacade) GetAgentID() string { return r.inner.GetAgentID() 
 // GetTeamID 委托内层会话（Router 会话 Python 无该方法 → 空串承载）。
 func (r *RouterSessionFacade) GetTeamID() string { return r.inner.GetTeamID() }
 
+// GetSessionID 返回路由会话的底层会话标识。
 func (r *RouterSessionFacade) GetSessionID() string {
 	return r.inner.GetSessionID()
 }

@@ -509,13 +509,13 @@ func (m *ReasoningBankMemory) String() string {
 	)
 }
 
-// FormatMemoryString 对齐 Python ACE 的记忆格式化。
-// 输出格式：[{id}] helpful={helpful} harmful={harmful} neutral={neutral}\nSection: {section}\nContent: {content}
 // MemoryFields 实现 MemoryItem 统一字段视图。
 func (m ACEMemory) MemoryFields() MemoryFields {
 	return MemoryFields{ID: m.ID, Content: m.Content, Section: m.Section}
 }
 
+// FormatMemoryString 对齐 Python ACE 的记忆格式化。
+// 输出格式：[{id}] helpful={helpful} harmful={harmful} neutral={neutral}\nSection: {section}\nContent: {content}
 func (m ACEMemory) FormatMemoryString() string {
 	return fmt.Sprintf("[%s] helpful=%d harmful=%d neutral=%d\nSection: %s\nContent: %s",
 		m.ID, m.Helpful, m.Harmful, m.Neutral, m.Section, m.Content)
