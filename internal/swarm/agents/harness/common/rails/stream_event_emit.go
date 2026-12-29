@@ -96,23 +96,29 @@ func emitToolResult(ctx context.Context, session sessioninterfaces.SessionFacade
 	// 曾是 fmt.Sprintf("%v")，Go 对 map 打印成 `map[k:v]`，前端与日志里全是
 	// `map[...]` 前缀；改用 utils.PyText（展示专用，不参与机器解析）。
 	resultText := truncateString(utils.PyText(result), 60000)
+	toolName := toolCallName(toolCall)
 	toolResultPayload := map[string]any{
-		"tool_name":    toolCallName(toolCall),
+		"tool_name":    toolName,
 		"tool_call_id": toolCallID(toolCall),
 		"result":       resultText,
 	}
 	if rawOutput != nil {
 		toolResultPayload["raw_output"] = rawOutput
 	}
-	errorState := inferToolResultError(rawOutput)
-	if rawOutput == nil {
-		errorState = inferToolResultError(result)
-	}
-	if errorState != nil {
-		toolResultPayload["success"] = !*errorState
-		if *errorState {
-			toolResultPayload["status"] = "error"
-			toolResultPayload["is_error"] = true
+	// Python: stream_event_rail.py:1409-1415 ttse_consult 纯文本结果不按失败扫描
+	if _, isString := result.(string); isString && strings.EqualFold(strings.TrimSpace(toolName), "ttse_consult") {
+		toolResultPayload["success"] = true
+	} else {
+		errorState := inferToolResultError(rawOutput)
+		if rawOutput == nil {
+			errorState = inferToolResultError(result)
+		}
+		if errorState != nil {
+			toolResultPayload["success"] = !*errorState
+			if *errorState {
+				toolResultPayload["status"] = "error"
+				toolResultPayload["is_error"] = true
+			}
 		}
 	}
 	if err := session.WriteStream(ctx, &stream.OutputSchema{

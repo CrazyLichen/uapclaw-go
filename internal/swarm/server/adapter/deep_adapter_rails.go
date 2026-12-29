@@ -1305,6 +1305,18 @@ func (d *DeepAdapter) UpdateAgentRails(ctx context.Context, sessionID, mode stri
 	d.ensureContextProcessorRail(ctx)
 	d.ensureSkillEvolutionRail(ctx)
 	d.ensureSkillCreateRail(ctx)
+	// Python: interface_deep.py:14046-14054 TTSE 开关挂载/同步/卸载
+	mergedTTSE := d.resolveTTSEConfig(d.configCacheSnapshot())
+	if ttseEnabledFromMerged(mergedTTSE) {
+		if d.ttseRailSnapshot() == nil {
+			d.ensureTTSERailRegistered(ctx)
+		} else {
+			d.syncTTSERailConfig(d.configCacheSnapshot())
+			d.markTTSEConsultDirectExposure()
+		}
+	} else if d.ttseRailSnapshot() != nil {
+		d.unconfigureTTSERail(ctx)
+	}
 
 	logger.Info(logComponent).
 		Str("mode", mode).

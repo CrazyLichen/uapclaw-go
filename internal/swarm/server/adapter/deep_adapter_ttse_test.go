@@ -291,3 +291,64 @@ func TestResolveTTSERail(t *testing.T) {
 	code := NewCodeAdapter()
 	assert.Nil(t, code.ResolveTTSERail(context.Background(), "sid"))
 }
+
+func TestUpdateAgentRails_TTSE挂载与卸载(t *testing.T) {
+	ttse.ResetSharedStoresForTest()
+	t.Cleanup(ttse.ResetSharedStoresForTest)
+	d := NewDeepAdapter()
+	d.workspaceDir = t.TempDir()
+	d.SetModelForTest(usableTestModel(), "test-model")
+	d.SetConfigSnapshotsForTest(map[string]any{}, map[string]any{
+		"react": map[string]any{"ttse": map[string]any{"enabled": true}},
+	})
+	d.instance = harness.NewDeepAgent(agentschema.NewAgentCard(agentschema.WithAgentName("ttse-update")))
+
+	d.UpdateAgentRails(context.Background(), "sess-1", "agent.work.normal")
+	require.NotNil(t, d.ttseRailSnapshot())
+
+	d.SetConfigSnapshotsForTest(map[string]any{}, map[string]any{
+		"react": map[string]any{"ttse": map[string]any{"enabled": false}},
+	})
+	d.UpdateAgentRails(context.Background(), "sess-1", "agent.work.normal")
+	assert.Nil(t, d.ttseRailSnapshot())
+}
+
+func TestUpdateTTSERail_热更新(t *testing.T) {
+	ttse.ResetSharedStoresForTest()
+	t.Cleanup(ttse.ResetSharedStoresForTest)
+	d := NewDeepAdapter()
+	d.workspaceDir = t.TempDir()
+	d.SetModelForTest(usableTestModel(), "old-model")
+	cfg := ttse.NewTTSEConfig()
+	cfg.StorePath = d.ttseBankPath()
+	rail := evolution.NewTTSERail(usableTestModel(), "old-model", cfg)
+	d.setTTSERail(rail)
+	assert.Equal(t, "old-model", rail.ModelName())
+	d.SetModelForTest(usableTestModel(), "new-model")
+	d.updateTTSERail()
+	assert.Equal(t, "new-model", rail.ModelName())
+	// 无 rail 安全。
+	d2 := NewDeepAdapter()
+	d2.updateTTSERail()
+}
+
+func TestCodeAdapter_TTSE不挂载与BankRoot(t *testing.T) {
+	c := NewCodeAdapter()
+	c.deep.projectDir = t.TempDir()
+	agentDir := filepath.Join(t.TempDir(), "agent")
+	c.deep.agentWorkspaceDir = agentDir
+	assert.Equal(t, agentDir, c.ttseBankRoot())
+	assert.Nil(t, c.ResolveTTSERail(context.Background(), "sid"))
+
+	// 即使配置启用且遗留 rail（防御分支），updateRailsForMode 也会摘除且不挂载。
+	ttse.ResetSharedStoresForTest()
+	t.Cleanup(ttse.ResetSharedStoresForTest)
+	cfg := ttse.NewTTSEConfig()
+	cfg.StorePath = filepath.Join(agentDir, ".ttse", "code", "bank.json")
+	c.deep.setTTSERail(evolution.NewTTSERail(usableTestModel(), "m", cfg))
+	c.deep.SetConfigSnapshotsForTest(map[string]any{}, map[string]any{
+		"react": map[string]any{"ttse": map[string]any{"enabled": true}},
+	})
+	c.updateRailsForMode(context.Background(), "agent.code.normal")
+	assert.Nil(t, c.deep.ttseRailSnapshot())
+}

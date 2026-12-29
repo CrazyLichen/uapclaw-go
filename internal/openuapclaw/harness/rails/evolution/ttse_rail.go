@@ -416,6 +416,13 @@ func (r *TTSERail) Config() ttse.TTSEConfig {
 	return r.configSnapshot()
 }
 
+// ModelName 返回当前模型名（热更新可观测读面）。
+func (r *TTSERail) ModelName() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.model
+}
+
 // OnBeforeInvoke 每轮 invoke 起始清空当前 scope 窗口。
 // Python: ttse_rail.py:300-303 _on_before_invoke
 func (r *TTSERail) OnBeforeInvoke(ctx context.Context, cbc *agentinterfaces.AgentCallbackContext) error {

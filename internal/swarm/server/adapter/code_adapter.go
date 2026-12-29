@@ -153,6 +153,15 @@ func (c *CodeAdapter) ResolveTTSERail(context.Context, string) *evolution.TTSERa
 	return nil
 }
 
+// ttseBankRoot Code profile 经验库根走 agent 数据区而非 project_dir。
+// Python: interface_code.py:2222-2224 _ttse_bank_root
+func (c *CodeAdapter) ttseBankRoot() string {
+	if c == nil || c.deep == nil {
+		return codeTTSEBankRoot("", "")
+	}
+	return codeTTSEBankRoot(c.deep.projectDir, c.deep.agentWorkspaceDir)
+}
+
 func NewCodeAdapter() *CodeAdapter {
 	deep := NewDeepAdapter()
 	deep.isCodeAgent = true // 单点 source-of-truth：code-agent → project_dir
@@ -722,6 +731,10 @@ func (c *CodeAdapter) AbortOnGatewayDisconnect(ctx context.Context) {
 // ProjectMemoryRail/CodingMemoryRail 做「缺失则重建注册」（Python 同款三段）。
 func (c *CodeAdapter) updateRailsForMode(ctx context.Context, mode string) {
 	// 1. 卸载非 code 专属 rails（Python rail_specs 只含这两项）
+	// 防御：Code profile 绝不挂载内置 TTSE rail（interface_code.py:2218）。
+	if c.deep != nil && c.deep.ttseRailSnapshot() != nil {
+		c.deep.unconfigureTTSERail(ctx)
+	}
 	if c.deep.taskPlanningRail != nil && c.deep.instance != nil {
 		if err := c.deep.instance.UnregisterRail(ctx, c.deep.taskPlanningRail); err != nil {
 			logger.Error(logComponent).Err(err).Str("rail", "TaskPlanningRail").Msg("Failed to unregister Rail")

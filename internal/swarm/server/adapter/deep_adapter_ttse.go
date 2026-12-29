@@ -134,6 +134,24 @@ func (d *DeepAdapter) ResolveTTSERail(ctx context.Context, sessionID string) *ev
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
+// updateTTSERail 热重载时就地更新 TTSE rail 的 LLM 与模型名。
+// Python: interface_deep.py:12335-12345 _get_current_agent_rails 更新 _ttse_rail
+func (d *DeepAdapter) updateTTSERail() {
+	rail := d.ttseRailSnapshot()
+	if rail == nil {
+		return
+	}
+	modelName := d.defaultModelNameSnapshot()
+	if modelName == "" {
+		if v, ok := d.configCacheSnapshot()["model_name"].(string); ok && v != "" {
+			modelName = v
+		} else {
+			modelName = "gpt-4"
+		}
+	}
+	rail.UpdateLLM(d.modelSnapshot(), modelName)
+}
+
 // resolveTTSEConfig 合并全局 yaml react.ttse 与 runtime 覆盖（runtime 键胜出）。
 // Python: interface_deep.py:291-308 _merge_ttse_config
 func (d *DeepAdapter) resolveTTSEConfig(runtimeConfig map[string]any) map[string]any {
