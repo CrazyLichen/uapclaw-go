@@ -301,6 +301,9 @@ type DeepAdapter struct {
 	// evolutionInterruptRail 演进审批中断护栏
 	// 对齐 Python: _evolution_interrupt_rail（_refresh_active_evolution_rail_refs 缓存）
 	evolutionInterruptRail *evolution.EvolutionInterruptRail
+	// ttseRail TTSE FACT/TIP 双轨演化 rail（railMu 保护）
+	// Python: interface_deep.py _ttse_rail
+	ttseRail *evolution.TTSERail
 	// skillCreateRail 技能创建护栏（单 Agent 版）
 	// 对齐 Python: _skill_create_rail: SkillCreateRail | None
 	skillCreateRail *skills.SkillCreateRail
@@ -546,6 +549,20 @@ func (d *DeepAdapter) evolutionInterruptRailSnapshot() *evolution.EvolutionInter
 func (d *DeepAdapter) setEvolutionInterruptRail(rail *evolution.EvolutionInterruptRail) {
 	d.railMu.Lock()
 	d.evolutionInterruptRail = rail
+	d.railMu.Unlock()
+}
+
+// ttseRailSnapshot 取 TTSE rail 快照（railMu 保护）。
+func (d *DeepAdapter) ttseRailSnapshot() *evolution.TTSERail {
+	d.railMu.RLock()
+	defer d.railMu.RUnlock()
+	return d.ttseRail
+}
+
+// setTTSERail 设置 TTSE rail 引用（railMu 保护）。
+func (d *DeepAdapter) setTTSERail(rail *evolution.TTSERail) {
+	d.railMu.Lock()
+	d.ttseRail = rail
 	d.railMu.Unlock()
 }
 
@@ -2484,6 +2501,11 @@ func (d *DeepAdapter) ProcessMessageStreamImpl(ctx context.Context, req *schema.
 			}()
 		}
 
+		// TTSE 后台任务清理（Python: interface_deep.py:20533-20540）
+		if d.ttseRailSnapshot() != nil {
+			go d.cleanupTTSEBackgroundTasks(context.Background(), req.RequestID, sessionID)
+		}
+
 		// 终止哨兵
 		outCh <- schema.NewTerminalChunk(req.RequestID, req.ChannelID)
 	}()
@@ -3046,6 +3068,12 @@ func (d *DeepAdapter) Cleanup() error {
 	defer d.releaseMetisContextEvolveRail()
 	// 步骤 1: 关闭 a2x 客户端
 	_ = d.closeA2xClient()
+	// Python: interface_deep.py:15242-15247 adapter teardown drain TTSE 后台任务
+	if rail := d.ttseRailSnapshot(); rail != nil {
+		if err := d.drainTTSERailBackgroundTasks(context.Background(), rail, ttseCleanupWaitSecs); err != nil {
+			logger.Warn(logComponent).Err(err).Msg("[JiuWenSwarmDeepAdapter] TTSE cleanup failed during adapter teardown")
+		}
+	}
 
 	// 步骤 2: 停止交互循环
 	// Python: interface_deep.py:15147-15171 —— 根逐个停掉缓存的会话级 child 并清缓存；
@@ -4479,6 +4507,8 @@ func (d *DeepAdapter) makeDeepAgentConfig(model *llm.Model, config map[string]an
 func (d *DeepAdapter) getCurrentAgentRails(config map[string]any, configBase map[string]any) []sainterfaces.AgentRail {
 	// 1. 就地更新演进 rail（不重建、不重新注册），对齐 Python :2314-2328
 	d.updateSkillEvolutionRail(configBase)
+	// Python: interface_deep.py:12335-12345 就地更新 TTSERail LLM
+	d.updateTTSERail()
 
 	// 2. 唯一新建项：skillRail（include_tools 取决于 profile，靠重建切换）
 	d.skillRail = d.buildSkillRailWithIncludeTools(d.skillIncludeToolsForProfile(d.instanceOverrides))

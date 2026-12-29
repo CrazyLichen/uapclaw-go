@@ -860,3 +860,10 @@ func TestExtractTaskToolAgentLines_英文(t *testing.T) {
 		t.Error("应至少提取 1 行")
 	}
 }
+
+// TestSectionTTSEFactsTips_常量值 验证 TTSE 指引节名对齐 Python。
+func TestSectionTTSEFactsTips_常量值(t *testing.T) {
+	if SectionTTSEFactsTips != "ttse_facts_tips" {
+		t.Errorf("SectionTTSEFactsTips = %q, want ttse_facts_tips", SectionTTSEFactsTips)
+	}
+}

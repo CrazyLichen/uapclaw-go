@@ -371,3 +371,67 @@ func (s *fakeSession) GetCacheIdentity() kv_cache.KVCacheIdentity {
 
 // GetParentSessionID 返回空父会话（测试替身）。
 func (s *fakeSession) GetParentSessionID() string { return "" }
+
+// TestEmitToolResult_TTSEConsult纯文本强制成功 对齐 Python stream_event_rail.py:1409-1415。
+func TestEmitToolResult_TTSEConsult纯文本强制成功(t *testing.T) {
+	cases := []struct {
+		name    string
+		result  any
+		wantOK  bool
+		status  string
+		isError bool
+	}{
+		{
+			name:   "plain text success=false not error",
+			result: "经验正文 success=False，不代表调用失败。",
+			wantOK: true,
+		},
+		{
+			name:   "go wrapped plain text result success=false is not error",
+			result: map[string]any{"result": "经验正文 success=False，不代表调用失败。"},
+			wantOK: true,
+		},
+		{
+			name:    "structured failure remains error",
+			result:  map[string]any{"success": false, "error": "Tool execution error: boom"},
+			wantOK:  false,
+			status:  "error",
+			isError: true,
+		},
+		{
+			name:   "plain [ERROR] still ttse plain text success",
+			result: "[ERROR] not a real tool error",
+			wantOK: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sess := &fakeSession{}
+			tcCall := llmschema.NewToolCall("tc-ttse", "ttse_consult", `{}`)
+			emitToolResult(context.Background(), sess, tcCall, tc.result)
+			payload, _ := sess.lastOutput().Payload.(map[string]any)
+			got := payload["tool_result"].(map[string]any)
+			if got["success"] != tc.wantOK {
+				t.Fatalf("success = %v, want %v", got["success"], tc.wantOK)
+			}
+			if tc.status != "" && got["status"] != tc.status {
+				t.Fatalf("status = %v, want %s", got["status"], tc.status)
+			}
+			if _, has := got["is_error"]; has != tc.isError {
+				t.Fatalf("is_error present=%v want %v", has, tc.isError)
+			}
+		})
+	}
+}
+
+// TestEmitToolResult_其他工具失败推断不变 回归：bash 纯文本 success=False 仍判失败。
+func TestEmitToolResult_其他工具失败推断不变(t *testing.T) {
+	sess := &fakeSession{}
+	tc := llmschema.NewToolCall("tc-bash", "bash", `{}`)
+	emitToolResult(context.Background(), sess, tc, "success=False")
+	payload, _ := sess.lastOutput().Payload.(map[string]any)
+	got := payload["tool_result"].(map[string]any)
+	if got["success"] != false {
+		t.Fatalf("bash success = %v, want false", got["success"])
+	}
+}

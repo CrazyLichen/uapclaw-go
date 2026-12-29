@@ -14,6 +14,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/workspace"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/interaction"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/evolution"
 	swarmtools "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/tools"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/team"
 	buildctx "github.com/uapclaw/uapclaw-go/internal/swarm/agents/swarm/buildctx"
@@ -830,6 +831,23 @@ func (uc *UapClawSwarm) Cleanup() error {
 // 10.3.28f 起根 adapter 是纯 router，不再持有自己的 DeepAgent，
 // 因此该方法在"该 agent 只有根、尚未发生任何会话"时返回 nil。
 // 需要"该会话正在跑的实例"请用 GetLiveSessionInstance。
+// ResolveTTSERail 解析该会话的驻留 TTSE rail（无/未启用返回 nil）。
+// Python: diagnosis/ttse_trigger.py:85-107 _resolve_rail 的适配器解析面。
+func (uc *UapClawSwarm) ResolveTTSERail(ctx context.Context, sessionID string) *evolution.TTSERail {
+	if uc == nil {
+		return nil
+	}
+	a := uc.adapterSnapshot()
+	if a == nil {
+		return nil
+	}
+	resolver, ok := a.(adapter.TTSERailResolver)
+	if !ok {
+		return nil
+	}
+	return resolver.ResolveTTSERail(ctx, sessionID)
+}
+
 // SetAdapterForTest 注入外部构建的适配器（仅测试用）。
 // 集成测试需要 AgentManager 持有测试自建的 *DeepAdapter 以驱动会话并断言
 // 其内部状态（模型缓存/压缩处理器）；生产路径 adapter 由 ensureAdapter 构建。

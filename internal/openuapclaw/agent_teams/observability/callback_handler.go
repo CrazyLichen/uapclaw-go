@@ -1394,6 +1394,16 @@ func jsonCompatible(value any, depth int, seen map[uintptr]bool) any {
 		}
 		return result
 	default:
+		// 具名切片/数组/字符串键 map/结构体（如 tool_calls 的 []map[string]any、
+		// 带 json tag 的模型结构）统一走标准 JSON 编码再递归归一：等价于
+		// trajectory.toJsonCompatible 的兜底，json tag 自动生效；失败回落
+		// controlledString，不再用反射枚举具体类型。
+		if raw, err := json.Marshal(value); err == nil {
+			var decoded any
+			if json.Unmarshal(raw, &decoded) == nil {
+				return jsonCompatible(decoded, depth+1, seen)
+			}
+		}
 		return controlledString(value)
 	}
 }

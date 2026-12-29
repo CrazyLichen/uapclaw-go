@@ -13,6 +13,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -1151,6 +1152,40 @@ func (am *AgentManager) HasActiveGoal(channelID, sessionID string) bool {
 		}
 	}
 	return false
+}
+
+// GetAgentForSessionNowait 返回缓存中持有该会话运行时的 channel agent。
+// 不新建 agent、不借出；找不到返回 nil。
+// Python: agent_manager.py:1432-1467 get_agent_for_session_nowait
+func (am *AgentManager) GetAgentForSessionNowait(channelID, sessionID string) *UapClawSwarm {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return nil
+	}
+	channelKey := normalizeChannelID(channelID)
+	am.mu.RLock()
+	cached := am.agents[channelKey]
+	keys := make([]string, 0, len(cached))
+	entries := make([]*agentEntry, 0, len(cached))
+	for key, entry := range cached {
+		if entry == nil || entry.agent == nil {
+			continue
+		}
+		keys = append(keys, key)
+		entries = append(entries, entry)
+	}
+	am.mu.RUnlock()
+	order := make([]int, len(keys))
+	for i := range order {
+		order[i] = i
+	}
+	sort.SliceStable(order, func(i, j int) bool { return keys[order[i]] < keys[order[j]] })
+	for _, idx := range order {
+		if entries[idx].agent.HasSessionRuntime(sid) {
+			return entries[idx].agent
+		}
+	}
+	return nil
 }
 
 // SetRuntimeProvider 注入执行账本归属方提供者。

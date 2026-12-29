@@ -6,10 +6,18 @@ import (
 	ceiface "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/interface"
 	sessioninterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/interfaces"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/evolution"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
+
+// TTSERailResolver 可选能力：解析会话驻留 TTSERail（诊断触发/产品接线用）。
+// 24.5b：不扩 AgentAdapter 全接口，DeepAdapter 实现、CodeAdapter 恒 nil。
+type TTSERailResolver interface {
+	// ResolveTTSERail 返回会话驻留 TTSE rail；必要时按配置确保挂载。
+	ResolveTTSERail(ctx context.Context, sessionID string) *evolution.TTSERail
+}
 
 // AgentAdapter Agent 适配器接口（swarm 侧定义）。
 // 最小能力集，UapClawSwarm 门面仅依赖此接口驱动任意 SDK 后端，

@@ -438,6 +438,17 @@ func (s *TTSERecordStore) FactsTexts() []string { return recordTexts(s.FactsReco
 // TipsTexts 返回按 count 降序的 TIP 文本。
 func (s *TTSERecordStore) TipsTexts() []string { return recordTexts(s.TipsRecords()) }
 
+// RetiredRecords 返回 retired 规则副本。
+// 24.5b: TTSERail.synthesize_resolving 需要读取 retired（Python dict 直读）。
+func (s *TTSERecordStore) RetiredRecords() []map[string]any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return copyRecords(s.retired)
+}
+
+// NormalizeRuleText 规则文本归一化（consulted rule 匹配/精确去重比较）。
+func NormalizeRuleText(text string) string { return normText(text) }
+
 // SnapshotFlat 返回 facts 后 tips 的编号条目（均为 count 降序）。
 // Python: stores.py:1054-1059 snapshot_flat
 func (s *TTSERecordStore) SnapshotFlat() []RuleEntry {
