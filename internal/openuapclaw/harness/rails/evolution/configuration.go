@@ -4,13 +4,9 @@
 // （skill 半区 1:1 移植；15.24a Task 9——D-2 裁决 configuration.py 523 行
 // 整缺挂本批）。
 //
-// 已知偏差（spec §4）：
-//   - TTSE 半区（configure_ttse_evolution / configure_ttse_evolution_runtime /
-//     unconfigure_ttse_evolution）⤴️ 24.5——TTSERail 类型未移植，工厂缝无法
-//     表达引用（plan Step 9.2 裁决）。
-//   - _validate_evolution_rail_config 的 signal_trigger / review_trigger 校验
-//     ⤴️ Task 10——Go rail 侧字段随 D-15.21-1 新版对照回收落地。
-//   - approval_submission_service 缝 ⤴️ 15.24b（ExperienceSubmissionService）。
+// 24.5b：TTSE 半区（ConfigureTTSEEvolution / ConfigureTTSEEvolutionRuntime /
+// UnconfigureTTSEEvolution）已按 configuration.py:402-523 补齐（销 15.24a
+// D-15.24a-2）。
 
 package evolution
 
@@ -20,7 +16,9 @@ import (
 	"reflect"
 	"sort"
 
+	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/trajectory"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/ttse"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	agentinterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/evolution/review"
@@ -234,6 +232,74 @@ func UnconfigureSkillEvolution(agent EvolutionConfigurableAgent, team *bool) int
 	return agent.StripRailsByType(railTypes...)
 }
 
+// ConfigureTTSEEvolution 在 agent 上装配 TTSERail（已挂载则幂等跳过）。
+// Python: configuration.py:419-475 configure_ttse_evolution
+func ConfigureTTSEEvolution(
+	agent EvolutionConfigurableAgent,
+	llmModel *llm.Model,
+	model string,
+	ttseConfig *ttse.TTSEConfig,
+	capabilitySource ttse.CapabilitySource,
+	opts ...TTSERailOption,
+) error {
+	if findExistingTTSERail(agent) != nil {
+		logger.Info(logComponent).Msg("[TTSERail] already mounted; skipping duplicate configure")
+		return nil
+	}
+	cfg := ttseConfig
+	if cfg == nil {
+		cfg = ttse.NewTTSEConfig()
+	}
+	railOpts := make([]TTSERailOption, 0, len(opts)+1)
+	if capabilitySource != nil {
+		railOpts = append(railOpts, WithTTSECapabilitySource(capabilitySource))
+	}
+	railOpts = append(railOpts, opts...)
+	rail := NewTTSERail(llmModel, model, cfg, railOpts...)
+	agent.AddRail(rail)
+	logger.Info(logComponent).
+		Bool("evolve_enabled", cfg.EvolveEnabled).
+		Bool("inject_enabled", cfg.InjectEnabled).
+		Int("batch_size", cfg.BatchSize).
+		Str("store_path", cfg.StorePath).
+		Msg("[TTSERail] mounted")
+	return nil
+}
+
+// ConfigureTTSEEvolutionRuntime 装配 TTSERail 并立即注册本次新增 rail。
+// Python: configuration.py:477-503 configure_ttse_evolution_runtime
+func ConfigureTTSEEvolutionRuntime(
+	ctx context.Context,
+	agent EvolutionConfigurableAgent,
+	llmModel *llm.Model,
+	model string,
+	ttseConfig *ttse.TTSEConfig,
+	capabilitySource ttse.CapabilitySource,
+	opts ...TTSERailOption,
+) error {
+	before := pendingRailIdentities(agent)
+	if err := ConfigureTTSEEvolution(agent, llmModel, model, ttseConfig, capabilitySource, opts...); err != nil {
+		return err
+	}
+	for _, rail := range pendingRailsExcluding(agent, before) {
+		if err := agent.RegisterRail(ctx, rail); err != nil {
+			return err
+		}
+		agent.RemovePendingRail(rail)
+	}
+	return nil
+}
+
+// UnconfigureTTSEEvolution 移除 agent 上的 TTSERail，返回移除数量。
+// Python: configuration.py:505-515 unconfigure_ttse_evolution
+func UnconfigureTTSEEvolution(agent EvolutionConfigurableAgent) int {
+	removed := agent.StripRailsByType(railTypeOf(&TTSERail{}))
+	if removed > 0 {
+		logger.Info(logComponent).Int("removed", removed).Msg("[TTSERail] unmounted")
+	}
+	return removed
+}
+
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
 // findExistingSkillEvolutionRail 查找既有 regular 演进 rail（精确类匹配）。
@@ -438,4 +504,16 @@ func railIdentity(rail agentinterfaces.AgentRail) uintptr {
 // railTypeOf 取 rail 载体类型的 reflect.Type。
 func railTypeOf(rail agentinterfaces.AgentRail) reflect.Type {
 	return reflect.TypeOf(rail)
+}
+
+// findExistingTTSERail 精确查找既有 TTSERail。
+// Python: configuration.py:409-417 _find_existing_ttse_rail
+func findExistingTTSERail(agent EvolutionConfigurableAgent) *TTSERail {
+	target := railTypeOf(&TTSERail{})
+	for _, rail := range agent.FindRailsByType(target) {
+		if r, ok := rail.(*TTSERail); ok && reflect.TypeOf(rail) == target {
+			return r
+		}
+	}
+	return nil
 }

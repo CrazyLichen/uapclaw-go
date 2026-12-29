@@ -2,8 +2,11 @@ package evolution
 
 import (
 	"context"
+	"path/filepath"
 	"reflect"
 	"testing"
+
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/ttse"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -196,3 +199,54 @@ func TestReviewRuntime复用(t *testing.T) {
 	require.NoError(t, ConfigureSkillEvolution(agent, []string{"/tmp/skills"}, model, "m", processor, false, nil, false, "cn", false, false, nil))
 	assert.Same(t, firstRuntime, rail.ReviewRuntime(), "重复 configure 应复用既有 runtime")
 }
+
+func TestConfigureTTSEEvolution_挂载与幂等(t *testing.T) {
+	agent, model, _ := newConfigureFixture(t)
+	ttse.ResetSharedStoresForTest()
+	t.Cleanup(ttse.ResetSharedStoresForTest)
+	cfg := ttse.NewTTSEConfig()
+	cfg.StorePath = filepath.Join(t.TempDir(), ".ttse", "work", "bank.json")
+	src := &ttseFakeCapabilitySource{tools: []ttse.CapabilityInfo{{Name: "bash", Description: "run"}}}
+
+	require.NoError(t, ConfigureTTSEEvolution(agent, model, "m", cfg, src))
+	require.Len(t, agent.pending, 1)
+	_, ok := agent.pending[0].(*TTSERail)
+	require.True(t, ok, "应挂载 TTSERail")
+	// 幂等：再次调用不新增。
+	require.NoError(t, ConfigureTTSEEvolution(agent, model, "m", cfg, src))
+	assert.Len(t, agent.pending, 1)
+}
+
+func TestConfigureTTSEEvolutionRuntime_注册并移出pending(t *testing.T) {
+	agent, model, _ := newConfigureFixture(t)
+	ttse.ResetSharedStoresForTest()
+	t.Cleanup(ttse.ResetSharedStoresForTest)
+	cfg := ttse.NewTTSEConfig()
+	cfg.StorePath = filepath.Join(t.TempDir(), ".ttse", "work", "bank.json")
+
+	require.NoError(t, ConfigureTTSEEvolutionRuntime(context.Background(), agent, model, "m", cfg, nil))
+	require.Len(t, agent.registerCalls, 1)
+	_, ok := agent.registerCalls[0].(*TTSERail)
+	require.True(t, ok)
+	assert.Empty(t, agent.pending)
+}
+
+func TestUnconfigureTTSEEvolution(t *testing.T) {
+	agent, model, _ := newConfigureFixture(t)
+	ttse.ResetSharedStoresForTest()
+	t.Cleanup(ttse.ResetSharedStoresForTest)
+	cfg := ttse.NewTTSEConfig()
+	cfg.StorePath = filepath.Join(t.TempDir(), ".ttse", "work", "bank.json")
+	require.NoError(t, ConfigureTTSEEvolution(agent, model, "m", cfg, nil))
+	// 再加一个无关 pending rail，确认只移除 TTSERail。
+	other := &fakeRailForTTSEConfig{}
+	agent.AddRail(other)
+
+	assert.Equal(t, 1, UnconfigureTTSEEvolution(agent))
+	assert.Equal(t, 0, UnconfigureTTSEEvolution(agent))
+	require.Len(t, agent.pending, 1)
+	assert.Same(t, other, agent.pending[0])
+	assert.NotNil(t, findExistingTTSERail(agent) == nil)
+}
+
+type fakeRailForTTSEConfig struct{ agentinterfaces.BaseRail }
