@@ -37,6 +37,9 @@ func (a *ttseFakeAgent) PromptAttachments() *hprompts.Manager {
 }
 
 func (a *ttseFakeAgent) AbilityManager() agentinterfaces.AbilityManagerInterface {
+	if a.abilities == nil {
+		return nil
+	}
 	return a.abilities
 }
 

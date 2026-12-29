@@ -150,3 +150,71 @@ func TestExplicitScore(t *testing.T) {
 		}
 	}
 }
+
+func TestTriggerTtseInduction_额外分支覆盖(t *testing.T) {
+	ctx := context.Background()
+	rail := &ttseFakeRailHandle{evolve: true, threshold: 0.8}
+	am := runtime.NewAgentManager()
+	// nil resolveRail + 空 channel（channelIDOr 覆盖）
+	resp := TriggerTtseInduction(ctx, am, "", "sess-empty-ch", []map[string]any{{"id": "x", "messages": []any{map[string]any{"role": "user", "content": "hi"}}}}, nil, nil)
+	if resp["ok"] != false || resp["code"] != "TTSE_UNAVAILABLE" {
+		t.Fatalf("nil resolveRail 应 TTSE_UNAVAILABLE: %v", resp)
+	}
+	// []any messages + nil item + nil isAgentWorkSession
+	resp = TriggerTtseInduction(ctx, nil, "web", "sess-any", []map[string]any{
+		nil,
+		{"id": "sig-any", "outcome": "partial", "score": 0.4, "task_query": "q", "messages": []any{map[string]any{"role": "user", "content": "u"}}},
+	}, nil, func(context.Context, *runtime.UapClawSwarm, string) TTSERailHandle { return rail })
+	if resp["ok"] != true {
+		t.Fatalf("[]any messages 应 triggered: %v", resp)
+	}
+	// 等待后台归纳完成
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		rail.mu.Lock()
+		n := len(rail.snapshots)
+		rail.mu.Unlock()
+		if n >= 1 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	rail.mu.Lock()
+	last := rail.snapshots[len(rail.snapshots)-1]
+	rail.mu.Unlock()
+	if last["ttse_task_query"] != "q" {
+		t.Fatalf("snapshot query=%v", last["ttse_task_query"])
+	}
+	// 任意浮点类型
+	if anyToFloatTtse(int(2)) != 2 || anyToFloatTtse(int64(3)) != 3 || anyToFloatTtse(float32(1.5)) != 1.5 || anyToFloatTtse("x") != 0 {
+		t.Fatalf("anyToFloatTtse 分支不符")
+	}
+	// runInductionAsync 直接调用：nil job / nil RailRun / 执行错误
+	runInductionAsync(nil)
+	runInductionAsync(&ttseInductionJob{SessionID: "s-nil"})
+	// 错误路径逐作业日志后仍清任务表
+	errRail := &ttseFakeRailHandle{evolve: true}
+	errRail.runErr = context.Canceled
+	errJob := &ttseInductionJob{SessionID: "s-err", Jobs: []map[string]any{
+		{"id": "a", "snapshot": map[string]any{"messages": []any{}}},
+		{"id": "b", "snapshot": map[string]any{"messages": []any{}}},
+	}, RailRun: func(map[string]any) error { return errRail.runErr }}
+	ttseTriggerState.mu.Lock()
+	ttseTriggerState.tasks["s-err"] = errJob
+	ttseTriggerState.mu.Unlock()
+	runInductionAsync(errJob)
+	ttseTriggerState.mu.Lock()
+	_, remains := ttseTriggerState.tasks["s-err"]
+	ttseTriggerState.mu.Unlock()
+	if remains {
+		t.Fatal("runInductionAsync 完成后应清理任务记录")
+	}
+	// resolveRail 收到 nil agent 分支
+	TriggerTtseInduction(ctx, am, "web", "sess-nil-agent", []map[string]any{{"id": "c", "messages": []any{map[string]any{"role": "user", "content": "x"}}}}, nil,
+		func(_ context.Context, agent *runtime.UapClawSwarm, _ string) TTSERailHandle {
+			if agent != nil {
+				t.Fatalf("空 AgentManager 应传 nil agent")
+			}
+			return nil
+		})
+}

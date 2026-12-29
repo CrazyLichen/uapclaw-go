@@ -352,3 +352,91 @@ func TestCodeAdapter_TTSE不挂载与BankRoot(t *testing.T) {
 	c.updateRailsForMode(context.Background(), "agent.code.normal")
 	assert.Nil(t, c.deep.ttseRailSnapshot())
 }
+
+func TestTTSERailExtra_AdapterNil与默认分支(t *testing.T) {
+	var nilAdapter *DeepAdapter
+	assert.Nil(t, nilAdapter.ResolveTTSERail(context.Background(), "s"))
+	nilAdapter.updateTTSERail()
+	nilAdapter.cleanupTTSEBackgroundTasks(context.Background(), "", "")
+	assert.NotEmpty(t, nilAdapter.ttseBankRoot())
+
+	var nilSrc *ttseAdapterCapabilitySource
+	tools, err := nilSrc.ToolInfos(context.Background())
+	require.NoError(t, err)
+	assert.Empty(t, tools)
+	skills, err := nilSrc.Skills(context.Background())
+	require.NoError(t, err)
+	assert.Empty(t, skills)
+	src := &ttseAdapterCapabilitySource{adapter: &DeepAdapter{}}
+	tools, err = src.ToolInfos(context.Background())
+	require.NoError(t, err)
+	assert.Empty(t, tools)
+	skills, err = src.Skills(context.Background())
+	require.NoError(t, err)
+	assert.Empty(t, skills)
+	src2 := &ttseAdapterCapabilitySource{adapter: &DeepAdapter{instance: harness.NewDeepAgent(agentschema.NewAgentCard())}}
+	tools, err = src2.ToolInfos(context.Background())
+	require.NoError(t, err)
+	assert.Empty(t, tools)
+	// nil ability manager explicit
+	src3 := &ttseAdapterCapabilitySource{adapter: &DeepAdapter{}}
+	src3.adapter.skillManager = skillsruntime.NewSkillManager(t.TempDir())
+	skills, err = src3.Skills(context.Background())
+	require.NoError(t, err)
+	assert.Empty(t, skills)
+
+	assert.NotEmpty(t, codeTTSEBankRoot("p", ""))
+	assert.Equal(t, filepath.Join("root", ".ttse", "code", "bank.json"), ttseBankPathForProfile(ttseBankProfileCode, "root"))
+	assert.NotEmpty(t, ttseBankPathForProfile(ttseBankProfileWork, ""))
+
+	assert.Equal(t, 7, intValueOr("7", 0))
+	assert.Equal(t, 8, intValueOr("bad", 8))
+	assert.Equal(t, 5, intValueOr(float32(5.5), 0))
+	assert.Equal(t, 6, intValueOr(int64(6), 0))
+	assert.Equal(t, 4, intValueOr(int32(4), 0))
+	assert.Equal(t, 2, intValueOr(float64(2.9), 0))
+	assert.Equal(t, "x", anyStringValue("x"))
+	assert.Equal(t, "", anyStringValue(123))
+	assert.Equal(t, "", anyStringValue(nil))
+	assert.Equal(t, "b", ttseFirstNonEmptyString(nil, "", 123, "b", "c"))
+	assert.Equal(t, false, coerceConfigBool(struct{}{}, false))
+	assert.Equal(t, true, coerceConfigBool(struct{}{}, true))
+	assert.Equal(t, true, coerceConfigBool(int64(1), false))
+	assert.False(t, coerceConfigBool(int64(0), true))
+	assert.Equal(t, false, shouldEagerFalse())
+}
+
+func shouldEagerFalse() bool {
+	d := NewDeepAdapter()
+	return d.shouldEagerConsult(map[string]any{"ttse": map[string]any{"enabled": false}})
+}
+
+func TestTTSERailExtra_BuildDefaultAndSyncMissing(t *testing.T) {
+	ttse.ResetSharedStoresForTest()
+	t.Cleanup(ttse.ResetSharedStoresForTest)
+	d := NewDeepAdapter()
+	d.workspaceDir = t.TempDir()
+	d.SetModelForTest(usableTestModel(), "")
+	d.SetConfigSnapshotsForTest(map[string]any{"model_name": "cache-model"}, map[string]any{})
+	rail := d.buildTTSERail(d.configCacheSnapshot())
+	require.NotNil(t, rail)
+	assert.Equal(t, d.ttseBankPath(), rail.Config().StorePath)
+	assert.True(t, rail.Config().EvolveEnabled)
+	assert.True(t, rail.Config().InjectEnabled)
+	assert.Equal(t, "cache-model", rail.ModelName())
+
+	d2 := NewDeepAdapter()
+	d2.syncTTSERailConfig(nil)
+	d2.ensureTTSERailRegistered(context.Background())
+	d2.unconfigureTTSERail(context.Background())
+	// config path change triggers store reload branch
+	rail2 := evolution.NewTTSERail(usableTestModel(), "m", ttse.NewTTSEConfig())
+	d.setTTSERail(rail2)
+	newBase := map[string]any{"react": map[string]any{"ttse": map[string]any{
+		"enabled": true, "inject_enabled": true, "evolve_enabled": true,
+	}}}
+	d.SetConfigSnapshotsForTest(map[string]any{}, newBase)
+	d.syncTTSERailConfig(d.configCacheSnapshot())
+	assert.NotNil(t, d.ttseRailSnapshot())
+	assert.NoError(t, d.drainTTSERailBackgroundTasks(context.Background(), rail2, -1))
+}

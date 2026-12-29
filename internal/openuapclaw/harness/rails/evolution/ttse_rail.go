@@ -243,7 +243,7 @@ func (r *TTSERail) BeforeModelCall(ctx context.Context, cbc *agentinterfaces.Age
 	return nil
 }
 
-// SyncInjectMode 按当前 inject_enabled 同步 consult 工具与 guidance 节。
+// SyncInjectMode 按当前 inject_enabled 同步 consult 工具（不重挂载）。
 // Python: ttse_rail.py:326-330 sync_inject_mode
 func (r *TTSERail) SyncInjectMode() {
 	r.mu.Lock()
@@ -251,7 +251,6 @@ func (r *TTSERail) SyncInjectMode() {
 	r.mu.Unlock()
 	if agent != nil {
 		r.syncConsultTool(agent)
-		r.applyCatalogGuidance(r.builderForAgent(agent))
 	}
 }
 

@@ -137,6 +137,9 @@ func (d *DeepAdapter) ResolveTTSERail(ctx context.Context, sessionID string) *ev
 // updateTTSERail 热重载时就地更新 TTSE rail 的 LLM 与模型名。
 // Python: interface_deep.py:12335-12345 _get_current_agent_rails 更新 _ttse_rail
 func (d *DeepAdapter) updateTTSERail() {
+	if d == nil {
+		return
+	}
 	rail := d.ttseRailSnapshot()
 	if rail == nil {
 		return

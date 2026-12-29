@@ -242,10 +242,9 @@ func TestTTSERail_RunTTSEInductionSnapshot(t *testing.T) {
 	model, _ := newTTSEWriteModel(t, func(context.Context, string) (*llmschema.AssistantMessage, error) {
 		return llmschema.NewAssistantMessage("[FACT] diag fact"), nil
 	})
-	rail, cfg, _, _ := newTTSETestFixture(t, det)
+	rail, _, _, _ := newTTSETestFixture(t, det)
 	rail.llm = model
 	rail.model = "test-model"
-	cfg.InduceLLMPolicy = cfg.InduceLLMPolicy
 	snapshot := map[string]any{
 		"messages":          []any{map[string]any{"role": "user", "content": "diag task"}},
 		"ttse_task_query":   "diag task",
