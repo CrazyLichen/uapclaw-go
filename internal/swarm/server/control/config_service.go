@@ -693,6 +693,7 @@ func getPanel() map[string]any {
 			"kv_cache_affinity_enabled":                      "false",
 			"permissions_enabled":                            "false",
 			"setup_guide_enabled":                            "true",
+			"rsi_enabled":                                    "true",
 			"skill_evolution":                                "false",
 			"memory_forbidden_enabled":                       "false",
 			"memory_forbidden_description":                   "",
@@ -733,6 +734,8 @@ func getPanel() map[string]any {
 		raw := readRawConfig()
 		setupGuideCfg, _ := raw["setup_guide"].(map[string]any)
 		payload["setup_guide_enabled"] = boolTextStr(boolText(setupGuideCfg["enabled"], true))
+		rsiCfg, _ := raw["rsi"].(map[string]any)
+		payload["rsi_enabled"] = boolTextStr(boolText(rsiCfg["enabled"], true))
 		reactCfg, _ := raw["react"].(map[string]any)
 		ctxCfg, _ := reactCfg["context_engine_config"].(map[string]any)
 		payload["context_engine_enabled"] = boolTextStr(boolText(ctxCfg["enabled"], false))

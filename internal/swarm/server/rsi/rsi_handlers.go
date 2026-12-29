@@ -119,6 +119,10 @@ func (h *AgentServerHandlers) Handle(request map[string]any) map[string]any {
 		if _, ok := params["_rsi_session_id"]; !ok {
 			params["_rsi_session_id"] = sessionID
 		}
+		// 对齐 Python gateway 对 rsi.* 注入 params.session_id（下载令牌签名消费）。
+		if strings.TrimSpace(valueOf(params["session_id"])) == "" {
+			params["session_id"] = sessionID
+		}
 	}
 	payload, err := h.invoke(handlerName, params)
 	if err != nil {

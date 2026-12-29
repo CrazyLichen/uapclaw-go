@@ -25,6 +25,7 @@
 //	├── files.go             # 包内文件树与预览（含敏感键脱敏）
 //	├── form_params.go       # 表单参数校验助手
 //	├── uninstall_notice.go  # 卸载 + connector 通知载荷
+//	├── plugin_resolve.go    # 插件包目录解析与安装状态查询
 //	└── unload_live.go       # 运行会话设备卸载宿主缝
 //
 // 对应 Python 代码：jiuwenswarm/server/runtime/extension_package_manager.py（15.18a 切片）

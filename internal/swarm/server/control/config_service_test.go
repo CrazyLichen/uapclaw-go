@@ -661,3 +661,19 @@ func TestFlattenSymphony_FlowFallback(t *testing.T) {
 		t.Errorf("incremental 默认 = %q", flat["skill_retrieval_incremental_notice_max_chars"])
 	}
 }
+
+// TestGetPanel_RSIEnabledSwitch rsi.enabled 回读（缺省 true / 显式 false）。
+func TestGetPanel_RSIEnabledSwitch(t *testing.T) {
+	useTestConfigDir(t, "", "rsi:\n  enabled: false\n")
+	if got := fmtAny(GetPanel()["rsi_enabled"]); got != "false" {
+		t.Fatalf("rsi_enabled = %q, want false", got)
+	}
+	useTestConfigDir(t, "", "rsi:\n  enabled: true\n")
+	if got := fmtAny(GetPanel()["rsi_enabled"]); got != "true" {
+		t.Fatalf("rsi_enabled = %q, want true", got)
+	}
+	useTestConfigDir(t, "", "")
+	if got := fmtAny(GetPanel()["rsi_enabled"]); got != "true" {
+		t.Fatalf("缺省 rsi_enabled = %q, want true", got)
+	}
+}

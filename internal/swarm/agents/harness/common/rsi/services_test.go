@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	swarmtools "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/tools"
 )
 
 // TestValidateScenario_组合 全分支。
@@ -432,5 +434,55 @@ func TestServiceContext_组合根(t *testing.T) {
 	got, _ := ctx.Store.Get("rsi-c")
 	if got.Status != string(TaskStatusPaused) {
 		t.Fatalf("对账状态漂移: %s", got.Status)
+	}
+}
+
+// TestTaskServiceCreate_ARTIFACT未接入即拒 HARNESS-only 装配下创建期拒绝
+// ARTIFACT 任务（避免创建必失败任务）。
+func TestTaskServiceCreate_ARTIFACT未接入即拒(t *testing.T) {
+	root := t.TempDir()
+	store := NewTaskStore(filepath.Join(root, "tasks"), nil)
+	svc := NewTaskService(store, func(string, string) ScenarioAdapter { return nil }, nil, nil, nil)
+	artifact := filepath.Join(root, "paper.tex")
+	_ = os.WriteFile(artifact, []byte("\\section{x}"), 0o644)
+	_, err := svc.Create(map[string]any{
+		"scenario": "ARTIFACT", "artifact_type": "PAPER", "name": "论文实验",
+		"artifact_path": artifact,
+		"model_refs":    map[string]any{"optimizer": "m1"},
+	})
+	if err == nil {
+		t.Fatal("未注册 ARTIFACT 适配器时应拒绝创建")
+	}
+	rsiErr, ok := err.(*RsiError)
+	if !ok || rsiErr.Code != "SCENARIO_NOT_SUPPORTED" || !strings.Contains(rsiErr.Message, "ARTIFACT") {
+		t.Fatalf("错误语义漂移: %v", err)
+	}
+}
+
+// TestDownloadFields_签发可用下载令牌 downloadFields 走真实令牌签发链。
+func TestDownloadFields_签发可用下载令牌(t *testing.T) {
+	t.Setenv(swarmtools.WebFileDownloadSecretEnvKey, strings.Repeat("s", 64))
+	swarmtools.ResetWebFileDownloadManager()
+	t.Cleanup(swarmtools.ResetWebFileDownloadManager)
+
+	file := filepath.Join(t.TempDir(), "report.md")
+	if err := os.WriteFile(file, []byte("# report\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fields := downloadFields(file, map[string]any{
+		"session_id":        "sess-dl",
+		"_download_user_id": "user-1",
+	})
+	url := valueToString(fields["download_url"])
+	token := valueToString(fields["download_token"])
+	if url == "" || token == "" {
+		t.Fatalf("下载字段不应为空: %v", fields)
+	}
+	if !strings.Contains(url, "token=") || !strings.Contains(url, "user_id=user-1") {
+		t.Fatalf("下载 URL 形态漂移: %s", url)
+	}
+	payload := swarmtools.ValidateFileDownloadToken(token, "sess-dl", false)
+	if payload == nil || payload["path"] != file {
+		t.Fatalf("下载令牌无法验签: %v", payload)
 	}
 }

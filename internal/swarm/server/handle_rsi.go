@@ -20,6 +20,7 @@ import (
 	rsi "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/rsi"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 	rsihandlers "github.com/uapclaw/uapclaw-go/internal/swarm/server/rsi"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/equipment"
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
@@ -64,6 +65,12 @@ func (s *AgentServer) HandleRSIRequest(ctx context.Context, request *schema.Agen
 			"req_method": string(request.ReqMethod),
 			"session_id": request.SessionID,
 			"params":     decodeParams(request.Params),
+		}
+		// 对齐 Python gateway：rsi.artifact.download 携带当前 user_id 供下载 URL 路由。
+		if request.ReqMethod == schema.ReqMethodRSIArtifactDownload && request.UserID != nil {
+			if p, ok := reqMap["params"].(map[string]any); ok {
+				p["_download_user_id"] = strings.TrimSpace(*request.UserID)
+			}
 		}
 		result := handlers.HandleAsync(ctx, reqMap)
 		if boolOf(result["ok"]) {
@@ -140,13 +147,46 @@ func rsiHarnessRefsProvider(params map[string]any) (string, error) {
 	requestedID := strings.TrimSpace(valueOf(mapGet(params, "package_id")))
 	if requestedID != "" {
 		// 与 chat.send 同源 Plugin registry；不静默以 H0 顶替显式选择。
-		// ⤴️ 回填登记（D-9-8，2026-12-10 用户拍板）：Python
-		// extension_package_manager.is_plugin_allowed/resolve_plugin_dir
-		// 注册表 Go 侧尚无等价实现——占位拒绝，待 Plugin 注册表机制
-		// 落地后回填（校验已安装 + 拒 MCP 依赖 + 返回包目录）。
-		// 占位拒绝走 RsiNotReady 语义（Python errors.py:191——前端收到
-		// INTERNAL_ERROR 视作"暂不可用"，显式拒绝而非静默假实现）。
-		return "", rsi.ErrNotReady
+		// Python: extension_package_manager.is_plugin_allowed/resolve_plugin_dir；
+		// 校验已安装 + 拒 MCP 依赖 + 返回包目录。
+		if !equipment.IsPluginAllowed(requestedID) {
+			return "", rsi.NewInvalidHarness("Plugin is not installed: " + requestedID)
+		}
+		packageDir, dirErr := equipment.ResolvePluginDir(requestedID)
+		if dirErr != nil {
+			return "", rsi.NewInvalidHarness(dirErr.Error())
+		}
+		manifestData, readErr := os.ReadFile(filepath.Join(packageDir, "manifest.json"))
+		if readErr != nil {
+			return "", rsi.NewInvalidHarness(readErr.Error())
+		}
+		var manifest map[string]any
+		if jsonErr := json.Unmarshal(manifestData, &manifest); jsonErr != nil {
+			return "", rsi.NewInvalidHarness(jsonErr.Error())
+		}
+		if mcps := manifest["mcps"]; mcps != nil {
+			hasMCPs := false
+			switch value := mcps.(type) {
+			case []any:
+				hasMCPs = len(value) > 0
+			case map[string]any:
+				hasMCPs = len(value) > 0
+			case string:
+				hasMCPs = value != ""
+			case bool:
+				hasMCPs = value
+			case float64:
+				hasMCPs = value != 0
+			case int:
+				hasMCPs = value != 0
+			default:
+				hasMCPs = true
+			}
+			if hasMCPs {
+				return "", rsi.NewInvalidHarness("RSI isolated evaluation does not yet support Plugin MCP dependencies")
+			}
+		}
+		return packageDir, nil
 	}
 	// 第二级：RSI 激活版本。
 	activationRoot := rsiWorkspaceTasksRoot()
@@ -170,6 +210,12 @@ func rsiHarnessRefsProvider(params map[string]any) (string, error) {
 		}
 	}
 	// auto_harness packages 激活表（D-9-3：17.4e 跳过后恒为空表分支）。
+	// 第四级：内置 native Agent 基线 Harness（无已装/激活包时仍可创建
+	// HARNESS 实验，对齐 Python _rsi_harness_refs_provider 尾部兜底）。
+	if baseline := rsi.ResolveNativeHarnessBaseline(); baseline != "" {
+		logger.Info(rsiLogComponent).Msg("[RSI] No active Harness found; using native Agent baseline")
+		return baseline, nil
+	}
 	return "", nil
 }
 

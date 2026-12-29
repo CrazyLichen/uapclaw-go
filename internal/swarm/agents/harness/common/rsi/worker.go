@@ -570,13 +570,9 @@ func (w *Worker) markFailedIfRunning(taskID string, cause string) {
 }
 
 // adapterFor scenario/artifact_type → adapter 键查找（对齐 Python _adapter_for；
-// ARTIFACT 轨 D-9-1 裁剪后仅 HARNESS 键实际可命中）。
+// ARTIFACT 场景按 ARTIFACT:<type> → ARTIFACT 回退）。
 func (w *Worker) adapterFor(scenario, artifactType string) ScenarioAdapter {
-	scenarioKey := upper(strings_TrimSpace(scenario))
-	if scenarioKey == "" {
-		return nil
-	}
-	return w.adapters[scenarioKey]
+	return workerAdapterFor(w, scenario, artifactType)
 }
 
 // persistResults 引擎结果落盘 task.json.config.results（对齐 Python _persist_results）。

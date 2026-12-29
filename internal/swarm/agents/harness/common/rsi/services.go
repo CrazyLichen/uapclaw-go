@@ -16,6 +16,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	swarmtools "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/tools"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -170,6 +172,10 @@ func (s *TaskService) Create(params map[string]any) (map[string]any, error) {
 		return nil, NewBadRequest("PROGRAM 优化不接受 optimization_instruction", nil)
 	}
 	selectedAdapter := s.adapterFor(*scenario, artifactType)
+	if *scenario == ScenarioArtifact && selectedAdapter == nil {
+		// 17.3/17.5 未落地前 HARNESS-only 装配：创建期即拒绝，避免产出必失败任务。
+		return nil, NewScenarioNotSupported("当前产物场景暂未接入：ARTIFACT 优化适配器未注册")
+	}
 	if *scenario == ScenarioArtifact && selectedAdapter != nil {
 		if err := ensureProviderValid(selectedAdapter.ValidateInput(artifactPath, string(*scenario), stringPtrEnum(artifactType))); err != nil {
 			return nil, err
@@ -978,13 +984,20 @@ func taskRunDir(store *TaskStore, taskID string) string {
 	return filepath.Join(store.TasksRoot(), taskID, "run")
 }
 
-// downloadFields 短时效 HTTP 下载令牌（对齐 Python _download_fields；
-// 令牌签名由通道层 web_file_download 实现，此处透传参数占位——接线随 17.9c）。
+// downloadFields 短时效 HTTP 下载令牌（对齐 Python _download_fields：
+// 沿用与 chat 附件相同的令牌与 URL 契约）。
 func downloadFields(path string, params map[string]any) map[string]any {
+	sessionID := strings.TrimSpace(valueToString(params["session_id"]))
+	// proxy_unary_request 提升 canonical user_id 并从 params 移除；保留内部
+	// 副本供返回给浏览器的 URL 路由到同一用户容器（Python 同款）。
+	userID := strings.TrimSpace(firstNonEmpty(
+		valueToString(params["_download_user_id"]),
+		valueToString(params["user_id"]),
+	))
+	info := swarmtools.BuildFileDownloadInfo(path, filepath.Base(path), sessionID, nil, userID)
 	return map[string]any{
-		"download_url":   "",
-		"download_token": "",
-		"path":           path,
+		"download_url":   valueToString(info["download_url"]),
+		"download_token": valueToString(info["download_token"]),
 	}
 }
 

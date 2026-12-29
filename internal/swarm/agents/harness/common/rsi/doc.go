@@ -30,6 +30,7 @@
 //	├── services.go             # 任务服务 + 五查询服务
 //	├── context.go              # 服务域装配根（RsiServiceContext）
 //	├── harness_activation.go   # 激活指针存储 + installer
+//	├── baseline.go              # 内置 native Agent 基线 Harness 解析
 //	└── refs_provider.go       # harness_refs 三级解析
 //
 // 对应 Python 代码：jiuwenswarm/agents/harness/common/rsi/（服务域）+

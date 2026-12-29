@@ -24,6 +24,7 @@ import (
 	coreRSI "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/rsi"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/rsi/harness_rsi/singleharness"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/rsi"
+	swarmtools "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/tools"
 	rsihandlers "github.com/uapclaw/uapclaw-go/internal/swarm/server/rsi"
 )
 
@@ -292,4 +293,54 @@ func newIntegrationFakeEngine() *integrationFakeEngine {
 		started: make(chan struct{}),
 		release: make(chan struct{}),
 	}
+}
+
+// artifactFakeEngine 产物定位替身：返回任务内单文件产物路径。
+type artifactFakeEngine struct {
+	*integrationFakeEngine
+	artifactPath string
+}
+
+// LocateArtifact 返回单文件产物引用（含 node_id 供 best 判定）。
+func (f *artifactFakeEngine) LocateArtifact(string, *string) map[string]any {
+	return map[string]any{"path": f.artifactPath, "node_id": "n1"}
+}
+
+// ReadReport 报告含 best_node_id。
+func (f *artifactFakeEngine) ReadReport(string) map[string]any {
+	return map[string]any{"best_node_id": "n1", "status": "completed"}
+}
+
+// TestArtifactDownload_签发下载令牌 rsi.artifact.download 文件产物返回可用
+// 下载 URL/token（修复前为空占位）。
+func (s *AgentServerDomainSuite) TestArtifactDownload_签发下载令牌() {
+	s.T().Setenv(swarmtools.WebFileDownloadSecretEnvKey, strings.Repeat("d", 64))
+	swarmtools.ResetWebFileDownloadManager()
+	s.T().Cleanup(swarmtools.ResetWebFileDownloadManager)
+
+	taskID := "rsi-dl"
+	taskDir := filepath.Join(s.context.Store.TasksRoot(), taskID)
+	runDir := filepath.Join(taskDir, "run")
+	artifactFile := filepath.Join(runDir, "report.md")
+	s.Require().NoError(os.MkdirAll(runDir, 0o755))
+	s.Require().NoError(os.WriteFile(artifactFile, []byte("# 报告\n"), 0o644))
+	task := rsi.RsiTask{TaskID: taskID, Name: "下载实验", Scenario: "HARNESS",
+		Status: "COMPLETED", CreatedAt: rsi.UtcnowISO(), RunDir: runDir,
+		ModelRefs: map[string]any{}, Config: map[string]any{}}
+	_, err := s.context.Store.Create(task)
+	s.Require().NoError(err)
+	s.context.RegisterAdapters(map[string]rsi.ScenarioAdapter{
+		"HARNESS": &artifactFakeEngine{integrationFakeEngine: newIntegrationFakeEngine(), artifactPath: artifactFile},
+	})
+
+	payload := s.call("rsi.artifact.download", map[string]any{"task_id": taskID})
+	s.Equal(artifactFile, payload["path"])
+	s.Equal(false, payload["is_directory"])
+	url, _ := payload["download_url"].(string)
+	token, _ := payload["download_token"].(string)
+	s.Contains(url, "/file-api/download?token=")
+	s.NotEmpty(token)
+	validated := swarmtools.ValidateFileDownloadToken(token, "sess-it", false)
+	s.Require().NotNil(validated)
+	s.Equal(artifactFile, validated["path"])
 }

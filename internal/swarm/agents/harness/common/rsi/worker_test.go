@@ -334,7 +334,11 @@ func TestAdapterFor_键查找(t *testing.T) {
 		t.Fatalf("HARNESS 键漂移")
 	}
 	if w.adapterFor("ARTIFACT", "PAPER") != nil {
-		t.Fatalf("ARTIFACT 轨 D-9-1 裁剪后不应命中")
+		t.Fatalf("未注册 ARTIFACT 适配器不应命中")
+	}
+	w.adapters["ARTIFACT:PAPER"] = w.adapters["HARNESS"]
+	if w.adapterFor("ARTIFACT", "PAPER") == nil {
+		t.Fatalf("注册后 ARTIFACT:PAPER 键应按 artifact_type 命中")
 	}
 	_ = fake
 }
