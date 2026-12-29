@@ -42,6 +42,28 @@ type EvolutionHostEventMeta struct {
 	Status *string
 }
 
+// TTSEPreparedInput TTSERail 异步演化捕获的脱离输入。
+// 24.5b D-24.5b-9：Python snapshot 为动态 dict；Go 基类 snapshot 强类型，
+// 需承载 capabilities/task_query/tool_calls/score 等 TTSE 捕获字段（其他 rail 为 nil）。
+type TTSEPreparedInput struct {
+	// Trajectory 本轮轨迹
+	Trajectory *trajectory.Trajectory
+	// Messages 本轮 clean-window 消息（深拷贝）
+	Messages []map[string]any
+	// Capabilities 能力枚举文本
+	Capabilities string
+	// TaskQuery 任务 query
+	TaskQuery string
+	// InvokeToolCalls 本轮工具调用次数
+	InvokeToolCalls int
+	// TaskID 任务标识（可选）
+	TaskID string
+	// DimScores 维度分（可选）
+	DimScores map[string]any
+	// Score 显式任务分（可选）
+	Score *float64
+}
+
 // EvolutionSnapshot 异步演化快照，在回调上下文仍活跃时捕获。
 // ContextEvolveFacts 一次任务结束时的脱离快照事实（Python _ContextEvolvePreparedInput.facts 类型化）。
 // Python: context_evolve_rail.py _build_facts/_ContextEvolvePreparedInput
@@ -77,6 +99,8 @@ type EvolutionSnapshot struct {
 	IncrementalMessages []map[string]any
 	// ContextEvolve 语境演进任务的脱离事实（仅 ContextEvolveRail 填充；其他 rail 为 nil）
 	ContextEvolve *ContextEvolveFacts
+	// TTSE TTSE 演化捕获输入（仅 TTSERail 填充；D-24.5b-9）
+	TTSE *TTSEPreparedInput
 }
 
 // EvolutionRequestResult 主动用户触发的演化 API 返回的结构化结果。

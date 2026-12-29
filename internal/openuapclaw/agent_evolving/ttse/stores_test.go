@@ -249,3 +249,29 @@ func TestStore_AddRecordDirect与RetiredSaveFalse(t *testing.T) {
 	}
 	store.CancelInjectPersist()
 }
+
+func TestStore_RetiredRecords与NormalizeRuleText(t *testing.T) {
+	store, _, _ := newTestStore(t)
+	if !store.AddFact("alpha rule text") {
+		t.Fatal("AddFact 失败")
+	}
+	if removed := store.Retire("alpha rule text", "fact", "wrong", "task-1", true); removed != 1 {
+		t.Fatalf("Retire removed=%d want 1", removed)
+	}
+	retired := store.RetiredRecords()
+	if len(retired) != 1 {
+		t.Fatalf("retired len=%d", len(retired))
+	}
+	if retired[0]["text"] != "alpha rule text" || retired[0]["rtype"] != "fact" ||
+		retired[0]["reason"] != "wrong" || retired[0]["retired_at_task"] != "task-1" {
+		t.Fatalf("retired record=%+v", retired[0])
+	}
+	// 返回副本：修改不影响内部状态。
+	retired[0]["text"] = "mutated"
+	if got := store.RetiredRecords()[0]["text"]; got != "alpha rule text" {
+		t.Fatalf("RetiredRecords 应为副本, got %v", got)
+	}
+	if got := NormalizeRuleText("  A\t b \n"); got != "a b" {
+		t.Fatalf("NormalizeRuleText=%q want %q", got, "a b")
+	}
+}
