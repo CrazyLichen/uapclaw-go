@@ -26,6 +26,7 @@ import (
 	agentschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/harness_config"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/evolution"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/interrupt"
 	memoryrail "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/memory"
 	secrail "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/security"
@@ -146,6 +147,12 @@ var codeRailBuildNames = map[string]string{
 
 // NewCodeAdapter 创建 CodeAdapter 实例。
 // Python: JiuwenClawCodeAdapter.__init__() (line 177-192)
+// ResolveTTSERail Code profile 不提供内置 TTSE rail（仅插件上下文工厂可构造）。
+// Python: interface_code.py:2218-2220 _build_ttse_rail（固定返回 None）。
+func (c *CodeAdapter) ResolveTTSERail(context.Context, string) *evolution.TTSERail {
+	return nil
+}
+
 func NewCodeAdapter() *CodeAdapter {
 	deep := NewDeepAdapter()
 	deep.isCodeAgent = true // 单点 source-of-truth：code-agent → project_dir

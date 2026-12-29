@@ -47,6 +47,7 @@
 //	├── deep_adapter_tools.go     # Tool 同步 5 方法 + 多模态配置 + ToolCards 构建 + 工具名常量
 //	├── deep_adapter_slash.go     # Slash 命令 5 个 + governance approval（⤵️）
 //	├── deep_adapter_evolution.go # EvolutionWatcher + ContextCompressor + Recap（⤵️）
+//	├── deep_adapter_ttse.go         # TTSE rail 装配/配置同步/清理/能力枚举（interface_deep.py 1:1，24.5b）
 //	├── deep_adapter_team.go      # TeamSkillApproval + team 分流 + ⤵️ stub 方法（⤵️）
 //	├── team_helpers.go           # Team 模式运行时辅助函数（10.3.8）：常量/全局状态/纯函数/事件判断/审批/broadcast/元数据同步/slash 回调
 //	├── deep_adapter_dreaming.go  # DreamingController 接口实现（⤵️）

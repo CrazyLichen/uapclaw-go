@@ -301,6 +301,9 @@ type DeepAdapter struct {
 	// evolutionInterruptRail 演进审批中断护栏
 	// 对齐 Python: _evolution_interrupt_rail（_refresh_active_evolution_rail_refs 缓存）
 	evolutionInterruptRail *evolution.EvolutionInterruptRail
+	// ttseRail TTSE FACT/TIP 双轨演化 rail（railMu 保护）
+	// Python: interface_deep.py _ttse_rail
+	ttseRail *evolution.TTSERail
 	// skillCreateRail 技能创建护栏（单 Agent 版）
 	// 对齐 Python: _skill_create_rail: SkillCreateRail | None
 	skillCreateRail *skills.SkillCreateRail
@@ -546,6 +549,20 @@ func (d *DeepAdapter) evolutionInterruptRailSnapshot() *evolution.EvolutionInter
 func (d *DeepAdapter) setEvolutionInterruptRail(rail *evolution.EvolutionInterruptRail) {
 	d.railMu.Lock()
 	d.evolutionInterruptRail = rail
+	d.railMu.Unlock()
+}
+
+// ttseRailSnapshot 取 TTSE rail 快照（railMu 保护）。
+func (d *DeepAdapter) ttseRailSnapshot() *evolution.TTSERail {
+	d.railMu.RLock()
+	defer d.railMu.RUnlock()
+	return d.ttseRail
+}
+
+// setTTSERail 设置 TTSE rail 引用（railMu 保护）。
+func (d *DeepAdapter) setTTSERail(rail *evolution.TTSERail) {
+	d.railMu.Lock()
+	d.ttseRail = rail
 	d.railMu.Unlock()
 }
 
