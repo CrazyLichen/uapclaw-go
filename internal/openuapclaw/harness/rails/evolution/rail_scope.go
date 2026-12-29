@@ -476,6 +476,20 @@ func (r *EvolutionRail) GetTrajectory(sessionID, memberID, teamID string) (*traj
 	return withScopeMetadata(projected, trajectoryMetadata(sessionID, member, teamID, r.memberRole))
 }
 
+// resetCurrentScope 丢弃当前 capture 的 scope 窗口（TTSE 每轮 invoke 起始边界调用）。
+// Python: evolution_rail.py:744-752 _reset_current_scope
+func (r *EvolutionRail) resetCurrentScope() {
+	capture := r.currentCaptureSnapshot()
+	if capture == nil {
+		return
+	}
+	r.scopeMu.Lock()
+	if r.scopeWindows != nil {
+		delete(r.scopeWindows, capture.scopeKey)
+	}
+	r.scopeMu.Unlock()
+}
+
 // clearScopeWindows 丢弃全部窗口（rail uninit 语义）。
 // Python: evolution_rail.py uninit 的窗口清理段。
 func (r *EvolutionRail) clearScopeWindows() {

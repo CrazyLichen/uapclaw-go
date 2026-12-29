@@ -315,3 +315,34 @@ func TestSharedRail_并发多会话无串位(t *testing.T) {
 	}
 	_ = rail.DrainPendingHostEvents(false, nil)
 }
+
+// TestScopeWindow_ResetCurrentScope 验证 TTSERail 每轮边界重置当前 scope 窗口且不误清其他 scope。
+func TestScopeWindow_ResetCurrentScope(t *testing.T) {
+	rail := newScopeTestRail(t, "sess-reset")
+	recordToolSpan(t, rail, "write_file")
+	capture := rail.currentCapture
+	require.NotNil(t, capture)
+	window, err := rail.projectScopeWindow(capture)
+	require.NoError(t, err)
+	require.NotNil(t, window)
+	require.Len(t, trajectory.IterSpans(window), 1)
+
+	otherTraj, err := trajectory.NewTestTrajectory("sess-other", map[string]any{},
+		[]trajectory.TestStep{{Kind: "tool", ToolName: "read_file", CallResult: "ok"}})
+	require.NoError(t, err)
+	rail.InjectAgentScopeTrajectoryForTest("sess-other", otherTraj)
+
+	rail.resetCurrentScope()
+	window, err = rail.projectScopeWindow(capture)
+	require.NoError(t, err)
+	if window != nil && len(trajectory.IterSpans(window)) != 0 {
+		t.Fatalf("resetCurrentScope 后当前窗口应清空, spans=%d", len(trajectory.IterSpans(window)))
+	}
+	other, err := rail.GetTrajectory("sess-other", "", "")
+	require.NoError(t, err)
+	require.NotNil(t, other, "其他 scope 窗口不应被误清")
+	assert.Len(t, trajectory.IterSpans(other), 1)
+
+	nilRail := NewEvolutionRail(noOpExtension{})
+	nilRail.resetCurrentScope()
+}

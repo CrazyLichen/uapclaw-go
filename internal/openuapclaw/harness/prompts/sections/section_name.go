@@ -44,4 +44,7 @@ const (
 	// SectionGoalProtocol goal 协议节名称
 	// Python: SectionName.GOAL_PROTOCOL = "goal_protocol" (sections/__init__.py L34)
 	SectionGoalProtocol = "goal_protocol"
+	// SectionTTSEFactsTips TTSE FACT/TIP 指引节名称
+	// Python: SectionName.TTSE_FACTS_TIPS = "ttse_facts_tips" (sections/__init__.py L35)
+	SectionTTSEFactsTips = "ttse_facts_tips"
 )
