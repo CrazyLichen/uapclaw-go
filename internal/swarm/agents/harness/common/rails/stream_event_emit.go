@@ -105,8 +105,9 @@ func emitToolResult(ctx context.Context, session sessioninterfaces.SessionFacade
 	if rawOutput != nil {
 		toolResultPayload["raw_output"] = rawOutput
 	}
-	// Python: stream_event_rail.py:1409-1415 ttse_consult 纯文本结果不按失败扫描
-	if _, isString := result.(string); isString && strings.EqualFold(strings.TrimSpace(toolName), "ttse_consult") {
+	// Python: stream_event_rail.py:1409-1415 ttse_consult 纯文本结果不按失败扫描。
+	// Go 工具结果经 structToMap 把字符串包为 map{"result": text}，故按等价形态判定。
+	if strings.EqualFold(strings.TrimSpace(toolName), "ttse_consult") && isTTSEConsultPlainTextResult(result) {
 		toolResultPayload["success"] = true
 	} else {
 		errorState := inferToolResultError(rawOutput)
@@ -273,5 +274,26 @@ func emitContextUsage(ctx context.Context, cbCtx *sainterfaces.AgentCallbackCont
 		Payload: payload,
 	}); err != nil {
 		logger.Debug(logComponent).Err(err).Msg("context_usage emit failed")
+	}
+}
+
+// isTTSEConsultPlainTextResult ttse_consult 纯文本结果判定。
+// Python 原始条件是 isinstance(result, str)；Go 工具框架把字符串结果包成
+// map{"result": text}，两者等价。真实失败是带 success 字段的结构化对象。
+func isTTSEConsultPlainTextResult(result any) bool {
+	switch v := result.(type) {
+	case string:
+		return true
+	case map[string]any:
+		if _, hasSuccess := v["success"]; hasSuccess {
+			return false
+		}
+		if _, hasError := v["error"]; hasError {
+			return false
+		}
+		text, isString := v["result"].(string)
+		return isString && len(v) == 1 && text != ""
+	default:
+		return false
 	}
 }

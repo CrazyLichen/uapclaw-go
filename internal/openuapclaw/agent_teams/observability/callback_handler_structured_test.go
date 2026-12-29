@@ -134,3 +134,38 @@ func newTestTracerOnly(t *testing.T) trace.Tracer {
 	tracer, _ := newTestTracer(t)
 	return tracer
 }
+
+// TestJSONCompatible_TypedToolCallsSliceKeepsStructure 验证 []map[string]any 形态
+// 的 tool_calls 不被字符串化（真实服务 TTSE 写路径 CountToolCalls=0 根因回归）。
+func TestJSONCompatible_TypedToolCallsSliceKeepsStructure(t *testing.T) {
+	toolCalls := []map[string]any{{
+		"id":   "call_1",
+		"type": "function",
+		"function": map[string]any{
+			"name":      "bash",
+			"arguments": `{"command":"echo hi"}`,
+		},
+	}}
+	got := jsonCompatible(map[string]any{"role": "assistant", "tool_calls": toolCalls}, 0, map[uintptr]bool{})
+	m, ok := got.(map[string]any)
+	if !ok {
+		t.Fatalf("got type %T", got)
+	}
+	list, ok := m["tool_calls"].([]any)
+	if !ok || len(list) != 1 {
+		t.Fatalf("tool_calls 应为结构列表, got %T %#v", m["tool_calls"], m["tool_calls"])
+	}
+	call, ok := list[0].(map[string]any)
+	if !ok || call["id"] != "call_1" {
+		t.Fatalf("tool_call 缺字段: %#v", list[0])
+	}
+	fn, _ := call["function"].(map[string]any)
+	if fn["name"] != "bash" {
+		t.Fatalf("function.name 丢失: %#v", call["function"])
+	}
+	// 具名字符串切片同样保持结构。
+	arr := jsonCompatible([]string{"a", "b"}, 0, map[uintptr]bool{})
+	if list, ok := arr.([]any); !ok || len(list) != 2 {
+		t.Fatalf("[]string 应保持列表: %T %#v", arr, arr)
+	}
+}

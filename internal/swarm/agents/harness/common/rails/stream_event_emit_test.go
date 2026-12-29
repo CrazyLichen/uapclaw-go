@@ -387,6 +387,11 @@ func TestEmitToolResult_TTSEConsult纯文本强制成功(t *testing.T) {
 			wantOK: true,
 		},
 		{
+			name:   "go wrapped plain text result success=false is not error",
+			result: map[string]any{"result": "经验正文 success=False，不代表调用失败。"},
+			wantOK: true,
+		},
+		{
 			name:    "structured failure remains error",
 			result:  map[string]any{"success": false, "error": "Tool execution error: boom"},
 			wantOK:  false,
