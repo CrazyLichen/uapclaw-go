@@ -62,8 +62,7 @@ func (h *DiagnosisHost) Service() *diag.DiagnosisService {
 }
 
 // buildService 生产装配（Python _build_service host.py:147-183）。
-// TTSE 触发器不接线：trigger_ttse_induction 归 22.10（spec 偏差 D-22.9-2），
-// 未配置时服务端 run 阶段报 AGENT_UNAVAILABLE 502（Python 同路径语义）。
+// 24.5b：TTSE 触发器接真实 AgentManager/驻留 rail（22.10 D-22.10-1/D-22.10-17 销账）。
 func (h *DiagnosisHost) buildService() *diag.DiagnosisService {
 	push := func(ctx context.Context, sessionID string, event string, payload map[string]any) error {
 		diagnosisID, _ := payload["diagnosis_id"].(string)
@@ -107,15 +106,24 @@ func (h *DiagnosisHost) buildService() *diag.DiagnosisService {
 		diag.NewAttributionCoreEngine(buildTaskParseModel, defaultWorkspaceResolver, buildRunnerFactory(), buildRewardEngine(), buildRewardAgentFactory()),
 		resolveDiagnosisModel,
 		func(ctx context.Context, sessionID string, payloads []map[string]any) (bool, map[string]any, error) {
-			response := TriggerTtseInduction(nil, "web", sessionID, payloads,
-				func(sessionID string) bool {
-					metadata, _ := loadSessionMetadata(sessionID)
-					mode, _ := metadata["mode"].(string)
-					teamName, _ := metadata["team_name"].(string)
-					return strings.Contains(mode, "agent.work") && teamName == ""
-				}, func(agent any, sessionID string) any {
-					return nil // TTSE rail 未挂载（D-22.10-1，24.5 回填）
-				})
+			var agentManager *runtime.AgentManager
+			if h.getAgentManager != nil {
+				agentManager = h.getAgentManager()
+			}
+			response := TriggerTtseInduction(
+				ctx,
+				agentManager,
+				DiagnosisChannelId,
+				sessionID,
+				payloads,
+				isTTSESupportedSession,
+				func(ctx context.Context, agent *runtime.UapClawSwarm, sessionID string) TTSERailHandle {
+					if agent == nil {
+						return nil
+					}
+					return agent.ResolveTTSERail(ctx, sessionID)
+				},
+			)
 			ok, _ := response["ok"].(bool)
 			return ok, response, nil
 		},
@@ -313,6 +321,21 @@ func globalCfg() map[string]any {
 func loadSessionMetadata(sessionID string) (map[string]any, error) {
 	meta := session.GetSessionMetadata(sessionID)
 	return meta, nil
+}
+
+// isTTSESupportedSession 判断会话是否支持诊断触发的 TTSE 归纳。
+// Python: diagnosis/ttse_trigger.py:30-47 _is_agent_work_session
+// 语义：metadata 缺失（未知）不拒绝（Python 返回 None，只有 False 才拒）；
+// 有 metadata 时要求单 agent 模式、非 code profile、无 team_name。
+func isTTSESupportedSession(sessionID string) bool {
+	metadata, err := loadSessionMetadata(sessionID)
+	if err != nil || len(metadata) == 0 {
+		return true
+	}
+	mode := stringOrAny(metadata["mode"])
+	canonical := schema.CanonicalizeModeText(mode)
+	teamName := strings.TrimSpace(stringOrAny(metadata["team_name"]))
+	return schema.IsSingleAgentMode(canonical) && !schema.IsCodeProfileMode(canonical) && teamName == ""
 }
 
 // fillDefaultLocale body 缺省 locale 时从已存 UI 语言回填（Python _fill_default_locale host.py:261-271）

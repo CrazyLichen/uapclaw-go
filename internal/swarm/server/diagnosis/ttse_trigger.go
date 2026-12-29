@@ -1,28 +1,34 @@
 package diagnosis
 
 import (
-	"strings"
+	"context"
 	"sync"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime"
 )
 
 // logComponentTtse TTSE 触发器日志组件常量。
 const logComponentTtse = logger.ComponentAgentServer
 
-// ──────────────────────────── 常量 ────────────────────────────
-
-const (
-	// ttseMaxSignals 单次触发信号上限（ttse_trigger.py:21）
-	ttseMaxSignals = 50
-	// ttseDefaultSuccessThreshold TTSE 成功阈值缺省（ttse_trigger.py:22）
-	ttseDefaultSuccessThreshold = 0.7
-)
-
 // ──────────────────────────── 结构体 ────────────────────────────
 
+// TTSERailHandle 诊断触发所需 rail 窄接口（只含归纳执行与配置读面）。
+// 24.5b：取代 Python 私有属性反射（_ttse_config/_last_capabilities/_run_ttse_induction），
+// 由 *evolution.TTSERail 导出访问器结构性满足（D-24.5b-2）。
+type TTSERailHandle interface {
+	// EvolveEnabled 是否开启演化
+	EvolveEnabled() bool
+	// SuccessThreshold 成功阈值
+	SuccessThreshold() float64
+	// LastCapabilities 最近一次能力文本
+	LastCapabilities() string
+	// RunTTSEInduction 以 snapshot 驱动一次归纳
+	RunTTSEInduction(ctx context.Context, snapshot map[string]any) error
+}
+
 // ttseTriggerState 后台任务的存活引用集合（ttse_trigger.py:23 _background_tasks；
-// asyncio.create_task 的后台语义 → Go goroutine + WaitGroup，偏差 D-22.10-2）。
+// asyncio.create_task 的后台语义 → Go goroutine + 任务表，偏差 D-22.10-2）。
 var ttseTriggerState = struct {
 	mu    sync.Mutex
 	tasks map[string]*ttseInductionJob
@@ -34,9 +40,18 @@ type ttseInductionJob struct {
 	SessionID string
 	// Jobs 归纳作业（snapshot 载体）
 	Jobs []map[string]any
-	// RailRun 归纳入口（TTSE rail 的 _run_ttse_induction 等价；nil= rail 未挂载）
+	// RailRun 归纳入口（TTSE rail RunTTSEInduction；nil= rail 未挂载）
 	RailRun func(snapshot map[string]any) error
 }
+
+// ──────────────────────────── 常量 ────────────────────────────
+
+const (
+	// ttseMaxSignals 单次触发信号上限（ttse_trigger.py:21）
+	ttseMaxSignals = 50
+	// ttseDefaultSuccessThreshold TTSE 成功阈值缺省（ttse_trigger.py:22）
+	ttseDefaultSuccessThreshold = 0.7
+)
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 
@@ -62,17 +77,15 @@ func ExplicitScore(outcome string, score float64, threshold float64) float64 {
 
 // TriggerTtseInduction 经驻留 rail 为已诊断经验根因启动 TTSE 归纳
 // （ttse_trigger.py:149）。归纳本身（银行锁下的多次 LLM 调用）后台运行，
-// triggered 结果只表示 TTSE 接受了工作。Rail 解析失败返回 TTSE_UNAVAILABLE
-// ——TTSE 本体挂账 24.5（D-22.10-1），本实现保留全部协议结构。
+// triggered 结果只表示 TTSE 接受了工作。
 func TriggerTtseInduction(
-	agentManager interface {
-		GetAgentForSessionNowait(channelID, sessionID string) (any, error)
-	},
+	ctx context.Context,
+	agentManager *runtime.AgentManager,
 	channelID string,
 	sessionID string,
 	signals []map[string]any,
 	isAgentWorkSession func(sessionID string) bool,
-	resolveRail func(agent any, sessionID string) any,
+	resolveRail func(ctx context.Context, agent *runtime.UapClawSwarm, sessionID string) TTSERailHandle,
 ) map[string]any {
 	if len(signals) == 0 {
 		return map[string]any{"ok": false, "error": "signals must be a non-empty list", "code": "BAD_REQUEST"}
@@ -80,28 +93,42 @@ func TriggerTtseInduction(
 	if isAgentWorkSession != nil && !isAgentWorkSession(sessionID) {
 		return map[string]any{"ok": false, "error": "this session mode does not support TTSE", "code": "TTSE_NOT_SUPPORTED"}
 	}
-	var agent any
+	var agent *runtime.UapClawSwarm
 	if agentManager != nil {
-		agent, _ = agentManager.GetAgentForSessionNowait(channelIDOr(channelID), sessionID)
+		agent = agentManager.GetAgentForSessionNowait(channelIDOr(channelID), sessionID)
 	}
-	rail := resolveRail(agent, sessionID)
+	var rail TTSERailHandle
+	if resolveRail != nil {
+		rail = resolveRail(ctx, agent, sessionID)
+	}
 	if rail == nil {
 		return map[string]any{"ok": false, "error": "TTSE is not enabled for this session", "code": "TTSE_UNAVAILABLE"}
 	}
-	threshold := ttseDefaultSuccessThreshold
-	var results = map[string]any{}
+	if !rail.EvolveEnabled() {
+		return map[string]any{"ok": false, "error": "TTSE evolution is disabled", "code": "TTSE_UNAVAILABLE"}
+	}
+	threshold := rail.SuccessThreshold()
+	if threshold <= 0 {
+		threshold = ttseDefaultSuccessThreshold
+	}
+	capabilities := rail.LastCapabilities()
+
+	results := map[string]any{}
 	var jobs []map[string]any
 	limit := len(signals)
 	if limit > ttseMaxSignals {
 		limit = ttseMaxSignals
 	}
 	for _, item := range signals[:limit] {
+		if item == nil {
+			continue
+		}
 		signalID := stringOrAny(item["id"])
 		if signalID == "" {
 			continue
 		}
-		messages, isList := item["messages"].([]any)
-		if !isList || len(messages) == 0 {
+		messages, ok := snapshotMessages(item["messages"])
+		if !ok {
 			results[signalID] = map[string]any{"result": "failed", "message": "no conversation to learn from"}
 			continue
 		}
@@ -112,13 +139,16 @@ func TriggerTtseInduction(
 				"messages":          messages,
 				"ttse_task_query":   stringOrAny(item["task_query"]),
 				"ttse_score":        score,
-				"ttse_capabilities": "",
+				"ttse_capabilities": capabilities,
 			},
 		})
 		results[signalID] = map[string]any{"result": "triggered"}
 	}
 	if len(jobs) > 0 {
-		railRun := railInductionOf(rail)
+		railForJob := rail
+		railRun := func(snapshot map[string]any) error {
+			return railForJob.RunTTSEInduction(context.Background(), snapshot)
+		}
 		job := &ttseInductionJob{SessionID: sessionID, Jobs: jobs, RailRun: railRun}
 		ttseTriggerState.mu.Lock()
 		ttseTriggerState.tasks[sessionID] = job
@@ -130,14 +160,38 @@ func TriggerTtseInduction(
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
-// railInductionOf 从 rail 取归纳入口（ttse_trigger.py:134：agent-core 无
-// 公开入口，按名查 rail 的 _run_ttse_induction；Go rail 未挂载 → nil）。
-func railInductionOf(rail any) func(map[string]any) error {
-	return nil
+// snapshotMessages 归一信号消息为 []any（服务层传 []map[string]any）。
+func snapshotMessages(raw any) ([]any, bool) {
+	switch msgs := raw.(type) {
+	case []map[string]any:
+		if len(msgs) == 0 {
+			return nil, false
+		}
+		out := make([]any, 0, len(msgs))
+		for _, msg := range msgs {
+			out = append(out, msg)
+		}
+		return out, true
+	case []any:
+		if len(msgs) == 0 {
+			return nil, false
+		}
+		return msgs, true
+	default:
+		return nil, false
+	}
 }
 
 // runInductionAsync 后台执行归纳（_run_induction 等价；逐作业失败只记日志）。
 func runInductionAsync(job *ttseInductionJob) {
+	if job == nil {
+		return
+	}
+	defer func() {
+		ttseTriggerState.mu.Lock()
+		delete(ttseTriggerState.tasks, job.SessionID)
+		ttseTriggerState.mu.Unlock()
+	}()
 	if job.RailRun == nil {
 		logger.Warn(logComponentTtse).
 			Str("session_id", job.SessionID).
@@ -148,13 +202,11 @@ func runInductionAsync(job *ttseInductionJob) {
 		snapshot, _ := item["snapshot"].(map[string]any)
 		if err := job.RailRun(snapshot); err != nil {
 			logger.Warn(logComponentTtse).
+				Err(err).
 				Str("id", stringOrAny(item["id"])).
 				Msg("TTSE induction failed")
 		}
 	}
-	ttseTriggerState.mu.Lock()
-	delete(ttseTriggerState.tasks, job.SessionID)
-	ttseTriggerState.mu.Unlock()
 }
 
 // channelIDOr 渠道 id 缺省。
@@ -167,19 +219,16 @@ func channelIDOr(channelID string) string {
 
 // anyToFloatTtse 宽松转浮点。
 func anyToFloatTtse(value any) float64 {
-	if number, ok := value.(float64); ok {
-		return number
+	switch v := value.(type) {
+	case float64:
+		return v
+	case float32:
+		return float64(v)
+	case int:
+		return float64(v)
+	case int64:
+		return float64(v)
+	default:
+		return 0.0
 	}
-	return 0.0
 }
-
-// ptrStringOf 非空串指针。
-func ptrStringOf(text string) *string {
-	if text == "" {
-		return nil
-	}
-	return &text
-}
-
-// unusedStrings 保持 strings 引用（占位符消费面随 24.5 回填）。
-var _ = strings.TrimSpace
