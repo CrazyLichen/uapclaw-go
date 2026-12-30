@@ -395,7 +395,7 @@ func (s *TeamWorktreeIsolationE2ESuite) sendChatSend(conn *websocket.Conn, reqID
 		"id":     reqID,
 		"method": "chat.send",
 		"params": map[string]any{
-			"session_id":  sessionID,
+			"session_id": sessionID,
 			// code profile 团队模式：web 通道仅 team+code profile 不禁用 member worktree
 			// （Python swarm assembly.py:495 disable_teammate_worktree 谓词）
 			"mode":        "code.team",

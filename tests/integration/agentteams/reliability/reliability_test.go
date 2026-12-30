@@ -61,7 +61,7 @@ func (f *fakeLeaderRound) ResumeInterrupt(context.Context, *interaction.Interact
 func (f *fakeLeaderRound) AnnounceTaskRevisions(context.Context) error            { return nil }
 func (f *fakeLeaderRound) ShutdownSelf(context.Context) error                     { return nil }
 func (f *fakeLeaderRound) ConcludeCompletedRound(context.Context, int, int) error { return nil }
-func (f *fakeLeaderRound) FinalizeNonContributingWorktrees(context.Context) error  { return nil }
+func (f *fakeLeaderRound) FinalizeNonContributingWorktrees(context.Context) error { return nil }
 func (f *fakeLeaderRound) Delivered() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -318,7 +318,7 @@ func (a *roundAdapter) ResumeInterrupt(context.Context, *interaction.Interactive
 func (a *roundAdapter) AnnounceTaskRevisions(context.Context) error            { return nil }
 func (a *roundAdapter) ShutdownSelf(context.Context) error                     { return nil }
 func (a *roundAdapter) ConcludeCompletedRound(context.Context, int, int) error { return nil }
-func (a *roundAdapter) FinalizeNonContributingWorktrees(context.Context) error  { return nil }
+func (a *roundAdapter) FinalizeNonContributingWorktrees(context.Context) error { return nil }
 
 // 编译期契约检查
 var _ coordtypes.DispatcherHost = (*roundAdapter)(nil)

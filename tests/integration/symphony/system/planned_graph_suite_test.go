@@ -29,14 +29,26 @@ func (c *systemScriptedClient) Invoke(_ context.Context, _ model_clients.Message
 	}
 	return llmschema.NewAssistantMessage(content), nil
 }
-func (c *systemScriptedClient) Stream(_ context.Context, _ model_clients.MessagesParam, _ ...model_clients.StreamOption) (<-chan *llmschema.AssistantMessageChunk, error) { return nil, nil }
-func (c *systemScriptedClient) GenerateImage(_ context.Context, _ []*llmschema.UserMessage, _ ...model_clients.GenerateImageOption) (*llmschema.ImageGenerationResponse, error) { return nil, nil }
-func (c *systemScriptedClient) GenerateSpeech(_ context.Context, _ []*llmschema.UserMessage, _ ...model_clients.GenerateSpeechOption) (*llmschema.AudioGenerationResponse, error) { return nil, nil }
-func (c *systemScriptedClient) GenerateVideo(_ context.Context, _ []*llmschema.UserMessage, _ ...model_clients.GenerateVideoOption) (*llmschema.VideoGenerationResponse, error) { return nil, nil }
-func (c *systemScriptedClient) Release(_ context.Context, _ ...model_clients.ReleaseOption) (bool, error) { return false, nil }
+func (c *systemScriptedClient) Stream(_ context.Context, _ model_clients.MessagesParam, _ ...model_clients.StreamOption) (<-chan *llmschema.AssistantMessageChunk, error) {
+	return nil, nil
+}
+func (c *systemScriptedClient) GenerateImage(_ context.Context, _ []*llmschema.UserMessage, _ ...model_clients.GenerateImageOption) (*llmschema.ImageGenerationResponse, error) {
+	return nil, nil
+}
+func (c *systemScriptedClient) GenerateSpeech(_ context.Context, _ []*llmschema.UserMessage, _ ...model_clients.GenerateSpeechOption) (*llmschema.AudioGenerationResponse, error) {
+	return nil, nil
+}
+func (c *systemScriptedClient) GenerateVideo(_ context.Context, _ []*llmschema.UserMessage, _ ...model_clients.GenerateVideoOption) (*llmschema.VideoGenerationResponse, error) {
+	return nil, nil
+}
+func (c *systemScriptedClient) Release(_ context.Context, _ ...model_clients.ReleaseOption) (bool, error) {
+	return false, nil
+}
 func (c *systemScriptedClient) SupportsKVCacheRelease() bool  { return false }
 func (c *systemScriptedClient) SupportsKVCacheAffinity() bool { return false }
-func (c *systemScriptedClient) BuildKVCacheAffinityInvokeKwargs(_ any, _, _ string, _ int) map[string]any { return nil }
+func (c *systemScriptedClient) BuildKVCacheAffinityInvokeKwargs(_ any, _, _ string, _ int) map[string]any {
+	return nil
+}
 
 // PlannedGraphSuite 场景 4：编排产物 planned_graph 契约断言。
 type PlannedGraphSuite struct {
@@ -57,8 +69,8 @@ func (s *PlannedGraphSuite) publishArtifact(root string) {
 			map[string]any{"id": "b", "name": "B", "type": "skill", "inputs": []any{map[string]any{"name": "report", "type": "text", "required": true}}, "outputs": []any{}},
 			map[string]any{"id": "c", "name": "C", "type": "skill", "inputs": []any{}, "outputs": []any{}},
 		},
-		"nodes": []any{},
-		"edges": []any{map[string]any{"type": "can_feed", "source": "skill:a", "target": "skill:b", "confidence": 0.9}},
+		"nodes":  []any{},
+		"edges":  []any{map[string]any{"type": "can_feed", "source": "skill:a", "target": "skill:b", "confidence": 0.9}},
 		"lookup": map[string]any{},
 	}
 	_, err := artifactstore.NewGraphArtifactStore(root).Publish(payload, "v1")
@@ -134,8 +146,8 @@ func (s *PlannedGraphSuite) TestPlannedGraph_StatusesAndInvalidEndpoints() {
 	result := map[string]any{
 		"plan_id": "p-bad",
 		"recommended_plans": []any{map[string]any{
-			"status": "ready",
-			"steps": []any{map[string]any{"skill_id": "skill:a"}},
+			"status":         "ready",
+			"steps":          []any{map[string]any{"skill_id": "skill:a"}},
 			"can_feed_edges": []any{map[string]any{"source_id": "capability:a", "target_id": "skill:b"}},
 		}},
 	}
@@ -152,7 +164,6 @@ func (s *PlannedGraphSuite) TestPlannedGraph_PlannerFailurePropagates() {
 	_, err := badSvc.Plan(context.Background(), "q", nil, "cn", nil, nil, nil, "", nil, "", "fast", nil)
 	s.Require().Error(err)
 }
-
 
 // publishBeamArtifact 发布带 required input 的单技能工件（beam needs_input）。
 func (s *PlannedGraphSuite) publishBeamArtifact(root string) {
@@ -206,8 +217,8 @@ func (s *PlannedGraphSuite) TestPlannedGraph_NoStaticEdgeFallback() {
 	result := map[string]any{
 		"plan_id": "p-minimal",
 		"recommended_plans": []any{map[string]any{
-			"status": "ready",
-			"steps":  []any{map[string]any{"skill_id": "skill:a"}, map[string]any{"skill_id": "skill:b"}},
+			"status":         "ready",
+			"steps":          []any{map[string]any{"skill_id": "skill:a"}, map[string]any{"skill_id": "skill:b"}},
 			"can_feed_edges": []any{},
 		}},
 	}
@@ -237,8 +248,8 @@ func (s *PlannedGraphSuite) TestPlannedGraph_MixedCapabilityTypes() {
 	result := map[string]any{
 		"plan_id": "p-mixed",
 		"recommended_plans": []any{map[string]any{
-			"status": "ready",
-			"steps":  []any{map[string]any{"skill_id": "skill:a"}, map[string]any{"skill_id": "capability:b"}},
+			"status":         "ready",
+			"steps":          []any{map[string]any{"skill_id": "skill:a"}, map[string]any{"skill_id": "capability:b"}},
 			"can_feed_edges": []any{},
 		}},
 	}

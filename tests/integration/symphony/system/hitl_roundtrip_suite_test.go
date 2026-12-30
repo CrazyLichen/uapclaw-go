@@ -141,7 +141,6 @@ func (s *HITLRoundtripSuite) TestHITLRoundtrip_CrossSessionRejected() {
 	s.Contains(q, `x: "z"`)
 }
 
-
 // pauseNeedsInputInterruptIDs 以 interrupt_ids 字段（Python 别名形态）挂起。
 func (s *HITLRoundtripSuite) pauseNeedsInputInterruptIDs(ctx context.Context, rail *railsymphony.SymphonyOrchestrationRail, sess *coresession.Session, interruptID string) *agentinterfaces.AgentCallbackContext {
 	invokeCbc := s.invokeCBC(sess, agentinterfaces.NewInvokeQueryString("提取PDF发飞书"), map[string]any{})
@@ -155,7 +154,7 @@ func (s *HITLRoundtripSuite) pauseNeedsInputInterruptIDs(ctx context.Context, ra
 	}}
 	s.Require().NoError(rail.AfterToolCall(ctx, toolCbc))
 	invokeCbc.Inputs().(*agentinterfaces.InvokeInputs).Result = map[string]any{
-		"result_type":  "interrupt",
+		"result_type":   "interrupt",
 		"interrupt_ids": []any{interruptID},
 	}
 	s.Require().NoError(rail.AfterInvoke(ctx, invokeCbc))

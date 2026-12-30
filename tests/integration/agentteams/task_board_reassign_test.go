@@ -96,7 +96,7 @@ func (h *itestHost) DeliverInput(_ context.Context, content string, _ bool, _ *a
 }
 func (h *itestHost) ShutdownSelf(context.Context) error                     { return nil }
 func (h *itestHost) ConcludeCompletedRound(context.Context, int, int) error { return nil }
-func (h *itestHost) FinalizeNonContributingWorktrees(context.Context) error  { return nil }
+func (h *itestHost) FinalizeNonContributingWorktrees(context.Context) error { return nil }
 
 // itestBP blueprint 假实现。
 type itestBP struct {
