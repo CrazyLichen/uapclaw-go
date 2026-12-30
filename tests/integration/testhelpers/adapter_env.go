@@ -13,6 +13,7 @@ import (
 	pathutil "github.com/uapclaw/uapclaw-go/internal/common/utils/path"
 	model_clients "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/modalityprobe"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/adapter"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
 	"github.com/uapclaw/uapclaw-go/tests/integration/mockllm"
@@ -56,6 +57,15 @@ func NewAdapterTestEnv(t *testing.T, mock *mockllm.MockModelClient, prefix strin
 	env.DataDir = t.TempDir()
 	env.Setenv(t, "UAPCLAW_DATA_DIR", env.DataDir)
 	pathutil.ResetCache()
+	// 与 AgentSuite.SetupSuite 同款隔离：建 DeepAgent 时后台模态探测会真实发起
+	// Invoke，消费 MockLLM 的排队响应（空队列回落默认文本），把用例的响应
+	// 队列打乱（TodoPanel 实证：首个 todo_create 剧本被探测吃掉）。WriteConfigYAML
+	// 写死的模型键是 api_base http://127.0.0.1:1 / mock-model，预填缓存使探测短路。
+	modalityprobe.ResetImageSupportCache()
+	modalityprobe.SetCachedImageSupport(modalityprobe.ProbeCacheKey{
+		APIBase:   "http://127.0.0.1:1",
+		ModelName: "mock-model",
+	}, false)
 	// 持久化检查点器单例重置：同进程内连续 CreateInstance 且各用 TempDir 隔离，
 	// 首次绑定的 SQLite 路径随目录清理失效（PreRun 前置读写 kv_store 报 disk I/O error）。
 	adapter.ResetPersistentCheckpointer()
