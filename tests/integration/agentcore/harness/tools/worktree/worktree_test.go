@@ -62,9 +62,9 @@ func (s *WorktreeManagerSuite) TearDownSuite() {
 	}
 }
 
-// newMgrWithCtx 创建 Manager 并将其 SessionState 注入 Context。
-// Manager 的 Enter 设置 m.sessionState，而 Exit 从 ctx 读取 session。
-// 两者必须使用同一个 WorktreeSessionState 实例。
+// newMgrWithCtx 创建 Manager 并把 WorktreeSessionState 注入 Context。
+// Enter 要求 ctx 持有 WorktreeSessionState（缺失直接报错），
+// 与 Python 侧由调用方先行 init_session_state 再注入 ContextVar 的契约一致。
 func newMgrWithCtx(ctx context.Context, eventHandler worktree.WorktreeEventHandler) (context.Context, *worktree.WorktreeManager) {
 	cfg := worktree.NewWorktreeConfig()
 	cfg.Enabled = true
@@ -75,8 +75,7 @@ func newMgrWithCtx(ctx context.Context, eventHandler worktree.WorktreeEventHandl
 	}
 	mgr := worktree.NewWorktreeManager(cfg, nil, opts...)
 
-	// 使用 Manager 内部的 SessionState（Enter 写入此实例）
-	ctx = worktree.WithWorktreeSessionState(ctx, mgr.SessionState())
+	ctx = worktree.WithWorktreeSessionState(ctx, worktree.InitWorktreeSessionState())
 	return ctx, mgr
 }
 
