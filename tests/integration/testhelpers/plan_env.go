@@ -555,7 +555,7 @@ func (e *PlanEnv) inst() *harness.DeepAgent {
 // planState 读取会话 plan 状态（模式 + 计划短名）。
 func (e *PlanEnv) planState(sessionID string) (string, string) {
 	e.T.Helper()
-	inst := e.inst()
+	inst := e.instForState()
 	if inst == nil {
 		e.T.Fatal("实例未就绪")
 	}
