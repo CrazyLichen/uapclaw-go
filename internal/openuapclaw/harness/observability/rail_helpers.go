@@ -422,6 +422,7 @@ func readOnlyAttrBool(ro sdktrace.ReadOnlySpan, key string) bool {
 	return false
 }
 
+// readOnlyAttrString 按 key 读取只读 span 的字符串属性（不存在时返回空串）。
 func readOnlyAttrString(ro sdktrace.ReadOnlySpan, key string) string {
 	for _, kv := range ro.Attributes() {
 		if string(kv.Key) == key {

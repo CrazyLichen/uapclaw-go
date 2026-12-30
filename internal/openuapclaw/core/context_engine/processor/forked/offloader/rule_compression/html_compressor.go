@@ -779,6 +779,7 @@ func selectOne(doc *html.Node, selector string) *html.Node {
 	}
 }
 
+// findWithAttr 深度优先查找属性等于目标值的第一个元素节点。
 func findWithAttr(node *html.Node, name, want string) *html.Node {
 	if node.Type == html.ElementNode && attrValue(node, name) == want {
 		return node
@@ -791,6 +792,7 @@ func findWithAttr(node *html.Node, name, want string) *html.Node {
 	return nil
 }
 
+// findWithClass 深度优先查找 class 列表包含指定类的第一个元素节点。
 func findWithClass(node *html.Node, class string) *html.Node {
 	if node.Type == html.ElementNode {
 		for _, c := range strings.Fields(attrValue(node, "class")) {
@@ -807,6 +809,7 @@ func findWithClass(node *html.Node, class string) *html.Node {
 	return nil
 }
 
+// findByID 深度优先查找 id 等于目标值的第一个元素节点。
 func findByID(node *html.Node, id string) *html.Node {
 	if node.Type == html.ElementNode && attrValue(node, "id") == id {
 		return node

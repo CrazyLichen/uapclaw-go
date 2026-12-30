@@ -324,6 +324,7 @@ func unionBox(a, b sourceloc.BBox) sourceloc.BBox {
 	}
 }
 
+// minF 取两个浮点数中的较小值。
 func minF(a, b float64) float64 {
 	if a < b {
 		return a
@@ -331,6 +332,7 @@ func minF(a, b float64) float64 {
 	return b
 }
 
+// maxF 取两个浮点数中的较大值。
 func maxF(a, b float64) float64 {
 	if a > b {
 		return a
@@ -352,6 +354,7 @@ func quoteOf(docText string, start, end int) string {
 	return docText[start:end]
 }
 
+// min 取两个整数中的较小值。
 func min(a, b int) int {
 	if a < b {
 		return a

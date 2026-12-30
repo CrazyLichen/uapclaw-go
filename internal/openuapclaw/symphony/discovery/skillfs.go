@@ -758,6 +758,7 @@ func validateTaxonomyNodes(nodes []map[string]any, expectedWorkerIDs map[string]
 	return nil
 }
 
+// boolPtr 返回指向给定布尔值的指针。
 func boolPtr(b bool) *bool { return &b }
 
 // ScopedRecords 范围内记录（去重保序）。
@@ -1051,6 +1052,7 @@ func workerIDs(items []SkillRecord) []string {
 	return out
 }
 
+// snapshotFingerprint 返回索引快照的指纹（快照为 nil 时返回空串）。
 func snapshotFingerprint(snapshot *SkillIndexSnapshot) string {
 	if snapshot == nil {
 		return ""
@@ -1058,6 +1060,7 @@ func snapshotFingerprint(snapshot *SkillIndexSnapshot) string {
 	return snapshot.Fingerprint
 }
 
+// snapshotTaxonomyFingerprint 返回索引快照的分类指纹（快照为 nil 时返回空串）。
 func snapshotTaxonomyFingerprint(snapshot *SkillIndexSnapshot) string {
 	if snapshot == nil {
 		return ""

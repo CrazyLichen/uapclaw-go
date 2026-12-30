@@ -477,6 +477,7 @@ func mapInt(m map[string]any, key string) int {
 	return 0
 }
 
+// mapFloat 读取映射中的浮点字段（兼容整型，非数值返回 0）。
 func mapFloat(m map[string]any, key string) float64 {
 	switch v := m[key].(type) {
 	case float64:
@@ -489,6 +490,7 @@ func mapFloat(m map[string]any, key string) float64 {
 	return 0
 }
 
+// mapStr 读取映射中的字符串字段（缺失返回空串）。
 func mapStr(m map[string]any, key string) string {
 	v, _ := m[key].(string)
 	return v

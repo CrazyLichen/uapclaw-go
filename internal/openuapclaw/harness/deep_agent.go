@@ -330,6 +330,7 @@ func (d *DeepAgent) refreshSubagentToolDescriptions() {
 	}
 }
 
+// hotReconfigure 应用热重载后的新配置：更新卡片、工具曝光策略、rails 与模型客户端。
 func (d *DeepAgent) hotReconfigure(ctx context.Context, config *hschema.DeepAgentConfig) {
 	previousConfig := d.deepConfig.Load()
 	d.deepConfig.Store(config)

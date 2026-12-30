@@ -452,6 +452,7 @@ func resolveWriteConfig(cfg *config.Config) (*config.Config, error) {
 	return config.New("")
 }
 
+// buildBuiltinConfigKeys 生成内置外部 CLI（claude/codex）各代理键名的集合。
 func buildBuiltinConfigKeys() map[string]bool {
 	keys := map[string]bool{}
 	for _, kind := range []string{"claude", "codex"} {

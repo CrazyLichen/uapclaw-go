@@ -315,6 +315,7 @@ func outputGraphDict(value CapabilityIO) map[string]any {
 	}
 }
 
+// inputGraphDicts 把输入能力描述批量转换为图字典形态。
 func inputGraphDicts(values []CapabilityIO) []map[string]any {
 	out := make([]map[string]any, 0, len(values))
 	for _, v := range values {
@@ -323,6 +324,7 @@ func inputGraphDicts(values []CapabilityIO) []map[string]any {
 	return out
 }
 
+// outputGraphDicts 把输出能力描述批量转换为图字典形态。
 func outputGraphDicts(values []CapabilityIO) []map[string]any {
 	out := make([]map[string]any, 0, len(values))
 	for _, v := range values {

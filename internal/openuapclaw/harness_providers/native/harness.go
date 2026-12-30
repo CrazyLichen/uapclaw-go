@@ -1173,6 +1173,7 @@ func (h *DeepAgentHarness) emitEvent(ctx context.Context, event hp.HarnessEventP
 	return h.base.Emit(ctx, event, harness_providers.EmitOptions{Turn: turn})
 }
 
+// emitItemEvent 通过基座发射带条目 ID 的条目生命周期事件。
 func (h *DeepAgentHarness) emitItemEvent(ctx context.Context, event hp.ItemLifecycleEvent, turn *harness_providers.PendingTurn, itemID string) error {
 	return h.base.Emit(ctx, event, harness_providers.EmitOptions{Turn: turn, ItemID: itemID})
 }
@@ -1565,6 +1566,7 @@ func clientRequestOf(request *saschema.ToolCallInterruptRequest) any {
 	return harness_providers.ToJsonSafe(request.Request)
 }
 
+// metadataString 从中断请求元数据中取非空字符串字段（缺失返回 nil）。
 func metadataString(request *saschema.ToolCallInterruptRequest, key string) *string {
 	if value, ok := request.Request.GetMetadata()[key].(string); ok && value != "" {
 		return &value

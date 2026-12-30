@@ -637,6 +637,7 @@ func (r *HarnessTrajectoryRecorder) requestMessages(event *harness_protocol.Mode
 // Python: core/foundation/llm/schema/message.py:11,13
 func llmschemaOriginKey() string { return llmschema.OpenjiuwenMessageOriginMetadata }
 
+// llmschemaOriginExternal 返回"外部用户输入"消息来源元数据的键名。
 func llmschemaOriginExternal() string { return llmschema.OpenjiuwenMessageOriginExternalUser }
 
 // markHostInput 标记携带该宿主输入的最后一条 user 消息。

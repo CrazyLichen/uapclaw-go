@@ -114,6 +114,7 @@ func NewGenerateImageToolPublic() tool.Tool {
 	return newGenerateImageTool()
 }
 
+// newGenerateImageTool 构造文生图工具（generate_image），把文本描述渲染为图片并返回保存路径。
 func newGenerateImageTool() tool.Tool {
 	card := tool.NewToolCard(
 		"generate_image",

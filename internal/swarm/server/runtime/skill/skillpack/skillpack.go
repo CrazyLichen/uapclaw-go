@@ -798,11 +798,13 @@ func dirExists(path string) bool {
 	return err == nil && info.IsDir()
 }
 
+// fileExists 判断给定路径是否存在且是文件（不是目录）。
 func fileExists(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && !info.IsDir()
 }
 
+// anyToString 把任意值转成字符串（nil 返回空串，字符串原样返回）。
 func anyToString(value any) string {
 	if value == nil {
 		return ""
@@ -813,6 +815,7 @@ func anyToString(value any) string {
 	return fmt.Sprintf("%v", value)
 }
 
+// parseYAMLMap 把 YAML 文本解析为字符串键映射，失败或非对象时返回 nil。
 func parseYAMLMap(text string) map[string]any {
 	var parsed any
 	if err := yaml.Unmarshal([]byte(text), &parsed); err != nil {
@@ -827,6 +830,7 @@ func parseYAMLMap(text string) map[string]any {
 	return nil
 }
 
+// normalizeStringMap 把 map[string]any 或 map[any]any 统一转换为字符串键映射。
 func normalizeStringMap(value any) (map[string]any, bool) {
 	switch m := value.(type) {
 	case map[string]any:
@@ -850,6 +854,7 @@ func normalizeStringMap(value any) (map[string]any, bool) {
 	}
 }
 
+// readSkillDocument 读取 SKILL.md 并解析其 YAML frontmatter，返回 frontmatter 映射与正文。
 func readSkillDocument(path string) (map[string]any, string, error) {
 	if !fileExists(path) {
 		return nil, "", &ValidationError{Message: "缺少根 SKILL.md"}
@@ -874,6 +879,7 @@ func readSkillDocument(path string) (map[string]any, string, error) {
 	return mapping, match[2], nil
 }
 
+// validateSkillID 校验 SkillPack 成员标识是否合法（长度、路径字符、保留名等）。
 func validateSkillID(value string, label string) error {
 	if value == "" || value == "." || value == ".." || utf8.RuneCountInString(value) > maxNameLength {
 		return &ValidationError{Message: fmt.Sprintf("invalid SkillPack %s: %s", label, value)}
@@ -899,6 +905,7 @@ func validateSkillID(value string, label string) error {
 	return nil
 }
 
+// isWindowsAbsPath 判断路径是否为 Windows 绝对路径（盘符或 UNC 形式）。
 func isWindowsAbsPath(value string) bool {
 	if strings.HasPrefix(value, `\\`) {
 		return true
@@ -910,6 +917,7 @@ func isWindowsAbsPath(value string) bool {
 	return false
 }
 
+// validateRequiredSections 校验正文包含全部必需章节且顺序正确，并检查 Workflow Graph 章节位置。
 func validateRequiredSections(body string) error {
 	positions := make([]int, 0, len(requiredSections))
 	for _, section := range requiredSections {
@@ -941,6 +949,7 @@ func validateRequiredSections(body string) error {
 	return nil
 }
 
+// findWorkflowGraphSection 定位正文中的 Workflow Graph 章节，返回起始偏移、章节内容与是否存在。
 func findWorkflowGraphSection(body string) (int, string, bool) {
 	loc := workflowHeadingRE.FindStringIndex(body)
 	if loc == nil {
@@ -960,6 +969,7 @@ func findWorkflowGraphSection(body string) (int, string, bool) {
 	return start, content, true
 }
 
+// parseWorkflowGraph 解析并校验正文 Workflow Graph 章节中的图定义（节点成员、边关系）。
 func parseWorkflowGraph(body string, members map[string]bool) (map[string]any, error) {
 	_, section, ok := findWorkflowGraphSection(body)
 	if !ok {
@@ -1027,6 +1037,7 @@ func parseWorkflowGraph(body string, members map[string]bool) (map[string]any, e
 	return payload, nil
 }
 
+// inspectMember 检查一个 SkillPack 成员目录并生成摘要（缺失/非法/启用状态）。
 func inspectMember(skillsDir string, member string, enabledFor func(string) bool) map[string]any {
 	memberDir := filepath.Join(skillsDir, member)
 	if !dirExists(memberDir) {
@@ -1087,6 +1098,7 @@ func inspectMember(skillsDir string, member string, enabledFor func(string) bool
 	return summary
 }
 
+// backupMemberSummary 根据备份目录生成已卸载成员的摘要（可恢复标记）。
 func backupMemberSummary(backupDir string, name string) map[string]any {
 	summary := map[string]any{
 		"name":            name,
@@ -1113,6 +1125,7 @@ func backupMemberSummary(backupDir string, name string) map[string]any {
 	return summary
 }
 
+// uninstalledBackupMembers 列出备份根目录中当前未安装的成员摘要。
 func uninstalledBackupMembers(backupRoot string, knownNames map[string]bool) []map[string]any {
 	members := make([]map[string]any, 0)
 	if !dirExists(backupRoot) {
@@ -1136,6 +1149,7 @@ func uninstalledBackupMembers(backupRoot string, knownNames map[string]bool) []m
 	return members
 }
 
+// iterContainerPackRoots 枚举容器目录下所有 SkillPack 子包的根目录与 frontmatter。
 func iterContainerPackRoots(containerDir string) []containerPackRoot {
 	roots := make([]containerPackRoot, 0)
 	root := ContainerMembersRoot(containerDir)

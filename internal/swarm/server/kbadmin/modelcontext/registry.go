@@ -174,6 +174,7 @@ func (r *Registry) ModelToolResultForTool(toolName string, result *ToolResult) s
 	return modelOutput + outputFilesPrompt(result)
 }
 
+// outputFilesPrompt 根据工具结果生成"输出文件"提示文本（无文件时提示 none）。
 func outputFilesPrompt(result *ToolResult) string {
 	if result == nil || result.OutputFiles == nil {
 		return ""

@@ -48,6 +48,7 @@ func NewRPCError(code string, message string) *RPCError {
 	return &RPCError{Code: code, Message: message}
 }
 
+// skillRPCError 按错误码与消息构造技能 RPC 错误。
 func skillRPCError(code string, message string) error {
 	return NewRPCError(code, message)
 }

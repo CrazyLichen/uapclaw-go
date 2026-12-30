@@ -588,6 +588,7 @@ func intFieldOr(m map[string]any, key string, fallback int) int {
 	}
 }
 
+// getBoolEnv 读取环境变量并按布尔字面量解析（true/1/yes 视为真）。
 func getBoolEnv(key string) (value bool, ok bool) {
 	raw, exists := os.LookupEnv(key)
 	if !exists {

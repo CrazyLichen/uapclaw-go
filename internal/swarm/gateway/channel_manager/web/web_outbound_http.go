@@ -34,6 +34,7 @@ type httpOutboundBase struct {
 	frames chan map[string]any
 }
 
+// initHTTPBase 初始化 HTTP 出站公共字段（请求头、地址、会话与帧队列）。
 func (b *httpOutboundBase) initHTTPBase(headers map[string]string, sessionID string) {
 	b.isHTTPOutbound = true
 	b.requestHeaders = make(map[string]string, len(headers))
@@ -292,6 +293,7 @@ func normalizeFrame(data any) map[string]any {
 	}
 }
 
+// newHTTPJSONOutbound 构造 JSON 形态的 HTTP 出站对象。
 func newHTTPJSONOutbound(headers map[string]string, sessionID string) *httpJSONOutbound {
 	ob := &httpJSONOutbound{}
 	ob.initHTTPBase(headers, sessionID)
@@ -371,6 +373,7 @@ func (o *httpJSONOutbound) close() {
 	o.closeBase()
 }
 
+// newHTTPSSEOutbound 构造 SSE 形态的 HTTP 出站对象。
 func newHTTPSSEOutbound(headers map[string]string, sessionID string) *httpSSEOutbound {
 	ob := &httpSSEOutbound{}
 	ob.initHTTPBase(headers, sessionID)

@@ -129,6 +129,7 @@ type exprParser struct {
 	depth int
 }
 
+// peek 返回当前待读词元，已到末尾时返回 nil。
 func (p *exprParser) peek() *token {
 	if p.pos < len(p.toks) {
 		return &p.toks[p.pos]
@@ -136,6 +137,7 @@ func (p *exprParser) peek() *token {
 	return nil
 }
 
+// eat 若当前词元文本等于 text 则消费它并返回 true，否则不动。
 func (p *exprParser) eat(text string) bool {
 	if t := p.peek(); t != nil && t.text == text {
 		p.pos++
@@ -144,6 +146,7 @@ func (p *exprParser) eat(text string) bool {
 	return false
 }
 
+// expect 要求当前词元等于 text，不匹配时返回错误。
 func (p *exprParser) expect(text string) error {
 	if !p.eat(text) {
 		return fmt.Errorf("expected %q", text)
@@ -157,6 +160,7 @@ func (p *exprParser) parseExpr() (exprNode, error) {
 	return p.parseOr()
 }
 
+// parseOr 解析逻辑或（or）层，收集连续操作数构造或运算节点。
 func (p *exprParser) parseOr() (exprNode, error) {
 	if err := p.checkDepth(); err != nil {
 		return nil, err
@@ -182,6 +186,7 @@ func (p *exprParser) parseOr() (exprNode, error) {
 	return left, nil
 }
 
+// parseAnd 解析逻辑与（and）层，收集连续操作数构造与运算节点。
 func (p *exprParser) parseAnd() (exprNode, error) {
 	left, err := p.parseNot()
 	if err != nil {
@@ -204,6 +209,7 @@ func (p *exprParser) parseAnd() (exprNode, error) {
 	return left, nil
 }
 
+// parseNot 解析逻辑非（not）层，支持连续取反。
 func (p *exprParser) parseNot() (exprNode, error) {
 	if p.eat("not") {
 		v, err := p.parseNot()
@@ -215,6 +221,7 @@ func (p *exprParser) parseNot() (exprNode, error) {
 	return p.parseCompare()
 }
 
+// parseCompare 解析比较运算层，支持链式比较与 in/is 等复合算子。
 func (p *exprParser) parseCompare() (exprNode, error) {
 	left, err := p.parseShift()
 	if err != nil {
@@ -345,6 +352,7 @@ func (p *exprParser) matchCompareOp() string {
 	return ""
 }
 
+// parseAdd 解析加减运算层，按从左到右结合。
 func (p *exprParser) parseAdd() (exprNode, error) {
 	left, err := p.parseMul()
 	if err != nil {
@@ -365,6 +373,7 @@ func (p *exprParser) parseAdd() (exprNode, error) {
 	return left, nil
 }
 
+// parseMul 解析乘、除、取模与整除运算层，按从左到右结合。
 func (p *exprParser) parseMul() (exprNode, error) {
 	left, err := p.parseUnary()
 	if err != nil {
@@ -385,6 +394,7 @@ func (p *exprParser) parseMul() (exprNode, error) {
 	return left, nil
 }
 
+// parseUnary 解析一元正负号与按位取反前缀。
 func (p *exprParser) parseUnary() (exprNode, error) {
 	t := p.peek()
 	if t != nil && (t.text == "-" || t.text == "+" || t.text == "~") {
@@ -398,6 +408,7 @@ func (p *exprParser) parseUnary() (exprNode, error) {
 	return p.parsePower()
 }
 
+// parsePower 解析幂运算层（右结合，对齐 Python 的 ** 语义）。
 func (p *exprParser) parsePower() (exprNode, error) {
 	base, err := p.parsePostfix()
 	if err != nil {
@@ -413,6 +424,7 @@ func (p *exprParser) parsePower() (exprNode, error) {
 	return base, nil
 }
 
+// parsePostfix 解析后缀：属性访问、下标/切片与函数调用，循环叠加。
 func (p *exprParser) parsePostfix() (exprNode, error) {
 	v, err := p.parseAtom()
 	if err != nil {
@@ -489,6 +501,7 @@ func (p *exprParser) parsePostfix() (exprNode, error) {
 	}
 }
 
+// parseAtom 解析原子表达式：字面量、名字、括号分组、列表/元组/字典等。
 func (p *exprParser) parseAtom() (exprNode, error) {
 	if err := p.checkDepth(); err != nil {
 		return nil, err
@@ -584,6 +597,7 @@ func (p *exprParser) parseAtom() (exprNode, error) {
 	return nil, fmt.Errorf("unexpected token %q", t.text)
 }
 
+// checkDepth 递增嵌套深度，超过上限时返回表达式求值错误。
 func (p *exprParser) checkDepth() error {
 	p.depth++
 	if p.depth > constants.MaxASTDepth {
@@ -593,6 +607,7 @@ func (p *exprParser) checkDepth() error {
 	return nil
 }
 
+// evalErr 构造带自定义消息的表达式求值错误。
 func (p *exprParser) evalErr(msg string) error {
 	return exception.BuildError(exception.StatusExpressionEvalError,
 		exception.WithParam("error_msg", msg))
@@ -1466,6 +1481,7 @@ func pyEqual(a, b any) bool {
 	return fmt.Sprintf("%v", a) == fmt.Sprintf("%v", b)
 }
 
+// boolToNum 把布尔值转成整数 1/0（对齐 Python 布尔参与算术的语义）。
 func boolToNum(b bool) any {
 	if b {
 		return 1
@@ -1473,6 +1489,7 @@ func boolToNum(b bool) any {
 	return 0
 }
 
+// intCompare 按运算符比较两个整数。
 func intCompare(l, r int, op string) bool {
 	switch op {
 	case "<":
@@ -1486,6 +1503,7 @@ func intCompare(l, r int, op string) bool {
 	}
 }
 
+// floatCompare 按运算符比较两个浮点数。
 func floatCompare(l, r float64, op string) bool {
 	switch op {
 	case "<":
@@ -1499,6 +1517,7 @@ func floatCompare(l, r float64, op string) bool {
 	}
 }
 
+// stringCompare 按运算符比较两个字符串（按字典序）。
 func stringCompare(l, r string, op string) bool {
 	switch op {
 	case "<":
@@ -1525,6 +1544,7 @@ func wrapLen(args []any) (any, error) {
 	return n, nil
 }
 
+// wrapBool 适配内置函数 bool()：要求恰好一个参数并返回其真值。
 func wrapBool(args []any) (any, error) {
 	if len(args) != 1 {
 		return nil, evalErrAny("bool() takes exactly one argument")
@@ -1532,6 +1552,7 @@ func wrapBool(args []any) (any, error) {
 	return truthy(args[0]), nil
 }
 
+// wrapSum 适配内置函数 sum()：接受单个列表参数或多个数值实参并求和。
 func wrapSum(args []any) (any, error) {
 	// Python sum(iterable)：单列表参数时对元素求和；多参数为多实参形态
 	if len(args) == 1 {
@@ -1565,6 +1586,7 @@ func wrapSum(args []any) (any, error) {
 	return total, nil
 }
 
+// wrapIsEmpty 适配内置函数 is_empty()：要求恰好一个参数并判断是否为空。
 func wrapIsEmpty(args []any) (any, error) {
 	if len(args) != 1 {
 		return nil, evalErrAny("is_empty() takes exactly one argument")
@@ -1576,6 +1598,7 @@ func wrapIsEmpty(args []any) (any, error) {
 	return b, nil
 }
 
+// wrapIsNotEmpty 适配内置函数 is_not_empty()：要求恰好一个参数并判断是否非空。
 func wrapIsNotEmpty(args []any) (any, error) {
 	if len(args) != 1 {
 		return nil, evalErrAny("is_not_empty() takes exactly one argument")
@@ -1583,6 +1606,7 @@ func wrapIsNotEmpty(args []any) (any, error) {
 	return safeIsNotEmpty(args[0])
 }
 
+// evalErrAny 构造带自定义消息的表达式求值错误（供内置函数适配器使用）。
 func evalErrAny(msg string) error {
 	return exception.BuildError(exception.StatusExpressionEvalError,
 		exception.WithParam("error_msg", msg))

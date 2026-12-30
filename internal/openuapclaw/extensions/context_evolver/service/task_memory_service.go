@@ -1140,6 +1140,7 @@ func firstNonEmpty(values ...any) string {
 	return ""
 }
 
+// firstStringPtr 返回多个字符串指针中第一个非空值。
 func firstStringPtr(vals ...*string) string {
 	for _, p := range vals {
 		if p != nil && *p != "" {

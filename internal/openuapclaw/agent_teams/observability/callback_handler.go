@@ -1917,10 +1917,12 @@ func redactPromptFn(config *ObservabilityConfig) func(string) string {
 	return func(text string) string { return RedactPrompt(text, config) }
 }
 
+// redactCompletionFn 返回按配置脱敏补全文本的闭包。
 func redactCompletionFn(config *ObservabilityConfig) func(string) string {
 	return func(text string) string { return RedactCompletion(text, config) }
 }
 
+// redactSystemPromptFn 返回按配置脱敏系统提示词的闭包。
 func redactSystemPromptFn(config *ObservabilityConfig) func(string) string {
 	return func(text string) string { return RedactSystemPrompt(text, config) }
 }

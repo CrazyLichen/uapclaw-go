@@ -118,6 +118,7 @@ func (t *handleTable[M]) has(handle string) bool {
 	return ok
 }
 
+// size 返回句柄表当前记录的条目数（并发安全）。
 func (t *handleTable[M]) size() int {
 	if t == nil {
 		return 0

@@ -1322,6 +1322,7 @@ func sortedKeys(m map[string]string) []string {
 	return keys
 }
 
+// configForwardToAgent 把配置类 WS 方法转发给 AgentServer（ServerReady 未就绪时报错）。
 func configForwardToAgent(wc *WebChannel, ac *routing.AgentClient, method string) methodHandler {
 	return func(ws wsSender, reqID string, params map[string]any, sessionID string) {
 		if ac == nil || !ac.ServerReady() {

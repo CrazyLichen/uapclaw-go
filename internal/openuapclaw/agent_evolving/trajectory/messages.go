@@ -377,6 +377,7 @@ func sameAssistantTurn(completion, message map[string]any) bool {
 	return jsonText(completion["content"]) == jsonText(message["content"])
 }
 
+// newMessageProjection 创建消息投影状态（含已见消息与工具结果索引）。
 func newMessageProjection() *messageProjection {
 	return &messageProjection{
 		seenMessageIDs: map[string]struct{}{},

@@ -532,6 +532,7 @@ func resultKind(question, answer string, toolsUsed []string) string {
 	return "action"
 }
 
+// safeBrief 返回可供实时事件展示的安全简短描述，超长或含敏感内容时返回空串。
 func safeBrief(value string) string {
 	brief := strings.TrimSpace(value)
 	if brief == "" || len([]rune(brief)) > MaxRealtimeBriefChars {

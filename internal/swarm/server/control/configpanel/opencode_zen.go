@@ -251,6 +251,7 @@ func resolveZenAPIKey() string {
 	return ZenAnonAPIKey
 }
 
+// zenFreeModelsEnabled 返回免费模型开关是否开启（委托可替换的判定函数）。
 func zenFreeModelsEnabled() bool { return zenFreeModelsEnabledFn() }
 
 // isFreeModel cost.input == 0 即免费（Python: :139 _is_free_model）。

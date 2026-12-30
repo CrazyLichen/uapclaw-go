@@ -267,6 +267,7 @@ func isImageLimitError(err error) bool {
 	return strings.Contains(msg, "400") && strings.Contains(msg, "image(s) may be provided")
 }
 
+// streamAnswer 流式生成检索答案：拼装模型上下文、解码引用标签并逐段发出事件。
 func (s *SearchService) streamAnswer(ctx context.Context, query string, hits []SearchHit, kbID string, emit func(SearchEvent)) (string, []SearchAnswerRef, error) {
 	client, _ := enhanceLLMHook("")
 	if client == nil {

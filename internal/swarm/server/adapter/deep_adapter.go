@@ -4217,6 +4217,7 @@ func (d *DeepAdapter) activeSessionCount(sessionID string) int {
 	return d.activeSessionIDs[sessionID]
 }
 
+// otherActiveSessions 统计除指定会话外其他活跃会话的请求数之和。
 func (d *DeepAdapter) otherActiveSessions(sessionID string) int {
 	d.sessionMu.Lock()
 	defer d.sessionMu.Unlock()
@@ -4686,6 +4687,7 @@ func stringValueOf(value any) string {
 	}
 }
 
+// stringSliceOf 把任意值转换为字符串切片（支持 []string 与 []any，其余类型忽略）。
 func stringSliceOf(value any) []string {
 	switch v := value.(type) {
 	case nil:

@@ -664,6 +664,7 @@ func headerColumnRow(header string) string {
 	return ""
 }
 
+// buildChunk 把一组切分单元拼接成带序号与起止偏移的块。
 func buildChunk(units []splitUnit, seq int) Chunk {
 	var sb strings.Builder
 	for _, u := range units {
@@ -677,6 +678,7 @@ func buildChunk(units []splitUnit, seq int) Chunk {
 	}
 }
 
+// computeOverlap 按块重叠配置从当前块尾部选出要带入下一块的单元及其长度。
 func computeOverlap(current []splitUnit, chunkOverlap, chunkSize, nextLen int) ([]splitUnit, int) {
 	if chunkOverlap <= 0 {
 		return nil, 0

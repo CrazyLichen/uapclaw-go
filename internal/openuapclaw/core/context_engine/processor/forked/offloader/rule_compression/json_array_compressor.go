@@ -216,6 +216,7 @@ func loadJSONArray(content string) []any {
 	return rows
 }
 
+// toObjectRows 把行切片断言为对象映射切片（调用前已由 allObjects 保证）。
 func toObjectRows(rows []any) []map[string]any {
 	out := make([]map[string]any, len(rows))
 	for i, row := range rows {
@@ -224,6 +225,7 @@ func toObjectRows(rows []any) []map[string]any {
 	return out
 }
 
+// allObjects 判断是否所有行都是对象。
 func allObjects(rows []any) bool {
 	for _, row := range rows {
 		if _, ok := row.(map[string]any); !ok {
@@ -233,6 +235,7 @@ func allObjects(rows []any) bool {
 	return true
 }
 
+// allStrings 判断是否所有行都是字符串。
 func allStrings(rows []any) bool {
 	for _, row := range rows {
 		if _, ok := row.(string); !ok {
@@ -242,6 +245,7 @@ func allStrings(rows []any) bool {
 	return true
 }
 
+// allNumbers 判断是否所有行都是数值。
 func allNumbers(rows []any) bool {
 	for _, row := range rows {
 		switch row.(type) {
@@ -253,6 +257,7 @@ func allNumbers(rows []any) bool {
 	return true
 }
 
+// numValue 把数值转换为 float64（非数值返回 0）。
 func numValue(v any) float64 {
 	if f, ok := v.(float64); ok {
 		return f
@@ -260,6 +265,7 @@ func numValue(v any) float64 {
 	return 0
 }
 
+// absFloat 返回浮点数的绝对值。
 func absFloat(f float64) float64 {
 	if f < 0 {
 		return -f
@@ -267,6 +273,7 @@ func absFloat(f float64) float64 {
 	return f
 }
 
+// argMaxF 返回 [0,n) 中取值最大的下标。
 func argMaxF(n int, key func(int) float64) int {
 	best := 0
 	for i := 1; i < n; i++ {
@@ -277,6 +284,7 @@ func argMaxF(n int, key func(int) float64) int {
 	return best
 }
 
+// argMax 返回 [0,n) 中取值最大的下标（整型打分）。
 func argMax(n int, key func(int) int) int {
 	best := 0
 	for i := 1; i < n; i++ {
@@ -287,6 +295,7 @@ func argMax(n int, key func(int) int) int {
 	return best
 }
 
+// argMaxRange 返回 [start,n) 中取值最大的下标。
 func argMaxRange(n, start int, key func(int) float64) int {
 	best := start
 	for i := start + 1; i < n; i++ {
@@ -297,6 +306,7 @@ func argMaxRange(n, start int, key func(int) float64) int {
 	return best
 }
 
+// pickIndexes 按升序下标从行切片中取出指定行。
 func pickIndexes(rows []any, indexes map[int]bool) []any {
 	order := make([]int, 0, len(indexes))
 	for i := range indexes {
@@ -310,6 +320,7 @@ func pickIndexes(rows []any, indexes map[int]bool) []any {
 	return out
 }
 
+// toAny 把对象映射切片转成 any 切片。
 func toAny(rows []map[string]any) []any {
 	out := make([]any, len(rows))
 	for i, row := range rows {
@@ -318,6 +329,7 @@ func toAny(rows []map[string]any) []any {
 	return out
 }
 
+// sortedObjectKeys 返回所有行出现过的键的升序去重列表。
 func sortedObjectKeys(rows []map[string]any) []string {
 	set := map[string]bool{}
 	for _, row := range rows {
@@ -333,6 +345,7 @@ func sortedObjectKeys(rows []map[string]any) []string {
 	return keys
 }
 
+// schemaDensity 计算行集合相对给定键集的字段填充密度。
 func schemaDensity(rows []map[string]any, keys []string) float64 {
 	if len(rows) == 0 || len(keys) == 0 {
 		return 0
@@ -344,6 +357,7 @@ func schemaDensity(rows []map[string]any, keys []string) float64 {
 	return float64(total) / float64(len(rows)*len(keys))
 }
 
+// toCSV 把对象行序列化为 CSV 文本（含压缩标记头）。
 func toCSV(rows []map[string]any, keys []string) string {
 	var b strings.Builder
 	b.WriteString(strings.Join(keys, ","))
@@ -359,6 +373,7 @@ func toCSV(rows []map[string]any, keys []string) string {
 	return "[JSON_ARRAY compressed to CSV]\n" + strings.TrimRight(b.String(), "\n")
 }
 
+// serializeCSVValue 按 CSV 规则转义单元格值。
 func serializeCSVValue(value any) string {
 	switch v := value.(type) {
 	case map[string]any, []any:
@@ -373,6 +388,7 @@ func serializeCSVValue(value any) string {
 	}
 }
 
+// toJSONL 把对象行序列化为 JSON Lines 文本。
 func toJSONL(rows []map[string]any) string {
 	lines := make([]string, len(rows))
 	for i, row := range rows {
@@ -381,6 +397,7 @@ func toJSONL(rows []map[string]any) string {
 	return "[JSON_ARRAY compressed to JSONL]\n" + strings.Join(lines, "\n")
 }
 
+// formatLossyArray 生成带省略标记与摘要的有损数组 JSON。
 func formatLossyArray(selected []any, omitted int, summary map[string]any) string {
 	output := append([]any{}, selected...)
 	if omitted > 0 {
@@ -393,6 +410,7 @@ func formatLossyArray(selected []any, omitted int, summary map[string]any) strin
 	return jsonCompact(output)
 }
 
+// buildObjectSummary 统计各键的取值分布，生成摘要对象。
 func buildObjectSummary(rows []map[string]any) map[string]any {
 	valueCounts := map[string]map[string]int{}
 	minimumCoverage := max(int(float64(len(rows))*0.8), 1)
@@ -428,6 +446,7 @@ func buildObjectSummary(rows []map[string]any) map[string]any {
 	return summary
 }
 
+// isScalar 判断值是否为标量（nil、字符串、布尔、数值）。
 func isScalar(value any) bool {
 	switch v := value.(type) {
 	case nil, string, bool, float64:
@@ -439,6 +458,7 @@ func isScalar(value any) bool {
 	return false
 }
 
+// jsonValueType 返回值对应的 JSON 类型名。
 func jsonValueType(value any) string {
 	switch v := value.(type) {
 	case nil:
@@ -459,6 +479,7 @@ func jsonValueType(value any) string {
 	}
 }
 
+// selectSalientRows 从对象行中挑选信息量较大的行（首尾、含错误关键词等）。
 func selectSalientRows(rows []map[string]any) []map[string]any {
 	if len(rows) <= 12 {
 		return rows

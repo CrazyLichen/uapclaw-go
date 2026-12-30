@@ -380,6 +380,7 @@ func (w *WKGraphExtractor) sortedEntities() []*WKEntity {
 	return out
 }
 
+// sortedRelationships 返回按稳定顺序排序后的关系列表。
 func (w *WKGraphExtractor) sortedRelationships() []*WKRelationship {
 	out := make([]*WKRelationship, 0, len(w.relationshipMap))
 	for _, r := range w.relationshipMap {

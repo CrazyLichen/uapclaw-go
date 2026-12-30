@@ -789,6 +789,7 @@ func trajectoryFromPayload(payload map[string]any) (*Trajectory, error) {
 	return FromOTLP(normalized)
 }
 
+// payloadSpans 从 OTLP 负载中展开全部 span 条目（含资源与作用域信息）。
 func payloadSpans(payload map[string]any) []payloadSpanEntry {
 	var result []payloadSpanEntry
 	resourceSpans, _ := payload["resourceSpans"].([]any)

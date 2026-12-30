@@ -271,6 +271,7 @@ func ttseConsultRRFK(ttseCfg map[string]any) int {
 	return val
 }
 
+// intValueOr 把任意数值或数字字符串转为 int，无法转换时回退 fallback。
 func intValueOr(value any, fallback int) int {
 	switch v := value.(type) {
 	case int:
@@ -291,6 +292,7 @@ func intValueOr(value any, fallback int) int {
 	return fallback
 }
 
+// anyStringValue 把任意值按字符串取出（非字符串返回空串）。
 func anyStringValue(value any) string {
 	if value == nil {
 		return ""
@@ -301,6 +303,7 @@ func anyStringValue(value any) string {
 	return ""
 }
 
+// ttseFirstNonEmptyString 返回参数中第一个去空白后非空的字符串。
 func ttseFirstNonEmptyString(values ...any) string {
 	for _, value := range values {
 		if s := anyStringValue(value); strings.TrimSpace(s) != "" {

@@ -1308,6 +1308,7 @@ func workflowStateList(st state.WorkflowState, key string) []string {
 	return nil
 }
 
+// containsString 判断字符串切片中是否包含目标值。
 func containsString(list []string, target string) bool {
 	for _, s := range list {
 		if s == target {

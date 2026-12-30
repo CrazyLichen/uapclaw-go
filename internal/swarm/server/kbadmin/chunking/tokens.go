@@ -132,6 +132,7 @@ func hasGermanWords(s string) bool {
 	return false
 }
 
+// containsLower 判断 haystack 是否包含 needle（忽略大小写）。
 func containsLower(haystack, needle string) bool {
 	if len(haystack) < len(needle) {
 		return false

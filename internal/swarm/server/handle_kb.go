@@ -92,6 +92,7 @@ func StopKBDomain() {
 	}
 }
 
+// getKBDomain 懒加载并返回全局 kbadmin 域实例（初始化失败时记录错误并返回 nil）。
 func getKBDomain() *kbadmin.Domain {
 	kbWiringMu.Lock()
 	defer kbWiringMu.Unlock()

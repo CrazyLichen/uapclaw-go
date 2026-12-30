@@ -483,10 +483,12 @@ func versionsIndexPath(skillDir string) string {
 	return filepath.Join(skillDir, ArchiveDirname, ArchiveVersionsDirname, ArchiveIndexFilename)
 }
 
+// versionContentDir 返回指定存储 ID 对应的版本内容目录。
 func versionContentDir(skillDir string, storageID string) string {
 	return filepath.Join(skillDir, ArchiveDirname, ArchiveVersionsDirname, ArchiveContentDirname, storageID)
 }
 
+// validateIndexShape 校验版本索引文件的字段结构与类型是否符合约定。
 func validateIndexShape(data map[string]any) error {
 	if data == nil {
 		return &ArchiveError{Code: SkillVersionContentInvalid, Message: "版本索引根节点必须是对象"}
@@ -542,6 +544,7 @@ func validateIndexShape(data map[string]any) error {
 	return nil
 }
 
+// stringField 读取映射中的字符串字段，缺失或类型不符时返回空串。
 func stringField(data map[string]any, key string) string {
 	if data == nil {
 		return ""
@@ -553,6 +556,7 @@ func stringField(data map[string]any, key string) string {
 	return value
 }
 
+// valueToText 把任意值转为文本（nil 返回空串）。
 func valueToText(value any) string {
 	if value == nil {
 		return ""
@@ -563,6 +567,7 @@ func valueToText(value any) string {
 	return fmt.Sprintf("%v", value)
 }
 
+// pathWithinBase 判断目标路径是否位于基准目录之内（允许等于基准目录）。
 func pathWithinBase(base string, target string) bool {
 	rel, err := filepath.Rel(base, target)
 	if err != nil {

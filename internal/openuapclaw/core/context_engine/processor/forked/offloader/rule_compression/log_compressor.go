@@ -480,6 +480,7 @@ func partition(s, sep string) (string, string, string) {
 	return s, "", ""
 }
 
+// byPosition 按键（行位置）升序返回日志行列表。
 func byPosition(m map[int]LogLine) []LogLine {
 	positions := make([]int, 0, len(m))
 	for p := range m {

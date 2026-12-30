@@ -447,6 +447,7 @@ type windowEntry struct {
 	span      map[string]any
 }
 
+// commitWindowMessages 从轨迹记录中筛出上下文窗口提交事件并整理成窗口条目列表。
 func commitWindowMessages(records []map[string]any) []windowEntry {
 	result := make([]windowEntry, 0)
 	for _, event := range trajectory.IterTrajectoryEvents(records) {

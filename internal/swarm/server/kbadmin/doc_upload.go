@@ -90,6 +90,7 @@ func (s *DocService) pendingUploadTake(uploadID string) *pendingUploadState {
 	return st
 }
 
+// completeUpload 完成上传槽位登记并创建解析任务，返回上传文件信息。
 func (s *DocService) completeUpload(uploadID string) (*UploadedFile, error) {
 	slot, err := s.uploads.Complete(uploadID)
 	if err != nil {

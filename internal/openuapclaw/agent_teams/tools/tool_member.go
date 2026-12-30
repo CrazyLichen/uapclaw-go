@@ -660,6 +660,7 @@ func RegisterExternalCLIMember(ctx context.Context, team *TeamBackend, in Regist
 // 已收敛为 string，恒真——保留以对齐 resolve 的分支注释位置）。
 func isPlainString(string) bool { return true }
 
+// newSpawnTeammateTool 构造创建队员的工具并装配模型分配与外部 CLI 能力。
 func newSpawnTeammateTool(team *TeamBackend, t locales.Translator, language atschema.Language, modelConfigAllocator func(modelName string, opts ...models.AllocateOption) *models.Allocation, forkEnabled bool) *spawnTeammateTool {
 	externalCLIEnabled := len(team.DeclaredCLIKinds()) > 0
 	builtinModelsEnabled := externalCLIEnabled && team.BuiltinModelsEnabled()

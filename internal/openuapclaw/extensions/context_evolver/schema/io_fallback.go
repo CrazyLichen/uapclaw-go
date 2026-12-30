@@ -543,12 +543,14 @@ func joinRBParts(title, description, content string) string {
 	return strings.Join(parts, "\n")
 }
 
+// looksLikeReMe 判断元数据是否符合 ReMe 形态（when_to_use 与 content 均非空）。
 func looksLikeReMe(metadata map[string]any) bool {
 	wt := metadata["when_to_use"]
 	c := metadata["content"]
 	return wt != nil && strings.TrimSpace(asString(wt)) != "" && c != nil && strings.TrimSpace(asString(c)) != ""
 }
 
+// looksLikeACE 判断元数据是否符合 ACE 形态（无 when_to_use 但有 section 与 content）。
 func looksLikeACE(metadata map[string]any) bool {
 	wt := metadata["when_to_use"]
 	if wt != nil && asString(wt) != "" {
@@ -557,6 +559,7 @@ func looksLikeACE(metadata map[string]any) bool {
 	return metadata["section"] != nil && metadata["content"] != nil
 }
 
+// cognitionHasShape 判断元数据是否已带认知类字段形态（经验列表或正确性/查询信息）。
 func cognitionHasShape(metadata map[string]any) bool {
 	if len(parseExperienceList(metadata)) > 0 {
 		return true
@@ -570,6 +573,7 @@ func cognitionHasShape(metadata map[string]any) bool {
 	return false
 }
 
+// truncateRunes 按字符数截断字符串。
 func truncateRunes(s string, max int) string {
 	r := []rune(s)
 	if len(r) <= max {

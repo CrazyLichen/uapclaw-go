@@ -847,4 +847,5 @@ func parsePositiveInt(s string) (int, bool) {
 // jsonMarshal / jsonUnmarshal JSON 编解码包装（集中 import）
 func jsonMarshal(value any) ([]byte, error) { return json.Marshal(value) }
 
+// jsonUnmarshal JSON 反序列化包装（集中 import）。
 func jsonUnmarshal(raw []byte, out any) error { return json.Unmarshal(raw, out) }

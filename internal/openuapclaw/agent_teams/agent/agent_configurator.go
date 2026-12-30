@@ -1216,6 +1216,7 @@ func (c *AgentConfigurator) TeamName() string {
 	return c.blueprint.Ctx.TeamSpec.TeamName
 }
 
+// resolveTeamMode 解析团队模式：显式配置优先，含非人类成员时回落 hybrid，否则 default。
 func resolveTeamMode(spec atschema.TeamAgentSpec) string {
 	if spec.TeamMode != "" {
 		return spec.TeamMode

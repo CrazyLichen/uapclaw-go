@@ -87,6 +87,7 @@ func trimSpace(s string) string {
 	return s[start:end]
 }
 
+// isSpaceByte 判断字节是否为空白字符（空格、制表、换行等）。
 func isSpaceByte(b byte) bool {
 	return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\v' || b == '\f'
 }

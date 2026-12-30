@@ -158,6 +158,7 @@ func pdfEnvBool(name string, def bool) bool {
 	return def
 }
 
+// pdfEnvFloat 读取浮点型 PDF 质量环境变量，缺失或非法时用默认值。
 func pdfEnvFloat(name string, def float64) float64 {
 	if v := strings.TrimSpace(os.Getenv(name)); v != "" {
 		if f, err := strconv.ParseFloat(v, 64); err == nil {
@@ -167,6 +168,7 @@ func pdfEnvFloat(name string, def float64) float64 {
 	return def
 }
 
+// pdfEnvInt 读取整型 PDF 质量环境变量，缺失或非法时用默认值。
 func pdfEnvInt(name string, def int) int {
 	if v := strings.TrimSpace(os.Getenv(name)); v != "" {
 		if n, err := strconv.Atoi(v); err == nil {

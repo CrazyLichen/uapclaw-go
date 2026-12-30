@@ -1675,6 +1675,7 @@ func compactValue(value any) any {
 	return compactValueDepth(value, 0)
 }
 
+// compactValueDepth 按给定深度递归压缩值，超过 5 层时改为文本截断。
 func compactValueDepth(value any, depth int) any {
 	// Python: if depth >= 5: return _compact_text(value, 500)
 	if depth >= 5 {

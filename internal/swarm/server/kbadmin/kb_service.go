@@ -258,6 +258,7 @@ func (f *RetrievalKBFactory) CreateKnowledgeBase(_ context.Context, kbID, kbType
 	return f.createKnowledgeBase(kbID, kbType)
 }
 
+// createKnowledgeBase 按已登记配置与存储创建知识库实例（含图检索/分块配置）。
 func (f *RetrievalKBFactory) createKnowledgeBase(kbID, kbType string,
 	extra ...knowledgebase.KnowledgeBaseOption) (knowledgebase.KnowledgeBase, error) {
 	f.mu.Lock()

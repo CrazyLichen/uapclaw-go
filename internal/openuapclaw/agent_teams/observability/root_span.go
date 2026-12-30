@@ -43,12 +43,14 @@ type atomicSessionID struct {
 	v  string
 }
 
+// get 读取当前会话 ID（并发安全）。
 func (a *atomicSessionID) get() string {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	return a.v
 }
 
+// set 写入当前会话 ID（并发安全）。
 func (a *atomicSessionID) set(v string) {
 	a.mu.Lock()
 	a.v = v

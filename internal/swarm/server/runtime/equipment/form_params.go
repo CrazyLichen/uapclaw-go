@@ -312,6 +312,7 @@ func quickInputsToAny(items []map[string]any) []any {
 	return out
 }
 
+// tagsToAny 把标签映射列表转成 any 切片。
 func tagsToAny(items []map[string]any) []any {
 	out := make([]any, 0, len(items))
 	for _, m := range items {

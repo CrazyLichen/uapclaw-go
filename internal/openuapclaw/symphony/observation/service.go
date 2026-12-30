@@ -765,6 +765,7 @@ func toAnySlice(values []string) []any {
 	return out
 }
 
+// containsString 判断字符串切片中是否包含目标值。
 func containsString(values []string, target string) bool {
 	for _, value := range values {
 		if value == target {

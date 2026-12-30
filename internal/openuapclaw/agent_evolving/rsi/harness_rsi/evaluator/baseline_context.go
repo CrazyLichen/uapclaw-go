@@ -325,6 +325,7 @@ func expandUserB(path string) string {
 	return path
 }
 
+// evalToString 把求值结果转成字符串（对象等非字符串值序列化为 JSON）。
 func evalToString(value any) string {
 	switch v := value.(type) {
 	case string:

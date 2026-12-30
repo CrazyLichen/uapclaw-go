@@ -824,18 +824,21 @@ func (s *contextEvolveInvokeState) setQuery(query string) {
 	s.query = query
 }
 
+// getQuery 读取本轮查询文本（s.mu 保护）。
 func (s *contextEvolveInvokeState) getQuery() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.query
 }
 
+// getRetrievalKey 读取当前缓存检索结果的键。
 func (s *contextEvolveInvokeState) getRetrievalKey() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.retrievalKey
 }
 
+// setRetrieval 记录本轮检索结果的键与结果。
 func (s *contextEvolveInvokeState) setRetrieval(key string, result *contracts.ContextRetrievalResult) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -843,12 +846,14 @@ func (s *contextEvolveInvokeState) setRetrieval(key string, result *contracts.Co
 	s.retrieval = result
 }
 
+// getRetrieval 读取缓存的检索结果（可能为 nil）。
 func (s *contextEvolveInvokeState) getRetrieval() *contracts.ContextRetrievalResult {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.retrieval
 }
 
+// invalidate 清空缓存的检索键与结果。
 func (s *contextEvolveInvokeState) invalidate() {
 	s.mu.Lock()
 	defer s.mu.Unlock()

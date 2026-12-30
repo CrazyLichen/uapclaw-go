@@ -151,6 +151,7 @@ func (e *SymphonyGraphEngine) Close() error {
 	return e.observationService.Close()
 }
 
+// reprojectObservations 在开启动态图时重新投影观测数据，失败只记日志不改静态图。
 func (e *SymphonyGraphEngine) reprojectObservations(ctx context.Context) error {
 	_ = ctx
 	if !e.orchestrationService.Config().DynamicGraphEnabled {

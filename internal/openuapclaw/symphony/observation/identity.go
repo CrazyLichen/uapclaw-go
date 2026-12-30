@@ -336,6 +336,7 @@ func canonicalJSON(value any) (string, error) {
 	return canonicalJSONNormalized(normalized)
 }
 
+// canonicalJSONNormalized 把已规范化的值序列化为规范 JSON 文本。
 func canonicalJSONNormalized(value any) (string, error) {
 	switch v := value.(type) {
 	case map[string]any:

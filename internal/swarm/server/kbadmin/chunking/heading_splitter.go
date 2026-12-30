@@ -44,6 +44,7 @@ func lastLineOf(s string) string {
 	return ""
 }
 
+// splitByHeadingsImpl 按文档主标题层级切分文本，无标题时退回普通文本切分。
 func splitByHeadingsImpl(text string, cfg SplitterConfig, profile *DocProfile) []Chunk {
 	if text == "" {
 		return nil

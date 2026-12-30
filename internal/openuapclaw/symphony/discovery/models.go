@@ -298,6 +298,7 @@ func (c *lruCache) put(key string, value any) {
 	}
 }
 
+// touchLocked 把 key 移到 LRU 顺序末尾（调用方须持有缓存锁）。
 func (c *lruCache) touchLocked(key string) {
 	for i, k := range c.order {
 		if k == key {

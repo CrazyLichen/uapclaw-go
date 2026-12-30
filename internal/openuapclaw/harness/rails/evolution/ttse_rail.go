@@ -455,6 +455,7 @@ func (r *TTSERail) configSnapshot() ttse.TTSEConfig {
 	return *r.config
 }
 
+// isClosing 返回 rail 是否已进入关闭状态（r.mu 保护）。
 func (r *TTSERail) isClosing() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -617,6 +618,7 @@ func (r *TTSERail) waitBackgroundTasks(ctx context.Context, timeout time.Duratio
 	return r.waitBackgroundTasksSpecific(ctx, tasks, timeout)
 }
 
+// backgroundTasksSnapshot 拷贝当前仍未完成的后台任务列表，并顺带移除已完成的任务。
 func (r *TTSERail) backgroundTasksSnapshot() []*utils.BackgroundTask {
 	r.EvolutionRail.bgTasksMu.Lock()
 	defer r.EvolutionRail.bgTasksMu.Unlock()
@@ -635,6 +637,7 @@ func (r *TTSERail) backgroundTasksSnapshot() []*utils.BackgroundTask {
 	return out
 }
 
+// waitBackgroundTasksSpecific 在超时或 ctx 取消前等待给定后台任务完成，返回仍未完成的任务列表。
 func (r *TTSERail) waitBackgroundTasksSpecific(ctx context.Context, tasks []*utils.BackgroundTask, timeout time.Duration) []*utils.BackgroundTask {
 	if len(tasks) == 0 {
 		return nil
@@ -718,6 +721,7 @@ func isTTSEBackgroundRun(cbc *agentinterfaces.AgentCallbackContext) bool {
 	return false
 }
 
+// isHeartbeatOrCronConversation 判断会话 ID 是否属于心跳或定时任务触发的后台运行。
 func isHeartbeatOrCronConversation(conversationID string) bool {
 	cid := strings.TrimSpace(conversationID)
 	if cid == "" {
@@ -899,6 +903,8 @@ func (r *TTSERail) Flush(ctx context.Context) error {
 
 // ──────────────────────────── 写路径非导出实现 ────────────────────────────
 
+// runTTSEInductionWithCtx 执行一轮 TTSE 诱导：成功检测 → 失败时先追责淘汰 → 归纳新规则或按批缓冲。
+// Python: ttse_rail.py:475-602 _run_ttse_induction
 func (r *TTSERail) runTTSEInductionWithCtx(ctx context.Context, traj *trajectory.Trajectory, prepared *TTSEPreparedInput) error {
 	if prepared == nil {
 		return nil
@@ -1011,6 +1017,8 @@ func (r *TTSERail) runTTSEInductionWithCtx(ctx context.Context, traj *trajectory
 	return nil
 }
 
+// blameAndRetire 失败路径第一步：从本轮实际查询过的规则中找出致错规则并淘汰（不做合成）。
+// Python: ttse_rail.py:604-647 _blame_and_retire
 func (r *TTSERail) blameAndRetire(ctx context.Context, taskQuery, evidenceText string, messages []map[string]any) error {
 	flat := r.store.SnapshotFlat()
 	if len(flat) == 0 {
@@ -1045,6 +1053,8 @@ func (r *TTSERail) blameAndRetire(ctx context.Context, taskQuery, evidenceText s
 	return nil
 }
 
+// blameAndResolve 失败路径组合：先追责淘汰，再根据已淘汰规则合成一条修正建议。
+// Python: ttse_rail.py:673-683 _blame_and_resolve
 func (r *TTSERail) blameAndResolve(ctx context.Context, taskQuery, evidenceText, capabilities string, messages []map[string]any) error {
 	logger.Info(logComponent).Str("query", truncateRunesText(taskQuery, 80)).Msg("[TTSERail] starting blame and resolve")
 	if err := r.blameAndRetire(ctx, taskQuery, evidenceText, messages); err != nil {
@@ -1053,6 +1063,8 @@ func (r *TTSERail) blameAndResolve(ctx context.Context, taskQuery, evidenceText,
 	return r.synthesizeResolving(ctx, capabilities)
 }
 
+// synthesizeResolving 失败路径第二步：当已淘汰规则不少于两条时，向模型请求一条新的解决建议。
+// Python: ttse_rail.py:649-671 _synthesize_resolving
 func (r *TTSERail) synthesizeResolving(ctx context.Context, capabilities string) error {
 	retired := r.store.RetiredRecords()
 	entries := make([]ttse.RuleEntry, 0, len(retired))
@@ -1078,6 +1090,8 @@ func (r *TTSERail) synthesizeResolving(ctx context.Context, capabilities string)
 	return nil
 }
 
+// llmSameRule 用模型判断新规则与库内既有规则措辞是否重复，重复则给既有规则计数加一。
+// Python: ttse_rail.py:685-723 _llm_same_rule
 func (r *TTSERail) llmSameRule(ctx context.Context, text, rtype string) bool {
 	var records []map[string]any
 	if rtype == "fact" {
@@ -1125,6 +1139,8 @@ func (r *TTSERail) llmSameRule(ctx context.Context, text, rtype string) bool {
 	return true
 }
 
+// addRules 把归纳出的事实与建议去重写入规则库，返回实际新增条数。
+// Python: ttse_rail.py:725-742 _add_rules
 func (r *TTSERail) addRules(ctx context.Context, facts, tips []string) int {
 	addedItems := make([]ttse.RuleEntry, 0, len(facts)+len(tips))
 	added := 0
@@ -1152,6 +1168,8 @@ func (r *TTSERail) addRules(ctx context.Context, facts, tips []string) int {
 	return added
 }
 
+// classifyAddedRules 给新写入的规则补充类目归属（仅写库，不影响诱导结果）。
+// Python: ttse_rail.py:744-756 _classify_added_rules
 func (r *TTSERail) classifyAddedRules(ctx context.Context, items []ttse.RuleEntry) {
 	llmModel, model, cfg := r.llmSnapshot()
 	assignments := ttse.ClassifyRules(ctx, llmModel, model, cfg.InduceLLMPolicy, items, ttse.DefaultCategories)
@@ -1159,10 +1177,14 @@ func (r *TTSERail) classifyAddedRules(ctx context.Context, items []ttse.RuleEntr
 	logger.Info(logComponent).Int("patched", patched).Msg("[TTSERail] wrote category on new rule(s)")
 }
 
+// maybeProjectCatalog 规则库变化后重新投影类目目录（写盘失败只记日志）。
+// Python: ttse_rail.py:766-770 _maybe_project_catalog
 func (r *TTSERail) maybeProjectCatalog() {
 	ttse.ProjectCatalog(r.store)
 }
 
+// flushBatchLocked 刷出当前批缓冲：先合成一次，再对整批任务做一次批量归纳（调用方须持有演进锁）。
+// Python: ttse_rail.py:772-807 _flush_batch
 func (r *TTSERail) flushBatchLocked(ctx context.Context, capabilities string) error {
 	if len(r.batchBuffer) == 0 {
 		return nil
@@ -1247,18 +1269,21 @@ func consultedRules(messages []map[string]any, flat []ttse.RuleEntry) []ttse.Rul
 	return out
 }
 
+// setLastCapabilities 记录最近一次诱导使用的能力文本（r.mu 保护）。
 func (r *TTSERail) setLastCapabilities(val string) {
 	r.mu.Lock()
 	r.lastCapabilities = val
 	r.mu.Unlock()
 }
 
+// capabilitySourceSnapshot 取当前能力枚举源（r.mu 保护）。
 func (r *TTSERail) capabilitySourceSnapshot() ttse.CapabilitySource {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.capabilitySource
 }
 
+// safeRenderCapabilities 渲染能力列表文本，内部 panic 时记日志并返回空串。
 func (r *TTSERail) safeRenderCapabilities(ctx context.Context) (out string) {
 	defer func() {
 		if rec := recover(); rec != nil {
@@ -1269,6 +1294,7 @@ func (r *TTSERail) safeRenderCapabilities(ctx context.Context) (out string) {
 	return ttse.RenderCapabilities(ctx, r.capabilitySourceSnapshot())
 }
 
+// llmSnapshot 一次性取出模型客户端、模型名与配置副本（r.mu 保护）。
 func (r *TTSERail) llmSnapshot() (*llm.Model, string, ttse.TTSEConfig) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -1276,6 +1302,8 @@ func (r *TTSERail) llmSnapshot() (*llm.Model, string, ttse.TTSEConfig) {
 	return r.llm, r.model, cfg
 }
 
+// extractQuery 从回调上下文提取本轮任务查询；依次查 Query、retrieval_query、消息与结果。
+// Python: ttse_rail.py:1030-1038 _extract_query
 func (r *TTSERail) extractQuery(cbc *agentinterfaces.AgentCallbackContext) string {
 	if cbc == nil {
 		return ""
@@ -1310,6 +1338,8 @@ func (r *TTSERail) extractQuery(cbc *agentinterfaces.AgentCallbackContext) strin
 	return ""
 }
 
+// lastUserText 从消息列表末尾向前找第一条非空用户消息正文。
+// Python: ttse_rail.py:1040-1054 _last_user_text
 func lastUserText(messages []map[string]any) string {
 	for i := len(messages) - 1; i >= 0; i-- {
 		msg := messages[i]
@@ -1323,6 +1353,7 @@ func lastUserText(messages []map[string]any) string {
 	return ""
 }
 
+// inputsTaskID 从回调上下文读取任务 ID（先查输入扩展，再查上下文扩展）。
 func (r *TTSERail) inputsTaskID(cbc *agentinterfaces.AgentCallbackContext) string {
 	if cbc == nil {
 		return ""
@@ -1335,6 +1366,7 @@ func (r *TTSERail) inputsTaskID(cbc *agentinterfaces.AgentCallbackContext) strin
 	return anyToString(cbc.Extra()["task_id"])
 }
 
+// inputsDimScores 从回调上下文读取各维度评分映射。
 func (r *TTSERail) inputsDimScores(cbc *agentinterfaces.AgentCallbackContext) map[string]any {
 	if cbc == nil {
 		return nil
@@ -1350,6 +1382,7 @@ func (r *TTSERail) inputsDimScores(cbc *agentinterfaces.AgentCallbackContext) ma
 	return nil
 }
 
+// inputsExplicitScore 从回调上下文读取显式综合评分（不存在或无法解析时返回 nil）。
 func (r *TTSERail) inputsExplicitScore(cbc *agentinterfaces.AgentCallbackContext) *float64 {
 	if cbc == nil {
 		return nil
@@ -1431,6 +1464,8 @@ func (r *TTSERail) exportTrajectoryForBench(ctx context.Context, cbc *agentinter
 	logger.Info(logComponent).Str("path", exportPath).Int("messages", len(messages)).Msg("[TTSERail] exported trajectory snapshot")
 }
 
+// normalizeMessagesFromCallback 从回调上下文的输入扩展中取消息并规范为 role/content 形态。
+// Python: ttse_rail.py:1114-1133 _normalize_messages
 func normalizeMessagesFromCallback(cbc *agentinterfaces.AgentCallbackContext) []map[string]any {
 	if cbc == nil {
 		return nil
@@ -1443,6 +1478,7 @@ func normalizeMessagesFromCallback(cbc *agentinterfaces.AgentCallbackContext) []
 	return nil
 }
 
+// normalizeMessagesForExport 过滤没有 role 的消息，输出只含 role、content 的导出快照。
 func normalizeMessagesForExport(raw any) []map[string]any {
 	items := messageMapsFromAny(raw)
 	out := make([]map[string]any, 0, len(items))
@@ -1460,6 +1496,7 @@ func normalizeMessagesForExport(raw any) []map[string]any {
 	return out
 }
 
+// messageMapsFromAny 把任意消息集合（已转换的切片或单条映射）统一成消息切片。
 func messageMapsFromAny(raw any) []map[string]any {
 	switch v := raw.(type) {
 	case nil:
@@ -1481,6 +1518,7 @@ func messageMapsFromAny(raw any) []map[string]any {
 	}
 }
 
+// deepCopyMessages 深拷贝一整组消息，避免后续修改影响原快照。
 func deepCopyMessages(messages []map[string]any) []map[string]any {
 	if messages == nil {
 		return nil
@@ -1492,6 +1530,7 @@ func deepCopyMessages(messages []map[string]any) []map[string]any {
 	return out
 }
 
+// deepCopyMapValue 深拷贝单个映射值。
 func deepCopyMapValue(m map[string]any) map[string]any {
 	out := make(map[string]any, len(m))
 	for k, v := range m {
@@ -1500,6 +1539,7 @@ func deepCopyMapValue(m map[string]any) map[string]any {
 	return out
 }
 
+// deepCopyAny 按值类型递归拷贝映射、切片与字符串切片。
 func deepCopyAny(v any) any {
 	switch value := v.(type) {
 	case map[string]any:
@@ -1519,6 +1559,7 @@ func deepCopyAny(v any) any {
 	}
 }
 
+// anyToString 把任意值转为字符串（nil 返回空串，字节切片按原样转）。
 func anyToString(v any) string {
 	switch value := v.(type) {
 	case nil:
@@ -1532,6 +1573,7 @@ func anyToString(v any) string {
 	}
 }
 
+// toFloatPtr 把任意数值或数字字符串解析为 float64 指针，无法解析时返回 false。
 func toFloatPtr(v any) (*float64, bool) {
 	var f float64
 	switch value := v.(type) {
@@ -1563,6 +1605,7 @@ func toFloatPtr(v any) (*float64, bool) {
 	return &f, true
 }
 
+// truncateRunesText 按字符（rune）截断文本，limit <= 0 时返回空串。
 func truncateRunesText(text string, limit int) string {
 	if limit <= 0 {
 		return ""

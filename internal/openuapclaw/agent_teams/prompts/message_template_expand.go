@@ -516,6 +516,7 @@ func phraseNone(language string) string {
 	return nonePhrase["en"]
 }
 
+// phraseMark 返回指定语言的"陈旧"标记文案，无对应语言时回落英文。
 func phraseMark(language string) string {
 	if v, ok := staleMark[language]; ok {
 		return v

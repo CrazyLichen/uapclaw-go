@@ -420,6 +420,7 @@ func withTimeout(ctx context.Context, d time.Duration, action chromedp.Action[ch
 // boundingBox 元素包围盒（playwright bounding_box 的 JS 等价，D-22.10a-1）。
 type boxRect struct{ x, y, width, height float64 }
 
+// boundingBox 查询选择器对应元素的包围盒（宽高与坐标），元素不存在时返回错误。
 func boundingBox(ctx context.Context, selector string) (boxRect, error) {
 	script := fmt.Sprintf(`(() => {
 		const el = document.querySelector(%s);

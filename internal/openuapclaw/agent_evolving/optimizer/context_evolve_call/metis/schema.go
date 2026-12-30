@@ -333,6 +333,7 @@ func stringField(data map[string]any, key string) string {
 	return ""
 }
 
+// boolField 读取映射中的布尔字段，缺失或类型不符时返回 false。
 func boolField(data map[string]any, key string) bool {
 	if v, ok := data[key].(bool); ok {
 		return v
@@ -340,6 +341,7 @@ func boolField(data map[string]any, key string) bool {
 	return false
 }
 
+// stringSliceField 读取映射中的字符串切片字段，兼容 []string 与 []any 两种形态。
 func stringSliceField(data map[string]any, key string) []string {
 	raw, ok := data[key]
 	if !ok || raw == nil {
@@ -361,6 +363,7 @@ func stringSliceField(data map[string]any, key string) []string {
 	return out
 }
 
+// taskRefsField 读取映射中的任务引用列表字段。
 func taskRefsField(data map[string]any, key string) []TaskReference {
 	raw, ok := data[key]
 	if !ok || raw == nil {
@@ -390,6 +393,7 @@ func taskRefsField(data map[string]any, key string) []TaskReference {
 	return out
 }
 
+// toString 把任意值转为字符串（非字符串值序列化为 JSON）。
 func toString(v any) string {
 	if s, ok := v.(string); ok {
 		return s

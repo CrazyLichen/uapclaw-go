@@ -265,6 +265,7 @@ func (c *IntelliRouterModelClient) effectiveTemperature(v *float64) *float64 {
 	return c.ModelConfig.Temperature
 }
 
+// effectiveTopP 返回生效的 top_p：请求值优先，否则回落模型默认配置。
 func (c *IntelliRouterModelClient) effectiveTopP(v *float64) *float64 {
 	if v != nil {
 		return v
@@ -272,6 +273,7 @@ func (c *IntelliRouterModelClient) effectiveTopP(v *float64) *float64 {
 	return c.ModelConfig.TopP
 }
 
+// effectiveMaxTokens 返回生效的 max_tokens：请求值优先，否则回落模型默认配置。
 func (c *IntelliRouterModelClient) effectiveMaxTokens(v *int) *int {
 	if v != nil {
 		return v
@@ -279,6 +281,7 @@ func (c *IntelliRouterModelClient) effectiveMaxTokens(v *int) *int {
 	return c.ModelConfig.MaxTokens
 }
 
+// effectiveStop 返回生效的 stop：请求值优先，其次模型默认配置，都没有返回 nil。
 func (c *IntelliRouterModelClient) effectiveStop(v *string) any {
 	if v != nil {
 		return *v
@@ -559,10 +562,13 @@ func generationSupports(providerName, kind string) bool {
 // logWarn/logInfo/logDebug/logError 组件级日志包装。
 func logWarn(msg string) { logger.Warn(logComponent).Msg(msg) }
 
+// logInfo 以组件级 info 级别记录日志。
 func logInfo(msg string) { logger.Info(logComponent).Msg(msg) }
 
+// logDebug 以组件级 debug 级别记录日志。
 func logDebug(msg string) { logger.Debug(logComponent).Msg(msg) }
 
+// logError 以组件级 error 级别记录日志。
 func logError(msg string) { logger.Error(logComponent).Msg(msg) }
 
 // urlHost 提取 URL 主机名（非法/无主机时回退原串去协议头）。

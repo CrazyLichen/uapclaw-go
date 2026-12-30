@@ -311,6 +311,7 @@ func selectMatches(matches []SearchMatch, limit int) []SearchMatch {
 	return sortedByPosition(values)
 }
 
+// sortedByPosition 按匹配位置升序返回检索结果副本。
 func sortedByPosition(matches []SearchMatch) []SearchMatch {
 	out := append([]SearchMatch(nil), matches...)
 	sort.Slice(out, func(i, j int) bool { return out[i].Position < out[j].Position })

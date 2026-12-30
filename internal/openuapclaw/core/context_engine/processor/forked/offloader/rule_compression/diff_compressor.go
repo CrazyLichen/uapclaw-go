@@ -217,6 +217,7 @@ func selectDiffHunks(hunks []*DiffHunk, ctx *RuleContext) []*DiffHunk {
 	return byHunkPosition(selected)
 }
 
+// byHunkPosition 按差异块位置升序返回差异块列表。
 func byHunkPosition(m map[int]*DiffHunk) []*DiffHunk {
 	positions := make([]int, 0, len(m))
 	for p := range m {
@@ -384,6 +385,7 @@ func isContextLine(line string) bool {
 	return (strings.HasPrefix(line, " ") || line == "") && !isChangeLine(line)
 }
 
+// absInt 返回整数的绝对值。
 func absInt(i int) int {
 	if i < 0 {
 		return -i
@@ -391,6 +393,7 @@ func absInt(i int) int {
 	return i
 }
 
+// countIf 统计满足谓词的文本行数。
 func countIf(lines []string, pred func(string) bool) int {
 	n := 0
 	for _, line := range lines {

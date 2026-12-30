@@ -560,6 +560,7 @@ func int64OfAny(value any) int64 {
 	}
 }
 
+// newModelLLMFace 用模型客户端构造评审反馈所需的 LLM 适配对象。
 func newModelLLMFace(model *llm.Model) signal.ReviewFeedbackLLM { return &modelLLMFace{model: model} }
 
 // Invoke 归因调用（单 user 消息，完整响应文本）。

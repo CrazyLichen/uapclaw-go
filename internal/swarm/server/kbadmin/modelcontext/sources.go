@@ -278,6 +278,7 @@ func (r *sourceRegistry) handleForDurable(real string) string {
 	return ""
 }
 
+// durableForHandle 返回句柄对应的持久标识（解析失败时返回空串）。
 func (r *sourceRegistry) durableForHandle(handle string) string {
 	_, durable, _, ok := r.resolveSourceHandle(handle)
 	if !ok {

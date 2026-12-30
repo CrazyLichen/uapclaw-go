@@ -1865,6 +1865,7 @@ func (d *DeepAdapter) processTeamAttachOnlyStreamForRequest(ctx context.Context,
 		team.GetTeamManager(channelID))
 }
 
+// processTeamAttachOnlyStream 为团队 attach-only 请求登记等待通道并以流式返回成员输出。
 func (d *DeepAdapter) processTeamAttachOnlyStream(ctx context.Context,
 	req *agentschema.AgentRequest, sessionID, channelID string, teamManager *team.TeamManager,
 ) (<-chan *agentschema.AgentResponseChunk, error) {

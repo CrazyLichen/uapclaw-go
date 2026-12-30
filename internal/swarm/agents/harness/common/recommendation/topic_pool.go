@@ -855,6 +855,7 @@ func validPoolCard(card map[string]any, corpusTextByID map[string]string) bool {
 	return true
 }
 
+// validPoolManifest 校验推荐池清单的必填字段、策略版本与生成触发键一致性。
 func validPoolManifest(manifest map[string]any, cards []map[string]any) bool {
 	manifestKeys, keysOK := mapKeysOf(manifest)
 	if manifest == nil || !keysOK || !mapContainsAll(manifestKeys, poolManifestRequiredFields) {

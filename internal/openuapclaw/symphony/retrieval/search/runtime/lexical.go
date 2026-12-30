@@ -1310,6 +1310,7 @@ func atoiSafe(s string) int {
 	return n
 }
 
+// min 取两个整数中的较小值。
 func min(a, b int) int {
 	if a < b {
 		return a

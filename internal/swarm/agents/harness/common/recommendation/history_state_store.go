@@ -1067,6 +1067,7 @@ func stripHistoryWitness(previous map[string]any) {
 	}
 }
 
+// mustMarshalNoEscape 序列化为不转义 HTML 字符的 JSON，失败时返回空对象。
 func mustMarshalNoEscape(value any) []byte {
 	data, err := marshalNoEscape(value)
 	if err != nil {
@@ -1075,6 +1076,7 @@ func mustMarshalNoEscape(value any) []byte {
 	return data
 }
 
+// pyStrOr 按 Python str() 语义转字符串，为空时回退 fallback。
 func pyStrOr(value any, fallback string) string {
 	if text := pyStr(value); text != "" {
 		return text
@@ -1082,6 +1084,7 @@ func pyStrOr(value any, fallback string) string {
 	return fallback
 }
 
+// toFloatOr 把任意值解析为 float64，无法解析时回退 fallback。
 func toFloatOr(value any, fallback float64) float64 {
 	if f, ok := toFloat(value); ok {
 		return f

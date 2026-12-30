@@ -179,6 +179,7 @@ func asCatalogValueError(err error, out **catalogValueError) bool {
 	return false
 }
 
+// asPackageConflict 从错误链中提取 PackageConflictError，命中时回填 out 并返回 true。
 func asPackageConflict(err error, out **equipment.PackageConflictError) bool {
 	if pce, ok := err.(*equipment.PackageConflictError); ok {
 		*out = pce
@@ -187,6 +188,7 @@ func asPackageConflict(err error, out **equipment.PackageConflictError) bool {
 	return false
 }
 
+// asAgentGroupPackageError 从错误链中提取 AgentGroupPackageError，命中时回填 out 并返回 true。
 func asAgentGroupPackageError(err error, out **equipment.AgentGroupPackageError) bool {
 	if age, ok := err.(*equipment.AgentGroupPackageError); ok {
 		*out = age

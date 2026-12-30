@@ -409,6 +409,7 @@ func (r *DiagnosisRunner) pendingFromInteractionFrame(os stream.OutputSchema) *d
 	return nil
 }
 
+// consumeAndPersist 消费工作流输出事件并逐个派发，同时把诊断结果落库。
 func (r *DiagnosisRunner) consumeAndPersist(ctx context.Context, requestID, channelID, sessionID string,
 	sess interfaces.SessionFacade, outAny any) error {
 	out, ok := outAny.(*workflowbase.WorkflowOutput)
@@ -485,6 +486,7 @@ func diagSliceOf(v any) []any {
 	return nil
 }
 
+// diagStrOf 把任意值按字符串取出（不是字符串时返回空串）。
 func diagStrOf(v any) string {
 	s, _ := v.(string)
 	return s
