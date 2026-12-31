@@ -6,12 +6,13 @@
 // 文件目录：
 //
 //	signal/
-//	├── doc.go           # 包文档
-//	├── signal.go        # EvolutionSignal 核心类型、工厂函数、去重指纹
-//	├── from_eval.go     # EvaluatedCase → EvolutionSignal 转换
-//	├── from_conv.go     # ConversationSignalDetector 对话信号检测、ParseMessages 消息归一化
-//	├── skill_creation.go # SkillCreationSignalDetector 技能创建信号（skill_creation.py）
-//	└── team.go          # TeamSignalDetector 团队域信号检测
+//	├── doc.go             # 包文档
+//	├── signal.go          # EvolutionSignal 核心类型、工厂函数、去重指纹
+//	├── from_eval.go       # EvaluatedCase → EvolutionSignal 转换
+//	├── from_conv.go       # ConversationSignalDetector 对话信号检测、ParseMessages 消息归一化
+//	├── skill_creation.go  # SkillCreationSignalDetector 技能创建信号（skill_creation.py）
+//	├── team.go            # TeamSignalDetector 团队域信号检测
+//	└── review_feedback.go # 评审反馈归因器（F_62 评审半区的演进信号源）
 //
 // 对应 Python 代码：openjiuwen/agent_evolving/signal/
 package signal

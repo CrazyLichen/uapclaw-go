@@ -9,8 +9,8 @@
 // 文件目录：
 //
 //	support/
-//	├── doc.go               # 包文档
-//	└── context_debug.go    # WriteDebugRecord / WriteLLMRequestRecord / 目录解析
+//	├── doc.go           # 包文档
+//	└── context_debug.go # WriteDebugRecord / WriteLLMRequestRecord / 目录解析
 //
 // 对应 Python 代码：openjiuwen/core/context_engine/processor/forked/support/context_debug.py
 package support

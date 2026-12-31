@@ -64,44 +64,44 @@
 // 文件目录：
 //
 //	tool/
-//	├── doc.go                        # 包文档
-//	├── base.go                       # Tool 接口 + ToolCard + ToolCard.ToolInfo() + ToolOption + ToolCallOptions + StreamChunk
-//	├── client.go                     # 客户端执行的工具：ClientToolStatus/ClientToolResult/Coerce/DefaultClientOutput/ClientTool 基类
-//	├── lifecycle_tool.go             # LifecycleTool 包装器（回调生命周期）
-//	├── struct_schema_extractor.go    # StructSchemaExtractor — struct tag→[]*Param 反射提取器
-//	├── invoke_function.go            # InvokeFunction[I,O] — 泛型本地函数工具（Invoke 模式）
-//	├── stream_function.go            # StreamFunction[I,O] — 泛型本地函数工具（Stream 模式）
-//	├── map_function.go               # MapFunction — 弱类型 map 降级工具
-//	├── tool_func.go                  # NewTool/NewStreamTool 便捷注册函数 + ToolFuncOption
-//	├── callback_context.go           # ToolCallbackContext 执行期回调上下文契约 + CallbackContextAcceptor/WithToolCallbackContext
-//	├── exposure.go                   # ToolExposure 工具曝光策略 + 生效策略判定/注册期锁定标记
+//	├── doc.go                     # 包文档
+//	├── base.go                    # Tool 接口 + ToolCard + ToolCard.ToolInfo() + ToolOption + ToolCallOptions + StreamChunk
+//	├── client.go                  # 客户端执行的工具：ClientToolStatus/ClientToolResult/Coerce/DefaultClientOutput/ClientTool 基类
+//	├── lifecycle_tool.go          # LifecycleTool 包装器（回调生命周期）
+//	├── struct_schema_extractor.go # StructSchemaExtractor — struct tag→[]*Param 反射提取器
+//	├── invoke_function.go         # InvokeFunction[I,O] — 泛型本地函数工具（Invoke 模式）
+//	├── stream_function.go         # StreamFunction[I,O] — 泛型本地函数工具（Stream 模式）
+//	├── map_function.go            # MapFunction — 弱类型 map 降级工具
+//	├── tool_func.go               # NewTool/NewStreamTool 便捷注册函数 + ToolFuncOption
+//	├── callback_context.go        # ToolCallbackContext 执行期回调上下文契约 + CallbackContextAcceptor/WithToolCallbackContext
+//	├── exposure.go                # ToolExposure 工具曝光策略 + 生效策略判定/注册期锁定标记
 //	├── auth/
-//	│   ├── doc.go              # 认证子包文档
-//	│   ├── auth.go             # ToolAuthConfig + ToolAuthResult 数据模型
-//	│   └── auth_callback.go    # AuthType + AuthStrategy + Registry + 回调注册 + HeaderQueryProvider
+//	│   ├── doc.go                     # 认证子包文档
+//	│   ├── auth.go                    # ToolAuthConfig + ToolAuthResult 数据模型
+//	│   └── auth_callback.go           # AuthType + AuthStrategy + Registry + 回调注册 + HeaderQueryProvider
 //	├── form_handler/
-//	│   ├── doc.go              # 表单处理器子包文档
-//	│   └── form_handler.go     # FormHandler 接口 + DefaultFormHandler + FormHandlerManager
+//	│   ├── doc.go                     # 表单处理器子包文档
+//	│   └── form_handler.go            # FormHandler 接口 + DefaultFormHandler + FormHandlerManager
 //	├── service_api/
-//	│   ├── doc.go                    # RESTful API 子包文档
-//	│   ├── restful_api.go            # RestfulApiCard + RestfulApi + URL/路径参数校验
-//	│   ├── api_param_mapper.go       # APIParamLocation 枚举 + APIParamMapper
-//	│   └── response_parser.go        # BaseResponseParser + JSON/Text 解析器 + 解压器 + ParserRegistry
+//	│   ├── doc.go                     # RESTful API 子包文档
+//	│   ├── restful_api.go             # RestfulApiCard + RestfulApi + URL/路径参数校验
+//	│   ├── api_param_mapper.go        # APIParamLocation 枚举 + APIParamMapper
+//	│   └── response_parser.go         # BaseResponseParser + JSON/Text 解析器 + 解压器 + ParserRegistry
 //	└── mcp/
-//	    ├── doc.go                        # MCP 包文档
-//	    ├── base.go                       # MCPTool + ExtractMCPToolResultContent + 类型重导出
-//	    ├── client.go                     # NewMcpClient 工厂函数
+//	    ├── doc.go                     # MCP 包文档
+//	    ├── base.go                    # MCPTool + ExtractMCPToolResultContent + 类型重导出
+//	    ├── client.go                  # NewMcpClient 工厂函数
 //	    ├── types/
-//	    │   ├── doc.go                    # 共享类型子包文档
-//	    │   └── types.go                  # 共享类型（McpServerConfig/McpToolCard/McpClient 接口等）
+//	    │   ├── doc.go                     # 共享类型子包文档
+//	    │   └── types.go                   # 共享类型（McpServerConfig/McpToolCard/McpClient 接口等）
 //	    └── client/
-//	        ├── doc.go                    # 客户端子包文档
-//	        ├── helpers.go                # 共享辅助函数（结果转换、JSON Schema 解析）
-//	        ├── sse_client.go             # SseClient 实现
-//	        ├── stdio_client.go           # StdioClient 实现
-//	        ├── streamable_http_client.go # StreamableHttpClient 实现
-//	        ├── openapi_client.go         # OpenApiClient 实现
-//	        └── playwright_client.go      # PlaywrightClient 实现
+//	        ├── doc.go                     # 客户端子包文档
+//	        ├── helpers.go                 # 共享辅助函数（结果转换、JSON Schema 解析）
+//	        ├── sse_client.go              # SseClient 实现
+//	        ├── stdio_client.go            # StdioClient 实现
+//	        ├── streamable_http_client.go  # StreamableHttpClient 实现
+//	        ├── openapi_client.go          # OpenApiClient 实现
+//	        └── playwright_client.go       # PlaywrightClient 实现
 //
 // 对应 Python 代码：openjiuwen/core/foundation/tool/
 package tool

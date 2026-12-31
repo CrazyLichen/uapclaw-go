@@ -161,6 +161,7 @@ func (p *FetchWebpageMetadataProvider) GetInputParams(language string) map[strin
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
+// init 注册本文件的工具元数据提供者。
 func init() {
 	RegisterToolProvider(&FreeSearchMetadataProvider{})
 	RegisterToolProvider(&PaidSearchMetadataProvider{})

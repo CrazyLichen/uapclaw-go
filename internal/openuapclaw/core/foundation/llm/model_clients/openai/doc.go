@@ -11,21 +11,21 @@
 // 文件目录：
 //
 //	openai/
-//	├── doc.go               # 包文档
-//	├── types.go             # OpenAI API 响应 JSON 结构体定义
-//	├── sse_reader.go        # SSE 流读取器
-//	├── request_builder.go   # 请求构建（headers、参数调整、extra_body 7 键搬移、孤儿 tool_call 裁剪）
-//	├── param_rules.go       # ModelParamRule + MiniMax reasoning_split
-//	├── disabled_thinking.go # reasoning plan 接入 + disabled-thinking 三闸门回退
-//	├── generation.go        # DashScope 原生多模态三方法（image/speech/video）
-//	├── dashscope_native.go  # DashScope 原生 API 响应类型与调用封装
-//	├── kv_cache.go          # vLLM KV cache 释放（extensions.kv_cache.mode=affinity）
-//	├── openrouter_cache.go  # OpenRouter 显式 prompt 缓存 cache_control 注入（Python :95-285, :436-455, :1087-1161）
-//	├── parse_response.go    # 非流式响应解析
+//	├── doc.go                # 包文档
+//	├── types.go              # OpenAI API 响应 JSON 结构体定义
+//	├── sse_reader.go         # SSE 流读取器
+//	├── request_builder.go    # 请求构建（headers、参数调整、extra_body 7 键搬移、孤儿 tool_call 裁剪）
+//	├── param_rules.go        # ModelParamRule + MiniMax reasoning_split
+//	├── disabled_thinking.go  # reasoning plan 接入 + disabled-thinking 三闸门回退
+//	├── generation.go         # DashScope 原生多模态三方法（image/speech/video）
+//	├── dashscope_native.go   # DashScope 原生 API 响应类型与调用封装
+//	├── kv_cache.go           # vLLM KV cache 释放（extensions.kv_cache.mode=affinity）
+//	├── openrouter_cache.go   # OpenRouter 显式 prompt 缓存 cache_control 注入（Python :95-285, :436-455, :1087-1161）
+//	├── parse_response.go     # 非流式响应解析
 //	├── parse_stream_chunk.go # 流式块解析
-//	├── transcription.go     # 音频转写（Whisper API）
-//	├── responses_api.go     # Responses API 分流与调用（api_mode=responses，Python :1540-1841）
-//	└── client.go            # OpenAIModelClient 主结构体 + Invoke/Stream + init 注册
+//	├── transcription.go      # 音频转写（Whisper API）
+//	├── responses_api.go      # Responses API 分流与调用（api_mode=responses，Python :1540-1841）
+//	└── client.go             # OpenAIModelClient 主结构体 + Invoke/Stream + init 注册
 //
 // # 注册
 //

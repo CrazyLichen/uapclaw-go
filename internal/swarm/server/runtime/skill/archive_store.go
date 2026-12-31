@@ -479,6 +479,7 @@ func GetLastPublishedVersion(skillDir string) string {
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
+// versionsIndexPath 返回技能版本索引文件路径。
 func versionsIndexPath(skillDir string) string {
 	return filepath.Join(skillDir, ArchiveDirname, ArchiveVersionsDirname, ArchiveIndexFilename)
 }

@@ -490,6 +490,7 @@ func (r *AgentModeRail) GetCallbacks() map[agentinterfaces.AgentCallbackEvent]cb
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
+// init 装配：构建 hiddenInPlan = todoToolNames ∪ sessionToolNames。
 func init() {
 	// 构建 hiddenInPlan = todoToolNames ∪ sessionToolNames。
 	// Python: _HIDDEN_IN_PLAN。todo 节同步被 plan 分支移除——规划阶段不引导

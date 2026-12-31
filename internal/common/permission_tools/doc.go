@@ -22,8 +22,8 @@
 // 文件目录：
 //
 //	permission_tools/
-//	├── doc.go                    # 包文档
-//	└── permission_tools.go       # 别名表 + Resolve/Normalize/Stricter
+//	├── doc.go              # 包文档
+//	└── permission_tools.go # 别名表 + Resolve/Normalize/Stricter
 //
 // 对应 Python 代码：jiuwenswarm/common/permission_tools.py
 package permission_tools

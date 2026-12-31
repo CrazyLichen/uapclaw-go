@@ -8,10 +8,11 @@
 // 文件目录：
 //
 //	personal_context/
-//	├── doc.go             # 包文档
-//	├── host_api.go        # PersonalContextHostAPI 主体（对应 host_api.py 一比一）
-//	├── ws_handler.go      # 26 method 分发与流式四事件（对应 ws_handler.py 一比一）
-//	└── error_messages.go  # 错误本地化与脱敏日志（对应 error_messages.py 一比一）
+//	├── doc.go               # 包文档
+//	├── host_api.go          # PersonalContextHostAPI 主体（对应 host_api.py 一比一）
+//	├── ws_handler.go        # 26 method 分发与流式四事件（对应 ws_handler.py 一比一）
+//	├── error_messages.go    # 错误本地化与脱敏日志（对应 error_messages.py 一比一）
+//	└── hostPATValidation.go # 仓库类 provider PAT 网络验证（挂账①回收）
 //
 // 对应 Python 代码：jiuwenswarm/server/personal_context/；Core：openjiuwen/harness/personal_context/
 package personalcontext

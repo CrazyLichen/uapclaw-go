@@ -10,8 +10,8 @@
 // 文件目录：
 //
 //	reviewsubagent/
-//	├── doc.go        # 包文档
-//	└── subagent.go   # 审查子 agent 配置装配（subagent.py:87-220 1:1）
+//	├── doc.go      # 包文档
+//	└── subagent.go # 审查子 agent 配置装配（subagent.py:87-220 1:1）
 //
 // 对应 Python 代码：openjiuwen/harness/rails/evolution/review/subagent.py
 package reviewsubagent

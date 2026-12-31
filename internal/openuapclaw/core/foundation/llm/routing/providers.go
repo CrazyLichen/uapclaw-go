@@ -49,7 +49,7 @@ func RouterProvider(model *ResolvedModel) string {
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
-// routerProvider（compiler.py:469-488 _router_provider）。
+// routerProvider 取模型对应的路由供应商名。
 func routerProvider(model *ResolvedModel) string {
 	options := model.ClientOptions
 	// Python: compiler.py:471-473 显式 intelli_router_provider 优先

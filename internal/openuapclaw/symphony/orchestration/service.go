@@ -1151,7 +1151,7 @@ func intFromAny(value any, defaultValue int) int {
 	}
 }
 
-// stringOrEmptyValue any → string（nil→""）
+// stringOrEmptyValue 把任意值转成字符串，空值返回空串。
 func stringOrEmptyValue(value any) string {
 	if value == nil {
 		return ""

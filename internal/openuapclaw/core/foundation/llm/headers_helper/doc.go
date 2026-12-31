@@ -3,8 +3,8 @@
 // 文件目录：
 //
 //	headers_helper/
-//	├── doc.go              # 包文档
-//	└── headers_helper.go   # 请求头构建辅助函数
+//	├── doc.go            # 包文档
+//	└── headers_helper.go # 请求头构建辅助函数
 //
 // 对应 Python 代码：
 //   - openjiuwen/core/common/utils/header_utils.py (sanitize_headers, PROTECTED_HEADERS)

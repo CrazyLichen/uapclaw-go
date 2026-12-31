@@ -6,8 +6,8 @@
 // 文件目录：
 //
 //	tool/
-//	├── doc.go           # 包文档
-//	└── tool_comp.go    # ToolComponentConfig/ToolExecutable/ToolComponent
+//	├── doc.go       # 包文档
+//	└── tool_comp.go # ToolComponentConfig/ToolExecutable/ToolComponent
 //
 // 对应 Python 代码：openjiuwen/core/workflow/components/tool/tool_comp.py
 package tool

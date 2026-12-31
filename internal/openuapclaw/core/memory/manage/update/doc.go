@@ -5,8 +5,8 @@
 // 文件目录：
 //
 //	update/
-//	├── doc.go              # 包文档
-//	└── update_checker.go   # MemUpdateChecker 记忆冲突检查器
+//	├── doc.go            # 包文档
+//	└── update_checker.go # MemUpdateChecker 记忆冲突检查器
 //
 // 对应 Python 代码：
 //

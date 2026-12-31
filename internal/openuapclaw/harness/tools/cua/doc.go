@@ -7,7 +7,7 @@
 // 文件目录：
 //
 //	cua/
-//	└── cua_capabilities.go   # CuaCapability 能力目录 + ResolvedCuaCapabilities 解析
+//	└── cua_capabilities.go # CuaCapability 能力目录 + ResolvedCuaCapabilities 解析
 //
 // 对应 Python 代码：openjiuwen/harness/tools/cua/cua_capabilities.py
 package cua

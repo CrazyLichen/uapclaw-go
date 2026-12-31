@@ -26,13 +26,15 @@
 // 文件目录：
 //
 //	logger/
-//	├── doc.go           # 包文档
-//	├── logger.go        # 核心结构体、Option 模式、Setup/组件级日志函数/Close
-//	├── format.go        # 文本格式化层（时间/级别/component/caller/消息转义）
-//	├── levels.go        # LogLevel 枚举、LoggingLevels 结构体、级别解析
-//	├── sanitizer.go     # 敏感数据脱敏（4 层正则 + 7 种模式 + SanitizerWriter）
-//	├── rotation.go      # RotationConfig + MutexWriter（包装 lumberjack）
-//	└── component.go     # Component 枚举
+//	├── doc.go             # 包文档
+//	├── logger.go          # 核心结构体、Option 模式、Setup/组件级日志函数/Close
+//	├── format.go          # 文本格式化层（时间/级别/component/caller/消息转义）
+//	├── levels.go          # LogLevel 枚举、LoggingLevels 结构体、级别解析
+//	├── sanitizer.go       # 敏感数据脱敏（4 层正则 + 7 种模式 + SanitizerWriter）
+//	├── rotation.go        # RotationConfig + MutexWriter（包装 lumberjack）
+//	├── component.go       # Component 枚举
+//	├── context_ids.go     # ──────────────────────────── 全局变量 ────────────────────────────
+//	└── invocation_hook.go # 调用日志捕获钩子：logger 写入口单点接线（Python 在 loguru/base/default 三 backend
 //
 // 对应 Python 代码：jiuwenswarm/common/utils.py (logging setup)
 package logger

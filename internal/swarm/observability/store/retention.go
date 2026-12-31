@@ -2674,13 +2674,13 @@ func AdvanceCheckpoint(previous *RetentionCheckpoint, retention *GroupRetention,
 	return checkpoint
 }
 
-// asString any → string。
+// asString 把任意值转成字符串。
 func asString(value any) string {
 	text, _ := value.(string)
 	return text
 }
 
-// asBool any → bool。
+// asBool 把任意值转成布尔值。
 func asBool(value any) bool {
 	result, _ := value.(bool)
 	return result

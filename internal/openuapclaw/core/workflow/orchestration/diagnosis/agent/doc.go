@@ -15,8 +15,9 @@
 // 文件目录：
 //
 //	agent/
-//	├── doc.go          # 包文档
-//	└── agent_node.go  # AgentNode 四步执行体
+//	├── doc.go        # 包文档
+//	├── agent_node.go # AgentNode 四步执行体
+//	└── inputs.go     # AgentInputs 装配注册用 inputsSchema（state.Transformer 轨——confirm inputs.go
 //
 // 对应 Python 代码：无（Go 侧 31.6 新增域件，spec 2026-12-05 §2/§3）。
 package agent

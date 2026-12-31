@@ -9,9 +9,9 @@
 // 文件目录：
 //
 //	rsi/
-//	├── doc.go     # 包文档
-//	├── schema.go  # 共享数据契约（15 个 frozen dataclass 等价物）
-//	├── events.go  # 引擎事件契约（EngineEvent 接口 + 5 事件 + Emit）
+//	├── doc.go    # 包文档
+//	├── schema.go # 共享数据契约（15 个 frozen dataclass 等价物）
+//	├── events.go # 引擎事件契约（EngineEvent 接口 + 5 事件 + Emit）
 //	└── usage.go  # 用量归一化 + ModelUsageObserver + ctx 标签与公共钩子
 //
 // 子包：

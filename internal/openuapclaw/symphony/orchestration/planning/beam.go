@@ -115,6 +115,7 @@ var mimeToOutputType = map[string]string{
 	"text/html": "html",
 }
 
+// init 装配：对齐 beam.py:59-67：注册扩展名 MIME 映射（Python mimetypes.add_type 同款）。
 func init() {
 	// 对齐 beam.py:59-67：注册扩展名 MIME 映射（Python mimetypes.add_type 同款）
 	_ = mime.AddExtensionType(".doc", "application/msword")

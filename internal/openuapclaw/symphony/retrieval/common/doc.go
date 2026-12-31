@@ -6,6 +6,6 @@
 // 文件目录：
 //
 //	common/
-//	├── doc.go      # 包文档
-//	└── models.go   # RetrieverCandidate/Item/Choice/Node/TraceEvent/Trace
+//	├── doc.go    # 包文档
+//	└── models.go # RetrieverCandidate/Item/Choice/Node/TraceEvent/Trace
 package common

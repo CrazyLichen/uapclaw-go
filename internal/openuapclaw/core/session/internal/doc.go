@@ -4,10 +4,10 @@
 // 文件目录：
 //
 //	internal/
-//	├── doc.go                    # 包文档
-//	├── agent_session.go          # AgentSession — InnerSession 的 Agent 会话实现
-//	├── agent_team_session.go     # AgentTeamSession — InnerSession + TeamIDProvider 的 AgentTeam 会话实现
-//	└── workflow_session.go       # WorkflowSession/NodeSession/SubWorkflowSession — 工作流会话实现
+//	├── doc.go                # 包文档
+//	├── agent_session.go      # AgentSession — InnerSession 的 Agent 会话实现
+//	├── agent_team_session.go # AgentTeamSession — InnerSession + TeamIDProvider 的 AgentTeam 会话实现
+//	└── workflow_session.go   # WorkflowSession/NodeSession/SubWorkflowSession — 工作流会话实现
 //
 // 对应 Python 代码：openjiuwen/core/session/internal/agent.py + openjiuwen/core/session/internal/agent_team.py + openjiuwen/core/session/internal/workflow.py
 package internal

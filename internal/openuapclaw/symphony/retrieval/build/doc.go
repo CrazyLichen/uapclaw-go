@@ -8,7 +8,7 @@
 // 文件目录：
 //
 //	build/
-//	├── doc.go               # 包文档
-//	├── models.go            # CatalogRecord + 索引产物文件名常量（models.py）
-//	└── scanners_common.go   # find_skill_file/parse_frontmatter/read_skill_file/sha256_file/first_paragraph 等八函数
+//	├── doc.go             # 包文档
+//	├── models.go          # CatalogRecord + 索引产物文件名常量（models.py）
+//	└── scanners_common.go # find_skill_file/parse_frontmatter/read_skill_file/sha256_file/first_paragraph 等八函数
 package build

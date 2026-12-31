@@ -11,7 +11,7 @@
 // 文件目录：
 //
 //	workflowbase/
-//	└── workflowbase.go   # WorkflowOutput + WorkflowExecutionState 枚举
+//	└── workflowbase.go # WorkflowOutput + WorkflowExecutionState 枚举
 //
 // 对应 Python 代码：openjiuwen/core/workflow/base.py
 package workflowbase

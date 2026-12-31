@@ -774,7 +774,7 @@ func pyFloatStr(f float64) string {
 	return strconv.FormatFloat(f, 'g', -1, 64)
 }
 
-// toAnySlice []string→[]any
+// toAnySlice 把字符串切片转成任意值切片。
 func toAnySlice(in []string) []any {
 	out := make([]any, len(in))
 	for i, s := range in {

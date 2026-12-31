@@ -7,11 +7,11 @@
 // 文件目录：
 //
 //	reranker/
-//	├── doc.go                # 包文档
-//	├── reranker_base.go      # RerankerBase 基类 + 通用方法
-//	├── standard.go           # StandardReranker 标准重排序客户端
-//	├── chat.go               # ChatReranker 对话式重排序客户端
-//	└── dashscope.go          # DashScopeReranker 云服务重排序客户端
+//	├── doc.go           # 包文档
+//	├── reranker_base.go # RerankerBase 基类 + 通用方法
+//	├── standard.go      # StandardReranker 标准重排序客户端
+//	├── chat.go          # ChatReranker 对话式重排序客户端
+//	└── dashscope.go     # DashScopeReranker 云服务重排序客户端
 //
 // 对应 Python 代码：
 //

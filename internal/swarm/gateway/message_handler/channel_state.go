@@ -661,6 +661,7 @@ func generateRandomHex(n int) string {
 	return fmt.Sprintf("%x", b)
 }
 
+// init 装配：构建受控渠道类型集合。
 func init() {
 	// 构建受控渠道类型集合
 	// Python: _control_channel_types：feishu, xiaoyi, dingtalk, whatsapp, wecom, wechat

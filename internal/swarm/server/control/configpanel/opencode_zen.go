@@ -543,7 +543,7 @@ func strOrDefault(value any, defaultVal any) string {
 	return fmt.Sprintf("%v", value)
 }
 
-// boolTextStr bool → "true"/"false"。
+// boolTextStr 把布尔值转成 "true"/"false" 文本。
 func boolTextStr(b bool) string {
 	if b {
 		return "true"

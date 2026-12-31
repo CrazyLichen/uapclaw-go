@@ -8,8 +8,8 @@
 // 文件目录：
 //
 //	runtimeinheritance/
-//	├── doc.go                 # 包文档
-//	└── runtimeinheritance.go  # GetContextEngineEnabled/ResolveModelConfig 两函数
+//	├── doc.go                # 包文档
+//	└── runtimeinheritance.go # GetContextEngineEnabled/ResolveModelConfig 两函数
 //
 // 对应 Python 代码：jiuwenswarm/agents/harness/team/team_runtime_inheritance.py
 // （get_context_engine_enabled :525-537 / resolve_model_config :395-448）

@@ -4,7 +4,7 @@
 // 文件目录：
 //
 //	requestsanitizer/
-//	├── doc.go                # 包文档
+//	├── doc.go               # 包文档
 //	└── request_sanitizer.go # CleanUnicode/JSONArguments/SanitizeChatRequest
 //
 // 对应 Python 代码：openjiuwen/core/foundation/llm/utils/request_sanitizer.py

@@ -8,8 +8,8 @@
 // 文件目录：
 //
 //	invocation/
-//	├── doc.go           # 包文档
-//	└── invocation.go   # 常量/正则/助手 + InvocationLogScope + 作用域入口 + capture
+//	├── doc.go        # 包文档
+//	└── invocation.go # 常量/正则/助手 + InvocationLogScope + 作用域入口 + capture
 //
 // 对应 Python 代码：openjiuwen/core/common/logging/invocation.py
 package invocation

@@ -5,11 +5,11 @@
 // 文件目录：
 //
 //	utils/
-//	├── doc.go              # 包文档
-//	├── api_requests.go     # HTTP 重试请求工具
-//	├── fusion.go           # RRFFusion 倒数秩融合算法
-//	├── common.go           # Milvus 连接别名生成 + 泛型去重工具
-//	└── config_manager.go   # ConfigManager 配置管理器（JSON/YAML 加载与保存）
+//	├── doc.go            # 包文档
+//	├── api_requests.go   # HTTP 重试请求工具
+//	├── fusion.go         # RRFFusion 倒数秩融合算法
+//	├── common.go         # Milvus 连接别名生成 + 泛型去重工具
+//	└── config_manager.go # ConfigManager 配置管理器（JSON/YAML 加载与保存）
 //
 // 对应 Python 代码：
 //

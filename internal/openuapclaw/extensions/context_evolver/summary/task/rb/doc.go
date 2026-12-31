@@ -5,11 +5,11 @@
 // 文件目录：
 //
 //	rb/
-//	├── doc.go           # 包文档
-//	├── update.go        # SummarizeMemoryOp + SummarizeMemoryParallelOp + UpdateVectorStoreOp + PersistMemoryOp
-//	├── label.go         # LabelDeterminator 轨迹标签判定器
-//	├── parser.go        # MemoryItemParser 记忆项解析器
-//	└── prompt.go        # 摘要相关提示词模板
+//	├── doc.go    # 包文档
+//	├── update.go # SummarizeMemoryOp + SummarizeMemoryParallelOp + UpdateVectorStoreOp + PersistMemoryOp
+//	├── label.go  # LabelDeterminator 轨迹标签判定器
+//	├── parser.go # MemoryItemParser 记忆项解析器
+//	└── prompt.go # 摘要相关提示词模板
 //
 // 对应 Python 代码：openjiuwen/extensions/context_evolver/summary/task/reasoning_bank/
 package rb

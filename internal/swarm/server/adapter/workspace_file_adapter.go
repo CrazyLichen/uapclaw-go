@@ -627,7 +627,7 @@ func copyParams(params map[string]any) map[string]any {
 	return out
 }
 
-// strOf any→string（nil→""）。
+// strOf 把任意值转成字符串，空值返回空串。
 func strOf(v any) string {
 	s, _ := v.(string)
 	return s
@@ -653,7 +653,7 @@ func intOf(v any, def int) int {
 	}
 }
 
-// intFromAny any→(int, ok)。
+// intFromAny 把任意值转成整数并返回是否成功。
 func intFromAny(v any) (int, bool) {
 	switch t := v.(type) {
 	case float64:

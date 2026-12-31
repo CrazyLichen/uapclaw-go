@@ -691,7 +691,7 @@ func planActionsList(planData map[string]any) []map[string]any {
 	return out
 }
 
-// wavesAny [][]string → []any。
+// wavesAny 把二维字符串列表转成任意值列表。
 func wavesAny(waves [][]string) any {
 	out := make([]any, 0, len(waves))
 	for _, wave := range waves {
@@ -700,7 +700,7 @@ func wavesAny(waves [][]string) any {
 	return out
 }
 
-// toAnySlice []string → []any。
+// toAnySlice 把字符串切片转成任意值切片。
 func toAnySlice(list []string) []any {
 	out := make([]any, 0, len(list))
 	for _, item := range list {
@@ -2264,7 +2264,7 @@ func orNoneText(text string) string {
 	return text
 }
 
-// traceRefsToMaps []map[string]string → []map[string]any。
+// traceRefsToMaps 把追踪引用转成字典列表。
 func traceRefsToMaps(refs []map[string]string) []map[string]any {
 	out := make([]map[string]any, 0, len(refs))
 	for _, ref := range refs {
@@ -2290,7 +2290,7 @@ func pyOrDash(value any) string {
 	return fmt.Sprintf("%v", value)
 }
 
-// strSliceFromAny any → []string（nil → nil）。
+// strSliceFromAny 把任意值转成字符串切片。
 func strSliceFromAny(value any) []string {
 	list, ok := value.([]any)
 	if !ok {
@@ -2303,7 +2303,7 @@ func strSliceFromAny(value any) []string {
 	return out
 }
 
-// mapOrEmpty any → map[string]any。
+// mapOrEmpty 空值返回空字典。
 func mapOrEmpty(value any) map[string]any {
 	if m, ok := value.(map[string]any); ok {
 		return m

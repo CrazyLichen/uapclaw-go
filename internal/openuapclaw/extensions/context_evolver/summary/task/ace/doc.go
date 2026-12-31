@@ -6,11 +6,11 @@
 // 文件目录：
 //
 //	ace/
-//	├── doc.go           # 包文档
-//	├── playbook.go      # Playbook/DeltaBatch/Bullet/DeltaOperation/OperationType/BulletTag
-//	├── update.go        # LoadPlaybookOp + ReflectOp + ParallelReflectOp + CurateOp + ParallelCurateOp + ApplyDeltaOp + PersistMemoryOp
-//	├── prompt.go        # 6 个 prompt 模板 + ACEPrompt 结构体
-//	└── utils.go         # SafeJSONLoads 安全 JSON 解析
+//	├── doc.go      # 包文档
+//	├── playbook.go # Playbook/DeltaBatch/Bullet/DeltaOperation/OperationType/BulletTag
+//	├── update.go   # LoadPlaybookOp + ReflectOp + ParallelReflectOp + CurateOp + ParallelCurateOp + ApplyDeltaOp + PersistMemoryOp
+//	├── prompt.go   # 6 个 prompt 模板 + ACEPrompt 结构体
+//	└── utils.go    # SafeJSONLoads 安全 JSON 解析
 //
 // 对应 Python 代码：openjiuwen/extensions/context_evolver/summary/task/ace/
 package ace

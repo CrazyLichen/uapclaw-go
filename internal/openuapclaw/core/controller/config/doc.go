@@ -5,8 +5,8 @@
 // 文件目录：
 //
 //	config/
-//	├── doc.go                 # 包文档
-//	└── controller_config.go   # ControllerConfig 配置定义
+//	├── doc.go               # 包文档
+//	└── controller_config.go # ControllerConfig 配置定义
 //
 // 对应 Python 代码：openjiuwen/core/controller/config.py
 package config

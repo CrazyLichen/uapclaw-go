@@ -9,13 +9,14 @@
 // 文件目录：
 //
 //	runtime/
-//	├── doc.go           # 包文档
-//	├── gate.go          # InteractGate 并发门控
-//	├── pool.go          # ActiveTeam/ActiveTeamInfo/TeamRuntimePool
-//	├── manager.go       # TeamRuntimeManager（interact + Activate/Finalize/GetMonitor/ListActiveTeams + 内部调度）
-//	├── dispatch.go      # RunActionKind + RunAction + DecideRunAction 纯调度决策
-//	├── team_runner.go   # 团队执行入口（RunAgentTeam/Streaming/BaseTeam/Member + Interact/Monitor/ListActive + 内部辅助）
-//	└── release_info.go  # TeamSessionReleaseInfo + ResolveTeamSessionReleaseInfo + 辅助函数
+//	├── doc.go                       # 包文档
+//	├── gate.go                      # InteractGate 并发门控
+//	├── pool.go                      # ActiveTeam/ActiveTeamInfo/TeamRuntimePool
+//	├── manager.go                   # TeamRuntimeManager（interact + Activate/Finalize/GetMonitor/ListActiveTeams + 内部调度）
+//	├── dispatch.go                  # RunActionKind + RunAction + DecideRunAction 纯调度决策
+//	├── team_runner.go               # 团队执行入口（RunAgentTeam/Streaming/BaseTeam/Member + Interact/Monitor/ListActive + 内部辅助）
+//	├── release_info.go              # TeamSessionReleaseInfo + ResolveTeamSessionReleaseInfo + 辅助函数
+//	└── external_cli_spawn_wiring.go # 本文件是 external_cli_spawn 的 runtime 侧依赖接线：把 spawn 包
 //
 // 对应 Python 代码：openjiuwen/agent_teams/runtime/
 package runtime

@@ -3,8 +3,8 @@
 // 文件目录：
 //
 //	code/
-//	├── doc.go    # 包文档
-//	└── code.go   # CodeTool 代码执行工具
+//	├── doc.go  # 包文档
+//	└── code.go # CodeTool 代码执行工具
 //
 // 对应 Python 代码：openjiuwen/harness/tools/code.py
 package code

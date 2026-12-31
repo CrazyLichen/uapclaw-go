@@ -5,13 +5,13 @@
 // 文件目录：
 //
 //	prompts/
-//	├── doc.go                      # 包文档
-//	├── embed.go                    # go:embed 嵌入的模板文件
-//	├── prompt_applier.go           # PromptApplier 单例（运行时读文件 + 缓存）
-//	├── fragment_memory_prompt.md   # 碎片记忆提取提示词
-//	├── memory_analysis_prompt.md   # 记忆分析提示词
-//	├── memory_update_check.md      # 记忆冲突检查提示词
-//	└── semantic_validation.md      # 语义一致性校验提示词
+//	├── doc.go                    # 包文档
+//	├── embed.go                  # go:embed 嵌入的模板文件
+//	├── prompt_applier.go         # PromptApplier 单例（运行时读文件 + 缓存）
+//	├── fragment_memory_prompt.md # 碎片记忆提取提示词
+//	├── memory_analysis_prompt.md # 记忆分析提示词
+//	├── memory_update_check.md    # 记忆冲突检查提示词
+//	└── semantic_validation.md    # 语义一致性校验提示词
 //
 // 对应 Python 代码：
 //

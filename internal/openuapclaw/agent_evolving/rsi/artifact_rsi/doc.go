@@ -21,9 +21,9 @@
 // 文件目录：
 //
 //	artifact_rsi/
-//	├── doc.go        # 包文档
-//	├── provider.go   # ArtifactProvider 接口
-//	└── request.go    # ArtifactEngineRequest + 校验 + 构建
+//	├── doc.go      # 包文档
+//	├── provider.go # ArtifactProvider 接口
+//	└── request.go  # ArtifactEngineRequest + 校验 + 构建
 //
 // 对应 Python 代码：openjiuwen/rsi/artifact_rsi/
 package artifactrsi

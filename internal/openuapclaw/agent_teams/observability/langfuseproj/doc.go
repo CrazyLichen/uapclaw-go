@@ -6,7 +6,7 @@
 // 文件目录：
 //
 //	langfuseproj/
-//	└── doc.go           # 包文档 + 契约类型定义
+//	└── doc.go # 包文档 + 契约类型定义
 //
 // 对应 Python 代码：无（openjiuwen/extensions/observability/exporters/langfuse.py
 // 的 LangfuseExporterConfig 在 Python 中与投影同文件，Go 因依赖方向拆出）。

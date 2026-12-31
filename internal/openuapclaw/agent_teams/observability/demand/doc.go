@@ -9,7 +9,7 @@
 // 文件目录：
 //
 //	demand/
-//	├── doc.go     # 包文档
+//	├── doc.go    # 包文档
 //	└── demand.go # GetTrajectorySpanProcessor 全局 span processor 单例
 //
 // 对应 Python 代码：openjiuwen/extensions/observability/demand.py

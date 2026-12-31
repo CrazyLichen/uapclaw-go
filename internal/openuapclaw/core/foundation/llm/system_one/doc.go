@@ -7,7 +7,7 @@
 // 文件目录：
 //
 //	system_one/
-//	├── doc.go     # 包文档
+//	├── doc.go    # 包文档
 //	├── schema.go # 线协议请求/答案/用量结构
 //	└── client.go # JevSystemOneClient 与重试逻辑
 //

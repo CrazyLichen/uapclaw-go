@@ -7,7 +7,7 @@
 // 文件目录：
 //
 //	artifacts/
-//	├── doc.go       # 包文档
-//	├── loading.go   # load_retriever_index/load_catalog_records/build_tree_root/load_tree_root
-//	└── merge.go    # hits_to_search_result
+//	├── doc.go     # 包文档
+//	├── loading.go # load_retriever_index/load_catalog_records/build_tree_root/load_tree_root
+//	└── merge.go   # hits_to_search_result
 package artifacts

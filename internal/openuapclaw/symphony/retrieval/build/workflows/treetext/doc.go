@@ -6,8 +6,8 @@
 // 文件目录：
 //
 //	treetext/
-//	├── doc.go        # 包文档
-//	└── tree_text.go  # 文本词元集、slug 化与 cid 纯函数
+//	├── doc.go       # 包文档
+//	└── tree_text.go # 文本词元集、slug 化与 cid 纯函数
 //
 // 对应 Python 代码：openuapclaw symphony/retrieval/build/workflows/tree_text.py
 package treetext

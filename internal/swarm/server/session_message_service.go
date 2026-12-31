@@ -1686,7 +1686,7 @@ func strOf(v any) string {
 	return ""
 }
 
-// floatOf any → float64。
+// floatOf 把任意值转成浮点数。
 func floatOf(v any) float64 {
 	switch t := v.(type) {
 	case float64:

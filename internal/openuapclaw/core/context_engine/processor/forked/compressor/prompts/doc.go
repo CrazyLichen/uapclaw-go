@@ -6,8 +6,8 @@
 // 文件目录：
 //
 //	prompts/
-//	├── doc.go        # 包文档（本文件合一）
-//	└── prompts.go   # 三段压缩提示词常量
+//	├── doc.go     # 包文档（本文件合一）
+//	└── prompts.go # 三段压缩提示词常量
 //
 // 对应 Python 代码：openjiuwen/core/context_engine/processor/forked/compressor/prompts/prompts.py（438 行）
 package prompts

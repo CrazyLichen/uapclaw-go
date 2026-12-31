@@ -9,9 +9,9 @@
 // 文件目录：
 //
 //	otel/
-//	├── doc.go               # 包文档
-//	├── instrumentation.go   # 开关权威：env 解析 + provider 前置 + 锁存
-//	└── transport.go        # 出站 transport 包装工厂与入站 Handler 包装
+//	├── doc.go             # 包文档
+//	├── instrumentation.go # 开关权威：env 解析 + provider 前置 + 锁存
+//	└── transport.go       # 出站 transport 包装工厂与入站 Handler 包装
 //
 // 对应 Python 代码：openjiuwen/extensions/observability/instrumentation.py
 package otel

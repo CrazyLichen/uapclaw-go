@@ -6,13 +6,13 @@
 // 文件目录：
 //
 //	multimodal/
-//	├── doc.go               # 包文档
-//	├── vision.go            # ImageOCRTool + VisualQuestionAnsweringTool + CreateVisionTools
-//	├── vision_helpers.go    # 视觉辅助函数（buildImageContent/callVisionModel/extractResponseText）
-//	├── audio.go             # AudioTranscriptionTool + AudioQATool + AudioMetadataTool + CreateAudioTools
-//	├── audio_helpers.go     # 音频辅助函数（resolveAudioPath/getAudioDuration/encodeAudioFile/invokeACRMetadata）
+//	├── doc.go                 # 包文档
+//	├── vision.go              # ImageOCRTool + VisualQuestionAnsweringTool + CreateVisionTools
+//	├── vision_helpers.go      # 视觉辅助函数（buildImageContent/callVisionModel/extractResponseText）
+//	├── audio.go               # AudioTranscriptionTool + AudioQATool + AudioMetadataTool + CreateAudioTools
+//	├── audio_helpers.go       # 音频辅助函数（resolveAudioPath/getAudioDuration/encodeAudioFile/invokeACRMetadata）
 //	├── video_understanding.go # VideoUnderstandingTool + NewVideoUnderstandingTool
-//	├── video_helpers.go     # 视频辅助函数（normalizeVideoURL + 参数裁剪）
+//	├── video_helpers.go       # 视频辅助函数（normalizeVideoURL + 参数裁剪）
 //
 // 核心类型索引：
 //

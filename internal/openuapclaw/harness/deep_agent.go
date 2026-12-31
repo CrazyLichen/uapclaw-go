@@ -3224,6 +3224,7 @@ func (d *DeepAgent) ContextEngineForCheckpoint() ceinterface.ContextEngine {
 	return nil
 }
 
+// goalPromptLanguage 取目标提示词使用的语言。
 // Python: DeepAgent._goal_prompt_language (deep_agent.py L518)
 func (d *DeepAgent) goalPromptLanguage() string {
 	d.configMu.RLock()

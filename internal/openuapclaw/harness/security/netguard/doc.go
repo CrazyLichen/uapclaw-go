@@ -28,9 +28,9 @@
 // 文件目录：
 //
 //	netguard/
-//	├── doc.go          # 包文档
-//	├── net_guard.go    # NetGuardChecker 判定器
-//	└── net_urls.go     # 包内 net_urls 注入
+//	├── doc.go       # 包文档
+//	├── net_guard.go # NetGuardChecker 判定器
+//	└── net_urls.go  # 包内 net_urls 注入
 //
 // 对应 Python 代码：openjiuwen/harness/security/permission_engine/netguard/
 package netguard

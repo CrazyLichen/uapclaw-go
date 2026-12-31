@@ -7,10 +7,10 @@
 // 文件目录：
 //
 //	routing/
-//	├── doc.go          # 包文档
-//	├── schema.go       # 8 个 DTO 与 RoutingStrategyName 枚举
-//	├── compiler.go     # CompileModelSelection / GetModelGroupModels 编译器
-//	├── providers.go    # provider 归一映射与 _router_provider
-//	├── errors.go       # ToModelError 失败四分类与候选描述
-//	└── failures.go    # RouteFailure 记录/分类/解析
+//	├── doc.go       # 包文档
+//	├── schema.go    # 8 个 DTO 与 RoutingStrategyName 枚举
+//	├── compiler.go  # CompileModelSelection / GetModelGroupModels 编译器
+//	├── providers.go # provider 归一映射与 _router_provider
+//	├── errors.go    # ToModelError 失败四分类与候选描述
+//	└── failures.go  # RouteFailure 记录/分类/解析
 package routing

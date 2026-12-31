@@ -94,7 +94,7 @@ func requestParamsMap(request *schema.AgentRequest) map[string]any {
 	return params
 }
 
-// userIDValue *string → string。
+// userIDValue 把可空用户标识转成字符串。
 func userIDValue(v *string) string {
 	if v == nil {
 		return ""

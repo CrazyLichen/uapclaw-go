@@ -706,7 +706,7 @@ func typeof(v any) string {
 	return ""
 }
 
-// skillSpecFrom map → SkillSpec（Python SkillSpec.model_validate）。
+// skillSpecFrom 从映射转出技能规格。
 func skillSpecFrom(values map[string]any) (hschema.SkillSpec, error) {
 	var spec hschema.SkillSpec
 	data, err := json.Marshal(values)

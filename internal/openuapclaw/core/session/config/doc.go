@@ -7,10 +7,10 @@
 // 文件目录：
 //
 //	config/
-//	├── doc.go             # 包文档
-//	├── config.go          # MetadataLike、BuiltinConfigLoader、defaultSessionConfig
-//	├── env_loader.go      # 环境变量加载（trySetEnv、loadEnvConfigs 等）
-//	└── context.go         # WithEnvs context 注入函数
+//	├── doc.go        # 包文档
+//	├── config.go     # MetadataLike、BuiltinConfigLoader、defaultSessionConfig
+//	├── env_loader.go # 环境变量加载（trySetEnv、loadEnvConfigs 等）
+//	└── context.go    # WithEnvs context 注入函数
 //
 // 对应 Python 代码：openjiuwen/core/session/config/base.py
 package config

@@ -7,9 +7,9 @@
 // 文件目录：
 //
 //	index/
-//	├── doc.go           # 包文档
-//	├── base.go          # StorageCodec + MemoryDoc + MemorySearchResult + UserScope + BaseMemoryIndex + MemoryIndexBase
-//	└── simple.go        # SimpleMemoryIndex 简单记忆索引实现
+//	├── doc.go    # 包文档
+//	├── base.go   # StorageCodec + MemoryDoc + MemorySearchResult + UserScope + BaseMemoryIndex + MemoryIndexBase
+//	└── simple.go # SimpleMemoryIndex 简单记忆索引实现
 //
 // 对应 Python 代码：
 //

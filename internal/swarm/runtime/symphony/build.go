@@ -591,7 +591,7 @@ func capabilityDictsOf(fingerprints *[]models.CapabilityFingerprint) []map[strin
 	return out
 }
 
-// modelOrNil nil llm → nil model。
+// modelOrNil 模型配置为空时返回空模型。
 func modelOrNil(llmConfig *LLMConfig) *corellm.Model {
 	if llmConfig == nil {
 		return nil
@@ -603,7 +603,7 @@ func modelOrNil(llmConfig *LLMConfig) *corellm.Model {
 	return model
 }
 
-// observerOrNil nil llm → nil observer。
+// observerOrNil 模型配置为空时返回空观察器。
 func observerOrNil(llmConfig *LLMConfig) interfaces.ModelResponseObserver {
 	if llmConfig == nil {
 		return nil

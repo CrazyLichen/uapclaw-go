@@ -11,7 +11,7 @@
 // 文件目录：
 //
 //	agent/
-//	├── doc.go          # 包文档
+//	├── doc.go         # 包文档
 //	├── config.go      # CLIConfig / LoadConfig / LoadSettingsJSON / SaveSettingsJSON
 //	└── factory.go     # CreateAgent / BuildSubagents / LoadMcpConfigs / LocalBackend / CreateBackend
 //	└── config_test.go

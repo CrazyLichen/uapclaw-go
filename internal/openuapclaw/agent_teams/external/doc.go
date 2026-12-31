@@ -5,25 +5,27 @@
 // 自 runtime/externalcli 聚合包整迁回归位，D-15.16-e20）：
 //
 //	external/
-//	├── doc.go               # 包文档
-//	├── seam.go              # Go 版 lazy import 注入（tools 侧 6+2 符号回填）
-//	├── manifest.go          # AgentTemplate runtime → ExternalCliAgentSpec（manifest.py）
-//	├── backends.go          # cli_agent/backends.py 190 行 1:1
-//	├── model_compat.go      # cli_agent/model_compat.py 110 行 1:1
-//	├── adapters.go          # cli_agent/adapters.py 552 行 1:1
-//	├── transport/           # cli_agent/transport/ 子目录
-//	├── injector.go          # cli_agent/injector.py
-//	├── session_cleanup.go   # cli_agent/session_cleanup.py
-//	├── spawn.go             # cli_agent/spawn.py
-//	├── client.go            # external/client.py 593 行 1:1
-//	├── runtime.go           # external/runtime.py
-//	├── member_runtime.go    # external/member_runtime.py
-//	├── reliability.go       # external/reliability.py
-//	├── descriptor.go        # external/descriptor.py
-//	├── catalog.go           # 成员目录查询（Go 侧辅助，无 Python 锚点）
-//	├── paths.go             # CLI 状态路径（Go 侧辅助）
-//	├── model_plan.go        # 模型规划（Go 侧辅助）
-//	└── activity_emitter.go  # workflow/backends/activity_emitter.py（归包偏差 D-15.16-a4）
+//	├── doc.go                # 包文档
+//	├── seam.go               # Go 版 lazy import 注入（tools 侧 6+2 符号回填）
+//	├── manifest.go           # AgentTemplate runtime → ExternalCliAgentSpec（manifest.py）
+//	├── backends.go           # cli_agent/backends.py 190 行 1:1
+//	├── model_compat.go       # cli_agent/model_compat.py 110 行 1:1
+//	├── adapters.go           # cli_agent/adapters.py 552 行 1:1
+//	├── transport/            # cli_agent/transport/ 子目录
+//	├── injector.go           # cli_agent/injector.py
+//	├── session_cleanup.go    # cli_agent/session_cleanup.py
+//	├── spawn.go              # cli_agent/spawn.py
+//	├── client.go             # external/client.py 593 行 1:1
+//	├── runtime.go            # external/runtime.py
+//	├── member_runtime.go     # external/member_runtime.py
+//	├── reliability.go        # external/reliability.py
+//	├── descriptor.go         # external/descriptor.py
+//	├── catalog.go            # 成员目录查询（Go 侧辅助，无 Python 锚点）
+//	├── paths.go              # CLI 状态路径（Go 侧辅助）
+//	├── model_plan.go         # 模型规划（Go 侧辅助）
+//	├── activity_emitter.go   # workflow/backends/activity_emitter.py（归包偏差 D-15.16-a4）
+//	├── format.go             # 本文件是进程外成员（外部 CLI 驱动）的入站消息渲染
+//	└── providers_register.go # 本文件是 provider 子包的生产接线：blank import 触发各子包 init() 的
 //
 // 15.16e 收口批（同日二轮）：runtime/externalcli 聚合包整体回归本包——
 // 14 模块 + transport 子目录全部 1:1 对位 Python external/ 布局；

@@ -130,6 +130,7 @@ func (o IdentityOrigin) GoString() string {
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
+// init 装配：构建 IdentityOrigin 查找表。
 func init() {
 	// 构建 IdentityOrigin 查找表
 	origins := AllIdentityOrigins()

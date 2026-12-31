@@ -9,10 +9,10 @@
 // 文件目录：
 //
 //	recall/
-//	├── doc.go         # 包文档
-//	├── bm25.go        # BM25Index + 中英混排分词（5.32 迁入，24.2 搬移）
-//	├── archive.go     # 压缩归档（schema v1、chunk 切分）
-//	└── retriever.go   # 归档检索（BM25 打分 + budget 截断）
+//	├── doc.go       # 包文档
+//	├── bm25.go      # BM25Index + 中英混排分词（5.32 迁入，24.2 搬移）
+//	├── archive.go   # 压缩归档（schema v1、chunk 切分）
+//	└── retriever.go # 归档检索（BM25 打分 + budget 截断）
 //
 // 对应 Python 代码：openjiuwen/core/context_engine/processor/forked/compressor/recall/
 package recall

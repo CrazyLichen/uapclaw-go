@@ -4,8 +4,8 @@
 // 文件目录：
 //
 //	exporters/
-//	├── doc.go           # 包文档
-//	├── transforming.go  # TransformingSpanExporter + CloneReadableSpan
+//	├── doc.go          # 包文档
+//	├── transforming.go # TransformingSpanExporter + CloneReadableSpan
 //	└── langfuse.go     # Langfuse 七映射投影与 OTLP HTTP 发运
 //
 // 对应 Python 代码：openjiuwen/extensions/observability/exporters/

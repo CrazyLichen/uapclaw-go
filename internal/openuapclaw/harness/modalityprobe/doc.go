@@ -8,8 +8,8 @@
 // 文件目录：
 //
 //	modalityprobe/
-//	├── doc.go       # 包文档
-//	└── probe.go    # 探测器本体（假图问答/判定/缓存/路由隔离）
+//	├── doc.go   # 包文档
+//	└── probe.go # 探测器本体（假图问答/判定/缓存/路由隔离）
 //
 // 对应 Python 代码：openjiuwen/harness/image_modality_probe.py
 package modalityprobe

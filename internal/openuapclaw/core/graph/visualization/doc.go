@@ -8,12 +8,12 @@
 // 文件目录：
 //
 //	visualization/
-//	├── doc.go                      # 包文档
-//	├── drawable_node.go           # DrawableNode 数据结构（drawable_node.py）
-//	├── drawable_edge.go           # DrawableEdge + DrawableBranchRouter（drawable_edge.py）
-//	├── drawable_graph.go          # DrawableGraph（drawable_graph.py）
-//	├── drawable_subgraph_node.go  # DrawableSubgraphNode（drawable_subgraph_node.py）
-//	└── drawable.go                # Drawable 构建器 + Mermaid 拼接 + 渲染（drawable.py）
+//	├── doc.go                    # 包文档
+//	├── drawable_node.go          # DrawableNode 数据结构（drawable_node.py）
+//	├── drawable_edge.go          # DrawableEdge + DrawableBranchRouter（drawable_edge.py）
+//	├── drawable_graph.go         # DrawableGraph（drawable_graph.py）
+//	├── drawable_subgraph_node.go # DrawableSubgraphNode（drawable_subgraph_node.py）
+//	└── drawable.go               # Drawable 构建器 + Mermaid 拼接 + 渲染（drawable.py）
 //
 // 对应 Python 代码：openjiuwen/core/graph/visualization/
 package visualization

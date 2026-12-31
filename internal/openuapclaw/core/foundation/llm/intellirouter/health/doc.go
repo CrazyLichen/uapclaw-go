@@ -5,7 +5,7 @@
 // 文件目录：
 //
 //	health/
-//	├── doc.go      # 包文档
+//	├── doc.go     # 包文档
 //	└── checker.go # HealthChecker 健康检查器与 HealthCheckResult
 //
 // 对应 Python 代码：openjiuwen/core/foundation/llm/intelli_router/health/

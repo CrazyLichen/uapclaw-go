@@ -1526,7 +1526,7 @@ func toStringSlice(value any) []string {
 	return out
 }
 
-// toAnySlice any → []any。
+// toAnySlice 把字符串切片转成任意值切片。
 func toAnySlice(value any) []any {
 	list, _ := value.([]any)
 	return list

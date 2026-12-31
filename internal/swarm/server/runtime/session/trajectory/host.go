@@ -690,7 +690,7 @@ func boundedInt(value any, name string, low, high int64) (int64, error) {
 	return parsed, nil
 }
 
-// asString any → string。
+// asString 把任意值转成字符串。
 func asString(value any) string {
 	text, _ := value.(string)
 	return text

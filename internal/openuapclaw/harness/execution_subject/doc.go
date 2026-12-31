@@ -9,8 +9,8 @@
 // 文件目录：
 //
 //	execution_subject/
-//	├── doc.go                  # 包文档
-//	└── execution_subject.go   # ExecutionSubject 类型与 ctx 读写
+//	├── doc.go               # 包文档
+//	└── execution_subject.go # ExecutionSubject 类型与 ctx 读写
 //
 // 对应 Python 代码：openjiuwen/harness/execution_subject.py
 package executionsubject

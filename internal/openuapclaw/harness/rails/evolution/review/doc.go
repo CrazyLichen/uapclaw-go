@@ -10,10 +10,11 @@
 // 文件目录：
 //
 //	review/
-//	├── doc.go           # 包文档
-//	├── runtime.go      # EvolutionReviewRuntime scope 生命周期
-//	├── result_schema.go # 审查结果 schema 归一化
-//	└── subagent.go     # 审查子 agent 配置构建/清理
+//	├── doc.go             # 包文档
+//	├── runtime.go         # EvolutionReviewRuntime scope 生命周期
+//	├── result_schema.go   # 审查结果 schema 归一化
+//	├── subagent.go        # 审查子 agent 配置构建/清理
+//	└── subagent_prompt.go # ──────────────────────────── 常量 ────────────────────────────
 //
 // 对应 Python 代码：openjiuwen/harness/rails/evolution/review/
 package review

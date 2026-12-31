@@ -47,30 +47,30 @@
 // 文件目录：
 //
 //	auto_permission/
-//	├── doc.go              # 包文档
-//	├── models.go           # ToolInvocation / PermissionHandlingResult / PermissionInterruptRequest + 11 常量
-//	├── tool_binding.go     # MatchesBoundMethod / ResolveToolBinding——实现身份背书
-//	├── lifecycle.go        # AutoPermissionRail 结构体 + 构造/Init/Uninit/配置更新（9.90d-2 Task 26）
-//	├── invocation_context.go # 工具调用提取 + 执行前路径冻结（9.90d-2 Task 27）
-//	├── runtime_result.go  # 判定结果的运行时还原与投影（9.90d-2 Task 28）
-//	├── runtime_bridge.go # 判定结果到运行时行为的桥接（9.90d-2 Task 29）
-//	├── reviewer_metadata.go # 审查器审计/UI 元数据归一（9.90d-2 Task 30）
-//	├── reviewer_audit.go  # 审查器审计辅助与确认载荷分类（9.90d-2 Task 31）
-//	├── domain_manual.go   # 人工/拒绝路径共用的响应辅助（9.90d-2 依赖前置）
-//	├── deny_response.go   # 审查器拒绝响应构造（9.90d-2 依赖前置）
-//	├── manual_authorization.go # 需人工审批时的响应构造（9.90d-2 依赖前置）
-//	├── deterministic.go   # 确定性放行与路由包装（9.90d-2 依赖前置）
-//	├── artifact_authorization.go # 文件投递的精确授权（9.90d-2 依赖前置）
-//	├── reviewer_execution.go # 审查器执行编排：主入口 maybeRunReviewer（Task 32）
-//	├── reviewer_override_gate.go # 单次放行的审查器前置闸门（Task 33）
+//	├── doc.go                       # 包文档
+//	├── models.go                    # ToolInvocation / PermissionHandlingResult / PermissionInterruptRequest + 11 常量
+//	├── tool_binding.go              # MatchesBoundMethod / ResolveToolBinding——实现身份背书
+//	├── lifecycle.go                 # AutoPermissionRail 结构体 + 构造/Init/Uninit/配置更新（9.90d-2 Task 26）
+//	├── invocation_context.go        # 工具调用提取 + 执行前路径冻结（9.90d-2 Task 27）
+//	├── runtime_result.go            # 判定结果的运行时还原与投影（9.90d-2 Task 28）
+//	├── runtime_bridge.go            # 判定结果到运行时行为的桥接（9.90d-2 Task 29）
+//	├── reviewer_metadata.go         # 审查器审计/UI 元数据归一（9.90d-2 Task 30）
+//	├── reviewer_audit.go            # 审查器审计辅助与确认载荷分类（9.90d-2 Task 31）
+//	├── domain_manual.go             # 人工/拒绝路径共用的响应辅助（9.90d-2 依赖前置）
+//	├── deny_response.go             # 审查器拒绝响应构造（9.90d-2 依赖前置）
+//	├── manual_authorization.go      # 需人工审批时的响应构造（9.90d-2 依赖前置）
+//	├── deterministic.go             # 确定性放行与路由包装（9.90d-2 依赖前置）
+//	├── artifact_authorization.go    # 文件投递的精确授权（9.90d-2 依赖前置）
+//	├── reviewer_execution.go        # 审查器执行编排：主入口 maybeRunReviewer（Task 32）
+//	├── reviewer_override_gate.go    # 单次放行的审查器前置闸门（Task 33）
 //	├── reviewer_override_consume.go # 消费旧版 Core 会话级自动确认（Task 33）
-//	├── artifact_declaration.go # send_file 参数辅助（Task 34）
+//	├── artifact_declaration.go      # send_file 参数辅助（Task 34）
 //	├── artifact_tracking_capture.go # 工具执行后捕获（Task 34）
-//	├── domain_grant_audit.go # 固定领域路由判定与响应（Task 35）
-//	├── readonly_tool_bindings.go # 只读快速路径身份校验（V-4/D3/D5）
-//	├── code_tool_bindings.go # Code 控制路由绑定校验（V-7/D4）
-//	├── before_tool.go    # 七步编排主入口（Task 41）
-//	└── tool_registration.go # 工具实例装配期自动登记（V-18 接线）
+//	├── domain_grant_audit.go        # 固定领域路由判定与响应（Task 35）
+//	├── readonly_tool_bindings.go    # 只读快速路径身份校验（V-4/D3/D5）
+//	├── code_tool_bindings.go        # Code 控制路由绑定校验（V-7/D4）
+//	├── before_tool.go               # 七步编排主入口（Task 41）
+//	└── tool_registration.go         # 工具实例装配期自动登记（V-18 接线）
 //
 // 对应 Python 代码：
 //   - jiuwenswarm/agents/harness/common/rails/permissions/_auto_permission/models.py（101 行）

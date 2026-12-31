@@ -15,20 +15,20 @@
 // 文件目录：
 //
 //	resources_manager/
-//	├── doc.go                    # 包文档
-//	├── base.go                   # Provider 类型别名、Tag 常量、枚举
-//	├── thread_safe_dict.go       # 泛型线程安全字典
-//	├── abstract_manager.go       # 泛型抽象管理器
-//	├── tag_manager.go            # 标签管理器，双向索引
-//	├── resource_registry.go      # 聚合 7 个子管理器
-//	├── agent_manager.go          # Agent 管理器（本地+分布式⤵️）
-//	├── agent_team_manager.go     # AgentTeam 管理器（⤵️预留）
-//	├── model_manager.go          # Model 管理器+trace 装饰
-//	├── prompt_manager.go         # Prompt 管理器，直接存储
-//	├── tool_manager.go           # Tool 管理器+MCP Server 全套
-//	├── workflow_manager.go       # Workflow 管理器+trace 装饰
-//	├── sys_operation_manager.go  # SysOperation 管理器（⤵️预留）
-//	├── resource_manager.go       # ResourceMgr（资源管理器） 门面类
+//	├── doc.go                   # 包文档
+//	├── base.go                  # Provider 类型别名、Tag 常量、枚举
+//	├── thread_safe_dict.go      # 泛型线程安全字典
+//	├── abstract_manager.go      # 泛型抽象管理器
+//	├── tag_manager.go           # 标签管理器，双向索引
+//	├── resource_registry.go     # 聚合 7 个子管理器
+//	├── agent_manager.go         # Agent 管理器（本地+分布式⤵️）
+//	├── agent_team_manager.go    # AgentTeam 管理器（⤵️预留）
+//	├── model_manager.go         # Model 管理器+trace 装饰
+//	├── prompt_manager.go        # Prompt 管理器，直接存储
+//	├── tool_manager.go          # Tool 管理器+MCP Server 全套
+//	├── workflow_manager.go      # Workflow 管理器+trace 装饰
+//	├── sys_operation_manager.go # SysOperation 管理器（⤵️预留）
+//	├── resource_manager.go      # ResourceMgr（资源管理器） 门面类
 //
 // 对应 Python 代码：openjiuwen/core/runner/resources_manager/
 package resources_manager

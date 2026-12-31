@@ -6,9 +6,9 @@
 // 文件目录：
 //
 //	reinjection/
-//	├── doc.go          # 包文档
-//	├── reinjector.go  # StateReinjector 注册/构建/剥离回注消息
-//	└── builders.go    # BuildPlanReinjectedContent/BuildSkillReinjectedContent 构建器
+//	├── doc.go        # 包文档
+//	├── reinjector.go # StateReinjector 注册/构建/剥离回注消息
+//	└── builders.go   # BuildPlanReinjectedContent/BuildSkillReinjectedContent 构建器
 //
 // 对应 Python 代码：openjiuwen/core/context_engine/processor/forked/compressor/reinjection/
 package reinjection

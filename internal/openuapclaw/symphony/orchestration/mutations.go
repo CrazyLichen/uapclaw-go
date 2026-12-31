@@ -979,7 +979,7 @@ func providerFailed(err error) error {
 		fmt.Sprintf("capability provider failed (%T)", err), nil, exception.WithCause(err))
 }
 
-// toMapSlice any → []map[string]any
+// toMapSlice 把任意值转成字典切片。
 func toMapSlice(value any) []map[string]any {
 	raw, _ := value.([]any)
 	out := make([]map[string]any, 0, len(raw))
@@ -1010,7 +1010,7 @@ func allNonEmpty(m map[string]string) bool {
 	return true
 }
 
-// toKeySet map[string]string → set
+// toKeySet 把字符串字典转成键集合。
 func toKeySet(m map[string]string) map[string]bool {
 	out := make(map[string]bool, len(m))
 	for k := range m {
@@ -1019,7 +1019,7 @@ func toKeySet(m map[string]string) map[string]bool {
 	return out
 }
 
-// toKeySetByIdentity map[string]*CapabilityFingerprint → set
+// toKeySetByIdentity 把能力指纹字典转成键集合。
 func toKeySetByIdentity(m map[string]*models.CapabilityFingerprint) map[string]bool {
 	out := make(map[string]bool, len(m))
 	for k := range m {

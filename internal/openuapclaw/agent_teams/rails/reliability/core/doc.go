@@ -7,7 +7,7 @@
 // 文件目录：
 //
 //	core/
-//	├── doc.go      # 包文档
+//	├── doc.go     # 包文档
 //	├── anomaly.go # Anomaly detector 判定出的待处置异常
 //	├── config.go  # ReliabilityConfig 各检测器阈值配置
 //	├── signals.go # Signal 成员执行生命周期统一信号

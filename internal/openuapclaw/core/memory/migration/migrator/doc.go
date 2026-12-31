@@ -5,13 +5,13 @@
 // 文件目录：
 //
 //	migrator/
-//	├── doc.go                      # 包文档
-//	├── memory_meta_manager.go      # MemoryMetaManager schema 版本管理器
-//	├── kv_migrator.go              # KVMigrator KV 存储迁移执行器
-//	├── sql_migrator.go             # SQLMigrator SQL 数据库迁移执行器（GORM Migrator）
-//	├── vector_migrator.go          # VectorMigrator 向量存储迁移执行器
-//	├── message_migrator.go         # MessageMigrator 消息存储迁移执行器
-//	└── index_version_migrator.go   # IndexVersionMigrator 索引版本迁移执行器
+//	├── doc.go                    # 包文档
+//	├── memory_meta_manager.go    # MemoryMetaManager schema 版本管理器
+//	├── kv_migrator.go            # KVMigrator KV 存储迁移执行器
+//	├── sql_migrator.go           # SQLMigrator SQL 数据库迁移执行器（GORM Migrator）
+//	├── vector_migrator.go        # VectorMigrator 向量存储迁移执行器
+//	├── message_migrator.go       # MessageMigrator 消息存储迁移执行器
+//	└── index_version_migrator.go # IndexVersionMigrator 索引版本迁移执行器
 //
 // 对应 Python 代码：
 //

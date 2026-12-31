@@ -11,22 +11,22 @@
 //	manage/
 //	├── doc.go              # 包文档
 //	├── index/              # 记忆管理器实现
-//	│   ├── doc.go          # index 包文档
-//	│   ├── base_manager.go # BaseMemoryManager 接口 + memoryManagerBase 嵌入结构体
+//	│   ├── doc.go              # index 包文档
+//	│   ├── base_manager.go     # BaseMemoryManager 接口 + memoryManagerBase 嵌入结构体
 //	│   ├── fragment_manager.go # FragmentMemoryManager 碎片记忆管理器
 //	│   ├── summary_manager.go  # SummaryManager 摘要记忆管理器
 //	│   ├── variable_manager.go # VariableManager 变量记忆管理器
 //	│   └── write_manager.go    # WriteManager 写入操作统一路由器
 //	├── mem_model/          # 记忆数据模型和数据库操作
-//	│   ├── doc.go          # mem_model 包文档
-//	│   ├── memory_unit.go  # 记忆数据模型（MemoryType/OperationType/FragmentMemoryUnit 等）
-//	│   └── ...             # 其他数据模型和数据库操作
+//	│   ├── doc.go              # mem_model 包文档
+//	│   ├── memory_unit.go      # 记忆数据模型（MemoryType/OperationType/FragmentMemoryUnit 等）
+//	│   └── ...                 # 其他数据模型和数据库操作
 //	├── search/             # 搜索操作统一路由器
-//	│   ├── doc.go          # search 包文档
-//	│   └── search_manager.go # SearchManager 搜索路由器
+//	│   ├── doc.go              # search 包文档
+//	│   └── search_manager.go   # SearchManager 搜索路由器
 //	└── update/             # 记忆冲突检查
-//	    ├── doc.go          # update 包文档
-//	    └── update_checker.go # MemUpdateChecker 记忆冲突检查器
+//	    ├── doc.go              # update 包文档
+//	    └── update_checker.go   # MemUpdateChecker 记忆冲突检查器
 //
 // 对应 Python 代码：
 //

@@ -6,8 +6,8 @@
 // 文件目录：
 //
 //	dreaming/
-//	├── doc.go              # 包文档
-//	└── orchestrator.go     # DreamingOrchestrator 后台定时编排器
+//	├── doc.go          # 包文档
+//	└── orchestrator.go # DreamingOrchestrator 后台定时编排器
 //
 // 对应 Python 代码：
 //

@@ -16,9 +16,9 @@
 // 文件目录：
 //
 //	toolguard/
-//	├── doc.go                      # 包文档
-//	├── builtin_rules.go            # 内置规则注入（3 函数）
-//	└── command_canonicalize.go     # launcher 脱壳（3 正则 + 4 函数）
+//	├── doc.go                  # 包文档
+//	├── builtin_rules.go        # 内置规则注入（3 函数）
+//	└── command_canonicalize.go # launcher 脱壳（3 正则 + 4 函数）
 //
 // 对应 Python 代码：
 //   - openjiuwen/harness/security/permission_engine/toolguard/builtin_rules.py

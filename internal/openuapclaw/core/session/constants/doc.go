@@ -4,6 +4,6 @@
 // 文件目录：
 //
 //	constants/
-//	├── doc.go            # 包文档
-//	└── constants.go      # 常量定义
+//	├── doc.go       # 包文档
+//	└── constants.go # 常量定义
 package constants

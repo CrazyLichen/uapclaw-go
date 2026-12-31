@@ -13,9 +13,9 @@
 // 文件目录：
 //
 //	splitter/
-//	├── doc.go       # 包文档
-//	├── base.go      # Splitter 接口 + BaseSplitter 基类（构造校验+共享方法）
-//	└── splitter.go  # SentenceSplitter（中英文检测+分句+token 预算打包）
+//	├── doc.go      # 包文档
+//	├── base.go     # Splitter 接口 + BaseSplitter 基类（构造校验+共享方法）
+//	└── splitter.go # SentenceSplitter（中英文检测+分句+token 预算打包）
 //
 // 对应 Python 代码：openjiuwen/core/retrieval/indexing/processor/splitter/
 package splitter

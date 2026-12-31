@@ -14,8 +14,8 @@
 // 文件目录：
 //
 //	turnctx/
-//	├── doc.go                   # 包文档
-//	└── turn_multimodal_ctx.go   # With/TurnMultimodalImageFilesFromContext 读写助手
+//	├── doc.go                 # 包文档
+//	└── turn_multimodal_ctx.go # With/TurnMultimodalImageFilesFromContext 读写助手
 //
 // 对应 Python 代码：openjiuwen/core/.../interface_deep.py:18409-18412（contextvars 段）
 package turnctx

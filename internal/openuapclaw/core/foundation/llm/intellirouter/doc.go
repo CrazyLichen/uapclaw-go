@@ -24,10 +24,10 @@
 // 文件目录：
 //
 //	intellirouter/
-//	├── doc.go                              # 包文档
-//	├── types.go                            # ← types.py 消息/用量/多模态响应类型
-//	├── errors.go                           # ← utils/exceptions.py 异常层级与状态码映射
-//	├── media.go                            # ← utils/media.py data URI 解析（anthropic adapter 消费）
+//	├── doc.go                         # 包文档
+//	├── types.go                       # ← types.py 消息/用量/多模态响应类型
+//	├── errors.go                      # ← utils/exceptions.py 异常层级与状态码映射
+//	├── media.go                       # ← utils/media.py data URI 解析（anthropic adapter 消费）
 //	├── core/
 //	│   ├── deployment.go                  # ← core/deployment.py Deployment + 状态枚举 + 校验
 //	│   ├── context.go                     # ← core/context.py RoutingContext

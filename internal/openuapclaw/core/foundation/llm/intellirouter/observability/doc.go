@@ -7,7 +7,7 @@
 // 文件目录：
 //
 //	observability/
-//	├── doc.go      # 包文档
+//	├── doc.go     # 包文档
 //	├── bus.go     # EventBus 事件总线（注册与分发）
 //	├── events.go  # RoutingEvent 路由事件与 RoutingEventType 枚举
 //	└── handler.go # EventHandler 事件处理器接口

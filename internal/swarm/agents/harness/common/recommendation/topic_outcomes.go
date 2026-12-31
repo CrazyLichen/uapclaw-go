@@ -2070,7 +2070,7 @@ func stringsToAny(values []string) []any {
 	return result
 }
 
-// anyListToStrings []any → []string。
+// anyListToStrings 把任意值列表转成字符串列表。
 func anyListToStrings(value any) []string {
 	var result []string
 	for _, item := range anyListOf(value) {

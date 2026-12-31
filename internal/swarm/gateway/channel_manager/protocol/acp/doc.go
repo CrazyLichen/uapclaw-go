@@ -11,8 +11,8 @@
 // 文件目录：
 //
 //	acp/
-//	├── doc.go                   # 包文档
-//	└── acp_channel.go           # AcpChannel 本体（三路由入站 + jsonrpc 六方法 + E2A 双模式出站 + WS 客户端族 + pending/finalize 家族 + 测试钩子）
+//	├── doc.go         # 包文档
+//	└── acp_channel.go # AcpChannel 本体（三路由入站 + jsonrpc 六方法 + E2A 双模式出站 + WS 客户端族 + pending/finalize 家族 + 测试钩子）
 //
 // 对应 Python 代码：jiuwenswarm/gateway/channel_manager/protocol/acp/acp_connect.py
 // （AcpChannel L663-1738 + WS 客户端族 L1526-1738；常量 L47-52；配置 L55-63；上下文 L65-81）。

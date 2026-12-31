@@ -8,10 +8,10 @@
 // 文件目录：
 //
 //	interfaces/
-//	├── doc.go          # 包文档
-//	├── capability.go   # 能力清单提供方协议（capability.py 34 行）
-//	├── graph.go        # 图谱变更集成协议（graph.py 48 行）
-//	└── llm.go         # 最小 LLM 边界（llm.py 37 行）
+//	├── doc.go        # 包文档
+//	├── capability.go # 能力清单提供方协议（capability.py 34 行）
+//	├── graph.go      # 图谱变更集成协议（graph.py 48 行）
+//	└── llm.go        # 最小 LLM 边界（llm.py 37 行）
 //
 // 对应 Python 代码：openjiuwen/symphony/interfaces/
 package interfaces

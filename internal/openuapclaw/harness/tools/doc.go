@@ -7,8 +7,8 @@
 // 文件目录：
 //
 //	tools/
-//	├── doc.go              # 包文档
-//	└── base_tool.go       # ToolOutput 三字段契约 + RenderFields 渲染
+//	├── doc.go       # 包文档
+//	└── base_tool.go # ToolOutput 三字段契约 + RenderFields 渲染
 //
 // 对应 Python 代码：openjiuwen/harness/tools/base_tool.py
 package tools

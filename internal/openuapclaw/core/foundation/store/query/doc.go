@@ -8,12 +8,12 @@
 // 文件目录：
 //
 //	query/
-//	├── doc.go                  # 包文档
-//	├── base.go                 # QueryExpr 接口 + 9 种表达式结构体 + 辅助函数
-//	├── factory.go              # 便捷工厂函数 + 逻辑组合函数
-//	├── registry.go             # 注册表 + RegisterDatabaseQueryLanguage()
-//	├── milvus_query_func.go    # Milvus 后端转换函数 + init() 注册
-//	└── chroma_query_func.go    # Chroma 后端转换函数 + init() 注册
+//	├── doc.go               # 包文档
+//	├── base.go              # QueryExpr 接口 + 9 种表达式结构体 + 辅助函数
+//	├── factory.go           # 便捷工厂函数 + 逻辑组合函数
+//	├── registry.go          # 注册表 + RegisterDatabaseQueryLanguage()
+//	├── milvus_query_func.go # Milvus 后端转换函数 + init() 注册
+//	└── chroma_query_func.go # Chroma 后端转换函数 + init() 注册
 //
 // 对应 Python 代码：
 //

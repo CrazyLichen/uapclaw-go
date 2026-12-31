@@ -12,20 +12,20 @@
 // 文件目录：
 //
 //	mcp/
-//	├── doc.go           # 包文档
-//	├── base.go          # 类型重导出 + MCPTool + ExtractMCPToolResultContent
-//	├── client.go        # NewMcpClient 工厂函数
+//	├── doc.go                    # 包文档
+//	├── base.go                   # 类型重导出 + MCPTool + ExtractMCPToolResultContent
+//	├── client.go                 # NewMcpClient 工厂函数
 //	├── types/
-//	│   ├── doc.go           # 共享类型子包文档
-//	│   └── types.go         # McpServerConfig + McpToolCard + McpClient + ConnectOption
+//	│   ├── doc.go                    # 共享类型子包文档
+//	│   └── types.go                  # McpServerConfig + McpToolCard + McpClient + ConnectOption
 //	└── client/
-//	    ├── doc.go                        # 客户端子包文档
-//	    ├── helpers.go                    # 共享辅助函数（结果转换、JSON Schema 解析）
-//	    ├── sse_client.go                 # SseClient 实现
-//	    ├── stdio_client.go               # StdioClient 实现
-//	    ├── streamable_http_client.go     # StreamableHttpClient 实现
-//	    ├── openapi_client.go             # OpenApiClient 实现
-//	    └── playwright_client.go          # PlaywrightClient 实现
+//	    ├── doc.go                    # 客户端子包文档
+//	    ├── helpers.go                # 共享辅助函数（结果转换、JSON Schema 解析）
+//	    ├── sse_client.go             # SseClient 实现
+//	    ├── stdio_client.go           # StdioClient 实现
+//	    ├── streamable_http_client.go # StreamableHttpClient 实现
+//	    ├── openapi_client.go         # OpenApiClient 实现
+//	    └── playwright_client.go      # PlaywrightClient 实现
 //
 // 对应 Python 代码：openjiuwen/core/foundation/tool/mcp/
 package mcp

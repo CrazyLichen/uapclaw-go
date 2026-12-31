@@ -5,10 +5,10 @@
 // 文件目录：
 //
 //	monitor/
-//	├── doc.go              # 包文档
-//	├── models.go           # MonitorEventType 枚举 + TeamInfo/MemberInfo/TaskInfo/MessageInfo/MonitorEvent 模型
-//	├── team_monitor.go     # TeamMonitor 事件观察器 + 查询 API
-//	└── stream_logger.go    # TeamStreamLogger 诊断日志
+//	├── doc.go           # 包文档
+//	├── models.go        # MonitorEventType 枚举 + TeamInfo/MemberInfo/TaskInfo/MessageInfo/MonitorEvent 模型
+//	├── team_monitor.go  # TeamMonitor 事件观察器 + 查询 API
+//	└── stream_logger.go # TeamStreamLogger 诊断日志
 //
 // 对应 Python 代码：openjiuwen/agent_teams/monitor/
 package monitor

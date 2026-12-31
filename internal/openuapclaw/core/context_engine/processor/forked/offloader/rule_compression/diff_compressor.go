@@ -404,6 +404,7 @@ func countIf(lines []string, pred func(string) bool) int {
 	return n
 }
 
+// sumBy 按键提取函数对元素求和。
 func sumBy[T any](items []T, key func(T) int) int {
 	total := 0
 	for _, item := range items {

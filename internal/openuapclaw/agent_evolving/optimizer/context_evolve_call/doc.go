@@ -8,11 +8,11 @@
 // 文件目录：
 //
 //	context_evolve_call/
-//	├── doc.go                  # 包文档
-//	├── base.go                 # ContextEvolveOptimizerBase（signal 过滤 + scope_states）
-//	├── contracts.go            # 算法无关信封/接口（Retriever/Store/Record/Result）
-//	├── metis_optimizer.go      # MetisContextEvolveOptimizer（任务记忆演进）
-//	└── metis/                  # Metis 算法包（schema/store/query/orchestrator/reflection/...）
+//	├── doc.go             # 包文档
+//	├── base.go            # ContextEvolveOptimizerBase（signal 过滤 + scope_states）
+//	├── contracts.go       # 算法无关信封/接口（Retriever/Store/Record/Result）
+//	├── metis_optimizer.go # MetisContextEvolveOptimizer（任务记忆演进）
+//	└── metis/             # Metis 算法包（schema/store/query/orchestrator/reflection/...）
 //
 // 对应 Python 代码：openjiuwen/agent_evolving/optimizer/context_evolve_call/
 package context_evolve_call

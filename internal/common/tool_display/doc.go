@@ -12,8 +12,8 @@
 // 文件目录：
 //
 //	tool_display/
-//	├── doc.go           # 包文档
-//	└── tool_display.go  # call_goal schema 注入 + 参数剥离
+//	├── doc.go          # 包文档
+//	└── tool_display.go # call_goal schema 注入 + 参数剥离
 //
 // 对应 Python 代码：jiuwenswarm/common/tool_display.py
 package tool_display

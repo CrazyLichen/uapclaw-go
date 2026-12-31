@@ -10,16 +10,16 @@
 // 文件目录：
 //
 //	extensions/
-//	├── doc.go               # 包文档
-//	├── types.go             # ExtensionMetadata + ExtensionConfig（10.5.1）
-//	├── hook_event.go        # GatewayHookEvents + AgentServerHookEvents（10.5.2）
-//	├── hooks_context.go     # 4 种 HookContext + ToMap/FromMap（10.5.3，FromMap 随 10.5.7 回填）
-//	├── registry.go          # ExtensionRegistry 单例 + 回调触发（10.5.6）
-//	├── trigger_helper.go    # 记忆钩子触发写回辅助（随 10.5.7 回填）
-//	├── loader.go            # ExtensionLoader：发现/加载/声明注册编排（10.5.7）
-//	├── manager.go           # ExtensionManager：WithSearchPaths + 生命周期（10.5.8）
-//	├── callback_compat.go   # 注释说明已覆盖（10.5.9 ⤴️）
-//	└── sdk/                 # 扩展 SDK 子包（10.5.4/10.5.5）
+//	├── doc.go             # 包文档
+//	├── types.go           # ExtensionMetadata + ExtensionConfig（10.5.1）
+//	├── hook_event.go      # GatewayHookEvents + AgentServerHookEvents（10.5.2）
+//	├── hooks_context.go   # 4 种 HookContext + ToMap/FromMap（10.5.3，FromMap 随 10.5.7 回填）
+//	├── registry.go        # ExtensionRegistry 单例 + 回调触发（10.5.6）
+//	├── trigger_helper.go  # 记忆钩子触发写回辅助（随 10.5.7 回填）
+//	├── loader.go          # ExtensionLoader：发现/加载/声明注册编排（10.5.7）
+//	├── manager.go         # ExtensionManager：WithSearchPaths + 生命周期（10.5.8）
+//	├── callback_compat.go # 注释说明已覆盖（10.5.9 ⤴️）
+//	└── sdk/               # 扩展 SDK 子包（10.5.4/10.5.5）
 //
 // 对应 Python 代码：jiuwenswarm/extensions/
 package extensions

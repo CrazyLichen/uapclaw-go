@@ -9,10 +9,10 @@
 // 文件目录：
 //
 //	resource/
-//	├── doc.go                        # 包文档
-//	├── knowledge_retrieval_comp.go  # 知识库检索组件（Python knowledge_retrieval_comp.py）
-//	├── memory_retrieval_comp.go     # 长记忆检索组件（Python memory_retrieval_comp.py）
-//	└── memory_write_comp.go         # 长记忆写入组件（Python memory_write_comp.py）
+//	├── doc.go                      # 包文档
+//	├── knowledge_retrieval_comp.go # 知识库检索组件（Python knowledge_retrieval_comp.py）
+//	├── memory_retrieval_comp.go    # 长记忆检索组件（Python memory_retrieval_comp.py）
+//	└── memory_write_comp.go        # 长记忆写入组件（Python memory_write_comp.py）
 //
 // 对应 Python 代码：openjiuwen/core/workflow/components/resource/
 package resource

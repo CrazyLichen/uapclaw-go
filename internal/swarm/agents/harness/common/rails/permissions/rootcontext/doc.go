@@ -9,8 +9,8 @@
 // 文件目录：
 //
 //	rootcontext/
-//	├── doc.go           # 包文档
-//	└── root_context.go  # RootIntentTurn/RootDecisionContext 结构与提取助手
+//	├── doc.go          # 包文档
+//	└── root_context.go # RootIntentTurn/RootDecisionContext 结构与提取助手
 //
 // 对应 Python 代码：jiuwenswarm/agents/harness/common/rails/permissions/root_context.py（528 行）
 package rootcontext

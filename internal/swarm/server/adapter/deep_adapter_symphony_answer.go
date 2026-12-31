@@ -33,6 +33,7 @@ var allowedTransportContextFields = map[string]bool{
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
+// handleSymphonyExperienceAnswer 处理经验回答并返回受理结果。
 func (d *DeepAdapter) handleSymphonyExperienceAnswer(ctx context.Context, requestID string, answers []ApprovalAnswer, params map[string]any) map[string]any {
 	if params == nil {
 		return map[string]any{"accepted": false, "resolved": false, "reason": "client_path_rejected"}

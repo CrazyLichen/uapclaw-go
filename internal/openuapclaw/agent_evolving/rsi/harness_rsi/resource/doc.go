@@ -7,9 +7,9 @@
 // 文件目录：
 //
 //	resource/
-//	├── doc.go                       # 包文档
-//	├── embed.go                     # DefaultConfigTemplate（go:embed 导出）
-//	└── orchestrating.default.yaml  # 默认配置模板
+//	├── doc.go                     # 包文档
+//	├── embed.go                   # DefaultConfigTemplate（go:embed 导出）
+//	└── orchestrating.default.yaml # 默认配置模板
 //
 // 对应 Python 代码：openjiuwen/rsi/harness_rsi/resource/orchestrating.default.yaml
 package resource

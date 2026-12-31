@@ -414,7 +414,7 @@ func normalizeList(items []any) []map[string]any {
 	return result
 }
 
-// itoa int → string。
+// itoa 把整数转成字符串。
 func itoa(n int) string {
 	digits := "0123456789"
 	if n == 0 {

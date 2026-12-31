@@ -11,8 +11,8 @@
 // 文件目录：
 //
 //	memoryrpc/
-//	├── doc.go           # 包文档
-//	└── memory_rpc.go    # 5 导出 handler + 私有辅助函数 + config 写回
+//	├── doc.go        # 包文档
+//	└── memory_rpc.go # 5 导出 handler + 私有辅助函数 + config 写回
 //
 // 对应 Python 代码：jiuwenswarm/agents/harness/common/memory_rpc.py
 package memoryrpc

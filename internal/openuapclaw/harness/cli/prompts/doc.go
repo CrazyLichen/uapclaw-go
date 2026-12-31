@@ -8,10 +8,10 @@
 // 文件目录：
 //
 //	prompts/
-//	├── doc.go               # 包文档
-//	├── builder.go           # BuildSystemPrompt / LoadOpenjiuwenMd / FindProjectRoot
-//	├── content.go           # LoadWorkspaceContent（//go:embed workspace_content）
-//	├── workspace_content/   # CLI 专属 workspace 内容（cn/en 的 IDENTITY.md，1:1 复制上游）
+//	├── doc.go             # 包文档
+//	├── builder.go         # BuildSystemPrompt / LoadOpenjiuwenMd / FindProjectRoot
+//	├── content.go         # LoadWorkspaceContent（//go:embed workspace_content）
+//	├── workspace_content/ # CLI 专属 workspace 内容（cn/en 的 IDENTITY.md，1:1 复制上游）
 //	└── builder_test.go
 //
 // 对应 Python 代码：openjiuwen/harness/cli/prompts/builder.py（192 行）

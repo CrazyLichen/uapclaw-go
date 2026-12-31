@@ -14,6 +14,8 @@
 //   - service.go：OrchestrationService 真身（build 单飞互斥/快照短路/乐观发布/
 //     进度派发器；plan 保持 D-16-2-c 转发 ⤴️16.6）
 //   - config.go：OrchestrationConfig + SymphonyFlowConfig（一比一 config.py）
+//   - service_plan.go：在线编排计划（service.py:238 plan 及模块级助手）
+//   - planned_graph.go：公开编排计划的最小 JGF v2 投影（planned_graph.py）
 //   - model/model.go：invoke_json/model_identity/使用上下文（model.py；因
 //     graph/matcher → orchestration 导入环落为子包，语言层偏差已登记）
 //

@@ -15,8 +15,8 @@
 // 文件目录：
 //
 //	requestext/
-//	├── doc.go               # 包文档
-//	└── requestext.go       # 白名单/构建/编码/解码/载体
+//	├── doc.go        # 包文档
+//	└── requestext.go # 白名单/构建/编码/解码/载体
 //
 // 对应 Python 代码：gateway/common/request_ext.py
 package requestext

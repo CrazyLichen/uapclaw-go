@@ -45,7 +45,7 @@ type Scanner interface {
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
-// trimSpaceLower strip+lower。
+// trimSpaceLower 去空白并转小写。
 func trimSpaceLower(s string) string {
 	runes := []rune(s)
 	start, end := 0, len(runes)

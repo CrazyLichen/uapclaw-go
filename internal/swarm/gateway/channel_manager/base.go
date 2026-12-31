@@ -161,6 +161,7 @@ func containsString(slice []string, target string) bool {
 	return false
 }
 
+// init 装配：构建 ChannelType 查找表。
 func init() {
 	// 构建 ChannelType 查找表
 	cts := AllChannelTypes()

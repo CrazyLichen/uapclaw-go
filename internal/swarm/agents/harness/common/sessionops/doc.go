@@ -14,8 +14,8 @@
 // 文件目录：
 //
 //	sessionops/
-//	├── doc.go              # 包文档
-//	└── session_ops.go      # 7 个服务函数 + 辅助函数
+//	├── doc.go         # 包文档
+//	└── session_ops.go # 7 个服务函数 + 辅助函数
 //
 // 依赖说明（已知偏差，10.6.12 破环迁移遗留）：本包 import server/session
 // （会话元数据 7 符号）与 server/utils（GetDiffService）。消费方

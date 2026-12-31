@@ -32,7 +32,7 @@ func (s *OrderedFailover) OnSuccess(_ *intelliroutercore.Deployment, _ float64, 
 // OnFailure 无状态更新。← py:28
 func (s *OrderedFailover) OnFailure(_ *intelliroutercore.Deployment, _ error) {}
 
-// StrictFallbackErrors ← py:17 strict_fallback_errors = True
+// StrictFallbackErrors 标记严格回退错误。
 func (s *OrderedFailover) StrictFallbackErrors() bool { return true }
 
 // FallbackToFirstOnEmptySelection 类属性未定义 → getattr 默认 True（router:243）。

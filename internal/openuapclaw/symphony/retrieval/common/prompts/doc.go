@@ -8,11 +8,11 @@
 // 文件目录：
 //
 //	prompts/
-//	├── doc.go                      # 包文档
-//	├── prompts.go                  # GetPromptDir/LoadPromptYaml/GetPrompt
-//	├── indexing.yaml               # 建树提示词（逐字节复制 Python）
-//	├── retrieval_disclosure.yaml   # 检索披露提示词
-//	└── agentic_retrieval.yaml     # Agentic 检索提示词
+//	├── doc.go                    # 包文档
+//	├── prompts.go                # GetPromptDir/LoadPromptYaml/GetPrompt
+//	├── indexing.yaml             # 建树提示词（逐字节复制 Python）
+//	├── retrieval_disclosure.yaml # 检索披露提示词
+//	└── agentic_retrieval.yaml    # Agentic 检索提示词
 //
 // 对应 Python 代码：openjiuwen/symphony/retrieval/common/prompts/
 package prompts

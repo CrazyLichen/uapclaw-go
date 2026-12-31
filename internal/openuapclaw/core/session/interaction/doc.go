@@ -17,10 +17,10 @@
 // 文件目录：
 //
 //	interaction/
-//	├── doc.go                # 包文档
-//	├── base.go               # ExecutableIDProvider 类型别名（→ interfaces 包）+ BaseInteraction + AgentInterrupt + 常量 + 依赖接口
-//	├── interaction.go        # WorkflowInteraction + SimpleAgentInteraction + AgentInteraction + InteractionOutput（中断值装进 stream.OutputSchema）
-//	└── interactive_input.go  # InteractiveInput 用户输入容器
+//	├── doc.go               # 包文档
+//	├── base.go              # ExecutableIDProvider 类型别名（→ interfaces 包）+ BaseInteraction + AgentInterrupt + 常量 + 依赖接口
+//	├── interaction.go       # WorkflowInteraction + SimpleAgentInteraction + AgentInteraction + InteractionOutput（中断值装进 stream.OutputSchema）
+//	└── interactive_input.go # InteractiveInput 用户输入容器
 //
 // 对应 Python 代码：openjiuwen/core/session/interaction/
 package interaction

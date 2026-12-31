@@ -57,6 +57,7 @@ var lookClaim = map[string]string{
 // JS 文本匹配等价，偏差随 D-22.10a-1 登记）。
 var startButton = ""
 
+// init 初始化本包的查找表与默认值。
 func init() {
 	selectors := []string{}
 	for _, t := range startLabels {

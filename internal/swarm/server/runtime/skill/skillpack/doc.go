@@ -8,8 +8,8 @@
 // 文件目录：
 //
 //	skillpack/
-//	├── doc.go         # 包文档
-//	└── skillpack.go   # 解析/校验/状态/投影/容器成员与备份全部实现
+//	├── doc.go       # 包文档
+//	└── skillpack.go # 解析/校验/状态/投影/容器成员与备份全部实现
 //
 // 对应 Python 代码：jiuwenswarm/server/runtime/skill/skillpack.py
 package skillpack

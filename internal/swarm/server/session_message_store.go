@@ -1262,7 +1262,7 @@ func sortedUnique(ids []string) []string {
 // sortStrings 原地排序。
 func sortStrings(s []string) { sort.Strings(s) }
 
-// toAnySlice []string → []any。
+// toAnySlice 把字符串切片转成任意值切片。
 func toAnySlice(s []string) []any {
 	out := make([]any, len(s))
 	for i, v := range s {
@@ -1271,7 +1271,7 @@ func toAnySlice(s []string) []any {
 	return out
 }
 
-// toFloatPtr any(float64) → *float64。
+// toFloatPtr 把任意值转成可空浮点指针。
 func toFloatPtr(v any) *float64 {
 	if f, ok := v.(float64); ok {
 		return &f

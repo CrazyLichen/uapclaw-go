@@ -6,10 +6,10 @@
 // 文件目录：
 //
 //	store/
-//	├── doc.go        # 包文档
-//	├── base.go       # GraphStore 日志壳（GraphState/Store/CreateState 已迁 pregel，B5）
-//	├── inmemory.go   # InMemoryStore 内存实现
-//	└── serde.go      # Serializer 接口与 JSON 实现
+//	├── doc.go      # 包文档
+//	├── base.go     # GraphStore 日志壳（GraphState/Store/CreateState 已迁 pregel，B5）
+//	├── inmemory.go # InMemoryStore 内存实现
+//	└── serde.go    # Serializer 接口与 JSON 实现
 //
 // 对应 Python 代码：openjiuwen/core/graph/store/
 package store

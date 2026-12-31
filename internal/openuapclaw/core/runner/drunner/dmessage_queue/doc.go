@@ -6,9 +6,9 @@
 // 文件目录：
 //
 //	dmessage_queue/
-//	├── doc.go                 # 包文档
-//	├── message.go             # DMessageType（分布式消息类型）/ResultType（结果类型） 枚举 + DmqRequestMessage（请求消息）/DmqResponseMessage（响应消息）
-//	└── message_serializer.go  # SerializeMessage（序列化）/DeserializeMessage（反序列化）/MessageToMap（消息转 map）/serializePayload（payload 递归）
+//	├── doc.go                # 包文档
+//	├── message.go            # DMessageType（分布式消息类型）/ResultType（结果类型） 枚举 + DmqRequestMessage（请求消息）/DmqResponseMessage（响应消息）
+//	└── message_serializer.go # SerializeMessage（序列化）/DeserializeMessage（反序列化）/MessageToMap（消息转 map）/serializePayload（payload 递归）
 //
 // 对应 Python 代码：
 //

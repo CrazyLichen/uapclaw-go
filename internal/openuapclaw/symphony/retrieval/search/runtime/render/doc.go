@@ -8,8 +8,8 @@
 // 文件目录：
 //
 //	render/
-//	├── doc.go         # 包文档
-//	└── disclosure.go  # 渐进式披露构建、码表、渲染、选择解析与提示词装配
+//	├── doc.go        # 包文档
+//	└── disclosure.go # 渐进式披露构建、码表、渲染、选择解析与提示词装配
 //
 // 对应 Python 代码：openuapclaw symphony/retrieval/search/runtime/render/disclosure.py
 package render

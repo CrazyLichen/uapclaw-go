@@ -326,6 +326,7 @@ func CloneTips(tips []Tip) []Tip {
 
 // ──────────────────────────── 非导出函数（字段读取/深拷贝辅助） ────────────────────────────
 
+// stringField 读取映射中的字符串字段，缺失或类型不符时返回空串。
 func stringField(data map[string]any, key string) string {
 	if v, ok := data[key].(string); ok {
 		return v

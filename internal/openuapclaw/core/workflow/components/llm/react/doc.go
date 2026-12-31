@@ -4,10 +4,10 @@
 //
 // Python: openjiuwen/core/workflow/components/llm/react/
 //
-//	├── react_comp.go        # ReActAgentComp 组合面（react_component.py）
-//	├── react_config.go      # ReActAgentCompConfig 配置（react_config.py）
-//	├── react_executable.go  # ReActExecutable 执行体 + stream 解包（react_executable.py）
-//	└── doc.go               # 包文档
+//	├── react_comp.go       # ReActAgentComp 组合面（react_component.py）
+//	├── react_config.go     # ReActAgentCompConfig 配置（react_config.py）
+//	├── react_executable.go # ReActExecutable 执行体 + stream 解包（react_executable.py）
+//	└── doc.go              # 包文档
 //
 // 对应 Python 代码：openjiuwen/core/workflow/components/llm/react/（3 文件 136 行）
 package react

@@ -10,11 +10,11 @@
 // 文件目录：
 //
 //	utils/
-//	├── doc.go              # 包文档
-//	├── enums.go            # 4 枚举类型+25 常量+Parse×4+All×4（对齐 Python enums.py）
-//	├── constants.go        # 20 个共享常量（含 13 个死常量，对齐 Python 全量）
-//	├── utils.go            # 7 个工具函数 + 2 个预编译正则
-//	└── progress.go         # 进度上报：ProgressStep/BuildProgress/Reporter/Manager+单例（对齐 Python progress.py）
+//	├── doc.go       # 包文档
+//	├── enums.go     # 4 枚举类型+25 常量+Parse×4+All×4（对齐 Python enums.py）
+//	├── constants.go # 20 个共享常量（含 13 个死常量，对齐 Python 全量）
+//	├── utils.go     # 7 个工具函数 + 2 个预编译正则
+//	└── progress.go  # 进度上报：ProgressStep/BuildProgress/Reporter/Manager+单例（对齐 Python progress.py）
 //
 // 对应 Python 代码：openjiuwen/dev_tools/agent_builder/utils/
 package utils

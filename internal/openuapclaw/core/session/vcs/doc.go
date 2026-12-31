@@ -8,8 +8,8 @@
 // 文件目录：
 //
 //	vcs/
-//	├── doc.go      # 包文档
-//	└── codec.go    # 消息与上下文状态的编解码
+//	├── doc.go   # 包文档
+//	└── codec.go # 消息与上下文状态的编解码
 //
 // 对应 Python 代码：openjiuwen/core/session/vcs/codec.py(68)
 package vcs

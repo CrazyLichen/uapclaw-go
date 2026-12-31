@@ -6,11 +6,11 @@
 // 文件目录：
 //
 //	query_rewriter/
-//	├── doc.go                 # 包文档
-//	├── embed.go               # go:embed 嵌入提示词模板
-//	├── query_rewriter.go      # QueryRewriter 主体（构造/LoadTemplate/Msg2Text/Compress/Rewrite）
-//	├── repair.go              # 模块级函数（fillTemplate/schemaRepair 入口+typo 特判；通用修复链收口 internal/common/llmjson）
-//	└── prompts/               # 2 个提示词模板（zh/en × compression/intention_completion；
+//	├── doc.go            # 包文档
+//	├── embed.go          # go:embed 嵌入提示词模板
+//	├── query_rewriter.go # QueryRewriter 主体（构造/LoadTemplate/Msg2Text/Compress/Rewrite）
+//	├── repair.go         # 模块级函数（fillTemplate/schemaRepair 入口+typo 特判；通用修复链收口 internal/common/llmjson）
+//	└── prompts/          # 2 个提示词模板（zh/en × compression/intention_completion；
 //	                             31.6b：diagnosis_completion 已迁 diagnosis/prompts 包）
 //
 // 对应 Python 代码：

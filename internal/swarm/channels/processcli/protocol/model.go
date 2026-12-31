@@ -1050,7 +1050,7 @@ func (in *OneShotRunInput) validate() error {
 	return nil
 }
 
-// validate RuntimeErrorInfo。
+// validate 校验 RuntimeErrorInfo 的字段是否合法。
 // Python: model.py:580-588
 func (e *RuntimeErrorInfo) validate() error {
 	code, err := requiredText("code", e.Code, false)
@@ -1073,7 +1073,7 @@ func (e *RuntimeErrorInfo) validate() error {
 	return nil
 }
 
-// validate OneShotEvent。
+// validate 校验 OneShotEvent 的字段是否合法。
 // Python: model.py:637-672
 func (e *OneShotEvent) validate() error {
 	if e.Sequence < 0 {
@@ -1539,7 +1539,7 @@ func optionalStringSliceValue(value []string) any {
 	return stringSliceAny(value)
 }
 
-// stringSliceAny []string → []any。
+// stringSliceAny 把字符串切片转成任意值切片。
 func stringSliceAny(values []string) []any {
 	out := make([]any, len(values))
 	for i, v := range values {

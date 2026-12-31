@@ -13,16 +13,17 @@
 // 文件目录：
 //
 //	checkpointing/
-//	├── doc.go               # 包文档
-//	├── state.go             # EvolveCheckpoint 训练检查点数据类
-//	├── types.go             # UsageStats/EvolutionPatch/EvolutionRecord/EvolutionLog/PendingChange 及序列化
-//	├── manager.go           # CheckpointManager 接口 + DefaultCheckpointManager
-//	├── store_file.go        # FileCheckpointStore 本地 JSON 检查点存储
-//	├── evolution_store.go   # EvolutionStore 核心 IO 门面
-//	├── store_records.go     # StoreRecordsHelper 记录 CRUD 持久化
-//	├── store_projection.go  # StoreProjectionHelper Markdown 投影渲染
-//	├── store_archive.go     # StoreArchiveHelper 归档/清空/创建技能
-//	├── skill_package.go     # 打包/解包/skill_id 纯函数
+//	├── doc.go              # 包文档
+//	├── state.go            # EvolveCheckpoint 训练检查点数据类
+//	├── types.go            # UsageStats/EvolutionPatch/EvolutionRecord/EvolutionLog/PendingChange 及序列化
+//	├── manager.go          # CheckpointManager 接口 + DefaultCheckpointManager
+//	├── store_file.go       # FileCheckpointStore 本地 JSON 检查点存储
+//	├── evolution_store.go  # EvolutionStore 核心 IO 门面
+//	├── store_records.go    # StoreRecordsHelper 记录 CRUD 持久化
+//	├── store_projection.go # StoreProjectionHelper Markdown 投影渲染
+//	├── store_archive.go    # StoreArchiveHelper 归档/清空/创建技能
+//	├── skill_package.go    # 打包/解包/skill_id 纯函数
+//	└── store_options.go    # —— store 记录操作的 kwarg 承载选项
 //
 // 对应 Python 代码：openjiuwen/agent_evolving/checkpointing/
 package checkpointing

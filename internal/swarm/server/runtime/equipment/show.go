@@ -402,7 +402,7 @@ func readPackageManifestForShow(pkgDir string) map[string]any {
 	return manifest
 }
 
-// manifestType manifest.package_type。
+// manifestType 取清单里的包类型。
 func manifestType(manifest map[string]any) string {
 	t, _ := manifest["package_type"].(string)
 	return t

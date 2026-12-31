@@ -6,14 +6,14 @@
 // 文件目录：
 //
 //	core/
-//	├── doc.go                               # 包文档
-//	├── config/                              # 配置管理（懒加载全局单例）
-//	├── context/                             # 操作执行上下文
-//	├── op/                                  # 可组合操作管线
-//	├── schema/                              # 向量存储格式
-//	├── vector_store/                        # 内存向量库
-//	├── file_connector/                      # 文件持久化连接器
-//	└── persistence/                         # 持久化助手
+//	├── doc.go          # 包文档
+//	├── config/         # 配置管理（懒加载全局单例）
+//	├── context/        # 操作执行上下文
+//	├── op/             # 可组合操作管线
+//	├── schema/         # 向量存储格式
+//	├── vector_store/   # 内存向量库
+//	├── file_connector/ # 文件持久化连接器
+//	└── persistence/    # 持久化助手
 //
 // 对应 Python 代码：openjiuwen/extensions/context_evolver/core/
 package core

@@ -5,10 +5,10 @@
 // 文件目录：
 //
 //	sysop_builder/
-//	├── doc.go       # 包文档
-//	├── builder.go   # Card 构建 + SysOperation 实例化 + ResolveOperationMode
-//	├── policy.go    # BuildFilesystemPolicy + 固有路径收集 + 辅助函数
-//	└── display.go   # 展示辅助：ListAutoManaged/FindAutoManaged + 辅助函数
+//	├── doc.go     # 包文档
+//	├── builder.go # Card 构建 + SysOperation 实例化 + ResolveOperationMode
+//	├── policy.go  # BuildFilesystemPolicy + 固有路径收集 + 辅助函数
+//	└── display.go # 展示辅助：ListAutoManaged/FindAutoManaged + 辅助函数
 //
 // 对应 Python 代码：jiuwenswarm/server/runtime/agent_adapter/sysop_builder.py
 package sysop_builder

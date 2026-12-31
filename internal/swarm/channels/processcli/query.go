@@ -440,7 +440,7 @@ func stringSliceParam(params map[string]any, key string) []string {
 	}
 }
 
-// stringSliceToAny []string → []any。
+// stringSliceToAny 把字符串切片转成任意值切片。
 func stringSliceToAny(values []string) []any {
 	out := make([]any, len(values))
 	for i, v := range values {

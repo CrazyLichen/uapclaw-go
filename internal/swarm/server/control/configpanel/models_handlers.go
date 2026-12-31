@@ -699,7 +699,7 @@ func orAny(primary, fallback any) any {
 	return primary
 }
 
-// boolOr any→bool。
+// boolOr 把任意值转成布尔值。
 func boolOr(v any) bool {
 	b, _ := v.(bool)
 	return b

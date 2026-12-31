@@ -5,10 +5,10 @@
 // 文件目录：
 //
 //	rb/
-//	├── doc.go           # 包文档
-//	├── run.go           # RBRecallMemoryOp 检索操作
-//	├── matts.go         # MaTTS 操作（ParallelScalingOp/SequentialScalingOp/BestOfNOp/SelfContrastMemoryOp）
-//	└── prompt.go        # 检索和 MaTTS 相关提示词模板
+//	├── doc.go    # 包文档
+//	├── run.go    # RBRecallMemoryOp 检索操作
+//	├── matts.go  # MaTTS 操作（ParallelScalingOp/SequentialScalingOp/BestOfNOp/SelfContrastMemoryOp）
+//	└── prompt.go # 检索和 MaTTS 相关提示词模板
 //
 // 对应 Python 代码：openjiuwen/extensions/context_evolver/retrieve/task/reasoning_bank/
 package rb

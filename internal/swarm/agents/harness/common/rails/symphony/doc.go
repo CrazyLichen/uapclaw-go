@@ -7,9 +7,9 @@
 // 文件目录：
 //
 //	symphony/
-//	├── orchestration_rail.go            # Symphony 编排会话外壳 rail 主体
-//	├── tool_stream_events.go            # 编排工具的流式生命周期（进度帧 + 直显收束）
-//	└── retrieval_context_processor.go   # compose 消费检索结果的上下文压缩处理器
+//	├── orchestration_rail.go          # Symphony 编排会话外壳 rail 主体
+//	├── tool_stream_events.go          # 编排工具的流式生命周期（进度帧 + 直显收束）
+//	└── retrieval_context_processor.go # compose 消费检索结果的上下文压缩处理器
 //
 // 对应 Python 代码：jiuwenswarm/agents/harness/common/rails/symphony/
 package symphony

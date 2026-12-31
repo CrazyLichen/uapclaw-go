@@ -31,19 +31,19 @@
 // 文件目录：
 //
 //	security/
-//	├── doc.go                # 包文档
-//	├── models.go             # 权限模型类型定义（PermissionLevel/PermissionResult/ToolPermissionHost 等）
-//	├── shell_ast.go          # tree-sitter bash 解析 + 保守扫描 fallback
-//	├── tiered_policy.go      # 分层策略评估引擎（Pipeline A）
-//	├── patterns.go           # 通配符/路径匹配 + YAML 持久化
-//	├── guard_factory.go      # FileGuardEvaluator/NetGuardEvaluator 接口与工厂
-//	├── suggestions.go        # 权限建议构建
-//	├── permission_engine.go  # PermissionEngine 权限引擎（A/B/C 三段）
+//	├── doc.go                         # 包文档
+//	├── models.go                      # 权限模型类型定义（PermissionLevel/PermissionResult/ToolPermissionHost 等）
+//	├── shell_ast.go                   # tree-sitter bash 解析 + 保守扫描 fallback
+//	├── tiered_policy.go               # 分层策略评估引擎（Pipeline A）
+//	├── patterns.go                    # 通配符/路径匹配 + YAML 持久化
+//	├── guard_factory.go               # FileGuardEvaluator/NetGuardEvaluator 接口与工厂
+//	├── suggestions.go                 # 权限建议构建
+//	├── permission_engine.go           # PermissionEngine 权限引擎（A/B/C 三段）
 //	├── permission_engine_accessors.go # PermissionEngine 内部状态访问器与重建入口（9.90d-1 Task 13 前置）
-//	├── factory.go            # BuildPermissionInterruptRail 工厂函数
-//	├── fileguard/            # Pipeline B：路径防护判定器
-//	├── netguard/             # Pipeline C：网络防护判定器
-//	└── toolguard/            # 内置规则注入 + shell 命令脱壳
+//	├── factory.go                     # BuildPermissionInterruptRail 工厂函数
+//	├── fileguard/                     # Pipeline B：路径防护判定器
+//	├── netguard/                      # Pipeline C：网络防护判定器
+//	└── toolguard/                     # 内置规则注入 + shell 命令脱壳
 //
 // 对应 Python 代码：openjiuwen/harness/security/
 package security

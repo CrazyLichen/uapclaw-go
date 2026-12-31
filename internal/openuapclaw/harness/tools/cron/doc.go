@@ -12,10 +12,10 @@
 // 文件目录：
 //
 //	cron/
-//	├── doc.go       # 包文档
-//	├── backend.go   # CronToolContext 结构体 + CronToolBackend 接口 + toolScope 辅助
-//	├── dispatch.go  # dispatchCronAction 路由分发器 + 辅助函数
-//	└── factory.go   # CreateCronTools 工厂 + makeLegacyTool + targetSchema + 遗留输入结构体
+//	├── doc.go      # 包文档
+//	├── backend.go  # CronToolContext 结构体 + CronToolBackend 接口 + toolScope 辅助
+//	├── dispatch.go # dispatchCronAction 路由分发器 + 辅助函数
+//	└── factory.go  # CreateCronTools 工厂 + makeLegacyTool + targetSchema + 遗留输入结构体
 //
 // 对应 Python 代码：openjiuwen/harness/tools/cron.py
 package cron

@@ -13,12 +13,12 @@
 // 文件目录：
 //
 //	intellirouter/
-//	├── doc.go           # 包文档
-//	├── client.go        # 主客户端：Invoke/Stream/转换/init 注册（py:434-441, 641-825, 907-1067, 1069-1093）
-//	├── client_config.go # IntelliRouterClientConfig 与 FromModelClientConfig（py:223-281, 497-560 组装）
-//	├── router_cache.go  # 路由缓存/D-5 钩子注入/通告日志（py:282-302, 460-495, 497-611, 661-700, 157-197）
-//	├── routed_model.go  # 路由模型占位符回填与适配器包装（py:56-128）
-//	├── event_bridge.go  # _CoreRoutingEventBridge 事件桥（py:338-432）
+//	├── doc.go            # 包文档
+//	├── client.go         # 主客户端：Invoke/Stream/转换/init 注册（py:434-441, 641-825, 907-1067, 1069-1093）
+//	├── client_config.go  # IntelliRouterClientConfig 与 FromModelClientConfig（py:223-281, 497-560 组装）
+//	├── router_cache.go   # 路由缓存/D-5 钩子注入/通告日志（py:282-302, 460-495, 497-611, 661-700, 157-197）
+//	├── routed_model.go   # 路由模型占位符回填与适配器包装（py:56-128）
+//	├── event_bridge.go   # _CoreRoutingEventBridge 事件桥（py:338-432）
 //	└── dashscope_gen.go# 多模态生成三件套（py:1095-1415）
 //
 // 核心类型/接口索引：

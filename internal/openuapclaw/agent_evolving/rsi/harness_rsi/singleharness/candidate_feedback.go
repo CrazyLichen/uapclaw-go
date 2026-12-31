@@ -1342,7 +1342,7 @@ func diagnosisItems(raw any) []map[string]any {
 	return nil
 }
 
-// observedOrNot observed/not_instrumented。
+// observedOrNot 按是否观测到返回对应标记文本。
 func observedOrNot(observed bool) string {
 	if observed {
 		return "observed"

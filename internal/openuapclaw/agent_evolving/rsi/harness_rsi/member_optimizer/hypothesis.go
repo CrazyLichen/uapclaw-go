@@ -634,7 +634,7 @@ func pyJSONDumpSorted(value any) string {
 	return pyJSONDump(value)
 }
 
-// pyEvidenceListAny []map[string]any → []any。
+// pyEvidenceListAny 把证据字典列表转成任意值列表。
 func pyEvidenceListAny(evidence []map[string]any) []any {
 	out := make([]any, 0, len(evidence))
 	for _, item := range evidence {
@@ -643,7 +643,7 @@ func pyEvidenceListAny(evidence []map[string]any) []any {
 	return out
 }
 
-// pyOrNoneListAny nil → []。
+// pyOrNoneListAny 空列表返回 None。
 func pyOrNoneListAny(list []any) any {
 	if list == nil {
 		return []any{}

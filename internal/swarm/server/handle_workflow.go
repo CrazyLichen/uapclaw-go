@@ -175,7 +175,7 @@ func (s *AgentServer) HandleWorkflowChatSend(ctx context.Context, request *schem
 	s.writeResponse(request.RequestID, request.ChannelID, schema.NewAgentResponse(request.RequestID, request.ChannelID))
 }
 
-// errText error → string。
+// errText 取错误的文本内容。
 func errText(err error) string {
 	if err == nil {
 		return ""

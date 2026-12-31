@@ -469,7 +469,7 @@ func meanOrNil(values []float64) any {
 	return math.Round(meanFloat(values)*10) / 10
 }
 
-// nanOrNil NaN → nil（Python None）。
+// nanOrNil 把 NaN 转成空值。
 func nanOrNil(value float64) any {
 	if math.IsNaN(value) {
 		return nil

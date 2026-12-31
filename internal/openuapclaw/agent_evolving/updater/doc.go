@@ -6,12 +6,12 @@
 // 文件目录：
 //
 //	updater/
-//	├── doc.go           # 包文档
-//	├── protocol.go      # Updater 接口定义
-//	├── single_dim/      # SingleDimUpdater（单维更新器）
+//	├── doc.go        # 包文档
+//	├── protocol.go   # Updater 接口定义
+//	├── single_dim/   # SingleDimUpdater（单维更新器）
 //	│   ├── doc.go
 //	│   └── single_dim.go
-//	└── multi_dim/       # MultiDimUpdater（多维更新器）
+//	└── multi_dim/    # MultiDimUpdater（多维更新器）
 //	    ├── doc.go
 //	    └── multi_dim.go
 //

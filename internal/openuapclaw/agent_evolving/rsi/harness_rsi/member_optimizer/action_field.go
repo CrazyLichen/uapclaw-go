@@ -52,7 +52,7 @@ func (a MemberOptimizationAction) ActionFieldValue(key string) any {
 	}
 }
 
-// toAnyList []string → []any。
+// toAnyList 把字符串列表转成任意值列表。
 func toAnyList(list []string) any {
 	if list == nil {
 		return nil

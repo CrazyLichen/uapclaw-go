@@ -639,7 +639,7 @@ func stringsFromAny(list []any) []string {
 	return out
 }
 
-// stringsToAny []string → []any。
+// stringsToAny 把字符串切片转成任意值切片。
 func stringsToAny(list []string) []any {
 	out := make([]any, len(list))
 	for i, v := range list {

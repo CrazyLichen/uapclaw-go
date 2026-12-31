@@ -7,8 +7,8 @@
 // 文件目录：
 //
 //	fsm/
-//	├── doc.go           # 包文档
-//	└── transitions.go   # 状态常量 + 转换表 + 校验函数
+//	├── doc.go         # 包文档
+//	└── transitions.go # 状态常量 + 转换表 + 校验函数
 //
 // 对应 Python 代码：openjiuwen/agent_teams/schema/status.py
 package fsm

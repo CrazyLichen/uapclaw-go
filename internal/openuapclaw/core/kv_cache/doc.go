@@ -14,11 +14,11 @@
 // 文件目录：
 //
 //	kv_cache/
-//	├── doc.go                          # 包文档
-//	├── kv_cache_types.go               # KVCacheIdentity（provider 侧缓存身份）
-//	├── kv_cache_metadata.go            # env 键 + LineageSession 窄接口 + 7 函数
-//	├── kv_cache_config.go              # KVCacheAffinityConfig + 5 常量 + 超时解析
-//	└── hook.go                         # KVCacheModelCallHook（ReAct 钩子，10.3.30 补）
+//	├── doc.go               # 包文档
+//	├── kv_cache_types.go    # KVCacheIdentity（provider 侧缓存身份）
+//	├── kv_cache_metadata.go # env 键 + LineageSession 窄接口 + 7 函数
+//	├── kv_cache_config.go   # KVCacheAffinityConfig + 5 常量 + 超时解析
+//	└── hook.go              # KVCacheModelCallHook（ReAct 钩子，10.3.30 补）
 //
 // 对应 Python 代码：openjiuwen/core/kv_cache/{kv_cache_types,kv_cache_metadata,
 //

@@ -7,8 +7,8 @@
 // 文件目录：
 //
 //	language/
-//	├── doc.go           # 包文档
-//	└── language.go     # cn/en 归一 + 输出语言指令 + 标题 fallback（language.py）
+//	├── doc.go      # 包文档
+//	└── language.go # cn/en 归一 + 输出语言指令 + 标题 fallback（language.py）
 //
 // 对应 Python 代码：openjiuwen/symphony/orchestration/language.py
 package language

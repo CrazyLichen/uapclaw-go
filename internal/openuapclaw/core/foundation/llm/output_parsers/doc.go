@@ -30,10 +30,10 @@
 // 文件目录：
 //
 //	output_parsers/
-//	├── doc.go                   # 包文档
-//	├── output_parser.go         # 重新导出类型 + 辅助函数
-//	├── json_output_parser.go    # JsonOutputParser
-//	├── markdown_types.go        # MarkdownElementType/MarkdownElement/MarkdownContent
+//	├── doc.go                    # 包文档
+//	├── output_parser.go          # 重新导出类型 + 辅助函数
+//	├── json_output_parser.go     # JsonOutputParser
+//	├── markdown_types.go         # MarkdownElementType/MarkdownElement/MarkdownContent
 //	└── markdown_output_parser.go # MarkdownOutputParser
 //
 // 对应 Python 代码：

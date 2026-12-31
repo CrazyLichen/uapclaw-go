@@ -9,7 +9,7 @@
 // 文件目录：
 //
 //	mcp/
-//	└── server.go         # stdio MCP server（BuildServer / operator 工具集 / member TeamTool 投影）
+//	└── server.go # stdio MCP server（BuildServer / operator 工具集 / member TeamTool 投影）
 //
 // 对应 Python 代码：openjiuwen/agent_teams/mcp/server.py（308 行）
 package mcp

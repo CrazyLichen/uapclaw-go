@@ -6,7 +6,8 @@
 //
 //	interfaces/
 //	├── doc.go           # 包文档
-//	└── deep_agent.go    # DeepAgentInterface + LoopCoordinatorInterface
+//	├── deep_agent.go    # DeepAgentInterface + LoopCoordinatorInterface
+//	└── team_identity.go # 团队成员观测身份承载（22.3 W3）
 //
 // 对应 Python 代码：openjiuwen/harness/deep_agent.py
 package interfaces

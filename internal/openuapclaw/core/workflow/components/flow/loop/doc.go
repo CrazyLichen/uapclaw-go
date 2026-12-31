@@ -11,6 +11,6 @@
 // 文件目录：
 //
 //	loop/
-//	├── doc.go        # 包文档
-//	└── loop_comp.go  # 全部循环组件（Python loop_comp.py 489 行一比一单文件）
+//	├── doc.go       # 包文档
+//	└── loop_comp.go # 全部循环组件（Python loop_comp.py 489 行一比一单文件）
 package loop

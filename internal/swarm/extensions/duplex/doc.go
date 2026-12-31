@@ -10,19 +10,19 @@
 //
 //	duplex/
 //	├── doc.go                  # 包文档
-//	├── settings.go            # 配置持久化与密钥打码（settings.py）
-//	├── video_files.go         # 文件资源归一（video_files.py）
-//	├── connection_check.go    # 连通性探测（connection_check.py）
-//	├── extension.go           # video-duplex 插件装配（extension.py）
-//	├── video_voice.go         # ASR/TTS 适配（video_voice.py）
-//	├── video_search.go        # 核心 Agent 执行与搜索任务（video_search.py）
-//	├── qwen_omni_tools.go     # vLLM-Omni 工具协议（qwen_omni_tools.py）
-//	├── qwen_omni_gateway.go  # vLLM-Omni WS 代理（qwen_omni_gateway.py）
-//	├── joyai_provider.go      # JoyAI 实时 provider（joyai_provider.py）
-//	├── video_live.go          # 实时 RPC 编排与遥测（video_live.py）
-//	├── task_adapter.go        # Agent 执行器适配（task_adapter.py）
+//	├── settings.go             # 配置持久化与密钥打码（settings.py）
+//	├── video_files.go          # 文件资源归一（video_files.py）
+//	├── connection_check.go     # 连通性探测（connection_check.py）
+//	├── extension.go            # video-duplex 插件装配（extension.py）
+//	├── video_voice.go          # ASR/TTS 适配（video_voice.py）
+//	├── video_search.go         # 核心 Agent 执行与搜索任务（video_search.py）
+//	├── qwen_omni_tools.go      # vLLM-Omni 工具协议（qwen_omni_tools.py）
+//	├── qwen_omni_gateway.go    # vLLM-Omni WS 代理（qwen_omni_gateway.py）
+//	├── joyai_provider.go       # JoyAI 实时 provider（joyai_provider.py）
+//	├── video_live.go           # 实时 RPC 编排与遥测（video_live.py）
+//	├── task_adapter.go         # Agent 执行器适配（task_adapter.py）
 //	├── conversation_context.go # 会话上下文同步（conversation_context.py）
-//	└── tasks/                # 持久任务管理（backend/tasks/ + bridge.py）
+//	└── tasks/                  # 持久任务管理（backend/tasks/ + bridge.py）
 //
 // 对应 Python 代码：jiuwenswarm/extensions/video_duplex/
 // （tasks/bridge.go 对应 gateway/extensions/video_duplex/backend/tasks/bridge.py，

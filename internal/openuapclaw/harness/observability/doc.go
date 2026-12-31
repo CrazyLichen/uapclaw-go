@@ -11,13 +11,14 @@
 // 文件目录：
 //
 //	harnessobservability/
-//	├── rail.go           # agent/tool span 装饰与作用域承载
-//	├── rail_helpers.go   # span 错误记录与 tool span 栈操作助手
-//	├── observability_config.go # agent/team 共享观测 SDK 配置装配
-//	├── run_span.go       # run span 构建/开关（BuildRunSpanName/OpenAgentRunSpan 等）
-//	├── span_context.go   # run 根 span 的注册/注销/解析（会话级上下文）
-//	├── subagent.go       # 子 agent 观测接线
-//	└── setup.go         # provider 引用计数生命周期（Acquire/Release）
+//	├── rail.go                    # agent/tool span 装饰与作用域承载
+//	├── rail_helpers.go            # span 错误记录与 tool span 栈操作助手
+//	├── observability_config.go    # agent/team 共享观测 SDK 配置装配
+//	├── run_span.go                # run span 构建/开关（BuildRunSpanName/OpenAgentRunSpan 等）
+//	├── span_context.go            # run 根 span 的注册/注销/解析（会话级上下文）
+//	├── subagent.go                # 子 agent 观测接线
+//	├── setup.go                   # provider 引用计数生命周期（Acquire/Release）
+//	└── sync_trajectory_runtime.go # Python: jiuwenswarm/observability/runtime.py 全量。22.7 归档 v2 批接通
 //
 // 对应 Python 代码：
 //

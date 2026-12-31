@@ -29,8 +29,8 @@
 // 文件目录：
 //
 //	cwd/
-//	├── doc.go           # 包文档
-//	└── cwd.go           # CwdState 数据容器 + 模块级唯一读取入口
+//	├── doc.go # 包文档
+//	└── cwd.go # CwdState 数据容器 + 模块级唯一读取入口
 //
 // 对应 Python 代码：openjiuwen/core/sys_operation/cwd.py
 package cwd

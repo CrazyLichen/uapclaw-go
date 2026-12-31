@@ -11,8 +11,8 @@
 // 文件目录：
 //
 //	buildctx/
-//	├── doc.go      # 包文档
-//	└── context.go  # SwarmBuildContext 平台子类 + seed 往返 + heartbeat 单槽
+//	├── doc.go     # 包文档
+//	└── context.go # SwarmBuildContext 平台子类 + seed 往返 + heartbeat 单槽
 //
 // 对应 Python 代码：jiuwenswarm/agents/swarm/
 package buildctx

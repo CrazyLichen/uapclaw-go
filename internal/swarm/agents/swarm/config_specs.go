@@ -545,7 +545,7 @@ func isDesignMode(mode string) bool {
 	return schema.CanonicalizeMode(mode) == "team.design"
 }
 
-// organizationUIEnabled Python: (config.get("experimental") or {}).get("team_organization_ui_enabled", False)
+// organizationUIEnabled 判断是否开启团队组织界面开关。
 func organizationUIEnabled(configMap map[string]any) bool {
 	return configSection(configMap, "experimental")["team_organization_ui_enabled"] == true
 }

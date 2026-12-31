@@ -1438,7 +1438,7 @@ func resolveUserPath(path string) (string, error) {
 	return abs, nil
 }
 
-// mapSliceToAny []map[string]any → []any
+// mapSliceToAny 把字典切片转成任意值切片。
 func mapSliceToAny(in []map[string]any) []any {
 	out := make([]any, len(in))
 	for i, m := range in {

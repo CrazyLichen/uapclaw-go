@@ -4,8 +4,8 @@ package rsi
 // 对应 Python：jiuwenswarm/agents/harness/common/rsi/harness_activation.py
 // resolve_native_harness_baseline（157-166）+ harness_config.yaml 包内资产。
 //
-// Python 直接返回包目录内的 harness_config.yaml 路径；Go 二进制内资产经
-// go:embed 承载，首次解析时落到工作区稳定路径后再交给物化器复制进任务目录。
+// Python 直接返回包目录内的 harness_config.yaml 路径；Go 二进制内资产
+// 用嵌入指令承载，首次解析时落到工作区稳定路径后再交给物化器复制进任务目录。
 
 import (
 	_ "embed"

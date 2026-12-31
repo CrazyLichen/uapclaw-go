@@ -198,7 +198,7 @@ type arkResponsesHTTPClient struct {
 	config *ArkBackgroundConfig
 }
 
-// ResponsesCreate POST {base_url}/responses。
+// ResponsesCreate 向 {base_url}/responses 发起一次请求。
 func (c *arkResponsesHTTPClient) ResponsesCreate(ctx context.Context, request map[string]any) (map[string]any, error) {
 	endpoint := strings.TrimRight(c.config.BaseURL, "/") + "/responses"
 	body, err := json.Marshal(request)

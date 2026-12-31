@@ -10,8 +10,8 @@
 // 文件目录：
 //
 //	http/
-//	├── doc.go                       # 包文档
-//	└── http_request_component.go   # 枚举/配置/执行体/组件
+//	├── doc.go                    # 包文档
+//	└── http_request_component.go # 枚举/配置/执行体/组件
 //
 // 对应 Python 代码：openjiuwen/core/workflow/components/tool/http/
 package http

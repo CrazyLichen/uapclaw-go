@@ -5,8 +5,8 @@
 // 文件目录：
 //
 //	search/
-//	├── doc.go               # 包文档
-//	└── search_manager.go    # SearchManager 搜索路由器
+//	├── doc.go            # 包文档
+//	└── search_manager.go # SearchManager 搜索路由器
 //
 // 对应 Python 代码：
 //

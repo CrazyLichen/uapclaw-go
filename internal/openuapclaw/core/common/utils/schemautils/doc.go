@@ -7,7 +7,7 @@
 // 文件目录：
 //
 //	schemautils/
-//	└── schema_utils.go   # SchemaUtils 校验/格式化/类型转换工具类
+//	└── schema_utils.go # SchemaUtils 校验/格式化/类型转换工具类
 //
 // 对应 Python 代码：openjiuwen/core/common/utils/schema_utils.py（SchemaUtils）
 package schemautils

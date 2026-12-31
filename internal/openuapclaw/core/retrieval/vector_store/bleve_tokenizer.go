@@ -147,6 +147,7 @@ func gseAnalyzerConstructor(_ map[string]interface{}, _ *registry.Cache) (analys
 	}, nil
 }
 
+// init 初始化本包的查找表与默认值。
 func init() {
 	_ = registry.RegisterTokenizer(bleveGseTokenizer, gseTokenizerConstructor)
 	_ = registry.RegisterAnalyzer(bleveGseTokenizer, gseAnalyzerConstructor)

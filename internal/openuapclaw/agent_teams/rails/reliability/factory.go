@@ -62,7 +62,7 @@ type BuildComponentsDeps struct {
 // nopReporter 无上报缝（messager 缺失时兜底）。
 type nopReporter struct{}
 
-// Report no-op。
+// Report 上报方法（空实现，不做任何事）。
 func (nopReporter) Report(context.Context, *core.Anomaly) {}
 
 // ──────────────────────────── 导出函数 ────────────────────────────

@@ -8,8 +8,8 @@
 // 文件目录：
 //
 //	manifest/
-//	├── doc.go                # 包文档
-//	└── builtin_elements.go  # 内置元素常量 + 构造注册段（builtin_elements.py 1:1）
+//	├── doc.go              # 包文档
+//	└── builtin_elements.go # 内置元素常量 + 构造注册段（builtin_elements.py 1:1）
 //
 // 对应 Python 代码：openjiuwen/harness/manifest/builtin_elements.py
 package manifest

@@ -8,8 +8,8 @@
 // 文件目录：
 //
 //	rsi/
-//	├── doc.go            # 包文档
-//	└── rsi_handlers.go  # AgentServerHandlers 分发 + 推送发送
+//	├── doc.go          # 包文档
+//	└── rsi_handlers.go # AgentServerHandlers 分发 + 推送发送
 //
 // 对应 Python 代码：jiuwenswarm/server/rsi/rsi_handlers.py（322 行）+ __init__.py
 package rsi

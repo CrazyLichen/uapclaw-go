@@ -10,12 +10,12 @@
 // 文件目录：
 //
 //	codebuddy/
-//	├── doc.go        # 包文档
-//	├── config.go     # CodebuddyConfig 与 FromMapping 校验
-//	├── transport.go   # Transport 缝 + 默认子进程实现 + 线帧类型
-//	├── mapping.go     # CLI 帧 → harness_protocol 事件映射
-//	├── harness.go     # CodebuddyHarness（providerHooks 实现）
-//	└── provider.go   # CodebuddyProvider + init 注册
+//	├── doc.go       # 包文档
+//	├── config.go    # CodebuddyConfig 与 FromMapping 校验
+//	├── transport.go # Transport 缝 + 默认子进程实现 + 线帧类型
+//	├── mapping.go   # CLI 帧 → harness_protocol 事件映射
+//	├── harness.go   # CodebuddyHarness（providerHooks 实现）
+//	└── provider.go  # CodebuddyProvider + init 注册
 //
 // 对应 Python 代码：无（Go 侧新增）；形态参考 harness_providers/dsh/。
 package codebuddy

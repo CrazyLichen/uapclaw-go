@@ -7,16 +7,16 @@
 // 文件目录：
 //
 //	mem_model/
-//	├── doc.go                          # 包文档
-//	├── memory_unit.go                  # 记忆数据模型（MemoryType/OperationType/FragmentMemoryUnit 等）
-//	├── db_model.go                     # 数据库模型（UserMessage、ScopeUserMapping、MemoryMeta）+ CreateTables
-//	├── sql_db_store.go                 # SqlDbStore 通用 SQL CRUD 层
-//	├── sql_message_store.go            # SqlMessageStore 消息存储实现
-//	├── message_manager.go              # MessageManager 消息管理器
-//	├── scope_user_mapping_manager.go   # ScopeUserMappingManager 作用域用户映射管理器
-//	├── data_id_manager.go              # DataIdManager 唯一 ID 生成器
-//	├── user_mem_store.go               # UserMemStore KV 记忆 CRUD
-//	└── semantic_store.go               # SemanticStore 向量语义检索
+//	├── doc.go                        # 包文档
+//	├── memory_unit.go                # 记忆数据模型（MemoryType/OperationType/FragmentMemoryUnit 等）
+//	├── db_model.go                   # 数据库模型（UserMessage、ScopeUserMapping、MemoryMeta）+ CreateTables
+//	├── sql_db_store.go               # SqlDbStore 通用 SQL CRUD 层
+//	├── sql_message_store.go          # SqlMessageStore 消息存储实现
+//	├── message_manager.go            # MessageManager 消息管理器
+//	├── scope_user_mapping_manager.go # ScopeUserMappingManager 作用域用户映射管理器
+//	├── data_id_manager.go            # DataIdManager 唯一 ID 生成器
+//	├── user_mem_store.go             # UserMemStore KV 记忆 CRUD
+//	└── semantic_store.go             # SemanticStore 向量语义检索
 //
 // 对应 Python 代码：
 //

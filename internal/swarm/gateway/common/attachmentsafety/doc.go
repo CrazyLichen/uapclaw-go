@@ -7,8 +7,8 @@
 // 文件目录：
 //
 //	attachmentsafety/
-//	├── doc.go                  # 包文档
-//	├── attachment_safety.go    # 消毒/截断/黑名单/data-uri/图片 MIME 助手
+//	├── doc.go                    # 包文档
+//	├── attachment_safety.go      # 消毒/截断/黑名单/data-uri/图片 MIME 助手
 //	└── attachment_safety_test.go # 边界用例
 //
 // 对应 Python 代码：gateway/common/attachment_safety.py

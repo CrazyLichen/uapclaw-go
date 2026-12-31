@@ -6,23 +6,23 @@
 // 文件目录：
 //
 //	worktree/
-//	├── doc.go           # 包文档
-//	├── models.go        # 核心数据结构与枚举定义
-//	├── slug.go          # Slug 校验 + 分支名/路径生成
-//	├── events.go        # harness 层事件类型 + WorktreeEventHandler
-//	├── session.go       # WorktreeSessionState（context.Value 指针模式）
-//	├── git.go           # Git 命令同步封装
-//	├── lock.go         # repo_lock 仓库锁（进程内 + 跨进程双层，Python lock.py）
-//	├── flock_unix.go   # flock 跨进程锁 POSIX 侧（build tag !windows）
+//	├── doc.go               # 包文档
+//	├── models.go            # 核心数据结构与枚举定义
+//	├── slug.go              # Slug 校验 + 分支名/路径生成
+//	├── events.go            # harness 层事件类型 + WorktreeEventHandler
+//	├── session.go           # WorktreeSessionState（context.Value 指针模式）
+//	├── git.go               # Git 命令同步封装
+//	├── lock.go              # repo_lock 仓库锁（进程内 + 跨进程双层，Python lock.py）
+//	├── flock_unix.go        # flock 跨进程锁 POSIX 侧（build tag !windows）
 //	├── flock_windows.go# flock 跨进程锁 Windows 侧（LockFileEx）
-//	├── filetime_unix.go   # 源文件 atime 读取（Unix）
+//	├── filetime_unix.go     # 源文件 atime 读取（Unix）
 //	├── filetime_windows.go# 源文件 atime 读取（Windows）
-//	├── backend.go       # WorktreeBackend 接口 + GitBackend + 注册表
-//	├── manager.go       # WorktreeManager 核心逻辑
-//	├── notice.go        # BuildWorktreeNotice 上下文提示
-//	├── cleanup.go       # CleanupStaleWorktrees 过期清理
-//	├── tools.go         # worktreeToolBase + Enter/ExitWorktreeTool
-//	└── rails.go         # WorktreeRail + WorktreeLifecycleRail + AutoSetupRail + DiffSummaryRail
+//	├── backend.go           # WorktreeBackend 接口 + GitBackend + 注册表
+//	├── manager.go           # WorktreeManager 核心逻辑
+//	├── notice.go            # BuildWorktreeNotice 上下文提示
+//	├── cleanup.go           # CleanupStaleWorktrees 过期清理
+//	├── tools.go             # worktreeToolBase + Enter/ExitWorktreeTool
+//	└── rails.go             # WorktreeRail + WorktreeLifecycleRail + AutoSetupRail + DiffSummaryRail
 //
 // 对应 Python 代码：openjiuwen/harness/tools/worktree/
 package worktree

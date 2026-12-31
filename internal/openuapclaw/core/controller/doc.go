@@ -16,13 +16,13 @@
 // 文件目录：
 //
 //	controller/
-//	├── doc.go           # 包文档
-//	├── interface.go     # ControllerInterface 接口
-//	├── controller.go    # Controller 主结构体
-//	├── config/          # 控制器配置
+//	├── doc.go               # 包文档
+//	├── interface.go         # ControllerInterface 接口
+//	├── controller.go        # Controller 主结构体
+//	├── config/              # 控制器配置
 //	│   ├── doc.go
 //	│   └── controller_config.go
-//	├── modules/         # 核心子模块
+//	├── modules/             # 核心子模块
 //	│   ├── doc.go
 //	│   ├── event_handler.go
 //	│   ├── event_queue.go
@@ -31,7 +31,7 @@
 //	│   ├── task_executor.go
 //	│   ├── task_manager.go
 //	│   └── task_scheduler.go
-//	└── schema/          # 公共类型定义
+//	└── schema/              # 公共类型定义
 //	    ├── doc.go
 //	    ├── controller_output.go
 //	    ├── dataframe.go

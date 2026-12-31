@@ -6,8 +6,8 @@
 // 文件目录：
 //
 //	llm_resilience/
-//	├── doc.go                # 包文档
-//	└── llm_resilience.go     # LLMInvokePolicy + InvokeTextWithRetry + 辅助函数
+//	├── doc.go            # 包文档
+//	└── llm_resilience.go # LLMInvokePolicy + InvokeTextWithRetry + 辅助函数
 //
 // 对应 Python 代码：openjiuwen/agent_evolving/optimizer/llm_resilience.py
 package llm_resilience

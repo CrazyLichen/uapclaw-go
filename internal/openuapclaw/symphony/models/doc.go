@@ -8,15 +8,15 @@
 // 文件目录：
 //
 //	models/
-//	├── doc.go              # 包文档
-//	├── base.go            # SymphonyModel 基座语义：NonEmptyString/公共字段脱敏分派（_base.py 41 行）
-//	├── redaction.go        # 敏感信息脱敏助手：名单/归一化/递归 JSON 脱敏（_redaction.py 151 行）
-//	├── message_trace.go    # MessageTraceCall 与指纹身份协议（_message_trace.py 146 行）
-//	├── normalization.go    # 归一化契约（normalization.py 49 行）
-//	├── capability.go       # 能力清单契约：CapabilityIO/SemanticProfile/Descriptor/SourceSnapshot（capability.py 92 行）
-//	├── evaluation.go       # 评估模型：4 枚举 + 12 模型类（evaluation.py 278 行）
-//	├── fingerprint.go      # 能力指纹模型（fingerprint.py 198 行）
-//	└── graph_mutation.go   # 图谱变更结果契约（D-16-1-a：Python 位于 orchestration/contracts.py:43）
+//	├── doc.go            # 包文档
+//	├── base.go           # SymphonyModel 基座语义：NonEmptyString/公共字段脱敏分派（_base.py 41 行）
+//	├── redaction.go      # 敏感信息脱敏助手：名单/归一化/递归 JSON 脱敏（_redaction.py 151 行）
+//	├── message_trace.go  # MessageTraceCall 与指纹身份协议（_message_trace.py 146 行）
+//	├── normalization.go  # 归一化契约（normalization.py 49 行）
+//	├── capability.go     # 能力清单契约：CapabilityIO/SemanticProfile/Descriptor/SourceSnapshot（capability.py 92 行）
+//	├── evaluation.go     # 评估模型：4 枚举 + 12 模型类（evaluation.py 278 行）
+//	├── fingerprint.go    # 能力指纹模型（fingerprint.py 198 行）
+//	└── graph_mutation.go # 图谱变更结果契约（D-16-1-a：Python 位于 orchestration/contracts.py:43）
 //
 // 对应 Python 代码：openjiuwen/symphony/models/
 package models

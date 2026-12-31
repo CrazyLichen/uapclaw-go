@@ -13,7 +13,7 @@
 //	├── doc.go           # 包文档
 //	├── token_tracker.go # TokenTrackingRail（token 用量累计）
 //	├── tool_tracker.go  # ToolTrackingRail（工具调用/结果展示块）
-//	└── tracker_test.go # 两 rail 的单元测试
+//	└── tracker_test.go  # 两 rail 的单元测试
 //
 // 对应 Python 代码：openjiuwen/harness/cli/rails/
 // （token_tracker.py 61 行、tool_tracker.py 145 行、__init__.py 13 行）

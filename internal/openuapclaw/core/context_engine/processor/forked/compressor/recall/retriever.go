@@ -652,7 +652,7 @@ func chunkIDOf(entry map[string]any) string {
 	return entryStr(entry, "chunk_id")
 }
 
-// toChunkList any → []map[string]any
+// toChunkList 把任意值转成文档块列表。
 func toChunkList(v any) []map[string]any {
 	switch t := v.(type) {
 	case []map[string]any:

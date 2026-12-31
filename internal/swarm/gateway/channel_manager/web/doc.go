@@ -13,20 +13,23 @@
 // 文件目录：
 //
 //	web/
-//	├── doc.go              # 包文档
-//	├── web_connect.go      # WebChannel 核心（WS 服务端 + 连接管理 + 两层消息架构）
-//	├── app_web_handlers.go # 全部 RPC handler + 注册 + 配置写入 + 内存采集
-//	├── web_lifecycle_handlers.go # lifecycle WS 注册面（6 方法转发 + 事件派生 + watch 补投递）
-//	├── web_http_routes.go      # 27-A B2：/api/v1 CORE 路由 + envelope + 三分发通道（unary/stream/history）
+//	├── doc.go                          # 包文档
+//	├── web_connect.go                  # WebChannel 核心（WS 服务端 + 连接管理 + 两层消息架构）
+//	├── app_web_handlers.go             # 全部 RPC handler + 注册 + 配置写入 + 内存采集
+//	├── web_lifecycle_handlers.go       # lifecycle WS 注册面（6 方法转发 + 事件派生 + watch 补投递）
+//	├── web_http_routes.go              # 27-A B2：/api/v1 CORE 路由 + envelope + 三分发通道（unary/stream/history）
 //	├── web_handlers_trajectory_http.go # 22.7：/api/trajectory 八条 GET 读路由 + origin 门 + blob 重组 + zip 导出
 //	├── web_handlers_diagnosis_http.go  # 22.9：diagnosis.* 六条代理路由（origin 门 + body 绑定 + 错误状态映射）
-//	├── http_routes_mapped.go   # 27-A B2：mapped 路由表全量（130 行）+ catalog + 校验
-//	├── web_http_dispatch.go    # 27-A B2：HTTP 分发面（回环信任边界 + Message 构造）
-//	├── web_http_timeouts.go    # 27-A B2：五档超时 env 函数
-//	├── web_outbound_http.go    # 27-A B2：outbound 三符号（JSON/SSE outbound + bind_http_session）
+//	├── http_routes_mapped.go           # 27-A B2：mapped 路由表全量（130 行）+ catalog + 校验
+//	├── web_http_dispatch.go            # 27-A B2：HTTP 分发面（回环信任边界 + Message 构造）
+//	├── web_http_timeouts.go            # 27-A B2：五档超时 env 函数
+//	├── web_outbound_http.go            # 27-A B2：outbound 三符号（JSON/SSE outbound + bind_http_session）
 //	├── web_delivery_registry.go# 27-A B2：请求级 outbound 注册表（B3 前置）
-//	├── web_invoke.go           # 27-A B2：dispatch_web_request 共享入站管线
+//	├── web_invoke.go                   # 27-A B2：dispatch_web_request 共享入站管线
 //	├── container_file_http_download.go # 27-A B2：verified-asset 下载半区（E2A 分块 + HEAD/Range/416）
+//	├── web_handlers_kb_file.go         # ──────────────────────────── 导出函数 ────────────────────────────
+//	├── web_handlers_media.go           # ──────────────────────────── 常量 ────────────────────────────
+//	└── web_handlers_rsi_artifact.go    # rsi.artifact 三代理：把 web 通道的 rsi.artifact.* 一元请求经 E2A 原样转发给
 //
 // 对应 Python 代码：jiuwenswarm/gateway/channel_manager/web/
 // （前端源码与静态/文件服务在 channels/web，对齐 Python channels/web/）

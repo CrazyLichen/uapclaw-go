@@ -13,11 +13,11 @@
 // 文件目录：
 //
 //	condition/
-//	├── doc.go           # 包文档
-//	├── condition.go     # Condition 接口 + BaseCondition + FuncCondition + AlwaysTrue
-//	├── expression.go    # ExpressionCondition + convertCondition + parser + evaluator
-//	├── array.go         # ArrayCondition/ArrayConditionInSession（array.py 一比一）
-//	└── number.go        # NumberCondition/NumberConditionInSession（number.py 一比一）
+//	├── doc.go        # 包文档
+//	├── condition.go  # Condition 接口 + BaseCondition + FuncCondition + AlwaysTrue
+//	├── expression.go # ExpressionCondition + convertCondition + parser + evaluator
+//	├── array.go      # ArrayCondition/ArrayConditionInSession（array.py 一比一）
+//	└── number.go     # NumberCondition/NumberConditionInSession（number.py 一比一）
 //
 // 对应 Python 代码：openjiuwen/core/workflow/components/condition/
 package condition

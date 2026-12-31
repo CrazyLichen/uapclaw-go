@@ -8,10 +8,10 @@
 // 文件目录：
 //
 //	tool_discovery/
-//	├── doc.go          # 包文档
-//	├── bm25.go         # BM25ToolIndex：工具 schema 的 BM25 索引与指纹
-//	├── tool_search.go  # ToolSearchTool 延迟工具搜索元工具
-//	└── tool_call.go    # ToolCallTool 延迟工具执行包装器
+//	├── doc.go         # 包文档
+//	├── bm25.go        # BM25ToolIndex：工具 schema 的 BM25 索引与指纹
+//	├── tool_search.go # ToolSearchTool 延迟工具搜索元工具
+//	└── tool_call.go   # ToolCallTool 延迟工具执行包装器
 //
 // 对应 Python 代码：openjiuwen/harness/tools/tool_discovery/
 package tool_discovery

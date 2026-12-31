@@ -8,11 +8,11 @@
 // 文件目录：
 //
 //	scanners/
-//	├── doc.go        # 包文档
-//	├── scanners.go   # 工厂（normalize_item_type/get_scanner_class/create_scanner）
-//	├── base.go       # ScannedItem/BaseScanner
-//	├── skill.go      # SkillScanner
-//	└── plugin.go    # PluginScanner
+//	├── doc.go      # 包文档
+//	├── scanners.go # 工厂（normalize_item_type/get_scanner_class/create_scanner）
+//	├── base.go     # ScannedItem/BaseScanner
+//	├── skill.go    # SkillScanner
+//	└── plugin.go   # PluginScanner
 //
 // 对应 Python 代码：openjiuwen/symphony/retrieval/build/scanners/
 package scanners

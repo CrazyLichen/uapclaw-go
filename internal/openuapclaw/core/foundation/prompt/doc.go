@@ -43,13 +43,13 @@
 // 文件目录：
 //
 //	prompt/
-//	├── doc.go              # 包文档
-//	├── variable.go         # Variable 接口 + baseVariable
+//	├── doc.go               # 包文档
+//	├── variable.go          # Variable 接口 + baseVariable
 //	├── textable_variable.go # TextableVariable
 //	├── dictable_variable.go # DictableVariable
-//	├── reflect_helper.go   # 反射辅助函数（嵌套属性解析）
-//	├── assembler.go        # PromptAssembler
-//	└── template.go         # PromptTemplate
+//	├── reflect_helper.go    # 反射辅助函数（嵌套属性解析）
+//	├── assembler.go         # PromptAssembler
+//	└── template.go          # PromptTemplate
 //
 // 对应 Python 代码：
 //

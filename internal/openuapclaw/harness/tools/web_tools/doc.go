@@ -8,16 +8,16 @@
 // 文件目录：
 //
 //	web_tools/
-//	├── doc.go              # 包文档
-//	├── env.go              # 环境变量常量与读取函数
-//	├── http_client.go      # HTTP 客户端封装（代理、重试、超时、SSL）
-//	├── html_parser.go      # HTML 解析封装（goquery 选择器、正文提取、标签清理）
-//	├── helpers.go          # 共享辅助函数（CJK 检测、URL 解码、评分、查询词提取等）
-//	├── debug.go            # 调试输出逻辑（环境变量控制、JSON 转储）
-//	├── free_search.go      # WebFreeSearchTool + DDG/Bing 搜索逻辑
-//	├── paid_search.go      # WebPaidSearchTool + 4 个付费 provider
-//	├── fetch_webpage.go    # WebFetchWebpageTool + HTML 正文提取
-//	└── create.go           # CreateWebTools 工厂函数
+//	├── doc.go           # 包文档
+//	├── env.go           # 环境变量常量与读取函数
+//	├── http_client.go   # HTTP 客户端封装（代理、重试、超时、SSL）
+//	├── html_parser.go   # HTML 解析封装（goquery 选择器、正文提取、标签清理）
+//	├── helpers.go       # 共享辅助函数（CJK 检测、URL 解码、评分、查询词提取等）
+//	├── debug.go         # 调试输出逻辑（环境变量控制、JSON 转储）
+//	├── free_search.go   # WebFreeSearchTool + DDG/Bing 搜索逻辑
+//	├── paid_search.go   # WebPaidSearchTool + 4 个付费 provider
+//	├── fetch_webpage.go # WebFetchWebpageTool + HTML 正文提取
+//	└── create.go        # CreateWebTools 工厂函数
 //
 // 对应 Python 代码：openjiuwen/harness/tools/web_tools.py
 package web_tools

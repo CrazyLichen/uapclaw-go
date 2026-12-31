@@ -235,7 +235,7 @@ func broadcastResult(attempted, succeeded int, failed []map[string]string) map[s
 	return map[string]any{"attempted": attempted, "succeeded": succeeded, "failed": failed}
 }
 
-// strOf any → string。
+// strOf 把任意值转成字符串，空值返回空串。
 func strOf(v any) string {
 	if s, ok := v.(string); ok {
 		return s
@@ -243,7 +243,7 @@ func strOf(v any) string {
 	return ""
 }
 
-// intOf any → int。
+// intOf 把任意值转成整数。
 func intOf(v any) int {
 	if n, ok := v.(int); ok {
 		return n

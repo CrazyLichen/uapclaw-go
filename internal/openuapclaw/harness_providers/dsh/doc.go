@@ -9,12 +9,12 @@
 // 文件目录：
 //
 //	dsh/
-//	├── doc.go           # 包文档
-//	├── config.go       # DshHarnessConfig 构造与校验（含 skills 接线）
-//	├── harness.go       # DshHarness：providerHooks 实现 + SDK 缝
-//	├── mapping.go       # DshTurnAccumulator：SDK 通知 → 协议事件
-//	├── composition.go   # mcpConfigs + writeOverlay（Cordis patch）
-//	└── provider.go     # DshHarnessProvider 工厂 + ModelConfig
+//	├── doc.go         # 包文档
+//	├── config.go      # DshHarnessConfig 构造与校验（含 skills 接线）
+//	├── harness.go     # DshHarness：providerHooks 实现 + SDK 缝
+//	├── mapping.go     # DshTurnAccumulator：SDK 通知 → 协议事件
+//	├── composition.go # mcpConfigs + writeOverlay（Cordis patch）
+//	└── provider.go    # DshHarnessProvider 工厂 + ModelConfig
 //
 // 对应 Python 代码：openjiuwen/harness_providers/dsh/
 package dsh

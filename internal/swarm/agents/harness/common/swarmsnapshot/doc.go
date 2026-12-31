@@ -3,7 +3,7 @@
 // 文件目录：
 //
 //	swarmsnapshot/
-//	├── doc.go       # 包文档
+//	├── doc.go      # 包文档
 //	└── snapshot.go # Snapshot 具体类型（跨包载荷）
 //
 // 对应 Python 代码：jiuwenswarm/agents/swarm/providers/evolution_rails.py

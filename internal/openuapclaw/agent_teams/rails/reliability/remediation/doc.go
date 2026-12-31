@@ -6,10 +6,10 @@
 // 文件目录：
 //
 //	remediation/
-//	├── doc.go      # 包文档
-//	├── action.go   # RemediationAction 动作枚举
-//	├── policy.go   # RemediationPolicy 严重度→动作映射
-//	└── local.go   # LocalAutoRemediator 强度预算限流的自纠偏
+//	├── doc.go    # 包文档
+//	├── action.go # RemediationAction 动作枚举
+//	├── policy.go # RemediationPolicy 严重度→动作映射
+//	└── local.go  # LocalAutoRemediator 强度预算限流的自纠偏
 //
 // 对应 Python 代码：openjiuwen/agent_teams/reliability/remediation/
 package remediation

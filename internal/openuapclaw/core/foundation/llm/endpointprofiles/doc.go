@@ -8,8 +8,8 @@
 // 文件目录：
 //
 //	endpointprofiles/
-//	├── doc.go       # 包文档
-//	└── profiles.go  # 17 个 EndpointProfile + 14 条别名 + NormalizeModelClientConfig
+//	├── doc.go      # 包文档
+//	└── profiles.go # 17 个 EndpointProfile + 14 条别名 + NormalizeModelClientConfig
 //
 // 对应 Python 代码：openjiuwen/core/foundation/llm/utils/endpoint_profiles.py
 package endpointprofiles

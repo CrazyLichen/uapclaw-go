@@ -1211,7 +1211,7 @@ func isPythonBool(value any) bool {
 	return ok
 }
 
-// orZero nil→0
+// orZero 空值返回 0。
 func orZero(value any) any {
 	if value == nil {
 		return 0

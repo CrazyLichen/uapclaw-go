@@ -8,8 +8,8 @@
 // 文件目录：
 //
 //	multi_dim/
-//	├── doc.go          # 包文档
-//	└── multi_dim.go    # MultiDimUpdater 实现
+//	├── doc.go       # 包文档
+//	└── multi_dim.go # MultiDimUpdater 实现
 //
 // 对应 Python 代码：openjiuwen/agent_evolving/updater/multi_dim.py
 package multi_dim

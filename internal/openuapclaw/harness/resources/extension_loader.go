@@ -505,7 +505,7 @@ func loadPluginManifestJSON(manifest string) (hschema.PluginSpec, error) {
 	return spec, nil
 }
 
-// loadPluginLegacyYAML legacy YAML → PluginSpec。
+// loadPluginLegacyYAML 读取旧版插件 YAML 清单。
 // Python: extension_loader.py:283-310 _load_plugin_legacy_yaml
 func loadPluginLegacyYAML(manifest string) (hschema.PluginSpec, error) {
 	payload, err := normalizeLegacyPluginYAML(manifest)
@@ -1960,7 +1960,7 @@ func toInt(value any) int {
 	}
 }
 
-// toBool any → bool。
+// toBool 把任意值转成布尔值。
 func toBool(value any) bool {
 	switch v := value.(type) {
 	case bool:
@@ -1972,7 +1972,7 @@ func toBool(value any) bool {
 	}
 }
 
-// stringList []any → []string。
+// stringList 把任意值列表转成字符串列表。
 func stringList(list []any) []string {
 	result := make([]string, 0, len(list))
 	for _, item := range list {
@@ -1981,7 +1981,7 @@ func stringList(list []any) []string {
 	return result
 }
 
-// stringMap map[string]any → map[string]string。
+// stringMap 把任意值字典转成字符串字典。
 func stringMap(source map[string]any) map[string]string {
 	result := map[string]string{}
 	for key, value := range source {

@@ -4,8 +4,8 @@
 // 文件目录：
 //
 //	vector_store/
-//	├── doc.go                      # 包文档
-//	└── memory_vector_store.go      # MemoryVectorStore 内存向量库
+//	├── doc.go                 # 包文档
+//	└── memory_vector_store.go # MemoryVectorStore 内存向量库
 //
 // 对应 Python 代码：openjiuwen/extensions/context_evolver/core/vector_store/
 package vector_store

@@ -251,7 +251,7 @@ func deploymentsJSON(deployments []map[string]any) string {
 	return string(b)
 }
 
-// kwargsJSON strategy_kwargs deterministic JSON。
+// kwargsJSON 把策略参数转成稳定的 JSON 文本。
 func kwargsJSON(kwargs map[string]any) string {
 	b, _ := json.Marshal(kwargs)
 	return string(b)

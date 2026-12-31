@@ -752,7 +752,7 @@ func asAnySlice(value any) []any {
 	return slice
 }
 
-// toAnySlice []string→[]any。
+// toAnySlice 把字符串切片转成任意值切片。
 func toAnySlice(items []string) []any {
 	result := make([]any, len(items))
 	for i, item := range items {
@@ -802,7 +802,7 @@ func pyFalsyStr(value any) bool {
 	return stringOrEmpty(value) == ""
 }
 
-// floatFromAnyOr any→float64（Python float(x or default)；None/""→default）。
+// floatFromAnyOr 把任意值转成浮点数，缺省时用默认值。
 func floatFromAnyOr(value any, defaultValue float64) float64 {
 	if value == nil || pyFalsyStr(value) {
 		return defaultValue

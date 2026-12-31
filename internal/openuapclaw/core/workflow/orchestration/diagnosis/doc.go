@@ -17,9 +17,9 @@
 // 根包文件目录：
 //
 //	diagnosis/
-//	├── doc.go                  # 包文档（域根：模块地图 + 子包索引）
-//	├── graph_assembly.go       # NewDiagnosisWorkflow 三节点图装配（31.9）
-//	└── graph_router.go        # 条件边 router（表驱动 + 缺位动作边界出口）
+//	├── doc.go            # 包文档（域根：模块地图 + 子包索引）
+//	├── graph_assembly.go # NewDiagnosisWorkflow 三节点图装配（31.9）
+//	└── graph_router.go   # 条件边 router（表驱动 + 缺位动作边界出口）
 //
 // 子包：
 //

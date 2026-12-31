@@ -295,7 +295,7 @@ func orDefault(v, fallback string) string {
 	return v
 }
 
-// channelOrDefault Python: channel_id or "default"（assembly.py:491）。
+// channelOrDefault 空渠道时返回默认渠道 "default"。
 func channelOrDefault(channelID string) string {
 	if strings.TrimSpace(channelID) == "" {
 		return "default"

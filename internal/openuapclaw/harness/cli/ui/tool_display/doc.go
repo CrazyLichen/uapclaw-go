@@ -12,7 +12,7 @@
 // 文件目录：
 //
 //	tool_display/
-//	├── doc.go                # 包文档
+//	├── doc.go               # 包文档
 //	├── tool_display.go      # GetDisplayName / FormatToolArgs / FormatToolResult / FormatWritePreview
 //	└── tool_display_test.go
 //

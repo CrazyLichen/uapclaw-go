@@ -5,6 +5,6 @@
 // 文件目录：
 //
 //	offloader/
-//	├── doc.go                  # 包文档
-//	└── message_offloader.go   # MessageSummaryOffloader（forked 版）
+//	├── doc.go               # 包文档
+//	└── message_offloader.go # MessageSummaryOffloader（forked 版）
 package offloader

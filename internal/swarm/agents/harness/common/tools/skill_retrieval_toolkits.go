@@ -916,7 +916,7 @@ func settingsAsDict(s discovery.DiscoverySettings) map[string]any {
 	}
 }
 
-// snapshotAsDict SkillPromptSnapshot → snake_case dict。
+// snapshotAsDict 把技能提示快照转成蛇形键名的字典。
 func snapshotAsDict(s discovery.SkillPromptSnapshot) map[string]any {
 	entries := make([]any, 0, len(s.Entries))
 	for _, e := range s.Entries {

@@ -5,8 +5,8 @@
 // 文件目录：
 //
 //	single_dim/
-//	├── doc.go           # 包文档
-//	└── single_dim.go    # SingleDimUpdater 实现
+//	├── doc.go        # 包文档
+//	└── single_dim.go # SingleDimUpdater 实现
 //
 // 对应 Python 代码：openjiuwen/agent_evolving/updater/single_dim.py
 package single_dim

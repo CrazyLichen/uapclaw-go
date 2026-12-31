@@ -20,8 +20,8 @@
 // 文件目录：
 //
 //	evolution/logic/
-//	├── doc.go              # 包文档
-//	└── helpers.go          # 3 结构体 + 常量/变量 + 18 导出函数 + 5 非导出函数
+//	├── doc.go     # 包文档
+//	└── helpers.go # 3 结构体 + 常量/变量 + 18 导出函数 + 5 非导出函数
 //
 // 对应 Python 代码：jiuwenswarm/server/runtime/agent_adapter/evolution_helpers.py
 package logic

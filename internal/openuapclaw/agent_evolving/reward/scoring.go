@@ -211,7 +211,7 @@ func mean(values []float64) float64 {
 	return sum / float64(len(values))
 }
 
-// toAnyMaps []map[string]any → []any。
+// toAnyMaps 把字典切片转成任意值列表。
 func toAnyMaps(claims []map[string]any) []any {
 	out := make([]any, 0, len(claims))
 	for _, c := range claims {

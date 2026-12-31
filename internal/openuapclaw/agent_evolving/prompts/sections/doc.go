@@ -13,9 +13,9 @@
 // 文件目录：
 //
 //	sections/
-//	├── doc.go                  # 包文档
-//	├── skill_creation.go       # 技能创建引导段（skill_creation.py 218 行 1:1）
-//	└── evolution.go            # 技能演进协议段（evolution.py 218 行 1:1）
+//	├── doc.go            # 包文档
+//	├── skill_creation.go # 技能创建引导段（skill_creation.py 218 行 1:1）
+//	└── evolution.go      # 技能演进协议段（evolution.py 218 行 1:1）
 //
 // 对应 Python 代码：openjiuwen/agent_evolving/prompts/sections/
 package sections

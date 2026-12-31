@@ -7,12 +7,13 @@
 // 文件目录：
 //
 //	agents/
-//	├── doc.go        # 包文档
-//	├── embed.go     # prompts/*.md go:embed
-//	├── factory.go   # 模型载入与 agent 工厂
-//	├── output.go    # 结构化输出解析与重试循环
-//	├── profiles.go  # 五类 agent 档案
-//	└── prompts/    # 提示词模板（逐字复制 Python agents/prompts/）
+//	├── doc.go      # 包文档
+//	├── embed.go    # prompts/*.md go:embed
+//	├── factory.go  # 模型载入与 agent 工厂
+//	├── output.go   # 结构化输出解析与重试循环
+//	├── profiles.go # 五类 agent 档案
+//	├── prompts/    # 提示词模板（逐字复制 Python agents/prompts/）
+//	└── rails.go    # 提供 MemberOptimizer agent 的护栏装配与作用域文件工具
 //
 // 对应 Python 代码：openjiuwen/rsi/harness_rsi/member_optimizer/agents/
 package agents

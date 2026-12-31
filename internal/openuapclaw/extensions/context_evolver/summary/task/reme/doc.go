@@ -7,10 +7,10 @@
 // 文件目录：
 //
 //	task/reme/
-//	├── doc.go       # 包文档
-//	├── update.go    # 9 个总结 Op 实现
-//	├── prompt.go    # 5 个提取/验证提示词
-//	└── utils.go     # ParseJSONExperienceResponse + CalculateCosineSimilarity
+//	├── doc.go    # 包文档
+//	├── update.go # 9 个总结 Op 实现
+//	├── prompt.go # 5 个提取/验证提示词
+//	└── utils.go  # ParseJSONExperienceResponse + CalculateCosineSimilarity
 //
 // 已知偏差：
 //   - MemoryDeduplicationOp 取已有记忆用 vectorStore.GetAll（无限量），Python 用

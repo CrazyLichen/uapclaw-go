@@ -7,8 +7,8 @@
 // 文件目录：
 //
 //	scheduling/
-//	├── doc.go                # 包文档
-//	└── reviewer_spec.go     # reviewer 基座收窄变换（reviewer_spec.py 1:1）
+//	├── doc.go           # 包文档
+//	└── reviewer_spec.go # reviewer 基座收窄变换（reviewer_spec.py 1:1）
 //
 // 对应 Python 代码：openjiuwen/agent_teams/agent/scheduling/reviewer_spec.py
 package scheduling

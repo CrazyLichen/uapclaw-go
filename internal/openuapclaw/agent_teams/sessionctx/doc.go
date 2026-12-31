@@ -8,8 +8,8 @@
 // 文件目录：
 //
 //	sessionctx/
-//	├── doc.go              # 包文档
-//	└── session_state.go    # SessionState/GetSessionID 会话上下文管理
+//	├── doc.go           # 包文档
+//	└── session_state.go # SessionState/GetSessionID 会话上下文管理
 //
 // 对应 Python 代码：openjiuwen/agent_teams/context.py
 package sessionctx

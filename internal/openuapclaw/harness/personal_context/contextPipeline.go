@@ -14014,7 +14014,7 @@ func sortedStringSet(set map[string]struct{}) []string {
 	return keys
 }
 
-// differenceStringSet left - right。
+// differenceStringSet 求两个集合的差集。
 func differenceStringSet(left map[string]struct{}, right map[string]struct{}) map[string]struct{} {
 	result := map[string]struct{}{}
 	for key := range left {
@@ -14025,7 +14025,7 @@ func differenceStringSet(left map[string]struct{}, right map[string]struct{}) ma
 	return result
 }
 
-// subsetStringSet left ⊆ right。
+// subsetStringSet 判断左集合是否为右集合的子集。
 func subsetStringSet(left map[string]struct{}, right map[string]struct{}) bool {
 	for key := range left {
 		if _, present := right[key]; !present {

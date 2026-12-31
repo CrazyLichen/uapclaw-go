@@ -318,7 +318,7 @@ func sessionMessagingErrorPayload(err error) map[string]any {
 	return map[string]any{"accepted": false, "code": "PERSISTENCE_UNAVAILABLE", "error": err.Error()}
 }
 
-// ListSessions session_list。
+// ListSessions 列出会话（会话列表查询）。
 // Python: session_messaging_toolkit.py:474-484 list_sessions
 func (t *SessionMessagingToolkit) ListSessions(ctx context.Context, query string, limit, offset int) map[string]any {
 	source, _, err := t.serviceAndRoute(ctx)
@@ -332,7 +332,7 @@ func (t *SessionMessagingToolkit) ListSessions(ctx context.Context, query string
 	return out
 }
 
-// SendMessage session_send_message。
+// SendMessage 向目标会话发送一条消息。
 // Python: session_messaging_toolkit.py:486-505 send_message
 func (t *SessionMessagingToolkit) SendMessage(ctx context.Context, targetSessionID, message, inputMode string) map[string]any {
 	_, route, err := t.serviceAndRoute(ctx)
@@ -351,7 +351,7 @@ func (t *SessionMessagingToolkit) SendMessage(ctx context.Context, targetSession
 	return out
 }
 
-// ListMessages session_message_list。
+// ListMessages 按页读取消息列表。
 // Python: session_messaging_toolkit.py:507-521 list_messages
 func (t *SessionMessagingToolkit) ListMessages(ctx context.Context, limit, offset int, targetSessionID string) map[string]any {
 	source, _, err := t.serviceAndRoute(ctx)
@@ -365,7 +365,7 @@ func (t *SessionMessagingToolkit) ListMessages(ctx context.Context, limit, offse
 	return out
 }
 
-// ContinueQueued session_continue_queued。
+// ContinueQueued 继续处理目标会话里排队中的消息。
 // Python: session_messaging_toolkit.py:523-531 continue_queued
 func (t *SessionMessagingToolkit) ContinueQueued(ctx context.Context, targetSessionID string) map[string]any {
 	source, _, err := t.serviceAndRoute(ctx)
@@ -379,7 +379,7 @@ func (t *SessionMessagingToolkit) ContinueQueued(ctx context.Context, targetSess
 	return out
 }
 
-// ReadSession session_read。
+// ReadSession 读取目标会话的消息片段。
 // Python: session_messaging_toolkit.py:533-548 read_session
 func (t *SessionMessagingToolkit) ReadSession(ctx context.Context, targetSessionID, cursor string, limit, maxOutputChars int) map[string]any {
 	source, _, err := t.serviceAndRoute(ctx)
@@ -393,7 +393,7 @@ func (t *SessionMessagingToolkit) ReadSession(ctx context.Context, targetSession
 	return out
 }
 
-// ResolveMessage session_message_resolve。
+// ResolveMessage 标记某条消息的处理结果。
 // Python: session_messaging_toolkit.py:550-565 resolve_message
 func (t *SessionMessagingToolkit) ResolveMessage(ctx context.Context, messageID, resolution string) map[string]any {
 	source, _, err := t.serviceAndRoute(ctx)
@@ -503,7 +503,7 @@ func (t *SessionMessagingToolkit) GetTools() []tool.Tool {
 	}
 }
 
-// strAny any → string。
+// strAny 把任意值转成字符串。
 func strAny(v any) string {
 	if s, ok := v.(string); ok {
 		return s

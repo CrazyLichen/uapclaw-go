@@ -8,15 +8,15 @@
 // 文件目录：
 //
 //	protocol/
-//	├── doc.go           # 包文档
-//	├── version.go       # schema 版本常量与校验、输入字节上限
-//	├── model.go         # 10 个核心 DTO、枚举、冻结/解冻、严格对象校验
-//	├── jsonl.go         # NDJSON 编解码与五条序列不变量
-//	├── contracts.go     # 六种稳定事件的公开字段补齐
-//	├── query.go         # 10 个只读查询操作与终态结果
-//	├── schema.go        # schema.json 嵌入、字段级错误诊断
-//	├── capabilities.go  # 协议能力自描述
-//	└── schema.json      # 对外发布的 JSON Schema（原样复制，勿手改）
+//	├── doc.go          # 包文档
+//	├── version.go      # schema 版本常量与校验、输入字节上限
+//	├── model.go        # 10 个核心 DTO、枚举、冻结/解冻、严格对象校验
+//	├── jsonl.go        # NDJSON 编解码与五条序列不变量
+//	├── contracts.go    # 六种稳定事件的公开字段补齐
+//	├── query.go        # 10 个只读查询操作与终态结果
+//	├── schema.go       # schema.json 嵌入、字段级错误诊断
+//	├── capabilities.go # 协议能力自描述
+//	└── schema.json     # 对外发布的 JSON Schema（原样复制，勿手改）
 //
 // 对应 Python 代码：jiuwenswarm/channels/process_cli/protocol/
 package protocol

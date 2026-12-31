@@ -555,12 +555,12 @@ func (r *ReliableRouter) requestKwargsForDeployment(deployment *intelliroutercor
 	return merged, nil
 }
 
-// usesStrictFallbackErrors ← py:245-247 _uses_strict_fallback_errors
+// usesStrictFallbackErrors 判断是否启用严格回退错误。
 func (r *ReliableRouter) usesStrictFallbackErrors() bool {
 	return r.Strategy.StrictFallbackErrors()
 }
 
-// fallbackToFirstOnEmptySelection ← py:242-244
+// fallbackToFirstOnEmptySelection 判断选空时是否回退到第一个模型。
 func (r *ReliableRouter) fallbackToFirstOnEmptySelection() bool {
 	return r.Strategy.FallbackToFirstOnEmptySelection()
 }
@@ -1357,7 +1357,7 @@ func emitTypedChunk(out chan<- ChunkResult, ctx context.Context, chunk intelliro
 	}
 }
 
-// usageToMetadata usage dict → UsageMetadata。← py:1524-1584 _usage_to_metadata
+// usageToMetadata 把用量字典转成用量元数据。
 func usageToMetadata(usage map[string]any, modelName *string) *intellirouter.UsageMetadata {
 	if len(usage) == 0 {
 		return nil // ← py:1526 if not usage
@@ -1516,7 +1516,7 @@ func responseToMessage(raw map[string]any) *intellirouter.AssistantMessage {
 	return msg
 }
 
-// chunkToAssistantMessageChunk OpenAI streaming chunk → AssistantMessageChunk。
+// chunkToAssistantMessageChunk 把 OpenAI 流式块转成助手消息块。
 // ← reliable_router.py:1634-1699 _chunk_to_assistant_message_chunk
 func chunkToAssistantMessageChunk(chunk map[string]any) *intellirouter.AssistantMessageChunk {
 	choices, _ := chunk["choices"].([]any)
@@ -1662,7 +1662,7 @@ func nowSec() float64 {
 	return float64(time.Now().UnixNano()) / 1e9
 }
 
-// minInt min(a, b)。
+// minInt 返回两个整数里较小的那个。
 func minInt(a, b int) int {
 	if a < b {
 		return a
@@ -1784,7 +1784,7 @@ func firstNonNil(maps ...map[string]any) map[string]any {
 	return map[string]any{}
 }
 
-// contextErrMsg str(context.error) if context.error else None。
+// contextErrMsg 取路由上下文里的错误文本，没有错误时返回空值。
 func contextErrMsg(c *intelliroutercore.RoutingContext) *string {
 	if c.Error != nil {
 		return ptrStr(c.Error.Error())
@@ -1797,7 +1797,7 @@ func round4(f float64) float64 {
 	return math.Round(f*10000) / 10000
 }
 
-// floatInf float('inf')。
+// floatInf 返回正无穷大。
 func floatInf() float64 {
 	return math.Inf(1)
 }

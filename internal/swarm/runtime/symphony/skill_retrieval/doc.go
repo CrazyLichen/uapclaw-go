@@ -9,8 +9,8 @@
 // 文件目录：
 //
 //	skill_retrieval/
-//	├── doc.go        # 包文档
-//	└── runtime.go   # SkillTaxonomyRuntime 绑定与 build/status/cancel 三面
+//	├── doc.go     # 包文档
+//	└── runtime.go # SkillTaxonomyRuntime 绑定与 build/status/cancel 三面
 //
 // 对应 Python 代码：jiuwenswarm runtime/symphony/skill_retrieval/runtime.py
 package skillretrieval

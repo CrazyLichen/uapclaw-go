@@ -5,8 +5,8 @@
 // 文件目录：
 //
 //	types/
-//	├── doc.go           # 子包文档
-//	└── types.go         # 共享类型定义
+//	├── doc.go   # 子包文档
+//	└── types.go # 共享类型定义
 //
 // 对应 Python 代码：openjiuwen/core/foundation/tool/mcp/base.py + mcp_client.py
 package types

@@ -6,9 +6,9 @@
 // 文件目录：
 //
 //	hierarchical_tools/
-//	├── doc.go                      # 包文档
-//	├── hierarchical_config.go      # HierarchicalToolsTeamConfig 配置定义
-//	└── hierarchical_team.go        # HierarchicalToolsTeam 实现 BaseTeam 接口
+//	├── doc.go                 # 包文档
+//	├── hierarchical_config.go # HierarchicalToolsTeamConfig 配置定义
+//	└── hierarchical_team.go   # HierarchicalToolsTeam 实现 BaseTeam 接口
 //
 // 对应 Python 代码：openjiuwen/core/multi_agent/teams/hierarchical_tools/
 package hierarchical_tools

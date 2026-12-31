@@ -18,9 +18,9 @@
 // 文件目录：
 //
 //	interfaces/
-//	├── doc.go            # 包文档
-//	├── facade.go         # SessionFacade 门面会话共有接口
-//	└── interfaces.go     # InnerSession/Checkpointer/Storage/*Provider 接口
+//	├── doc.go        # 包文档
+//	├── facade.go     # SessionFacade 门面会话共有接口
+//	└── interfaces.go # InnerSession/Checkpointer/Storage/*Provider 接口
 //
 // 对应 Python 代码：无独立文件，接口分散在 openjiuwen/core/session/ 各子模块中
 package interfaces

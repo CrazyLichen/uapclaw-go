@@ -25,11 +25,11 @@
 // 文件目录：
 //
 //	fileguard/
-//	├── doc.go                  # 包文档
-//	├── file_tool_specs.go      # 工具参数与动作注册表
-//	├── path_extract.go         # 参数 → [(path, action, source)]
-//	├── file_guard.go           # 配置编译 + 路径判定
-//	└── sensitive_paths.go      # 包内敏感路径底线注入
+//	├── doc.go             # 包文档
+//	├── file_tool_specs.go # 工具参数与动作注册表
+//	├── path_extract.go    # 参数 → [(path, action, source)]
+//	├── file_guard.go      # 配置编译 + 路径判定
+//	└── sensitive_paths.go # 包内敏感路径底线注入
 //
 // 对应 Python 代码：openjiuwen/harness/security/permission_engine/fileguard/
 package fileguard

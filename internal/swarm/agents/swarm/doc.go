@@ -15,10 +15,10 @@
 // 文件目录：
 //
 //	swarm/
-//	├── doc.go           # 包文档
-//	├── assembly.go      # enrich seed 生产段接线（15.16c）
-//	├── config_specs.go  # 成员 config 来源能力装配（config_specs.py 1:1）
-//	└── registry.go      # swarm.* 注册名常量层 + 种子工厂覆盖注册缝（15.16c）
+//	├── doc.go          # 包文档
+//	├── assembly.go     # enrich seed 生产段接线（15.16c）
+//	├── config_specs.go # 成员 config 来源能力装配（config_specs.py 1:1）
+//	└── registry.go     # swarm.* 注册名常量层 + 种子工厂覆盖注册缝（15.16c）
 //
 // 对应 Python 代码：jiuwenswarm/agents/swarm/（config_specs.py + assembly.py）
 package swarm

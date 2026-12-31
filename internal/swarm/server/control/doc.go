@@ -9,9 +9,9 @@
 // 文件目录：
 //
 //	control/
-//	├── doc.go              # 包文档
-//	├── a2ui_config.go     # A2UI 开关解析（Front-safe，无 Runtime 依赖）
-//	└── config_service.go  # 开关墙 GetPanel + 四只读方法分派
+//	├── doc.go            # 包文档
+//	├── a2ui_config.go    # A2UI 开关解析（Front-safe，无 Runtime 依赖）
+//	└── config_service.go # 开关墙 GetPanel + 四只读方法分派
 //
 // 对应 Python 代码：jiuwenswarm/server/control/{config_service.py, a2ui_config.py}
 package control

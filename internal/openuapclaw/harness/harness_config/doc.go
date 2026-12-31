@@ -8,11 +8,11 @@
 // 文件目录：
 //
 //	harness_config/
-//	├── doc.go           # 包文档
-//	├── params.go        # CreateDeepAgentParams 参数集定义
-//	├── schema.go        # YAML Schema 结构体定义与校验/序列化方法
-//	├── loader.go        # YAML 解析、模板渲染、配置加载
-//	└── builder.go       # 组装逻辑：内置注册表、工具/Rail/MCP 解析、YAML 生成
+//	├── doc.go     # 包文档
+//	├── params.go  # CreateDeepAgentParams 参数集定义
+//	├── schema.go  # YAML Schema 结构体定义与校验/序列化方法
+//	├── loader.go  # YAML 解析、模板渲染、配置加载
+//	└── builder.go # 组装逻辑：内置注册表、工具/Rail/MCP 解析、YAML 生成
 //
 // 对应 Python 代码：openjiuwen/harness/harness_config/
 package harness_config

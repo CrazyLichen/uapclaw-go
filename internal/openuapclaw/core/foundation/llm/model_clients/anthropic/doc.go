@@ -18,7 +18,7 @@
 //	├── usage.go            # UsageFromAnthropic
 //	├── parse_response.go   # 非流式解析
 //	├── event_chunk.go      # SSE 事件 → chunk
-//	└── client.go          # AnthropicModelClient + Invoke/Stream + init 注册
+//	└── client.go           # AnthropicModelClient + Invoke/Stream + init 注册
 //
 // 对应 Python 代码：
 //

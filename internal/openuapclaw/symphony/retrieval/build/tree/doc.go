@@ -33,7 +33,8 @@
 //	├── runtime.go          # 主 mixin
 //	├── adapters.go         # 适配 mixin
 //	├── builder.go          # TreeBuilder 主类与 Build/BuildTree 入口
-//	└── visualizer.go      # 树 HTML 可视化（D-S1 落码无消费）
+//	├── visualizer.go       # 树 HTML 可视化（D-S1 落码无消费）
+//	└── pystr.go            # 本文件为 Python 内建 str 方法在 Go 侧的语义等价助手（语言层偏差 D-L1 伴生件）
 //
 // 对应 Python 代码：openjiuwen/symphony/retrieval/build/tree/
 package tree

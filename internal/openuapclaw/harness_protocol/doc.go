@@ -14,19 +14,19 @@
 // 文件目录：
 //
 //	harness_protocol/
-//	├── doc.go            # 包文档
-//	├── errors.go         # 5 类错误层次（HarnessError 基类 + 4 子类）
-//	├── state.go          # HarnessState（5 相位）
-//	├── models.go         # 22 条导出面：JSON 值助手 3 + 2 Protocol + 5 枚举 + 8 值对象 + 4 常量
-//	├── tools.go          # 工具与 MCP 描述（4 值对象 + McpTransport + ToolGateway）
-//	├── results.go        # 轮次终态结果（3 枚举 + 7 值对象）
-//	├── events.go         # 观测面事件（11 枚举 + 10 载荷 + HarnessEvent 信封 + EventRetentionOf + EventBufferConfig）
-//	├── stream.go         # 单消费者观测游标接口 HarnessEventCursor + ErrEventStreamDone 哨兵
-//	├── protocol.go       # 4 个协议接口（HarnessProtocol/HarnessModelControl/HarnessProvider/ModelConfigProvider）
-//	├── interactions.go   # 控制面请求-应答（3 枚举 + 10 值对象 + 2 标记接口 + ValidateInteractionResponse + CancelOption）
-//	├── hooks.go          # 生命周期钩子（1 枚举 + 7 值对象 + HarnessHookDispatcher 4 方法）
-//	├── checkpoints.go    # 检查点通道（1 枚举 5 值 + 2 值对象 + Sink 契约 + 2 构造器 + 4MiB 上限）
-//	└── serialization.go  # 事件线格式 codec（2 导出 + 5 个 As* 公共助手 + 13 枚举解析 + 8 基础助手 + 7 对编解码 + 载荷分派）
+//	├── doc.go           # 包文档
+//	├── errors.go        # 5 类错误层次（HarnessError 基类 + 4 子类）
+//	├── state.go         # HarnessState（5 相位）
+//	├── models.go        # 22 条导出面：JSON 值助手 3 + 2 Protocol + 5 枚举 + 8 值对象 + 4 常量
+//	├── tools.go         # 工具与 MCP 描述（4 值对象 + McpTransport + ToolGateway）
+//	├── results.go       # 轮次终态结果（3 枚举 + 7 值对象）
+//	├── events.go        # 观测面事件（11 枚举 + 10 载荷 + HarnessEvent 信封 + EventRetentionOf + EventBufferConfig）
+//	├── stream.go        # 单消费者观测游标接口 HarnessEventCursor + ErrEventStreamDone 哨兵
+//	├── protocol.go      # 4 个协议接口（HarnessProtocol/HarnessModelControl/HarnessProvider/ModelConfigProvider）
+//	├── interactions.go  # 控制面请求-应答（3 枚举 + 10 值对象 + 2 标记接口 + ValidateInteractionResponse + CancelOption）
+//	├── hooks.go         # 生命周期钩子（1 枚举 + 7 值对象 + HarnessHookDispatcher 4 方法）
+//	├── checkpoints.go   # 检查点通道（1 枚举 5 值 + 2 值对象 + Sink 契约 + 2 构造器 + 4MiB 上限）
+//	└── serialization.go # 事件线格式 codec（2 导出 + 5 个 As* 公共助手 + 13 枚举解析 + 8 基础助手 + 7 对编解码 + 载荷分派）
 //
 // 对应 Python 代码：openjiuwen/harness_protocol/
 // （models/tools/results/state/errors/events/stream/protocol/interactions/hooks/

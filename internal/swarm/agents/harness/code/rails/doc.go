@@ -18,8 +18,9 @@
 // 文件目录：
 //
 //	rails/
-//	├── doc.go                      # 包文档
-//	└── code_task_planning_rail.go  # code 模式 todo rail（提醒节奏 + 附件账本恢复）
+//	├── doc.go                     # 包文档
+//	├── code_task_planning_rail.go # code 模式 todo rail（提醒节奏 + 附件账本恢复）
+//	└── heartbeat_rail.go          # HeartbeatRail 心跳工具注册护栏
 //
 // 对应 Python 代码：jiuwenswarm/agents/harness/code/rails/
 //   - code_task_planning_rail.py

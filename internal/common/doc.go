@@ -6,8 +6,8 @@
 // 文件目录：
 //
 //	common/
-//	├── doc.go           # 包文档
-//	└── protocol_ids.go  # 外部输入的协议标识校验（会话 ID / workflow run ID）
+//	├── doc.go          # 包文档
+//	└── protocol_ids.go # 外部输入的协议标识校验（会话 ID / workflow run ID）
 //
 // 对应 Python 代码：gateway/common/protocol_ids.py
 package common

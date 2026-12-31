@@ -5,23 +5,23 @@
 // 文件目录：
 //
 //	lite/
-//	├── doc.go                       # 包文档
-//	├── config.go                    # MemorySettings + 子配置 struct (ChunkingConfig/QueryConfig 等) + IsMemoryEnabled
-//	├── types.go                     # MemoryChunk 数据类
-//	├── internal.go                  # 纯计算工具函数（FTS5 查询构建、长短 token 分流、BM25 分数转换等）
-//	├── vec_table.go                 # vec0 表维度解析与重建判定（sqlite_master 解析）
-//	├── frontmatter.go               # frontmatter 解析/验证/重建
-//	├── conflict_types.go            # WriteMode + WriteResult + ToDict（对齐 Python）
-//	├── embeddings.go                # EmbeddingProvider 接口 + Mock + baseEmbeddingAdapter
-//	├── vec_loader.go                # vec0.so 加载器（ResolveVec0Path + LoadVec0Extension）
-//	├── manager.go                   # MemoryIndexManager 接口 + Params + 导出函数
-//	├── manager_impl.go              # MemoryIndexManager 实现（Initialize + Sync + Search + Close）
-//	├── tool_context_base.go         # LiteMemoryToolContextBase + EnsureManager
-//	├── tool_context.go              # MemoryToolContext
+//	├── doc.go                        # 包文档
+//	├── config.go                     # MemorySettings + 子配置 struct (ChunkingConfig/QueryConfig 等) + IsMemoryEnabled
+//	├── types.go                      # MemoryChunk 数据类
+//	├── internal.go                   # 纯计算工具函数（FTS5 查询构建、长短 token 分流、BM25 分数转换等）
+//	├── vec_table.go                  # vec0 表维度解析与重建判定（sqlite_master 解析）
+//	├── frontmatter.go                # frontmatter 解析/验证/重建
+//	├── conflict_types.go             # WriteMode + WriteResult + ToDict（对齐 Python）
+//	├── embeddings.go                 # EmbeddingProvider 接口 + Mock + baseEmbeddingAdapter
+//	├── vec_loader.go                 # vec0.so 加载器（ResolveVec0Path + LoadVec0Extension）
+//	├── manager.go                    # MemoryIndexManager 接口 + Params + 导出函数
+//	├── manager_impl.go               # MemoryIndexManager 实现（Initialize + Sync + Search + Close）
+//	├── tool_context_base.go          # LiteMemoryToolContextBase + EnsureManager
+//	├── tool_context.go               # MemoryToolContext
 //	├── coding_memory_tool_context.go # CodingMemoryToolContext
-//	├── tool_ops.go                  # memory_search/read/write/edit_with_context
-//	├── coding_memory_tool_ops.go    # coding_memory_read/write/edit_with_context + 并发控制 + 索引更新
-//	└── tools.go                     # InitMemoryManagerAsync + InitCodingMemoryManagerAsync
+//	├── tool_ops.go                   # memory_search/read/write/edit_with_context
+//	├── coding_memory_tool_ops.go     # coding_memory_read/write/edit_with_context + 并发控制 + 索引更新
+//	└── tools.go                      # InitMemoryManagerAsync + InitCodingMemoryManagerAsync
 //
 // 对应 Python 代码：openjiuwen/core/memory/lite/
 package lite

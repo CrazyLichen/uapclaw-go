@@ -569,6 +569,7 @@ func schemaAdapterNamesHook() {
 	schema.AdapterNamesFunc = AvailableAdapters
 }
 
+// init 装配：同包直调（Python available_adapters/build_adapter 同包语义）——。
 func init() {
 	// 同包直调（Python available_adapters/build_adapter 同包语义）——
 	// e14 双缝的注入端随 15.16e 收口批整包回归位而撤销。

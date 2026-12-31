@@ -10,8 +10,8 @@
 // 文件目录：
 //
 //	config/
-//	├── doc.go           # 包文档
-//	└── config.go        # 懒加载全局单例 + Get/Load/Set
+//	├── doc.go    # 包文档
+//	└── config.go # 懒加载全局单例 + Get/Load/Set
 //
 // 对应 Python 代码：openjiuwen/extensions/context_evolver/core/config.py
 package config

@@ -8,12 +8,12 @@
 // 文件目录：
 //
 //	forked/
-//	├── doc.go           # 包文档
-//	└── base.go         # ContextEvent + ContextProcessor 基类 + offload 家族
-//	└── compressor/      # forked 压缩器家族（24.2/24.15 分批迁入）
-//	    ├── session_memory_compressor.go   # 会话记忆物化压缩器（24.2）
-//	    ├── support/                        # 计数/调试原语（24.2）
-//	    └── recall/                         # 归档与召回（bm25/archive/retriever，24.2）
+//	├── doc.go                       # 包文档
+//	└── base.go                      # ContextEvent + ContextProcessor 基类 + offload 家族
+//	└── compressor/                  # forked 压缩器家族（24.2/24.15 分批迁入）
+//	    ├── session_memory_compressor.go # 会话记忆物化压缩器（24.2）
+//	    ├── support/                     # 计数/调试原语（24.2）
+//	    └── recall/                      # 归档与召回（bm25/archive/retriever，24.2）
 //
 // 对应 Python 代码：openjiuwen/core/context_engine/processor/forked/
 package forked

@@ -9,10 +9,10 @@
 // 文件目录：
 //
 //	intent/
-//	├── doc.go                         # 包文档
-//	├── intent_log.go                  # logComponent 常量（根包同名常量的子包副本）
-//	├── intent_node.go                 # IntentNode 节点组件（装载/特征归集/saveState；无挂起路径）
-//	└── vision_extract.go              # VisionExtractor 视觉现象特征抽取（models.vision 直调+llmjson 修复链）
+//	├── doc.go            # 包文档
+//	├── intent_log.go     # logComponent 常量（根包同名常量的子包副本）
+//	├── intent_node.go    # IntentNode 节点组件（装载/特征归集/saveState；无挂起路径）
+//	└── vision_extract.go # VisionExtractor 视觉现象特征抽取（models.vision 直调+llmjson 修复链）
 //
 // 对应设计文档：docs/superpowers/specs/2026-11-29-domain31-31.3-intent-node-design.md
 package intent

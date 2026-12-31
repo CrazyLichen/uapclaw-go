@@ -9,8 +9,10 @@
 // 文件目录：
 //
 //	agent/
-//	├── doc.go                  # 包文档
-//	└── retrieval_toolkit.go   # AgenticSkillRetrievalToolkit 全量
+//	├── doc.go               # 包文档
+//	├── retrieval_toolkit.go # AgenticSkillRetrievalToolkit 全量
+//	├── flock_unix.go        # flockTryNonBlocking 对已打开文件尝试非阻塞独占锁（flock LOCK_EX|LOCK_NB，成功返回 nil）
+//	└── flock_windows.go     # flockTryNonBlocking 对已打开文件尝试非阻塞独占锁（Windows 等价实现：LockFileEx 首字节独占 + 立即失
 //
 // 对应 Python 代码：openjiuwen/symphony/agent/retrieval_toolkit.py
 package agent

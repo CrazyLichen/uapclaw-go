@@ -7,9 +7,9 @@
 // 文件目录：
 //
 //	artifacts/
-//	├── doc.go          # 包文档
-//	├── artifacts.go    # GraphArtifactStore 版本化存储与 GraphArtifacts 兼容视图
-//	├── contracts.go    # GraphArtifactStatus / GraphBuildResult 结果契约
-//	├── flock_unix.go   # unix 发布锁实现
+//	├── doc.go           # 包文档
+//	├── artifacts.go     # GraphArtifactStore 版本化存储与 GraphArtifacts 兼容视图
+//	├── contracts.go     # GraphArtifactStatus / GraphBuildResult 结果契约
+//	├── flock_unix.go    # unix 发布锁实现
 //	└── flock_windows.go # windows 发布锁实现
 package artifacts

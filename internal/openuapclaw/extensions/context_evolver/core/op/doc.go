@@ -5,10 +5,10 @@
 // 文件目录：
 //
 //	op/
-//	├── doc.go              # 包文档
-//	├── base_op.go          # BaseOp 接口 + OpBase 结构体 + Seq/Par 工厂函数
-//	├── sequential_op.go    # SequentialOp 顺序组合
-//	└── parallel_op.go      # ParallelOp 并行组合
+//	├── doc.go           # 包文档
+//	├── base_op.go       # BaseOp 接口 + OpBase 结构体 + Seq/Par 工厂函数
+//	├── sequential_op.go # SequentialOp 顺序组合
+//	└── parallel_op.go   # ParallelOp 并行组合
 //
 // 对应 Python 代码：openjiuwen/extensions/context_evolver/core/op/
 package op

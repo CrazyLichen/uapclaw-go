@@ -3,7 +3,7 @@
 // 文件目录：
 //
 //	transport/
-//	├── doc.go    # 包文档
+//	├── doc.go   # 包文档
 //	├── base.go  # ProcessLike/StdinLike/StreamReaderLike/ProcessTransport 契约
 //	└── local.go # LocalTransport 本地子进程启动（exec + os.Pipe）
 //

@@ -7,6 +7,9 @@
 // 文件目录：
 //
 //	runtime/
-//	├── doc.go       # 包文档
-//	└── lexical.go   # LexicalDocument/LexicalIndex/compile_matcher/BM25 排序
+//	├── doc.go      # 包文档
+//	├── lexical.go  # LexicalDocument/LexicalIndex/compile_matcher/BM25 排序
+//	├── codebook.go # 对齐 codebooks.py 的 DEFAULT_COMPACT_BOUNDARY_CODEBOOK 常量
+//	├── subtree.go  # 对齐 subtree.py：DefaultCurrentSubtreeProvider 与渐进检索树
+//	└── types.go    # 对齐 types.py：渐进式检索契约类型（ProgressiveRetrieverConfig/
 package runtime

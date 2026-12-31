@@ -4,9 +4,9 @@
 // 文件目录：
 //
 //	prompt/
-//	├── doc.go                   # 包文档
-//	├── code_prompt_builder.go   # 8 个 section builder + BuildCodeSystemPrompt
-//	└── plan_approval.go         # plan approval 常量 + BuildPlanApprovalActions（对齐 plan_approval.py）
+//	├── doc.go                 # 包文档
+//	├── code_prompt_builder.go # 8 个 section builder + BuildCodeSystemPrompt
+//	└── plan_approval.go       # plan approval 常量 + BuildPlanApprovalActions（对齐 plan_approval.py）
 //
 // 对应 Python 代码：jiuwenswarm/agents/harness/code/prompt/code_prompt_builder.py、plan_approval.py
 package prompt

@@ -13,12 +13,12 @@
 // 文件目录：
 //
 //	agent_mode/
-//	├── doc.go                 # 包文档
-//	├── slug.go                # Slug 生成函数
-//	├── switch_mode.go         # SwitchModeTool 切换模式
-//	├── enter_plan_mode.go     # EnterPlanModeTool 进入规划
-//	├── exit_plan_mode.go      # ExitPlanModeTool 退出规划
-//	└── task_tool_factory.go   # CreateTaskTool 工厂函数
+//	├── doc.go               # 包文档
+//	├── slug.go              # Slug 生成函数
+//	├── switch_mode.go       # SwitchModeTool 切换模式
+//	├── enter_plan_mode.go   # EnterPlanModeTool 进入规划
+//	├── exit_plan_mode.go    # ExitPlanModeTool 退出规划
+//	└── task_tool_factory.go # CreateTaskTool 工厂函数
 //
 // 对应 Python 代码：openjiuwen/harness/tools/agent_mode_tools.py
 package agent_mode

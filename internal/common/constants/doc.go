@@ -7,7 +7,7 @@
 // 文件目录：
 //
 //	constants/
-//	├── doc.go        # 包文档
+//	├── doc.go       # 包文档
 //	└── constants.go # 安全护栏常量
 //
 // 对应 Python 代码：openjiuwen/core/common/constants/constant.py

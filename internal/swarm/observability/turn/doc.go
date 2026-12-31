@@ -11,5 +11,11 @@
 // 更久。身份因此挂在 session 上而非任何一条 root span 上，
 // uapclaw.turn.id 是下游把同一轮的多条 trace 拼回一起的锚。
 //
+// 文件目录：
+//
+//	turn/
+//	├── doc.go   # 包文档
+//	└── turn.go  # 轮次身份追踪（SessionTurnTracker 与 uapclaw.turn.id 锚点）
+//
 // 对应 Python 代码：jiuwenswarm/observability/turn.py。
 package turn

@@ -7,10 +7,10 @@
 // 文件目录：
 //
 //	core/
-//	├── doc.go         # 包文档
+//	├── doc.go        # 包文档
 //	├── context.go    # RoutingContext 请求级路由上下文
 //	├── deployment.go # Deployment 部署对象与构造参数
-//	└── state.go     # RouterState 运行期状态（延迟记录/冷却/可用性）
+//	└── state.go      # RouterState 运行期状态（延迟记录/冷却/可用性）
 //
 // 对应 Python 代码：openjiuwen/core/foundation/llm/intelli_router/core/
 // （context.py / deployment.py / state.py）

@@ -7,9 +7,9 @@
 // 文件目录：
 //
 //	acp_chat/
-//	├── doc.go           # 包文档
-//	├── client_cache.go  # profile 缓存与互斥 + profile 解析（LoadProfile/BuildClientSpec）
-//	└── tool.go          # acp_chat 工具本体
+//	├── doc.go          # 包文档
+//	├── client_cache.go # profile 缓存与互斥 + profile 解析（LoadProfile/BuildClientSpec）
+//	└── tool.go         # acp_chat 工具本体
 //
 // 对应 Python 代码：jiuwenswarm/agents/harness/common/tools/acp_chat/tool.py
 package acpchat

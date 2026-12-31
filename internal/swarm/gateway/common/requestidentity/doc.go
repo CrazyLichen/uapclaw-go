@@ -23,8 +23,8 @@
 // 文件目录：
 //
 //	requestidentity/
-//	├── doc.go           # 包文档
-//	└── requestidentity.go  # 归一化/写入/读取/合并四函数
+//	├── doc.go             # 包文档
+//	└── requestidentity.go # 归一化/写入/读取/合并四函数
 //
 // 对应 Python 代码：gateway/common/request_identity.py（re-export openjiuwen_protocol.identity）
 package requestidentity

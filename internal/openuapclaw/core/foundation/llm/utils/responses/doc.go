@@ -10,9 +10,9 @@
 // 文件目录：
 //
 //	responses/
-//	├── doc.go         # 包文档
-//	├── transport.go   # OpenAIAccountResponsesTransport 等价实现（HTTP/SSE）
-//	└── utils.go      # build_request_body/convert_messages/StreamParser 等数据映射
+//	├── doc.go       # 包文档
+//	├── transport.go # OpenAIAccountResponsesTransport 等价实现（HTTP/SSE）
+//	└── utils.go     # build_request_body/convert_messages/StreamParser 等数据映射
 //
 // 对应 Python 代码：openjiuwen/core/foundation/llm/utils/responses_transport.py + responses_utils.py
 // （一 Python 文件对一 Go 文件）

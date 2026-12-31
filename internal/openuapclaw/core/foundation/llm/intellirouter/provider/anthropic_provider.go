@@ -313,7 +313,7 @@ func withProviderContent(response map[string]any, raw map[string]any) map[string
 	return response
 }
 
-// usageToOpenAIUsage Anthropic usage → OpenAI usage。← py:238-267
+// usageToOpenAIUsage 把 Anthropic 用量统计转成 OpenAI 格式。
 func usageToOpenAIUsage(usage any) map[string]any {
 	m, ok := usage.(map[string]any)
 	if !ok {
@@ -538,7 +538,7 @@ func convertContentBlock(block map[string]any) []any {
 	return []any{block}
 }
 
-// convertTools OpenAI tools → Anthropic tools。← py:400-407 _convert_tools
+// convertTools 把 OpenAI 工具定义转成 Anthropic 格式。
 func convertTools(tools []any) []any {
 	var result []any
 	for _, spec := range IterToolSpecs(tools) {
@@ -551,7 +551,7 @@ func convertTools(tools []any) []any {
 	return result
 }
 
-// convertToolChoice OpenAI tool_choice → Anthropic tool_choice。← py:410-428
+// convertToolChoice 把 OpenAI 的工具选择转成 Anthropic 格式。
 func convertToolChoice(toolChoice any) map[string]any {
 	if s, ok := toolChoice.(string); ok {
 		switch s {
@@ -579,7 +579,7 @@ func convertToolChoice(toolChoice any) map[string]any {
 	return map[string]any{"type": "auto"} // ← py:427-428
 }
 
-// joinOrNil "".join(x) if x else None。← py:136
+// joinOrNil 拼接字符串，空列表返回空值。
 func joinOrNil(parts []string) any {
 	if len(parts) == 0 {
 		return nil
@@ -629,7 +629,7 @@ func strOf(v any) string {
 	return ""
 }
 
-// intOf any → int。
+// intOf 把任意值转成整数。
 func intOf(v any) int {
 	switch t := v.(type) {
 	case int:
@@ -641,7 +641,7 @@ func intOf(v any) int {
 	}
 }
 
-// toFloat any → float64。
+// toFloat 把任意值转成浮点数，失败时报错。
 func toFloat(v any) (float64, error) {
 	switch t := v.(type) {
 	case int:

@@ -8,7 +8,9 @@
 //	├── ssl_utils.go         # SSL/TLS 配置工具函数
 //	├── ssl_utils_unix.go    # Unix 平台安全文件打开（O_NOFOLLOW）
 //	├── ssl_utils_windows.go # Windows 平台安全文件打开
-//	└── url_utils.go         # 全局代理 URL 与 NO_PROXY 匹配
+//	├── url_utils.go         # 全局代理 URL 与 NO_PROXY 匹配
+//	├── path_checker.go      # ──────────────────────────── 结构体 ────────────────────────────
+//	└── user_config.go       # ──────────────────────────── 常量 ────────────────────────────
 //
 // 对应 Python 代码：openjiuwen/core/common/security/ssl_utils.py + url_utils.py
 package security

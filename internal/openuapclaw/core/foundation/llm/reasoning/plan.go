@@ -919,7 +919,7 @@ func anthropicThinkingTogglePlan(cfg *llmschema.ReasoningConfig) ReasoningPlan {
 	return ReasoningPlan{}
 }
 
-// anthropicThinkingWithExtraEffortPlan Anthropic thinking + extra_body reasoning_effort。
+// anthropicThinkingWithExtraEffortPlan 组装 Anthropic 思考开关与推理强度的请求参数。
 // Python: reasoning.py:884-896 _anthropic_thinking_with_extra_effort_plan
 func anthropicThinkingWithExtraEffortPlan(cfg *llmschema.ReasoningConfig, normalizer func(*string) string) ReasoningPlan {
 	effort := normalizer(cfg.Effort)

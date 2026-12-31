@@ -12,14 +12,14 @@
 // 文件目录：
 //
 //	rails/
-//	├── doc.go                  # 包文档
-//	├── elements.go          # 8 个 team rail 常量 + provider 工厂（5 真 3 占位）+ TeamRailSpecs
-//	├── registration.go      # EnsureHarnessElementsRegistered（三步注册 + 幂等守卫）
-//	├── team_context.go      # TeamHandleKey 17 键 + InjectTeamHandles + 17 个 getter
-//	├── team_tool_rail.go       # TeamToolRail (priority=90)
-//	├── team_policy_rail.go     # TeamPolicyRail (priority=12)
-//	├── tool_approval_rail.go   # TeamToolApprovalRail (priority=90)
-//	└── team_plan_mode_rail.go  # TeamPlanModeRail (priority=84)
+//	├── doc.go                 # 包文档
+//	├── elements.go            # 8 个 team rail 常量 + provider 工厂（5 真 3 占位）+ TeamRailSpecs
+//	├── registration.go        # EnsureHarnessElementsRegistered（三步注册 + 幂等守卫）
+//	├── team_context.go        # TeamHandleKey 17 键 + InjectTeamHandles + 17 个 getter
+//	├── team_tool_rail.go      # TeamToolRail (priority=90)
+//	├── team_policy_rail.go    # TeamPolicyRail (priority=12)
+//	├── tool_approval_rail.go  # TeamToolApprovalRail (priority=90)
+//	└── team_plan_mode_rail.go # TeamPlanModeRail (priority=84)
 //
 // 对应 Python 代码：openjiuwen/agent_teams/rails/
 package rails

@@ -8,8 +8,8 @@
 // 文件目录：
 //
 //	storage/
-//	├── doc.go               # 包文档
-//	├── session_store.go    # StoredMessage / StoredSession / SessionStore
+//	├── doc.go                # 包文档
+//	├── session_store.go      # StoredMessage / StoredSession / SessionStore
 //	└── session_store_test.go
 //
 // 对应 Python 代码：openjiuwen/harness/cli/storage/session_store.py（140 行）

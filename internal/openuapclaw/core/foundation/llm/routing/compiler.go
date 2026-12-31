@@ -669,7 +669,7 @@ func buildClientConfig(data map[string]any) (*schema.ModelClientConfig, error) {
 	return jsonRoundTripPtr[schema.ModelClientConfig](data)
 }
 
-// buildRequestConfig map → ModelRequestConfig。
+// buildRequestConfig 把映射转成模型请求配置。
 func buildRequestConfig(data map[string]any) (*schema.ModelRequestConfig, error) {
 	return jsonRoundTripPtr[schema.ModelRequestConfig](data)
 }
@@ -696,6 +696,7 @@ func jsonRoundTripPtr[T any](data any) (*T, error) {
 	return &out, nil
 }
 
+// jsonRoundTrip 把任意数据经 JSON 序列化后再转成目标类型。
 func jsonRoundTrip[T any](data any) (T, error) {
 	var out T
 	b, err := json.Marshal(data)

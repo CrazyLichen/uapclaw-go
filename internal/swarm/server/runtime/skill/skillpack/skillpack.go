@@ -793,6 +793,7 @@ func ReadContainerPackBody(containerDir string) string {
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
+// dirExists 判断给定路径是否存在且是目录。
 func dirExists(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && info.IsDir()

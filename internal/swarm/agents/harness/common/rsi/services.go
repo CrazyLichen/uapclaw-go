@@ -314,7 +314,7 @@ func (s *TaskService) List(params map[string]any) ([]map[string]any, error) {
 	return out, nil
 }
 
-// Get rsi.task.get（web §6.3：config + progress + best_artifact + usage）。
+// Get 读取任务配置、进度、最佳产物与用量（rsi.task.get）。
 func (s *TaskService) Get(params map[string]any, projector *Projector, usageRecorder *UsageRecorder,
 	artifactService *ArtifactService, adapter ScenarioAdapter) (map[string]any, error) {
 	taskID := strings.TrimSpace(valueToString(params["task_id"]))

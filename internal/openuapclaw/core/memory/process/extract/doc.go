@@ -4,11 +4,11 @@
 // 文件目录：
 //
 //	extract/
-//	├── doc.go           # 包文档
-//	├── common.go        # 提取参数结构体（ExtractMemoryParams / MemoryOperationParams）
-//	├── extractor.go     # ExtractLongTermMemory 长期记忆提取器
-//	├── analyzer.go      # MemoryAnalyzer + VariableResult + MemoryAnalyzerResult
-//	└── generator.go     # Generator 记忆生成编排器
+//	├── doc.go       # 包文档
+//	├── common.go    # 提取参数结构体（ExtractMemoryParams / MemoryOperationParams）
+//	├── extractor.go # ExtractLongTermMemory 长期记忆提取器
+//	├── analyzer.go  # MemoryAnalyzer + VariableResult + MemoryAnalyzerResult
+//	└── generator.go # Generator 记忆生成编排器
 //
 // 对应 Python 代码：openjiuwen/core/memory/process/extract/
 package extract

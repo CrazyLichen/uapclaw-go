@@ -530,7 +530,7 @@ func stripNoisePageLines(lines []string) []string {
 	return lines
 }
 
-// stripArxivAndPageNumLines（:329-343）
+// stripArxivAndPageNumLines 去掉 arXiv 标识与页码行。
 func stripArxivAndPageNumLines(lines []string) []string {
 	nonEmptyIdx := func(src []string) []int {
 		idx := make([]int, 0)
@@ -591,7 +591,7 @@ func stripArxivAndPageNumLines(lines []string) []string {
 	return out
 }
 
-// stripLinesAboveFigureCaptions（:346-362）
+// stripLinesAboveFigureCaptions 去掉图片标题上方多余的行。
 func stripLinesAboveFigureCaptions(lines []string) []string {
 	out := make([]string, 0, len(lines))
 	for _, l := range lines {
@@ -609,7 +609,7 @@ func stripLinesAboveFigureCaptions(lines []string) []string {
 	return out
 }
 
-// stripChartTextDebris（:263-294）
+// stripChartTextDebris 去掉图表文字碎片。
 func stripChartTextDebris(lines []string) []string {
 	isDebris := func(l string) bool {
 		t := strings.TrimSpace(l)

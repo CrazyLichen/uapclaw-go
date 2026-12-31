@@ -1782,7 +1782,7 @@ func detachPreparedInput(prepared *SymphonyGraphEvolutionInput) *SymphonyGraphEv
 	return input
 }
 
-// graphSnapshotAny map[string]string → map[string]any。
+// graphSnapshotAny 把图快照转成任意值字典。
 func graphSnapshotAny(snapshot map[string]string) map[string]any {
 	if snapshot == nil {
 		return nil

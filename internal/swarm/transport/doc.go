@@ -6,10 +6,10 @@
 // 文件目录：
 //
 //	transport/
-//	├── doc.go                 # 包文档
-//	├── interface.go           # AgentTransport 接口定义
-//	├── channel_transport.go   # ChannelTransport 进程内实现
-//	└── wire.go                # Wire 编码工具（对齐 Python gateway_push/wire.py + agent_client.py）
+//	├── doc.go               # 包文档
+//	├── interface.go         # AgentTransport 接口定义
+//	├── channel_transport.go # ChannelTransport 进程内实现
+//	└── wire.go              # Wire 编码工具（对齐 Python gateway_push/wire.py + agent_client.py）
 //
 // 对应 Python 代码：jiuwenswarm/server/gateway_push/transport.py (进程内路径) + wire.py + agent_client.py
 package transport

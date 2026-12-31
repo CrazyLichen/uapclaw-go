@@ -6,8 +6,10 @@
 // 文件目录：
 //
 //	diagnosis/
-//	├── doc.go    # 包文档
-//	└── host.go  # DiagnosisHost：惰性装配 + diagnosis.* 分发
+//	├── doc.go                         # 包文档
+//	├── host.go                        # DiagnosisHost：惰性装配 + diagnosis.* 分发
+//	├── attribution_engine_assembly.go # ──────────────────────────── 结构体 ────────────────────────────
+//	└── ttse_trigger.go                # logComponentTtse TTSE 触发器日志组件常量
 //
 // 对应 Python 代码：jiuwenswarm/server/diagnosis/host.py
 package diagnosis

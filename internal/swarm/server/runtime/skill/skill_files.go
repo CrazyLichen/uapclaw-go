@@ -290,6 +290,7 @@ func ReadTextPreview(filePath string, maxBytes int) (string, bool) {
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
+// hardLinkCount 读取文件硬链接数，读取失败时返回 0。
 func hardLinkCount(filePath string) uint64 {
 	info, err := os.Lstat(filePath)
 	if err != nil {

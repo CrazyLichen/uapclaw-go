@@ -1284,7 +1284,7 @@ func pyOrEmpty(value any) any {
 	return value
 }
 
-// pyTruthy Python truthiness。
+// pyTruthy 按 Python 真假规则判断值。
 func pyTruthy(value any) bool {
 	return !pyFalsy(value)
 }

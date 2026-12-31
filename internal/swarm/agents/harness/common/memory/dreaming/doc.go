@@ -6,10 +6,10 @@
 // 文件目录：
 //
 //	dreaming/
-//	├── doc.go          # 包文档
-//	├── sweeper.go      # Sweeper + DreamingConfig + 辅助类型
-//	├── prompts.go      # LLM 提示词模板（4 套：code/agent × zh/en）
-//	└── api.go          # StartDreaming / StopDreaming / GetDreamingOrchestrator
+//	├── doc.go     # 包文档
+//	├── sweeper.go # Sweeper + DreamingConfig + 辅助类型
+//	├── prompts.go # LLM 提示词模板（4 套：code/agent × zh/en）
+//	└── api.go     # StartDreaming / StopDreaming / GetDreamingOrchestrator
 //
 // 对应 Python 代码：
 //

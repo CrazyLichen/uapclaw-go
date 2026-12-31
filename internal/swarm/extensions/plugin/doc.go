@@ -10,16 +10,16 @@
 // 文件目录：
 //
 //	plugin/
-//	├── doc.go                # 包文档
-//	├── proto/                # gRPC 协议（.proto 源 + 生成代码）
-//	│   ├── extension.proto   # 协议定义（9 个 RPC）
-//	│   ├── extension.pb.go   # 生成（protoc-gen-go v1.36.10）
+//	├── doc.go               # 包文档
+//	├── proto/               # gRPC 协议（.proto 源 + 生成代码）
+//	│   ├── extension.proto      # 协议定义（9 个 RPC）
+//	│   ├── extension.pb.go      # 生成（protoc-gen-go v1.36.10）
 //	│   └── extension_grpc.pb.go # 生成（protoc-gen-go-grpc 1.5.1）
-//	├── host.go               # 握手常量 + PluginClient + LoadPluginClient
-//	├── transport_proxy.go    # GRPCPluginTransport 实现 transport.AgentTransport
-//	├── crypto_provider.go    # GRPCPluginCryptoProvider 实现 crypto.CryptoProvider
-//	├── serve.go              # 插件作者 SDK：ServeExtension + ExtensionImpl 接口
-//	└── testdata/echo/        # 端到端测试用 echo 插件源码（TestMain 编译）
+//	├── host.go              # 握手常量 + PluginClient + LoadPluginClient
+//	├── transport_proxy.go   # GRPCPluginTransport 实现 transport.AgentTransport
+//	├── crypto_provider.go   # GRPCPluginCryptoProvider 实现 crypto.CryptoProvider
+//	├── serve.go             # 插件作者 SDK：ServeExtension + ExtensionImpl 接口
+//	└── testdata/echo/       # 端到端测试用 echo 插件源码（TestMain 编译）
 //
 // 对应 Python 代码：jiuwenswarm/extensions/loader.py（加载语义）+ sdk/base.py（扩展形态）
 // 覆盖率说明：ServeExtension/ServeExtensionWithTransport（插件侧 main 入口）

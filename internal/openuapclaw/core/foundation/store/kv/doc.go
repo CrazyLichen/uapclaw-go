@@ -11,12 +11,12 @@
 // 文件目录：
 //
 //	kv/
-//	├── doc.go           # 包文档
-//	├── base.go          # BaseKVStore 接口 + KVPipeline 接口 + PipelineResult 结构体
-//	├── in_memory.go     # InMemoryKVStore 内存实现 + inMemoryPipeline
-//	├── file.go          # FileKVStore 文件持久化实现 + filePipeline
-//	├── db_based.go      # DbBasedKVStore 数据库实现（GORM）+ dbBasedPipeline
-//	└── redis.go         # RedisStore Redis 实现 + redisPipeline + Option
+//	├── doc.go       # 包文档
+//	├── base.go      # BaseKVStore 接口 + KVPipeline 接口 + PipelineResult 结构体
+//	├── in_memory.go # InMemoryKVStore 内存实现 + inMemoryPipeline
+//	├── file.go      # FileKVStore 文件持久化实现 + filePipeline
+//	├── db_based.go  # DbBasedKVStore 数据库实现（GORM）+ dbBasedPipeline
+//	└── redis.go     # RedisStore Redis 实现 + redisPipeline + Option
 //
 // 对应 Python 代码：
 //

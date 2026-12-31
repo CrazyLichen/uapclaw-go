@@ -5,10 +5,10 @@
 // 文件目录：
 //
 //	common/
-//	├── doc.go                  # 包文档
-//	├── base.go                 # 记忆索引名称生成/解析 + 命中结果解析
-//	├── kv_prefix_registry.go   # KV 前缀注册表
-//	└── distributed_lock.go     # 基于 KV Store 的分布式锁
+//	├── doc.go                # 包文档
+//	├── base.go               # 记忆索引名称生成/解析 + 命中结果解析
+//	├── kv_prefix_registry.go # KV 前缀注册表
+//	└── distributed_lock.go   # 基于 KV Store 的分布式锁
 //
 // 对应 Python 代码：
 //

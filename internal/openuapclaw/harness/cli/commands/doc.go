@@ -11,8 +11,8 @@
 // 文件目录：
 //
 //	commands/
-//	├── doc.go          # 包文档
-//	├── root.go         # NewRootCommand / chat / run / auto-harness
+//	├── doc.go       # 包文档
+//	├── root.go      # NewRootCommand / chat / run / auto-harness
 //	└── root_test.go
 //
 // 对应 Python 代码：openjiuwen/harness/cli/cli.py（1117 行）

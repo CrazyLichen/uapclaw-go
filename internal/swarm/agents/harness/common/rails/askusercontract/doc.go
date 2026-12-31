@@ -6,8 +6,8 @@
 // 文件目录：
 //
 //	askusercontract/
-//	├── doc.go                # 包文档
-//	└── ask_user_contract.go  # MaxStructuredQuestions 上限常量
+//	├── doc.go               # 包文档
+//	└── ask_user_contract.go # MaxStructuredQuestions 上限常量
 //
 // 对应 Python 代码：jiuwenswarm/agents/harness/common/rails/ask_user_contract.py
 // （一文件一包，23.8d 叶子包拆分）

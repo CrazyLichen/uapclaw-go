@@ -5,9 +5,9 @@
 // 文件目录：
 //
 //	usage/
-//	├── doc.go            # 包文档
-//	├── models.go         # 快照与分类模型、序列化
-//	├── analyzer.go       # 分类统计与 provider 归因，产出快照
+//	├── doc.go                # 包文档
+//	├── models.go             # 快照与分类模型、序列化
+//	├── analyzer.go           # 分类统计与 provider 归因，产出快照
 //	└── session_aggregator.go # 会话级 KV cache 聚合
 //
 // 对应 Python 代码：openjiuwen/core/context_engine/usage/

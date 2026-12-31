@@ -8,11 +8,11 @@
 // 文件目录：
 //
 //	skills/
-//	├── doc.go              # 包文档
-//	├── skill_tool.go       # SkillTool 技能查看工具
-//	├── skill_layout.go     # 技能目录树/嵌套子技能/布局附录渲染
-//	├── markdown_media.go   # markdown/HTML 媒体引用检测
-//	└── list_skill.go       # ListSkillTool 技能列表/路由工具
+//	├── doc.go            # 包文档
+//	├── skill_tool.go     # SkillTool 技能查看工具
+//	├── skill_layout.go   # 技能目录树/嵌套子技能/布局附录渲染
+//	├── markdown_media.go # markdown/HTML 媒体引用检测
+//	└── list_skill.go     # ListSkillTool 技能列表/路由工具
 //
 // 对应 Python 代码：openjiuwen/harness/tools/skills/
 package skills

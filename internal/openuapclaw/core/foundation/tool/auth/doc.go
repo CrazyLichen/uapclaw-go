@@ -18,9 +18,9 @@
 // 文件目录：
 //
 //	auth/
-//	├── doc.go              # 包文档
-//	├── auth.go             # ToolAuthConfig + ToolAuthResult 数据模型
-//	└── auth_callback.go    # AuthType + AuthStrategy + Registry + 回调注册 + HeaderQueryProvider
+//	├── doc.go           # 包文档
+//	├── auth.go          # ToolAuthConfig + ToolAuthResult 数据模型
+//	└── auth_callback.go # AuthType + AuthStrategy + Registry + 回调注册 + HeaderQueryProvider
 //
 // 对应 Python 代码：openjiuwen/core/foundation/tool/auth/
 package auth

@@ -7,9 +7,9 @@
 // 文件目录：
 //
 //	config/
-//	├── doc.go     # 包文档
-//	├── config.go  # 配置 dataclass 等价物 + from_dict + 校验链 + 类型归一助手
-//	└── loader.go  # LoadAutoCoordinatingHarnessConfig 加载入口（缺省模板引导）
+//	├── doc.go    # 包文档
+//	├── config.go # 配置 dataclass 等价物 + from_dict + 校验链 + 类型归一助手
+//	└── loader.go # LoadAutoCoordinatingHarnessConfig 加载入口（缺省模板引导）
 //
 // 对应 Python 代码：openjiuwen/rsi/harness_rsi/config/{config,loader}.py
 package config

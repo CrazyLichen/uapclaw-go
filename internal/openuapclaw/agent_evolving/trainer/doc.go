@@ -16,9 +16,9 @@
 // 文件目录：
 //
 //	trainer/
-//	├── doc.go           # 包文档
-//	├── trainer.go       # Trainer 结构体 + 方法实现 + TrainerOption（TrainableAgent 已迁移至 evolving 根包）
-//	└── progress.go      # Progress + Callbacks 结构体
+//	├── doc.go      # 包文档
+//	├── trainer.go  # Trainer 结构体 + 方法实现 + TrainerOption（TrainableAgent 已迁移至 evolving 根包）
+//	└── progress.go # Progress + Callbacks 结构体
 //
 // 对应 Python 代码：openjiuwen/agent_evolving/trainer/
 package trainer

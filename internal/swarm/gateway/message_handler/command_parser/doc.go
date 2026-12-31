@@ -4,8 +4,8 @@
 // 文件目录：
 //
 //	command_parser/
-//	├── doc.go              # 包文档
-//	└── slash_command.go    # Slash 命令解析器
+//	├── doc.go           # 包文档
+//	└── slash_command.go # Slash 命令解析器
 //
 // 对应 Python 代码：jiuwenswarm/gateway/message_handler/command_parser/
 package command_parser

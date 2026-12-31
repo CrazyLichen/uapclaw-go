@@ -5,7 +5,7 @@
 // 文件目录：
 //
 //	personal_contextrail/
-//	├── doc.go                    # 包文档
+//	├── doc.go                   # 包文档
 //	└── personal_context_rail.go # PersonalContextRail 整件 + 模块级助手
 //
 // 对应 Python 代码：openjiuwen/harness/rails/personal_context.py

@@ -242,6 +242,7 @@ func (f *DataContainerFactory) listTypesLocked() []string {
 	return types
 }
 
+// init 初始化本包的查找表与默认值。
 func init() {
 	GetFactory().Register(
 		DefaultDataContainerType,

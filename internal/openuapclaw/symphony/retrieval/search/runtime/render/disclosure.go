@@ -1405,7 +1405,7 @@ func pyOrStr(s, def string) string {
 	return def
 }
 
-// pyStrAny any → string。
+// pyStrAny 把任意值转成 Python 风格的字符串。
 func pyStrAny(v any) string {
 	if v == nil {
 		return ""

@@ -7,13 +7,15 @@
 // 文件目录：
 //
 //	store/
-//	├── doc.go           # 包文档
-//	├── store.go        # TrajectoryStore：DDL/初始化/写入主链/超期清理/epoch
-//	├── retention.go     # 分页保留 checkpoint 契约
-//	├── models.go        # 写入载荷与 raw_sha256
-//	├── sink.go          # TrajectoryRecordSink 消费者
+//	├── doc.go             # 包文档
+//	├── store.go           # TrajectoryStore：DDL/初始化/写入主链/超期清理/epoch
+//	├── retention.go       # 分页保留 checkpoint 契约
+//	├── models.go          # 写入载荷与 raw_sha256
+//	├── sink.go            # TrajectoryRecordSink 消费者
 //	├── session_delete.go# 删除三段式钩子
-//	└── reader.go       # AsyncTrajectoryReader 读面
+//	├── reader.go          # AsyncTrajectoryReader 读面
+//	├── gateway_hints.go   # 已提交轨迹修订提示的进程间投递
+//	└── otlp_payload.go    # OTLP 载荷的读取方式与投影门槛
 //
 // 对应 Python 代码：jiuwenswarm/observability/{store,retention,models,sink,session_delete}.py
 package store

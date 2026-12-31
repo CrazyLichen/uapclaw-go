@@ -6,9 +6,9 @@
 // 文件目录：
 //
 //	dataset/
-//	├── doc.go            # 包文档
-//	├── case.go           # Case + EvaluatedCase 结构体
-//	└── case_loader.go    # CaseLoader 样本容器
+//	├── doc.go         # 包文档
+//	├── case.go        # Case + EvaluatedCase 结构体
+//	└── case_loader.go # CaseLoader 样本容器
 //
 // 对应 Python 代码：openjiuwen/agent_evolving/dataset/
 package dataset

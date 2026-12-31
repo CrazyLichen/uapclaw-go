@@ -15,7 +15,7 @@
 // 文件目录：
 //
 //	demand/
-//	├── doc.go     # 包文档
+//	├── doc.go    # 包文档
 //	└── demand.go # Acquire/ReleaseObservabilityDemand 引用计数与共享配置
 //
 // 对应 Python 代码：openjiuwen/extensions/observability/demand.py

@@ -6,11 +6,11 @@
 // 文件目录：
 //
 //	teams/
-//	├── doc.go                 # 包文档
-//	├── utils.go               # 独立调用上下文工具函数
-//	├── handoff/               # HandoffTeam 实现
-//	├── hierarchical_msgbus/   # HierarchicalTeam 实现（消息总线模式）
-//	└── hierarchical_tools/    # HierarchicalToolsTeam 实现（工具委托模式）
+//	├── doc.go               # 包文档
+//	├── utils.go             # 独立调用上下文工具函数
+//	├── handoff/             # HandoffTeam 实现
+//	├── hierarchical_msgbus/ # HierarchicalTeam 实现（消息总线模式）
+//	└── hierarchical_tools/  # HierarchicalToolsTeam 实现（工具委托模式）
 //
 // 对应 Python 代码：openjiuwen/core/multi_agent/teams/
 package teams

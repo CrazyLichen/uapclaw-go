@@ -278,7 +278,7 @@ func majorIssues(r map[string]any) []any {
 	return issues
 }
 
-// anyToStrSlice any → []string。
+// anyToStrSlice 把任意值转成字符串切片。
 func anyToStrSlice(value any) []string {
 	out := []string{}
 	for _, item := range anyItems(value) {

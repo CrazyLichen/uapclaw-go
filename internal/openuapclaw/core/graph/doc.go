@@ -23,15 +23,15 @@
 // 文件目录：
 //
 //	graph/
-//	├── doc.go                 # 包文档
-//	├── base.go               # Graph 声明式构图接口 + Router 类型别名（8.1，Python base.py）
-//	├── graph.go              # Branch/PregelGraph/CompiledGraph 构图与编译门面（8.1，Python graph.py）
-//	├── executable.go          # Executable 契约锚点别名层（本体在 executable/ 叶包，D-17-8）
-//	├── executable/            # Executable 契约叶包（StreamChunk/BaseExecutable/Executable，8.2/D-17-8）
-//	├── executable_graph.go    # ExecutableGraph 契约 + InputsKey/ConfigKey 信封常量（8.2）
-//	├── atomic_node.go         # AtomicNode 原子提交包装（8.10）
-//	├── graph_state.go        # GraphState 节点输出聚合 schema
-//	└── vertex.go             # Vertex 图顶点执行器（8.11，双链批入/流入执行体）
+//	├── doc.go              # 包文档
+//	├── base.go             # Graph 声明式构图接口 + Router 类型别名（8.1，Python base.py）
+//	├── graph.go            # Branch/PregelGraph/CompiledGraph 构图与编译门面（8.1，Python graph.py）
+//	├── executable.go       # Executable 契约锚点别名层（本体在 executable/ 叶包，D-17-8）
+//	├── executable/         # Executable 契约叶包（StreamChunk/BaseExecutable/Executable，8.2/D-17-8）
+//	├── executable_graph.go # ExecutableGraph 契约 + InputsKey/ConfigKey 信封常量（8.2）
+//	├── atomic_node.go      # AtomicNode 原子提交包装（8.10）
+//	├── graph_state.go      # GraphState 节点输出聚合 schema
+//	└── vertex.go           # Vertex 图顶点执行器（8.11，双链批入/流入执行体）
 //
 // Vertex（vertex.go）为图顶点执行器（8.11，Python vertex.py）：双链模型——批入侧
 // （INVOKE/STREAM 同步链）+ 流入侧（COLLECT/TRANSFORM，StreamActor 首帧异步链），

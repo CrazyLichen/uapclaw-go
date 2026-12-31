@@ -1099,14 +1099,14 @@ func (r *ExternalHarnessMemberRuntime) FindRails(railType any) []any {
 	return []any{}
 }
 
-// RegisterRail no-op。
+// RegisterRail 外部 CLI 成员不支持注册 rail，这里空实现。
 // Python: register_rail (member_runtime.py:995)
 func (r *ExternalHarnessMemberRuntime) RegisterRail(rail any) error {
 	_ = rail
 	return nil
 }
 
-// UnregisterRail no-op。
+// UnregisterRail 外部 CLI 成员不支持注销 rail，这里空实现。
 // Python: unregister_rail (member_runtime.py:998)
 func (r *ExternalHarnessMemberRuntime) UnregisterRail(rail any) error {
 	_ = rail

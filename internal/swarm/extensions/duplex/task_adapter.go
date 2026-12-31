@@ -1283,13 +1283,13 @@ func toMap(value any) map[string]any {
 	return m
 }
 
-// toAnySlice any → []any。
+// toAnySlice 把字符串切片转成任意值切片。
 func toAnySlice(value any) []any {
 	list, _ := value.([]any)
 	return list
 }
 
-// toStringSlice any → []string。
+// toStringSlice 把任意值转成字符串切片。
 func toStringSlice(value any) []string {
 	list, _ := value.([]any)
 	out := make([]string, 0, len(list))

@@ -5,11 +5,11 @@
 // 文件目录：
 //
 //	hierarchical_msgbus/
-//	├── doc.go                      # 包文档
-//	├── hierarchical_config.go      # HierarchicalTeamConfig（层级团队配置） 配置定义
-//	├── hierarchical_team.go        # HierarchicalTeam（层级团队） 实现 BaseTeam 接口
-//	├── p2p_ability_manager.go      # P2PAbilityManager P2P 能力管理器
-//	└── supervisor_agent.go         # SupervisorAgent 监督者 Agent
+//	├── doc.go                 # 包文档
+//	├── hierarchical_config.go # HierarchicalTeamConfig（层级团队配置） 配置定义
+//	├── hierarchical_team.go   # HierarchicalTeam（层级团队） 实现 BaseTeam 接口
+//	├── p2p_ability_manager.go # P2PAbilityManager P2P 能力管理器
+//	└── supervisor_agent.go    # SupervisorAgent 监督者 Agent
 //
 // 对应 Python 代码：openjiuwen/core/multi_agent/teams/hierarchical_msgbus/
 package hierarchical_msgbus

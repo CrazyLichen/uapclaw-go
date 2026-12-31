@@ -16,7 +16,7 @@
 // 文件目录：
 //
 //	redaction/
-//	└── redaction.go      # 脱敏/裁剪/路径投影全部实现
+//	└── redaction.go # 脱敏/裁剪/路径投影全部实现
 //
 // 对应 Python 代码：
 // jiuwenswarm/agents/harness/common/rails/permissions/reviewer_redaction.py（689 行）

@@ -10,32 +10,34 @@
 // 文件目录：
 //
 //	schema/             # Schema 类型定义
-//	├── doc.go               # 包文档
-//	├── team.go              # TeamRole/TeamSpec/TeamRuntimeContext 等团队级类型
-//	├── deep_agent_spec.go   # DeepAgentSpec/SubAgentSpec 等单角色规格定义（TeamModelConfig 已迁移至 models 包）
-//	├── build_context.go     # core BuildContext 的薄转发（对齐上游同名文件）
-//	├── blueprint.go         # TeamAgentSpec/LeaderSpec/TransportSpec 等团队规格与校验
-//	├── status.go            # 成员/任务状态枚举与状态转换表
-//	├── stream.go            # TeamOutputSchema 团队流式输出 Schema
-//	├── task.go              # 任务视图响应类型（TaskOpResult/TaskDetail/NewTaskSpec 等）
-//	├── transport_config.go  # MessagerTransportConfig/MessagerPeerConfig 消息通信配置
-//	├── memory_config.go     # TeamMemoryConfig 团队记忆配置
+//	├── doc.go                          # 包文档
+//	├── team.go                         # TeamRole/TeamSpec/TeamRuntimeContext 等团队级类型
+//	├── deep_agent_spec.go              # DeepAgentSpec/SubAgentSpec 等单角色规格定义（TeamModelConfig 已迁移至 models 包）
+//	├── build_context.go                # core BuildContext 的薄转发（对齐上游同名文件）
+//	├── blueprint.go                    # TeamAgentSpec/LeaderSpec/TransportSpec 等团队规格与校验
+//	├── status.go                       # 成员/任务状态枚举与状态转换表
+//	├── stream.go                       # TeamOutputSchema 团队流式输出 Schema
+//	├── task.go                         # 任务视图响应类型（TaskOpResult/TaskDetail/NewTaskSpec 等）
+//	├── transport_config.go             # MessagerTransportConfig/MessagerPeerConfig 消息通信配置
+//	├── memory_config.go                # TeamMemoryConfig 团队记忆配置
 //	├── external_runtime_reliability.go # 第三方外部成员可靠性词汇（类别闭合集/UserActionRequired/FailureReason/Failure）
-//	├── session_context.go   # SessionState/GetSessionID 委托（定义已迁移至 sessionctx 包）
-//	├── constants.go         # 保留成员名常量（HumanAgentMemberName 等）
-//	├── i18n.go              # 国际化字符串字典与 T() 函数
-//	└── events/              # 事件类型子包（BaseEventMessage/TypedEvent/TeamTopic/30+ 事件结构体/TeamEvent 常量）
-//	    ├── doc.go               # 子包文档
-//	    ├── base.go              # BaseEventMessage + TypedEvent + EventMessage
-//	    ├── topic.go             # TeamTopic 类型 + Build 方法
-//	    ├── constants.go         # TeamEvent* 字符串常量
-//	    ├── team_events.go       # 团队生命周期事件
-//	    ├── member_events.go     # 成员生命周期事件
-//	    ├── task_events.go       # 任务事件
-//	    ├── message_events.go    # 消息事件
-//	    ├── workspace_events.go  # 工作空间事件
-//	    ├── worktree_events.go   # Worktree 事件
-//	    └── approval_events.go   # 审批事件
+//	├── session_context.go              # SessionState/GetSessionID 委托（定义已迁移至 sessionctx 包）
+//	├── constants.go                    # 保留成员名常量（HumanAgentMemberName 等）
+//	├── i18n.go                         # 国际化字符串字典与 T() 函数
+//	└── events/                         # 事件类型子包（BaseEventMessage/TypedEvent/TeamTopic/30+ 事件结构体/TeamEvent 常量）
+//	    ├── doc.go                          # 子包文档
+//	    ├── base.go                         # BaseEventMessage + TypedEvent + EventMessage
+//	    ├── topic.go                        # TeamTopic 类型 + Build 方法
+//	    ├── constants.go                    # TeamEvent* 字符串常量
+//	    ├── team_events.go                  # 团队生命周期事件
+//	    ├── member_events.go                # 成员生命周期事件
+//	    ├── task_events.go                  # 任务事件
+//	    ├── message_events.go               # 消息事件
+//	    ├── workspace_events.go             # 工作空间事件
+//	    ├── worktree_events.go              # Worktree 事件
+//	    ├── approval_events.go              # 审批事件
+//	    ├── external_cli_spec.go            # ExternalCliModelConfig SDK 外部 CLI 成员的模型端点配置
+//	    └── ssh_transport.go                # ──────────────────────────── 结构体 ────────────────────────────
 //
 // 对应 Python 代码：openjiuwen/agent_teams/schema/
 package schema

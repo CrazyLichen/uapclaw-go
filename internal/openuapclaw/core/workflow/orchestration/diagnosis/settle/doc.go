@@ -24,7 +24,7 @@
 //	├── settle_extract.go # 摘要+三元组抽取编排（LLM 一次调用五项输出）
 //	├── settle_dedup.go   # 实体归一+边级去重纯函数
 //	├── settle_archive.go # AddDocuments+AddTripleIndex 归档执行（Deps 装配）
-//	└── settle_node.go   # 组件本体（WorkflowComponent 基座）
+//	└── settle_node.go    # 组件本体（WorkflowComponent 基座）
 //
 // 对应 Python 代码：无上游（平台自有业务编排流，spec §6.2 声明）。
 package settle

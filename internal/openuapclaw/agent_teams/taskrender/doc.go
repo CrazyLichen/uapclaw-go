@@ -10,8 +10,8 @@
 // 文件目录：
 //
 //	taskrender/
-//	├── doc.go           # 包文档
-//	└── task_render.go  # TaskLike / RenderTaskLine / RenderTaskBoard
+//	├── doc.go         # 包文档
+//	└── task_render.go # TaskLike / RenderTaskLine / RenderTaskBoard
 //
 // 对应 Python 代码：openjiuwen/agent_teams/external/format.py（渲染段 L28-210）
 package taskrender

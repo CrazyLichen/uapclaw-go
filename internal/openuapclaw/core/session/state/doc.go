@@ -13,16 +13,16 @@
 // 文件目录：
 //
 //	state/
-//	├── doc.go                           # 包文档
-//	├── key.go                           # StateKey 类型 + StateKeyType 枚举 + 构造函数
-//	├── state.go                         # 双层接口 + Transformer 类型 + 常量
-//	├── agent_state_collection.go        # Agent 状态集合（组合 global + agent state + trace）
-//	├── workflow_state_collection.go     # Workflow 四区状态集合（io/global/comp/workflow）
-//	├── workflow_commit_state.go         # Workflow 可提交状态（commit/rollback/IO 操作）
-//	├── workflow_inmemory_state.go       # InMemoryWorkflowState 便捷构造器
-//	├── inmemory_state.go                # InMemoryStateLike 实现 StateLike + SessionState 接口
-//	├── inmemory_commit_state.go         # InMemoryCommitState 实现 CommitStateLike 接口（不实现 SessionState）
-//	└── utils.go                         # getBySchema 等 StateKey 依赖函数（纯工具函数已迁至 session/utils 包）
+//	├── doc.go                       # 包文档
+//	├── key.go                       # StateKey 类型 + StateKeyType 枚举 + 构造函数
+//	├── state.go                     # 双层接口 + Transformer 类型 + 常量
+//	├── agent_state_collection.go    # Agent 状态集合（组合 global + agent state + trace）
+//	├── workflow_state_collection.go # Workflow 四区状态集合（io/global/comp/workflow）
+//	├── workflow_commit_state.go     # Workflow 可提交状态（commit/rollback/IO 操作）
+//	├── workflow_inmemory_state.go   # InMemoryWorkflowState 便捷构造器
+//	├── inmemory_state.go            # InMemoryStateLike 实现 StateLike + SessionState 接口
+//	├── inmemory_commit_state.go     # InMemoryCommitState 实现 CommitStateLike 接口（不实现 SessionState）
+//	└── utils.go                     # getBySchema 等 StateKey 依赖函数（纯工具函数已迁至 session/utils 包）
 //
 // 对应 Python 代码：openjiuwen/core/session/state/base.py + openjiuwen/core/session/state/agent_state.py + openjiuwen/core/session/state/workflow_state.py + openjiuwen/core/session/utils.py
 //

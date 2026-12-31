@@ -13,12 +13,12 @@
 // 文件目录：
 //
 //	rails/
-//	├── doc.go                                # 包文档
-//	├── team_skill_storage_policy_rail.go     # 团队技能存储策略 prompt 注入
-//	├── team_skill_library_reload_rail.go    # 全局技能库写入后重载成员技能视图
-//	├── organization_model_rail.go           # 组织持久团队模型应用（后端注入缝）
-//	├── organization_availability_rail.go    # 组织 AgentGroup 可用性快照（后端注入缝）
-//	└── team_permission_policy_rail.go      # 团队权限规则 prompt 注入
+//	├── doc.go                            # 包文档
+//	├── team_skill_storage_policy_rail.go # 团队技能存储策略 prompt 注入
+//	├── team_skill_library_reload_rail.go # 全局技能库写入后重载成员技能视图
+//	├── organization_model_rail.go        # 组织持久团队模型应用（后端注入缝）
+//	├── organization_availability_rail.go # 组织 AgentGroup 可用性快照（后端注入缝）
+//	└── team_permission_policy_rail.go    # 团队权限规则 prompt 注入
 //
 // 对应 Python 代码：jiuwenswarm/agents/harness/team/rails/
 package rails

@@ -7,7 +7,7 @@
 //	providererror/
 //	├── doc.go            # 包文档
 //	├── provider_error.go # 顶层入口：FormatProviderException / SummarizeProviderErrorText + 状态码提取
-//	└── markup.go        # HTML/XML 错误页判定与折叠
+//	└── markup.go         # HTML/XML 错误页判定与折叠
 //
 // 对应 Python 代码：
 //

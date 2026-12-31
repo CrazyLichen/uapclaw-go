@@ -5,14 +5,14 @@
 // 文件目录：
 //
 //	workspace_content/
-//	├── doc.go                    # 包文档
-//	├── workspace_header.go       # 工作空间头部常量（标题、重要文件表、上下文等）
-//	├── template_identity.go      # IDENTITY.md 中英文模板
-//	├── template_agent.go         # AGENT.md 中英文模板
-//	├── template_soul.go          # SOUL.md 中英文模板
-//	├── template_heartbeat.go     # HEARTBEAT.md 中英文模板
+//	├── doc.go                     # 包文档
+//	├── workspace_header.go        # 工作空间头部常量（标题、重要文件表、上下文等）
+//	├── template_identity.go       # IDENTITY.md 中英文模板
+//	├── template_agent.go          # AGENT.md 中英文模板
+//	├── template_soul.go           # SOUL.md 中英文模板
+//	├── template_heartbeat.go      # HEARTBEAT.md 中英文模板
 //	├── template_session_memory.go # session_memory.md 中英文模板
-//	└── template_memory.go        # MEMORY.md 中英文模板
+//	└── template_memory.go         # MEMORY.md 中英文模板
 //
 // 对应 Python 代码：openjiuwen/harness/prompts/workspace_content/
 package workspace_content

@@ -5,13 +5,13 @@
 // 文件目录：
 //
 //	utils/
-//	├── doc.go           # 包文档
-//	├── path.go          # 嵌套路径操作（SplitNestedPath, GetValueByNestedPath, RootToPath, RootToIndex）
-//	├── ref.go           # 引用路径操作（IsRefPath, ExtractOriginKey）
-//	├── dict.go          # 字典操作（UpdateDict, UpdateByKey, DeleteByKey, ExpandNestedStructure）
-//	├── container.go     # 容器操作（SafeExtendContainer, DeepCopyMap/Slice/Value/Updates, ConvertUpdatesFromJSON）
-//	├── string.go        # 字符串辅助（ContainsChar, ContainsSubstring, SplitString, ParseListIndexes）
-//	└── constants.go     # 常量（RegexMaxLength, NestedPathSplit, NestedPathListSplit）
+//	├── doc.go       # 包文档
+//	├── path.go      # 嵌套路径操作（SplitNestedPath, GetValueByNestedPath, RootToPath, RootToIndex）
+//	├── ref.go       # 引用路径操作（IsRefPath, ExtractOriginKey）
+//	├── dict.go      # 字典操作（UpdateDict, UpdateByKey, DeleteByKey, ExpandNestedStructure）
+//	├── container.go # 容器操作（SafeExtendContainer, DeepCopyMap/Slice/Value/Updates, ConvertUpdatesFromJSON）
+//	├── string.go    # 字符串辅助（ContainsChar, ContainsSubstring, SplitString, ParseListIndexes）
+//	└── constants.go # 常量（RegexMaxLength, NestedPathSplit, NestedPathListSplit）
 //
 // 对应 Python 代码：openjiuwen/core/session/utils.py
 //

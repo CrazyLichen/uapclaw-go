@@ -8,7 +8,7 @@
 // 文件目录：
 //
 //	verified_download_assets/
-//	├── doc.go                     # 包文档
+//	├── doc.go                      # 包文档
 //	└── verified_download_assets.go # Asset/Owner 类型与账本逻辑
 //
 // 对应 Python 代码：jiuwenswarm/common/verified_download_assets.py（409 行）

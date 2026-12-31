@@ -12,25 +12,25 @@
 // 文件目录：
 //
 //	reward/
-//	├── doc.go             # 包文档
-//	├── pipeline.go       # 五步编排主入口（pipeline.py）
-//	├── evidence_agent.go  # 取证 DeepAgent（evidence_agent.py）
-//	├── checks.go          # 检查工具 read/python 腿 + 常量（checks.py）
-//	├── checks_browser.go  # 检查工具 browser 腿（chromedp，checks.py）
-//	├── models.go          # config 载荷/Model 路由/语言上下文（models.py）
-//	├── prompts.go         # prompt 组装（prompts.py）
-//	├── rewardpack.go      # 包级组装面（rewardpack.py）
-//	├── workspace.go       # 临时沙盒副本（workspace.py）
-//	├── result.go          # 标准结果 JSON 组装（result.py）
-//	├── scoring.go         # 纯代码计分（scoring.py）
-//	├── progress.go        # 进度槽（progress.py）
-//	├── guides.go          # 评测知识匹配（guides.py）
-//	├── files.go           # clip/extract_text（files.py）
-//	├── session.go         # 会话辅助（session.py）
-//	├── config.go          # config_path/load_config（config.py）
-//	├── options.go         # RewardOptions（options.py）
-//	├── console.go         # 控制台呈现（console.py）
-//	├── cli.go             # 批处理入口 RunCLI（__main__.py）
-//	├── metrics/           # 评测知识资源（//go:embed）
+//	├── doc.go              # 包文档
+//	├── pipeline.go         # 五步编排主入口（pipeline.py）
+//	├── evidence_agent.go   # 取证 DeepAgent（evidence_agent.py）
+//	├── checks.go           # 检查工具 read/python 腿 + 常量（checks.py）
+//	├── checks_browser.go   # 检查工具 browser 腿（chromedp，checks.py）
+//	├── models.go           # config 载荷/Model 路由/语言上下文（models.py）
+//	├── prompts.go          # prompt 组装（prompts.py）
+//	├── rewardpack.go       # 包级组装面（rewardpack.py）
+//	├── workspace.go        # 临时沙盒副本（workspace.py）
+//	├── result.go           # 标准结果 JSON 组装（result.py）
+//	├── scoring.go          # 纯代码计分（scoring.py）
+//	├── progress.go         # 进度槽（progress.py）
+//	├── guides.go           # 评测知识匹配（guides.py）
+//	├── files.go            # clip/extract_text（files.py）
+//	├── session.go          # 会话辅助（session.py）
+//	├── config.go           # config_path/load_config（config.py）
+//	├── options.go          # RewardOptions（options.py）
+//	├── console.go          # 控制台呈现（console.py）
+//	├── cli.go              # 批处理入口 RunCLI（__main__.py）
+//	├── metrics/            # 评测知识资源（//go:embed）
 //	└── config.example.json
 package reward

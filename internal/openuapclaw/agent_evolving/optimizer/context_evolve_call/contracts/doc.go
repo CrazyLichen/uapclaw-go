@@ -7,8 +7,8 @@
 // 文件目录：
 //
 //	contracts/
-//	├── doc.go        # 包文档
-//	└── contracts.go  # ContextRetrievalResult/ContextEvolveRecord/Retriever/Store/ScopeStatesConfigKey
+//	├── doc.go       # 包文档
+//	└── contracts.go # ContextRetrievalResult/ContextEvolveRecord/Retriever/Store/ScopeStatesConfigKey
 //
 // 对应 Python 代码：openjiuwen/agent_evolving/optimizer/context_evolve_call/contracts.py
 package contracts

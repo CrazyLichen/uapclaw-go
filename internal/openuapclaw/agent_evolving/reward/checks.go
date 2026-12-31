@@ -61,6 +61,7 @@ var imageSuffixSet = map[string]bool{}
 // digitSplitRe natural 排序的数字切分（checks.py:250）。
 var digitSplitRe = regexp.MustCompile(`(\d+)`)
 
+// init 初始化本包的查找表与默认值。
 func init() {
 	for _, ext := range strings.Split(PageCode, ",") {
 		pageCodeSet[ext] = true
@@ -527,7 +528,7 @@ func intOf(value any) int {
 	return 0
 }
 
-// floatOf any → float64。
+// floatOf 把任意值转成浮点数。
 func floatOf(value any) float64 {
 	switch v := value.(type) {
 	case int:

@@ -506,7 +506,7 @@ func readAllBytes(r interface{ Read([]byte) (int, error) }) []byte {
 	return data
 }
 
-// toAnySlice []string → []any。
+// anySliceOf 把字符串列表转成任意值列表。
 func anySliceOf(values []string) []any {
 	out := make([]any, 0, len(values))
 	for _, v := range values {

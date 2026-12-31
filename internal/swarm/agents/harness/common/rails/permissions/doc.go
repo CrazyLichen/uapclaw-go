@@ -62,46 +62,47 @@
 //
 //	permissions/
 //	├── doc.go                            # 包文档
-//	├── owner_scopes.go                    # owner_scopes 权限判定（CheckAvatarPermission/ResolveOwnerScopeLevel/MatchArgs/PersistToOwnerScope）
-//	├── permissions_config_rpc.go          # 10 个权限配置 RPC 分发 + config CRUD 辅助函数
-//	├── permissions_persist.go             # 权限配置落盘 helper（PersistPermissionAllowRule/PersistExternalDirectoryAllow/PersistCliTrustedDirectoryWithOverrides）
-//	├── protected_paths.go                 # 默认保护写入路径 + MergeProtectedWritePaths
-//	├── tool_invocation_key.go             # ToolInvocationKeyV1 号码牌 + NormalizeToolInvocationText
-//	├── execution_provider_contract.go      # 执行提供方契约（9.90b：JiuwenBox / ACP IDE / 未知）
-//	├── native_path_context.go             # 原生路径投影 + ASCII JSON 规范化（9.90b）
-//	├── network_scope.go                   # 网络授权域原语（9.90b：host 归一 / is_global / 敏感查询键）
-//	├── permissions_layers.go              # Global/User/Session 三层覆盖读写 + 跨进程文件锁（9.90b）
-//	├── policy_eval.go                     # 只做策略评估、不进入人工确认流程（9.90b）
-//	├── persistent_audit.go                # 追加式持久化审计（9.90d-1 Task 7）
-//	├── url_safety.go                      # 只读网络/浏览器 URL 审查助手（9.90d-1 Task 8）
-//	├── audit.go                           # 审计旁路实现（observe-only 边界，对齐 audit.py）
-//	├── interruption_projection.go         # 中断快照投影（对齐 stream_event_rail.py 4 个 queue 消费函数）
-//	├── permission_interaction.go          # 权限交互判据（对齐 permission_interaction.py）
-//	├── tool_invocation_locator.go         # 工具调用定位（locator 解析辅助）
-//	├── generated_artifact_delivery.go     # send_file 单次调用的任务级授权租约（9.90d-1 Task 9）
-//	├── send_file_path_guard.go            # send_file 多路径 file_guard 读判定聚合（9.90d-1 Task 10）
-//	├── trusted_search_urls.go             # 会话可信搜索 URL 台账 + Host producer 租约（9.90d-1 Task 11）
-//	├── openjiuwen_contract.go             # openjiuwen 权限 rail 运行时契约 + 结果分类（9.90d-1 Task 12）
-//	├── permission_interrupt_rail.go       # 精确持久化 + 中断归属标记的权限 rail（9.90d-1 Task 13）
-//	├── base_rail.go                       # 自动审查层包装权限轨的协作面接口（9.90d-1 Task 15）
-//	├── auto_config.go                     # auto 模式运行时配置归一化（9.90d-2 Task 18）
-//	├── permission_compose.go              # Global⊕User⊕Session 权限合成（9.90d-2 Task 19）
-//	├── reviewer_stream_metadata.go        # Reviewer 元数据按 tool_call_id 分桶（9.90d-2 Task 21）
-//	├── auto_decision.go                   # 自动审查的确定性判定助手（9.90d-2 Task 22）
-//	├── reviewer_route.go                  # 语义审查器的紧凑 Host 路由（9.90d-2 Task 23）
-//	├── auto_reviewer.go                   # 隔离 LLM 审查器协议 + 严格解析（9.90d-2 Task 24）
-//	├── sandbox_profile.go                 # 沙箱解析根投影（9.90b）
-//	├── tool_capabilities.go               # 工具能力分类表，28 分支（9.90b）
-//	├── tool_decision_facts.go             # 单次调用决策事实 + DecisionRoute（9.90b）
-//	├── root_permission_queue.go           # RootPermissionQueue 串行化队列状态机（active/pending/resuming + quarantine）
-//	├── root_permission_queue_rail.go      # RootPermissionQueueRail 身份绑定与闩锁 + RootPermissionCompletionRail
-//	├── root_ask_user.go                   # 用户反问续接：冻结快照 / 还原澄清 / 追加意图窗口
-//	├── root_context_rail.go               # RootContextRail 上下文绑定 rail
-//	├── rootcontext/                       # 叶子包：RootIntentTurn/RootDecisionContext 意图窗口数据类（root_context.py，23.8d 拆分回收 D-23.8-4）
-//	├── permission_rail_group.go           # 权限 rail 组装配配方 + validate/verify
-//	└── auto_permission/                   # 自动权限审查层共享契约 + 身份原语（9.90a）
-//	    ├── models.go                     # ToolInvocation / PermissionHandlingResult / PermissionInterruptRequest + 11 常量
-//	    └── tool_binding.go               # MatchesBoundMethod / ResolveToolBinding——实现身份背书
+//	├── owner_scopes.go                   # owner_scopes 权限判定（CheckAvatarPermission/ResolveOwnerScopeLevel/MatchArgs/PersistToOwnerScope）
+//	├── permissions_config_rpc.go         # 10 个权限配置 RPC 分发 + config CRUD 辅助函数
+//	├── permissions_persist.go            # 权限配置落盘 helper（PersistPermissionAllowRule/PersistExternalDirectoryAllow/PersistCliTrustedDirectoryWithOverrides）
+//	├── protected_paths.go                # 默认保护写入路径 + MergeProtectedWritePaths
+//	├── tool_invocation_key.go            # ToolInvocationKeyV1 号码牌 + NormalizeToolInvocationText
+//	├── execution_provider_contract.go    # 执行提供方契约（9.90b：JiuwenBox / ACP IDE / 未知）
+//	├── native_path_context.go            # 原生路径投影 + ASCII JSON 规范化（9.90b）
+//	├── network_scope.go                  # 网络授权域原语（9.90b：host 归一 / is_global / 敏感查询键）
+//	├── permissions_layers.go             # Global/User/Session 三层覆盖读写 + 跨进程文件锁（9.90b）
+//	├── policy_eval.go                    # 只做策略评估、不进入人工确认流程（9.90b）
+//	├── persistent_audit.go               # 追加式持久化审计（9.90d-1 Task 7）
+//	├── url_safety.go                     # 只读网络/浏览器 URL 审查助手（9.90d-1 Task 8）
+//	├── audit.go                          # 审计旁路实现（observe-only 边界，对齐 audit.py）
+//	├── interruption_projection.go        # 中断快照投影（对齐 stream_event_rail.py 4 个 queue 消费函数）
+//	├── permission_interaction.go         # 权限交互判据（对齐 permission_interaction.py）
+//	├── tool_invocation_locator.go        # 工具调用定位（locator 解析辅助）
+//	├── generated_artifact_delivery.go    # send_file 单次调用的任务级授权租约（9.90d-1 Task 9）
+//	├── send_file_path_guard.go           # send_file 多路径 file_guard 读判定聚合（9.90d-1 Task 10）
+//	├── trusted_search_urls.go            # 会话可信搜索 URL 台账 + Host producer 租约（9.90d-1 Task 11）
+//	├── openjiuwen_contract.go            # openjiuwen 权限 rail 运行时契约 + 结果分类（9.90d-1 Task 12）
+//	├── permission_interrupt_rail.go      # 精确持久化 + 中断归属标记的权限 rail（9.90d-1 Task 13）
+//	├── base_rail.go                      # 自动审查层包装权限轨的协作面接口（9.90d-1 Task 15）
+//	├── auto_config.go                    # auto 模式运行时配置归一化（9.90d-2 Task 18）
+//	├── permission_compose.go             # Global⊕User⊕Session 权限合成（9.90d-2 Task 19）
+//	├── reviewer_stream_metadata.go       # Reviewer 元数据按 tool_call_id 分桶（9.90d-2 Task 21）
+//	├── auto_decision.go                  # 自动审查的确定性判定助手（9.90d-2 Task 22）
+//	├── reviewer_route.go                 # 语义审查器的紧凑 Host 路由（9.90d-2 Task 23）
+//	├── auto_reviewer.go                  # 隔离 LLM 审查器协议 + 严格解析（9.90d-2 Task 24）
+//	├── sandbox_profile.go                # 沙箱解析根投影（9.90b）
+//	├── tool_capabilities.go              # 工具能力分类表，28 分支（9.90b）
+//	├── tool_decision_facts.go            # 单次调用决策事实 + DecisionRoute（9.90b）
+//	├── root_permission_queue.go          # RootPermissionQueue 串行化队列状态机（active/pending/resuming + quarantine）
+//	├── root_permission_queue_rail.go     # RootPermissionQueueRail 身份绑定与闩锁 + RootPermissionCompletionRail
+//	├── root_ask_user.go                  # 用户反问续接：冻结快照 / 还原澄清 / 追加意图窗口
+//	├── root_context_rail.go              # RootContextRail 上下文绑定 rail
+//	├── rootcontext/                      # 叶子包：RootIntentTurn/RootDecisionContext 意图窗口数据类（root_context.py，23.8d 拆分回收 D-23.8-4）
+//	├── permission_rail_group.go          # 权限 rail 组装配配方 + validate/verify
+//	└── auto_permission/                  # 自动权限审查层共享契约 + 身份原语（9.90a）
+//	    ├── models.go                         # ToolInvocation / PermissionHandlingResult / PermissionInterruptRequest + 11 常量
+//	    ├── tool_binding.go                   # MatchesBoundMethod / ResolveToolBinding——实现身份背书
+//	    └── send_file_authorization_wiring.go # send_file 执行授权消费接线（D-x3 注入缝）
 //
 // 对应 Python 代码：jiuwenswarm/agents/harness/common/rails/permissions/ + jiuwenswarm/common/config.py（CRUD 部分）
 package permissions

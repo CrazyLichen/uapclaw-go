@@ -10,9 +10,9 @@
 // 文件目录：
 //
 //	models/
-//	├── doc.go              # 包文档
-//	├── pool.go             # ModelPoolEntry、ModelRouterConfig、InheritPoolIDs
-//	├── allocator.go        # Allocator 模型分配器
+//	├── doc.go               # 包文档
+//	├── pool.go              # ModelPoolEntry、ModelRouterConfig、InheritPoolIDs
+//	├── allocator.go         # Allocator 模型分配器
 //	└── team_model_config.go # TeamModelConfig 团队模型配置
 //
 // 对应 Python 代码：openjiuwen/agent_teams/models/

@@ -546,7 +546,7 @@ func stringOf(value any) string {
 	return fmt.Sprint(value)
 }
 
-// int64OfAny any → int64。
+// int64OfAny 把任意值转成 64 位整数。
 func int64OfAny(value any) int64 {
 	switch v := value.(type) {
 	case int64:

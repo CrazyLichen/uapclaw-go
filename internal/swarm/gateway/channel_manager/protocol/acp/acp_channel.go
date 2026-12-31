@@ -460,7 +460,7 @@ func (ch *AcpChannel) dispatchJsonrpcMethod(ctx context.Context, rpcID any, meth
 	}
 }
 
-// handleJsonrpcSessionNew Python L1109-1120。
+// handleJsonrpcSessionNew 处理新建会话的 JSON-RPC 请求。
 func (ch *AcpChannel) handleJsonrpcSessionNew(rpcID any, params map[string]any) error {
 	sessionID := strings.TrimSpace(strScalar(params["sessionId"]))
 	if sessionID == "" {
@@ -474,7 +474,7 @@ func (ch *AcpChannel) handleJsonrpcSessionNew(rpcID any, params map[string]any) 
 	return nil
 }
 
-// handleJsonrpcSessionPrompt Python L1122-1164。
+// handleJsonrpcSessionPrompt 处理向会话发送提示词的 JSON-RPC 请求。
 func (ch *AcpChannel) handleJsonrpcSessionPrompt(ctx context.Context, rpcID any, params map[string]any) error {
 	sessionID := strings.TrimSpace(strScalar(params["sessionId"]))
 	if sessionID == "" {
@@ -534,7 +534,7 @@ func (ch *AcpChannel) handleJsonrpcSessionPrompt(ctx context.Context, rpcID any,
 	return nil
 }
 
-// handleJsonrpcSessionCancel Python L1166-1189。
+// handleJsonrpcSessionCancel 处理取消会话请求的 JSON-RPC 请求。
 func (ch *AcpChannel) handleJsonrpcSessionCancel(ctx context.Context, rpcID any, params map[string]any) error {
 	sessionID := strings.TrimSpace(strScalar(params["sessionId"]))
 	if sessionID == "" {
@@ -990,7 +990,7 @@ func (ch *AcpChannel) dispatchMessage(ctx context.Context, msg *schema.Message) 
 	return nil
 }
 
-// clearRequestContext Python L1207-1220。
+// clearRequestContext 清掉指定请求的上下文记录。
 func (ch *AcpChannel) clearRequestContext(requestID string) {
 	ch.mu.Lock()
 	ctxObj := ch.requestCtx[requestID]
@@ -1028,7 +1028,7 @@ func (ch *AcpChannel) sessionHasPendingClientRpcsLocked(sid string) bool {
 	return false
 }
 
-// collectFinalizableRequestIDs Python L1231-1241。
+// collectFinalizableRequestIDs 收集该会话里可收尾的请求标识。
 func (ch *AcpChannel) collectFinalizableRequestIDs(sessionID string) []string {
 	ch.mu.Lock()
 	defer ch.mu.Unlock()
@@ -1045,7 +1045,7 @@ func (ch *AcpChannel) collectFinalizableRequestIDs(sessionID string) []string {
 	return result
 }
 
-// maybeFinalizeDeferredPrompts Python L1243-1268。
+// maybeFinalizeDeferredPrompts 在需要时收尾被延后的提示词。
 func (ch *AcpChannel) maybeFinalizeDeferredPrompts(sessionID string) {
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" || ch.sessionHasPendingClientRpcs(sid) {
@@ -1117,7 +1117,7 @@ func (ch *AcpChannel) idleFinalizeAfterTimeout(requestID string, slot *e2aacp.Id
 	ch.clearRequestContext(requestID)
 }
 
-// finalizeSessionPrompts Python L1306-1323。
+// finalizeSessionPrompts 按停止原因收尾会话内全部提示词。
 func (ch *AcpChannel) finalizeSessionPrompts(sessionID, stopReason string) {
 	ch.mu.Lock()
 	matched := []string{}
@@ -1329,7 +1329,7 @@ func (ch *AcpChannel) sendJsonrpcMessage(_ context.Context, msg *schema.Message,
 	return true
 }
 
-// sweepStalePending Python L751-766。
+// sweepStalePending 清理已经过期的挂起条目。
 func (ch *AcpChannel) sweepStalePending() {
 	now := nowFloat()
 	ch.mu.Lock()
@@ -1357,13 +1357,13 @@ func (ch *AcpChannel) sweepStalePending() {
 	}
 }
 
-// acpShouldWaitForFinalText Python _should_wait_for_final_text_before_end_turn (L111-118)。
+// acpShouldWaitForFinalText 判断结束本轮前是否还要等最终文本。
 func acpShouldWaitForFinalText(c *acpRequestCtx) bool {
 	// 判定逻辑与 gateway 桥共用（e2aacp.ShouldWaitForFinalText），避免两处分叉
 	return e2aacp.ShouldWaitForFinalText(c.SawChatFinal, c.State.AssistantText, c.State.AssistantMessageID)
 }
 
-// acpMarkStreamActivity Python _mark_stream_activity (L106-109)。
+// acpMarkStreamActivity 记录流式输出活动的时间点。
 func acpMarkStreamActivity(c *acpRequestCtx) {
 	c.SawProcessingIdle = false
 	c.idleFinalizeTimerSlot.Stop()
@@ -1795,21 +1795,21 @@ func (ch *AcpChannel) SeedRequestCtxForTest(requestID string, c *acpRequestCtx) 
 	ch.mu.Unlock()
 }
 
-// SetActivePromptRequestForTest Python set_active_prompt_request_for_test。
+// SetActivePromptRequestForTest 测试用：设置会话当前活跃的提示词请求。
 func (ch *AcpChannel) SetActivePromptRequestForTest(sessionID, requestID string) {
 	ch.mu.Lock()
 	ch.activePromptBySession[sessionID] = requestID
 	ch.mu.Unlock()
 }
 
-// SetPendingRPCSessionForTest Python set_pending_client_rpc_session_for_test。
+// SetPendingRPCSessionForTest 测试用：登记挂起的 JSON-RPC 会话。
 func (ch *AcpChannel) SetPendingRPCSessionForTest(jsonrpcID, sessionID string) {
 	ch.mu.Lock()
 	ch.pendingRPCSessionByID[jsonrpcID] = acpPendingEntry{sessionID: sessionID, createdAt: nowFloat()}
 	ch.mu.Unlock()
 }
 
-// GetPendingRPCSessionForTest Python get_pending_client_rpc_session_for_test。
+// GetPendingRPCSessionForTest 测试用：读取挂起的 JSON-RPC 会话。
 func (ch *AcpChannel) GetPendingRPCSessionForTest(jsonrpcID string) string {
 	ch.mu.Lock()
 	defer ch.mu.Unlock()
@@ -1826,12 +1826,12 @@ func (ch *AcpChannel) AgePendingRPCForTest(jsonrpcID string, ageSecs float64) {
 	ch.mu.Unlock()
 }
 
-// HandleGatewayFrameForTest Python handle_gateway_frame_for_test。
+// HandleGatewayFrameForTest 测试用：喂入一帧网关消息。
 func (ch *AcpChannel) HandleGatewayFrameForTest(data map[string]any) {
 	ch.handleGatewayFrame(data)
 }
 
-// HasRequestContextForTest Python has_request_context_for_test。
+// HasRequestContextForTest 测试用：查询请求上下文是否存在。
 func (ch *AcpChannel) HasRequestContextForTest(requestID string) bool {
 	ch.mu.Lock()
 	defer ch.mu.Unlock()
@@ -1839,12 +1839,12 @@ func (ch *AcpChannel) HasRequestContextForTest(requestID string) bool {
 	return ok
 }
 
-// SendJsonrpcMessageForTest Python send_jsonrpc_message_for_test。
+// SendJsonrpcMessageForTest 测试用：发送一条 JSON-RPC 消息。
 func (ch *AcpChannel) SendJsonrpcMessageForTest(msg *schema.Message, c *acpRequestCtx) bool {
 	return ch.sendJsonrpcMessage(context.Background(), msg, c)
 }
 
-// HandleJsonrpcResponseForTest Python handle_jsonrpc_response_for_test。
+// HandleJsonrpcResponseForTest 测试用：处理一条 JSON-RPC 响应。
 func (ch *AcpChannel) HandleJsonrpcResponseForTest(data map[string]any) {
 	ch.handleJsonrpcResponse(context.Background(), data)
 }

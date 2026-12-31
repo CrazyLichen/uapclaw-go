@@ -731,7 +731,7 @@ func exitCodeUsable(value any) bool {
 	return true
 }
 
-// toStrSlice []any → []string。
+// toStrSlice 把任意值转成字符串切片。
 func toStrSlice(value any) []string {
 	out := []string{}
 	for _, item := range anyItems(value) {

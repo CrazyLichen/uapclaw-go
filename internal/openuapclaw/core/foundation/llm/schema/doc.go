@@ -43,18 +43,18 @@
 // 文件目录：
 //
 //	schema/
-//	├── doc.go               # 包文档
-//	├── tool_call.go         # ToolCall 结构体 + OpenAI 格式转换
-//	├── usage_metadata.go    # UsageMetadata 结构体
-//	├── message.go           # RoleType 枚举 + MessageContent + BaseMessage 接口 + DefaultMessage 默认实现 + UserMessage + SystemMessage
-//	├── assistant_message.go # AssistantMessage（嵌入 DefaultMessage + 扩展字段，自定义序列化）
-//	├── tool_message.go      # ToolMessage（嵌入 DefaultMessage + 扩展字段）
-//	├── message_chunk.go     # AssistantMessageChunk + ToolMessageChunk（流式消息块）
+//	├── doc.go                 # 包文档
+//	├── tool_call.go           # ToolCall 结构体 + OpenAI 格式转换
+//	├── usage_metadata.go      # UsageMetadata 结构体
+//	├── message.go             # RoleType 枚举 + MessageContent + BaseMessage 接口 + DefaultMessage 默认实现 + UserMessage + SystemMessage
+//	├── assistant_message.go   # AssistantMessage（嵌入 DefaultMessage + 扩展字段，自定义序列化）
+//	├── tool_message.go        # ToolMessage（嵌入 DefaultMessage + 扩展字段）
+//	├── message_chunk.go       # AssistantMessageChunk + ToolMessageChunk（流式消息块）
 //	├── generation_response.go # 多模态生成响应（图片/音频/视频）
-//	├── transcription.go    # 音频转写响应模型
-//	├── config.go            # ProviderType + ModelClientConfig + ModelRequestConfig + ProviderValidator
-//	├── reasoning_config.go  # ReasoningConfig + CoerceReasoningConfig + ReasoningIntent（23.3）
-//	└── model_info.go        # BaseModelInfo + ModelConfig
+//	├── transcription.go       # 音频转写响应模型
+//	├── config.go              # ProviderType + ModelClientConfig + ModelRequestConfig + ProviderValidator
+//	├── reasoning_config.go    # ReasoningConfig + CoerceReasoningConfig + ReasoningIntent（23.3）
+//	└── model_info.go          # BaseModelInfo + ModelConfig
 //
 // 对应 Python 代码路径：
 //

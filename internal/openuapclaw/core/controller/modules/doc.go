@@ -19,14 +19,14 @@
 // 文件目录：
 //
 //	modules/
-//	├── doc.go              # 包文档
-//	├── event_handler.go    # EventHandler 接口 + EventHandlerBase + EventHandlerInput
+//	├── doc.go               # 包文档
+//	├── event_handler.go     # EventHandler 接口 + EventHandlerBase + EventHandlerInput
 //	├── intent_recognizer.go # IntentRecognizer 骨架 + EventHandlerWithIntentRecognition
-//	├── intent_toolkits.go  # IntentToolkits 意图工具集
-//	├── task_manager.go     # TaskManager + TaskFilter + TaskManagerState
-//	├── event_queue.go      # EventQueue
-//	├── task_executor.go    # TaskExecutor 接口 + TaskExecutorDependencies + TaskExecutorRegistry
-//	└── task_scheduler.go   # TaskScheduler
+//	├── intent_toolkits.go   # IntentToolkits 意图工具集
+//	├── task_manager.go      # TaskManager + TaskFilter + TaskManagerState
+//	├── event_queue.go       # EventQueue
+//	├── task_executor.go     # TaskExecutor 接口 + TaskExecutorDependencies + TaskExecutorRegistry
+//	└── task_scheduler.go    # TaskScheduler
 //
 // 对应 Python 代码：openjiuwen/core/controller/modules/
 package modules

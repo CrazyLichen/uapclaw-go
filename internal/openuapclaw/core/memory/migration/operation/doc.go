@@ -5,10 +5,10 @@
 // 文件目录：
 //
 //	operation/
-//	├── doc.go                  # 包文档
-//	├── base_operation.go       # OperationMetadata + BaseOperation + Operation 接口
-//	├── operation_registry.go   # OperationRegistry 注册表
-//	└── operations.go           # 13 个具体 Operation 类型
+//	├── doc.go                # 包文档
+//	├── base_operation.go     # OperationMetadata + BaseOperation + Operation 接口
+//	├── operation_registry.go # OperationRegistry 注册表
+//	└── operations.go         # 13 个具体 Operation 类型
 //
 // 对应 Python 代码：
 //

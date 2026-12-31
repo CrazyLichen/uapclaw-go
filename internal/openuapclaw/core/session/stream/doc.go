@@ -13,12 +13,13 @@
 // 文件目录：
 //
 //	stream/
-//	├── doc.go              # 包文档
-//	├── base.go             # StreamMode 结构体 + Schema 接口 + 三种 Schema 结构体 + Validate 校验
-//	├── queue.go            # StreamQueue 封装（chan Schema + Send/Receive/Close + 超时）
-//	├── emitter.go          # StreamEmitter（持有 StreamQueue，Emit/Close）
-//	├── writer.go           # StreamWriter 接口 + outputWriter/traceWriter/customWriter
-//	└── manager.go          # StreamWriterManager（核心管理器）
+//	├── doc.go         # 包文档
+//	├── base.go        # StreamMode 结构体 + Schema 接口 + 三种 Schema 结构体 + Validate 校验
+//	├── queue.go       # StreamQueue 封装（chan Schema + Send/Receive/Close + 超时）
+//	├── emitter.go     # StreamEmitter（持有 StreamQueue，Emit/Close）
+//	├── writer.go      # StreamWriter 接口 + outputWriter/traceWriter/customWriter
+//	├── manager.go     # StreamWriterManager（核心管理器）
+//	└── async_queue.go # ──────────────────────────── 常量 ────────────────────────────
 //
 // 对应 Python 代码：openjiuwen/core/session/stream/
 package stream

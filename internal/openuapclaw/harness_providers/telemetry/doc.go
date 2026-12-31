@@ -15,7 +15,7 @@
 // 文件目录：
 //
 //	telemetry/
-//	├── doc.go            # 包文档
+//	├── doc.go           # 包文档
 //	└── otlp_receiver.go # SharedOtlpReceiver 与解码助手
 //
 // 对应 Python 代码：openjiuwen/harness_providers/telemetry/

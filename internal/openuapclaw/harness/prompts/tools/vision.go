@@ -100,6 +100,7 @@ func (p *VisualQuestionAnsweringMetadataProvider) GetInputParams(language string
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
+// init 注册本文件的工具元数据提供者。
 func init() {
 	RegisterToolProvider(&ImageOCRMetadataProvider{})
 	RegisterToolProvider(&VisualQuestionAnsweringMetadataProvider{})

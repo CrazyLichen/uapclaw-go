@@ -8,9 +8,9 @@
 // 文件目录：
 //
 //	stream_actor/
-//	├── doc.go           # 包文档
-//	├── base.go         # StreamConsumer/StreamGraph/StreamPayload/StreamActor/StreamProcessor/帧工具/无界队列
-//	└── manager.go      # StreamTransform/ActorManager/buildReverseGraph
+//	├── doc.go     # 包文档
+//	├── base.go    # StreamConsumer/StreamGraph/StreamPayload/StreamActor/StreamProcessor/帧工具/无界队列
+//	└── manager.go # StreamTransform/ActorManager/buildReverseGraph
 //
 // 并发模型（偏差 D1-D3，见 spec §4）：goroutine+chan 直译 asyncio；主/路径队列为带锁无界
 // 内存队列（asyncio.Queue 无界语义，D2）；processor.run 启动点在 consume 注册之后（D1）；

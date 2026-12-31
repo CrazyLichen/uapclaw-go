@@ -10,7 +10,7 @@
 // 文件目录：
 //
 //	ability/
-//	└── ability.go      # ComponentAbility 枚举与 Name/Desc/AbilityValues
+//	└── ability.go # ComponentAbility 枚举与 Name/Desc/AbilityValues
 //
 // 对应 Python 代码：openjiuwen/core/workflow/components/base.py（ComponentAbility 部分）
 package ability

@@ -32,7 +32,7 @@ func jsonMarshalNoEscape(value any) (string, error) {
 	return strings.TrimRight(buf.String(), "\n"), nil
 }
 
-// toIDSet []string → set。
+// toIDSet 把字符串列表转成标识集合。
 func toIDSet(ids []string) map[string]bool {
 	out := make(map[string]bool, len(ids))
 	for _, id := range ids {
@@ -41,7 +41,7 @@ func toIDSet(ids []string) map[string]bool {
 	return out
 }
 
-// stringSliceOfAny []any → []string。
+// stringSliceOfAny 把任意值转成字符串切片。
 func stringSliceOfAny(raw any) []string {
 	items, _ := raw.([]any)
 	out := make([]string, 0, len(items))

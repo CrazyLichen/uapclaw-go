@@ -9,18 +9,18 @@
 // 文件目录：
 //
 //	singleharness/
-//	├── doc.go                  # 包文档
-//	├── iterative.go            # 主循环编排器 + 状态/指纹/持久化/发布（iterative.py 一比一）
-//	├── continuous.go           # 连续改进模式（continuous.py）
-//	├── promotion_policy.go     # 晋级判定：非回归门/EPSILON/包指纹/完整分数（promotion_policy.py）
-//	├── candidate_feedback.go   # 候选反馈 cohort 构建与排序（candidate_feedback.py）
-//	├── behavior_check.go       # 候选行为核查与反馈路由（behavior_check.py）
-//	├── events_translate.go     # epoch 树事件翻译（events_translate.py）
-//	├── source_evidence.go      # 评估来源证据（source_evidence.py 余件；身份计算
+//	├── doc.go                # 包文档
+//	├── iterative.go          # 主循环编排器 + 状态/指纹/持久化/发布（iterative.py 一比一）
+//	├── continuous.go         # 连续改进模式（continuous.py）
+//	├── promotion_policy.go   # 晋级判定：非回归门/EPSILON/包指纹/完整分数（promotion_policy.py）
+//	├── candidate_feedback.go # 候选反馈 cohort 构建与排序（candidate_feedback.py）
+//	├── behavior_check.go     # 候选行为核查与反馈路由（behavior_check.py）
+//	├── events_translate.go   # epoch 树事件翻译（events_translate.py）
+//	├── source_evidence.go    # 评估来源证据（source_evidence.py 余件；身份计算
 //	│                              闭包 _digest/read_mapping/_material_identity/
 //	│                              _harness_identity 已下沉 source_evidence 子包）
-//	├── runtime_evidence.go     # 能力不可判定用例收集（runtime_evidence.py）
-//	└── evaluator_seam.go      # evaluator fake 注入缝（对齐 17.4f 桩签名）
+//	├── runtime_evidence.go # 能力不可判定用例收集（runtime_evidence.py）
+//	└── evaluator_seam.go   # evaluator fake 注入缝（对齐 17.4f 桩签名）
 //
 // 对应 Python 代码：openjiuwen/rsi/harness_rsi/single_harness/
 package singleharness

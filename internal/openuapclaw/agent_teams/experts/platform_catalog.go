@@ -28,24 +28,24 @@ import (
 // Python: JiuwenExpertCatalog (catalog.py:41-54)
 type JiuwenExpertCatalog struct{}
 
-// ListExpertPackages Python: list_expert_packages (:44-46)
+// ListExpertPackages 列出专家包。
 func (JiuwenExpertCatalog) ListExpertPackages() []PackageLocation {
 	locations, _ := listInstalled(agentTemplateKind)
 	return locations
 }
 
-// LocateExpert Python: locate_expert (:48-50)
+// LocateExpert 定位指定专家。
 func (JiuwenExpertCatalog) LocateExpert(name string) (PackageLocation, error) {
 	return locateInstalled(agentTemplateKind, name)
 }
 
-// ListGroupPackages Python: list_group_packages (:52-54)
+// ListGroupPackages 列出团队包。
 func (JiuwenExpertCatalog) ListGroupPackages() []PackageLocation {
 	locations, _ := listInstalled(agentGroupKind)
 	return locations
 }
 
-// LocateGroup Python: locate_group (:56-58)
+// LocateGroup 定位指定团队。
 func (JiuwenExpertCatalog) LocateGroup(name string) (PackageLocation, error) {
 	return locateInstalled(agentGroupKind, name)
 }

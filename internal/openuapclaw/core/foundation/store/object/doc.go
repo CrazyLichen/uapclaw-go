@@ -5,11 +5,11 @@
 // 文件目录：
 //
 //	object/
-//	├── doc.go         # 包文档
-//	├── base.go        # BaseObjectStorage 接口 + ObjectStorageConfig + ListOption
-//	└── s3/            # S3 兼容后端实现子包
-//	    ├── doc.go     # 子包文档
-//	    └── s3.go      # S3Client 实现（NewS3Client + 6 个接口方法）
+//	├── doc.go  # 包文档
+//	├── base.go # BaseObjectStorage 接口 + ObjectStorageConfig + ListOption
+//	└── s3/     # S3 兼容后端实现子包
+//	    ├── doc.go  # 子包文档
+//	    └── s3.go   # S3Client 实现（NewS3Client + 6 个接口方法）
 //
 // 对应 Python 代码：
 //

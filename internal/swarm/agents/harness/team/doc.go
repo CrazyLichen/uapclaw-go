@@ -25,24 +25,27 @@
 // 文件目录：
 //
 //	team/
-//	├── doc.go                        # 包文档
-//	├── config_loader.go              # Team 配置加载与规格构建
-//	├── distributed_runtime.go        # 分布式运行时纯函数（模式判定/传输标准化/PG 编排）
-//	├── event_types.go                # TeamEventCategory / TeamEventType 前端事件类型枚举
-//	├── exceptions.go                 # Team 异常类型（TeamError + 7 子类）
-//	├── member_skill_toolkit_rail.go  # 成员技能工具 rail
-//	├── monitor_handler.go            # TeamMonitorHandler 事件收集、转换和广播
+//	├── doc.go                            # 包文档
+//	├── config_loader.go                  # Team 配置加载与规格构建
+//	├── distributed_runtime.go            # 分布式运行时纯函数（模式判定/传输标准化/PG 编排）
+//	├── event_types.go                    # TeamEventCategory / TeamEventType 前端事件类型枚举
+//	├── exceptions.go                     # Team 异常类型（TeamError + 7 子类）
+//	├── member_skill_toolkit_rail.go      # 成员技能工具 rail
+//	├── monitor_handler.go                # TeamMonitorHandler 事件收集、转换和广播
 //	├── remote_member_shutdown_cleanup.go # 分布式全员 shutdown 后延迟清理 session runtime
-//	├── runtime_inheritance.go        # 成员运行时继承（rails 构造/能力过滤/模型解析）
-//	├── team_manager.go               # TeamManager 结构体 + 全局索引 + 访问器
-//	├── team_manager_distributed.go   # 分布式 hooks
-//	├── team_manager_lifecycle.go     # 生命周期方法
-//	├── team_manager_interact.go      # interact 路由
-//	├── team_manager_monitor.go       # 监控/流
-//	├── team_manager_skill.go         # 技能管理
-//	├── team_manager_spec.go          # Spec 构建
-//	├── team_observability.go         # 团队观测 provider demand 同步（16.11b）
-//	└── workspace_report_path_rail.go # 工作区产物路径提示 rail
+//	├── runtime_inheritance.go            # 成员运行时继承（rails 构造/能力过滤/模型解析）
+//	├── team_manager.go                   # TeamManager 结构体 + 全局索引 + 访问器
+//	├── team_manager_distributed.go       # 分布式 hooks
+//	├── team_manager_lifecycle.go         # 生命周期方法
+//	├── team_manager_interact.go          # interact 路由
+//	├── team_manager_monitor.go           # 监控/流
+//	├── team_manager_skill.go             # 技能管理
+//	├── team_manager_spec.go              # Spec 构建
+//	├── team_observability.go             # 团队观测 provider demand 同步（16.11b）
+//	├── workspace_report_path_rail.go     # 工作区产物路径提示 rail
+//	├── evolution_rails_wiring.go         # —— evolution rail 的 TeamManager 注册缝（team 包内实现）
+//	├── external_cli_prepare.go           # 本文件移植团队装配前的外部 CLI agent 预处理
+//	└── team_manager_round_state.go       # R-7 回填（25.2）：TeamManager 四桩方法真实现
 //
 // 对应 Python 代码：jiwenswarm/agents/harness/team/team_manager.py
 package team

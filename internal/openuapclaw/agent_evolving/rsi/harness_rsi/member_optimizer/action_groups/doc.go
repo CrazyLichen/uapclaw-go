@@ -9,9 +9,9 @@
 // 文件目录：
 //
 //	action_groups/
-//	├── doc.go          # 包文档
-//	├── definitions.go  # 动作定义装载（内置符号组展开 + YAML/JSON 文件）
-//	├── policy.go       # 可执行动作策略（白名单 + 校验矩阵 + 提示词）
+//	├── doc.go         # 包文档
+//	├── definitions.go # 动作定义装载（内置符号组展开 + YAML/JSON 文件）
+//	├── policy.go      # 可执行动作策略（白名单 + 校验矩阵 + 提示词）
 //	└── scheduling.go  # 波次拓扑排序与角色子波分组
 //
 // 对应 Python 代码：openjiuwen/rsi/harness_rsi/member_optimizer/action_groups/

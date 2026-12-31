@@ -8,14 +8,16 @@
 // 文件目录：
 //
 //	planning/
-//	├── doc.go              # 包文档
-//	├── utils.go           # CAN_FEED 常量/skill_id 归一/边资格过滤（utils.py）
-//	├── input_matching.go  # 输入产出匹配助手（input_matching.py）
-//	├── models.go          # ArtifactRef/PlanStep/OrchestrationPlan/SearchState（models.py）
-//	├── plan_builder.go    # 搜索状态→计划组装/拓扑分层（plan_builder.py）
-//	├── runtime.go         # RuntimeEdgeResolver 运行时边证据合并（runtime.py）
+//	├── doc.go            # 包文档
+//	├── utils.go          # CAN_FEED 常量/skill_id 归一/边资格过滤（utils.py）
+//	├── input_matching.go # 输入产出匹配助手（input_matching.py）
+//	├── models.go         # ArtifactRef/PlanStep/OrchestrationPlan/SearchState（models.py）
+//	├── plan_builder.go   # 搜索状态→计划组装/拓扑分层（plan_builder.py）
+//	├── runtime.go        # RuntimeEdgeResolver 运行时边证据合并（runtime.py）
 //	├── fast.go           # FastOneShotPlanner（fast.py）
-//	└── beam.go          # BidirectionalBeamPlanner + BeamSearchGraph（beam.py）
+//	├── beam.go           # BidirectionalBeamPlanner + BeamSearchGraph（beam.py）
+//	├── artifacts_view.go # 规划层工件视图（偏差 D-16.6a-10：Python planning 与
+//	└── fast_helpers.go   # fast 层语言边界助手（Python 内联形态的 Go 承载，无对应独立模块）
 //
 // 对应 Python 代码：openjiuwen/symphony/orchestration/planning/
 package planning

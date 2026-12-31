@@ -6,18 +6,18 @@
 // 文件目录：
 //
 //	prompts/
-//	├── doc.go                # 包文档
-//	├── manager.go            # TemplateManager 单例（线程安全，glob 扫描 .pr.md 加载）
-//	├── pr_parser.go          # .pr.md 解析器（`#role#` → []BaseMessage）
-//	├── cn/                   # 中文提示词模板（11 个 .pr.md）
-//	│   ├── register.go       # 中文多语言注册
-//	│   └── *.pr.md           # 提示词模板文件
-//	├── en/                   # 英文提示词模板（11 个 .pr.md）
-//	│   ├── register.go       # 英文多语言注册
-//	│   └── *.pr.md           # 提示词模板文件
-//	└── entity_extraction/    # 实体抽取格式化辅助（对齐 Python prompts/entity_extraction/base.py）
-//	    ├── doc.go            # 包文档
-//	    └── base.go           # 格式化辅助函数（FormatSchemaInfo/FormatSourceDescription/...）
+//	├── doc.go             # 包文档
+//	├── manager.go         # TemplateManager 单例（线程安全，glob 扫描 .pr.md 加载）
+//	├── pr_parser.go       # .pr.md 解析器（`#role#` → []BaseMessage）
+//	├── cn/                # 中文提示词模板（11 个 .pr.md）
+//	│   ├── register.go        # 中文多语言注册
+//	│   └── *.pr.md            # 提示词模板文件
+//	├── en/                # 英文提示词模板（11 个 .pr.md）
+//	│   ├── register.go        # 英文多语言注册
+//	│   └── *.pr.md            # 提示词模板文件
+//	└── entity_extraction/ # 实体抽取格式化辅助（对齐 Python prompts/entity_extraction/base.py）
+//	    ├── doc.go             # 包文档
+//	    └── base.go            # 格式化辅助函数（FormatSchemaInfo/FormatSourceDescription/...）
 //
 // 对应 Python 代码：openjiuwen/core/memory/graph/extraction/prompts/
 package prompts

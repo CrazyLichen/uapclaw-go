@@ -5,8 +5,8 @@
 // 文件目录：
 //
 //	file_connector/
-//	├── doc.go                     # 包文档
-//	└── json_file_connector.go     # JSONFileConnector JSON 文件连接器
+//	├── doc.go                 # 包文档
+//	└── json_file_connector.go # JSONFileConnector JSON 文件连接器
 //
 // 对应 Python 代码：openjiuwen/extensions/context_evolver/core/file_connector/
 package file_connector

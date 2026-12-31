@@ -40,15 +40,15 @@
 // 文件目录：
 //
 //	model_clients/
-//	├── doc.go              # 包文档
-//	├── base_client.go      # BaseModelClient 接口 + BaseOutputParser + BaseClientEmbed（Stream 返回纯 chunk channel）
-//	├── registry.go         # ClientRegistry + CreateModelClient + ProviderValidator 桥接
-//	├── messages_param.go   # MessagesParam 输入侧三态消息参数
-//	├── invoke_params.go    # InvokeParams/StreamParams/Generate*Params + Functional Options
-//	├── usage_extract.go    # provider usage 抽取四函数 + BuildUsageMetadata 统一入口（C-B）
+//	├── doc.go               # 包文档
+//	├── base_client.go       # BaseModelClient 接口 + BaseOutputParser + BaseClientEmbed（Stream 返回纯 chunk channel）
+//	├── registry.go          # ClientRegistry + CreateModelClient + ProviderValidator 桥接
+//	├── messages_param.go    # MessagesParam 输入侧三态消息参数
+//	├── invoke_params.go     # InvokeParams/StreamParams/Generate*Params + Functional Options
+//	├── usage_extract.go     # provider usage 抽取四函数 + BuildUsageMetadata 统一入口（C-B）
 //	├── reasoning_extract.go # 推理内容四级回退抽取（C-C）
-//	├── kvc_action.go       # KVCacheActionParams + KVCActionClient 可选能力接口
-//	└── transport_pool.go   # 共享 Transport 池（按安全形态分桶，C-A）
+//	├── kvc_action.go        # KVCacheActionParams + KVCActionClient 可选能力接口
+//	└── transport_pool.go    # 共享 Transport 池（按安全形态分桶，C-A）
 //
 // 对应 Python 代码：
 //

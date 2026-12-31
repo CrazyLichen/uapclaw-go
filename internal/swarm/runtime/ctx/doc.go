@@ -17,9 +17,9 @@
 // 文件目录：
 //
 //	ctx/
-//	├── doc.go               # 包文档
-//	├── run_context.go       # RunContext 一次调用选项 + CURRENT_RUN_CONTEXT ctx 绑定
-//	└── run_permissions.go   # 请求级权限覆盖层（overlay_run_permissions）
+//	├── doc.go             # 包文档
+//	├── run_context.go     # RunContext 一次调用选项 + CURRENT_RUN_CONTEXT ctx 绑定
+//	└── run_permissions.go # 请求级权限覆盖层（overlay_run_permissions）
 //
 // 对应 Python 代码：jiuwenswarm/runtime/run_context.py（20 行）、
 // jiuwenswarm/runtime/run_permissions.py（54 行）

@@ -17,9 +17,9 @@
 // 文件目录：
 //
 //	planapproval/
-//	├── doc.go              # 包文档
-//	├── message.go          # 计划审批文案的识别/剥离/抽正文/生成选项
-//	└── confirm_message.go  # 确认中断文案构建（switch_mode 专用文案 + 参数预览）
+//	├── doc.go             # 包文档
+//	├── message.go         # 计划审批文案的识别/剥离/抽正文/生成选项
+//	└── confirm_message.go # 确认中断文案构建（switch_mode 专用文案 + 参数预览）
 //
 // 对应 Python 代码：
 //   - jiuwenswarm/agents/harness/code/rails/code_plan_approval_interrupt_rail.py（L93-190）

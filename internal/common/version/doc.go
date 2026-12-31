@@ -12,11 +12,11 @@
 // 文件目录：
 //
 //	version/
-//	├── doc.go              # 包文档
-//	├── version.go          # 版本号定义、构建元信息、BuildInfo()
-//	├── prerelease.go       # 预发布版本识别与比较
-//	├── release_info.go     # 发布信息模型（ReleaseInfo/ReleaseAsset）
-//	└── version_source.go   # 版本源接口 + GitHub Releases 实现
+//	├── doc.go            # 包文档
+//	├── version.go        # 版本号定义、构建元信息、BuildInfo()
+//	├── prerelease.go     # 预发布版本识别与比较
+//	├── release_info.go   # 发布信息模型（ReleaseInfo/ReleaseAsset）
+//	└── version_source.go # 版本源接口 + GitHub Releases 实现
 //
 // 对应 Python 代码：
 //   - jiuwenswarm/common/version.py（版本号定义）

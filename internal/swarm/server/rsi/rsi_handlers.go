@@ -306,7 +306,7 @@ func paramsOf(request map[string]any) map[string]any {
 	return out
 }
 
-// valueOf any → string。
+// valueOf 把任意值转成字符串。
 func valueOf(v any) string {
 	switch s := v.(type) {
 	case nil:

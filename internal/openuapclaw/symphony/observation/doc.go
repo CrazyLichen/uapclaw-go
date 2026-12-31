@@ -16,7 +16,7 @@
 // 文件目录：
 //
 //	observation/
-//	├── doc.go               # 包文档
+//	├── doc.go              # 包文档
 //	├── filelock.go         # 文件锁获取/释放（flock 轮询，跨平台抽象）
 //	├── filelock_unix.go    # unix flock 实现
 //	├── filelock_windows.go # windows LockFileEx 实现

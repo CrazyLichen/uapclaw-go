@@ -16,9 +16,9 @@
 // 文件目录：
 //
 //	guidance/
-//	├── doc.go               # 包文档
-//	├── guidance.go          # GuidanceRuntime/MatchSymptom/parseMatchSymptom
-//	└── guidance_merge.go   # MergeGuidanceAnswers（判别/表象卡应答归并，kbsearch 消费）
+//	├── doc.go            # 包文档
+//	├── guidance.go       # GuidanceRuntime/MatchSymptom/parseMatchSymptom
+//	└── guidance_merge.go # MergeGuidanceAnswers（判别/表象卡应答归并，kbsearch 消费）
 //
 // 对应 Python 代码：无（Go 侧 31.4 新增域件）。
 package guidance

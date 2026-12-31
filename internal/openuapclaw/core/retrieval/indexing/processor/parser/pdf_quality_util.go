@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 )
 
-// joinImageDir baseDir/images/
+// joinImageDir 拼出图片目录路径。
 func joinImageDir(baseDir string) string {
 	return filepath.Join(baseDir, imageSubDir)
 }

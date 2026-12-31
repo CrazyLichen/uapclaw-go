@@ -10,9 +10,9 @@
 // 文件目录：
 //
 //	im_pipeline/
-//	├── doc.go               # 包文档
-//	├── im_inbound.go        # 入站管线：IMPlatformAdapter 接口 + IMConversationProcessor + IMInboundPipeline + 包级 helpers
-//	└── im_outbound.go       # 出站管线：IMOutboundPipeline（路由决策 + 追问前缀 + PendingInteraction 创建）
+//	├── doc.go         # 包文档
+//	├── im_inbound.go  # 入站管线：IMPlatformAdapter 接口 + IMConversationProcessor + IMInboundPipeline + 包级 helpers
+//	└── im_outbound.go # 出站管线：IMOutboundPipeline（路由决策 + 追问前缀 + PendingInteraction 创建）
 //
 // 对应 Python 代码：jiuwenswarm/gateway/im_pipeline/
 package im_pipeline

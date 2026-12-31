@@ -19,8 +19,8 @@
 // 文件目录：
 //
 //	evaluation/
-//	├── doc.go        # 包文档
-//	├── base.go       # 契约层（Evaluator 接口/EvaluationContext/BaseEvaluator/
+//	├── doc.go  # 包文档
+//	├── base.go # 契约层（Evaluator 接口/EvaluationContext/BaseEvaluator/
 //	│                 #   LLMJudgeEvaluator/脱敏/LLM 提示词与响应契约校验）
 //	├── evaluators.go # 9 个内置评估器（确定性 3 + 语义 LLM 6）与延迟统计
 //	└── suite.go      # EvaluationSuite（注册/缓存签名/窗口/聚合）、EvaluationWindow

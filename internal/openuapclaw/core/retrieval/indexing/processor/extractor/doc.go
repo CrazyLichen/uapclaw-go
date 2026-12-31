@@ -17,9 +17,11 @@
 // 文件目录：
 //
 //	extractor/
-//	├── doc.go               # 包文档
-//	├── base.go              # Extractor 接口 + ExtractOption（13.17）
-//	└── triple_extractor.go  # TripleExtractor：LLM OpenIE 三元组抽取（13.17）
+//	├── doc.go                # 包文档
+//	├── base.go               # Extractor 接口 + ExtractOption（13.17）
+//	├── triple_extractor.go   # TripleExtractor：LLM OpenIE 三元组抽取（13.17）
+//	├── wk_graph_extractor.go # 图谱抽取（31.5u：WeKnora internal/application/service/
+//	└── wk_graph_prompts.go   # 图谱抽取提示词（31.5u：WeKnora
 //
 // 对应 Python 代码：
 //

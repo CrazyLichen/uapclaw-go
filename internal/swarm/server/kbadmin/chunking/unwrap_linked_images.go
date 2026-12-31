@@ -113,6 +113,7 @@ func withoutMarkdownCodeLiterals(markdown string) string {
 	return string(masked)
 }
 
+// indentedCodeLiteralRanges 找出缩进代码块在 Markdown 里的区间。
 // WeKnora: image_resolver.go indentedCodeLiteralRanges
 func indentedCodeLiteralRanges(markdown string, blocks []markdownCodeLiteralRange) []markdownCodeLiteralRange {
 	var ranges []markdownCodeLiteralRange
@@ -165,6 +166,7 @@ func indentedCodeLiteralRanges(markdown string, blocks []markdownCodeLiteralRang
 	return ranges
 }
 
+// mergeCodeLiteralRanges 合并重叠的代码区间。
 // WeKnora: image_resolver.go mergeCodeLiteralRanges
 func mergeCodeLiteralRanges(ranges []markdownCodeLiteralRange) []markdownCodeLiteralRange {
 	sort.Slice(ranges, func(i, j int) bool { return ranges[i].start < ranges[j].start })
@@ -181,6 +183,7 @@ func mergeCodeLiteralRanges(ranges []markdownCodeLiteralRange) []markdownCodeLit
 	return merged
 }
 
+// markdownCodeLiteralRanges 找出 Markdown 中全部代码区间。
 // WeKnora: image_resolver.go markdownCodeLiteralRanges
 func markdownCodeLiteralRanges(markdown string) []markdownCodeLiteralRange {
 	protected := fencedCodeLiteralRanges(markdown)
@@ -215,6 +218,7 @@ func markdownCodeLiteralRanges(markdown string) []markdownCodeLiteralRange {
 	return mergeCodeLiteralRanges(append(protected, inline...))
 }
 
+// fencedCodeLiteralRanges 找出围栏代码块区间。
 // WeKnora: image_resolver.go fencedCodeLiteralRanges
 func fencedCodeLiteralRanges(markdown string) []markdownCodeLiteralRange {
 	var ranges []markdownCodeLiteralRange
@@ -265,6 +269,7 @@ func fencedCodeLiteralRanges(markdown string) []markdownCodeLiteralRange {
 	return ranges
 }
 
+// codeLiteralRangeAt 查某个偏移是否落在代码区间内。
 // WeKnora: image_resolver.go codeLiteralRangeAt
 func codeLiteralRangeAt(ranges []markdownCodeLiteralRange, offset int) (int, bool) {
 	index := sort.Search(len(ranges), func(i int) bool { return ranges[i].end > offset })
@@ -274,6 +279,7 @@ func codeLiteralRangeAt(ranges []markdownCodeLiteralRange, offset int) (int, boo
 	return 0, false
 }
 
+// findInlineCodeLiteralClose 找行内代码的结束位置。
 // WeKnora: image_resolver.go findInlineCodeLiteralClose
 func findInlineCodeLiteralClose(markdown string, ranges []markdownCodeLiteralRange, start, runLength int) int {
 	for i := start; i < len(markdown); {
@@ -310,6 +316,7 @@ func findInlineCodeLiteralClose(markdown string, ranges []markdownCodeLiteralRan
 	return -1
 }
 
+// codeFence 解析围栏代码块的标记符号与长度。
 // WeKnora: image_resolver.go codeFence
 func codeFence(line string) (byte, int) {
 	if len(line) < 3 || (line[0] != '`' && line[0] != '~') {

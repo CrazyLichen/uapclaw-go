@@ -591,7 +591,7 @@ func normalizeCandidateSkillIDs(values any) []string {
 	return output
 }
 
-// pythonStrOrEmpty str(value or "")（Python :453）。
+// pythonStrOrEmpty 模拟 Python 的 str(value or "")，空值返回空串。
 func pythonStrOrEmpty(value any) string {
 	switch v := value.(type) {
 	case nil:

@@ -13,15 +13,15 @@
 // 文件目录：
 //
 //	task_loop/
-//	├── doc.go                        # 包文档
-//	├── controller.go                 # TaskLoopController（嵌入 Controller + 轮次管理扩展）
-//	├── executor.go                   # TaskLoopEventExecutor（DeepAgent 任务执行器，依赖 interfaces.DeepAgentInterface）
-//	├── session_spawn_executor.go     # SessionSpawnExecutor（会话子进程执行器）
-//	├── handler.go                    # TaskLoopEventHandler（实现 EventHandler 接口的事件处理器）
-//	├── loop_queues.go                # LoopQueues 双队列缓冲
-//	├── stop_condition.go             # StopConditionEvaluator 接口 + 5 个评估器实现
-//	├── loop_coordinator.go           # LoopCoordinator + LoopCoordinatorState
-//	└── event_manager.go              # EventManager（user/goal 双队列调度，供交互监督器使用）
+//	├── doc.go                    # 包文档
+//	├── controller.go             # TaskLoopController（嵌入 Controller + 轮次管理扩展）
+//	├── executor.go               # TaskLoopEventExecutor（DeepAgent 任务执行器，依赖 interfaces.DeepAgentInterface）
+//	├── session_spawn_executor.go # SessionSpawnExecutor（会话子进程执行器）
+//	├── handler.go                # TaskLoopEventHandler（实现 EventHandler 接口的事件处理器）
+//	├── loop_queues.go            # LoopQueues 双队列缓冲
+//	├── stop_condition.go         # StopConditionEvaluator 接口 + 5 个评估器实现
+//	├── loop_coordinator.go       # LoopCoordinator + LoopCoordinatorState
+//	└── event_manager.go          # EventManager（user/goal 双队列调度，供交互监督器使用）
 //
 // 对应 Python 代码：openjiuwen/harness/task_loop/ + openjiuwen/harness/schema/stop_condition.py
 package task_loop

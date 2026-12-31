@@ -7,20 +7,21 @@
 // 文件目录：
 //
 //	exception/
-//	├── doc.go                 # 包文档
-//	├── status_code.go         # StatusCode 结构体定义 + 模板渲染
-//	├── errors.go              # BaseError 结构体 + ErrorCategory + 工厂函数
-//	├── status_mapping.go      # StatusCode → ErrorCategory 三级映射
-//	├── codes_framework.go     # SUCCESS/ERROR + Foundation 区间 (180000-189999)
-//	├── codes_workflow.go      # Workflow + Component 区间 (100000-119999)
-//	├── codes_agent.go         # Agent + MultiAgent + DevTools 区间 (120000-140099)
-//	├── codes_runner.go        # Runner + Resource + Callback 区间 (110000-110699)
-//	├── codes_session.go       # Session + Stream + Tracer 区间 (111000-111999)
-//	├── codes_graph.go         # Graph Engine 区间 (112000-112999)
-//	├── codes_context.go       # Context + Retrieval + Memory 区间 (150000-159999)
-//	├── codes_toolchain.go     # Toolchain + AgentRL 区间 (170000-179999)
-//	├── codes_tool.go          # Tool 定义与执行区间 (182000-182999)
-//	└── codes_security.go      # Security + SysOperation 区间 (190000-199999)
+//	├── doc.go                      # 包文档
+//	├── status_code.go              # StatusCode 结构体定义 + 模板渲染
+//	├── errors.go                   # BaseError 结构体 + ErrorCategory + 工厂函数
+//	├── status_mapping.go           # StatusCode → ErrorCategory 三级映射
+//	├── codes_framework.go          # SUCCESS/ERROR + Foundation 区间 (180000-189999)
+//	├── codes_workflow.go           # Workflow + Component 区间 (100000-119999)
+//	├── codes_agent.go              # Agent + MultiAgent + DevTools 区间 (120000-140099)
+//	├── codes_runner.go             # Runner + Resource + Callback 区间 (110000-110699)
+//	├── codes_session.go            # Session + Stream + Tracer 区间 (111000-111999)
+//	├── codes_graph.go              # Graph Engine 区间 (112000-112999)
+//	├── codes_context.go            # Context + Retrieval + Memory 区间 (150000-159999)
+//	├── codes_toolchain.go          # Toolchain + AgentRL 区间 (170000-179999)
+//	├── codes_tool.go               # Tool 定义与执行区间 (182000-182999)
+//	├── codes_security.go           # Security + SysOperation 区间 (190000-199999)
+//	└── codes_component_symphony.go # ──────────────────────────── 全局变量 ────────────────────────────
 //
 // 使用方式：
 //

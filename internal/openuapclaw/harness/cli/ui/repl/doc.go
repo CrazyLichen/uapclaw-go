@@ -15,8 +15,8 @@
 //
 //	repl/
 //	├── doc.go           # 包文档
-//	├── repl.go         # RunREPL 主循环 / InterruptManager / slash 处理器 / 交互应答 / 技能扫描
-//	├── repl_test.go    # 纯函数层用例
+//	├── repl.go          # RunREPL 主循环 / InterruptManager / slash 处理器 / 交互应答 / 技能扫描
+//	├── repl_test.go     # 纯函数层用例
 //	└── repl_run_test.go # 主循环 / 中断恢复 / slash 分派用例
 //
 // 对应 Python 代码：openjiuwen/harness/cli/ui/repl.py（1316 行）

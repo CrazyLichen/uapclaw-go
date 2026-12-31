@@ -335,7 +335,7 @@ func buildMultiQuestionsWithQuery(questionsData []any, fallbackQuery string) []m
 	return questions
 }
 
-// resolveQuestionText Python: _resolve_question_text（question → header → fallback_query）。
+// resolveQuestionText 依次取问题的问题文本、标题或兜底查询。
 func resolveQuestionText(question map[string]any, fallbackQuery string) string {
 	for _, candidate := range []any{question["question"], question["header"], fallbackQuery} {
 		if text, ok := candidate.(string); ok && strings.TrimSpace(text) != "" {
@@ -345,7 +345,7 @@ func resolveQuestionText(question map[string]any, fallbackQuery string) string {
 	return ""
 }
 
-// defaultHeader Python: q.get("header") or "Question"。
+// defaultHeader 未设置标题时返回默认标题。
 func defaultHeader(question map[string]any) string {
 	if text, ok := question["header"].(string); ok && text != "" {
 		return text

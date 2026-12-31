@@ -43,12 +43,13 @@
 // # 文件目录
 //
 //	workspace/
-//	├── doc.go           # 包文档
-//	├── paths.go         # 路径薄代理层（调用 utils/path 包 + 补日志）
-//	├── init.go          # 工作区初始化（Init/Prepare/语言选择/多语言文件映射）
-//	├── instance.go      # 命名实例：配置模型、名称验证、端口分配、instances.yaml 管理
-//	├── bootstrap.go     # 实例 bootstrap .env 生成
-//	└── copydiff.go      # 文件/目录复制与变更追踪
+//	├── doc.go                       # 包文档
+//	├── paths.go                     # 路径薄代理层（调用 utils/path 包 + 补日志）
+//	├── init.go                      # 工作区初始化（Init/Prepare/语言选择/多语言文件映射）
+//	├── instance.go                  # 命名实例：配置模型、名称验证、端口分配、instances.yaml 管理
+//	├── bootstrap.go                 # 实例 bootstrap .env 生成
+//	├── copydiff.go                  # 文件/目录复制与变更追踪
+//	└── project_session_workspace.go # Python 源：jiuwenswarm/common/utils.py:1806-1841（G2 缺口，用户 12-07 拍板本批落）
 //
 // 对应 Python 代码：
 //   - jiuwenswarm/common/utils.py（路径管理、_resolve_paths、prepare_workspace）

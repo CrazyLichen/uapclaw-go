@@ -679,7 +679,7 @@ func toAnySlice(items any) []any {
 	}
 }
 
-// toAnyStrings []string → []any。
+// toAnyStrings 把字符串列表转成任意值列表。
 func toAnyStrings(items []string) []any {
 	out := make([]any, 0, len(items))
 	for _, item := range items {

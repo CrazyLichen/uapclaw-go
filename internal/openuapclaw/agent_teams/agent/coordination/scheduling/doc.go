@@ -17,9 +17,15 @@
 // 文件目录：
 //
 //	scheduling/
-//	├── doc.go        # 包文档
-//	├── render.go     # 投递载荷（meta_*）与 leader 渲染（render_leader_*）
-//	└── scheduler.go  # TeamScheduler：唤醒过滤 + 五遍 reconcile 扫描 + 投递原语
+//	├── doc.go                       # 包文档
+//	├── render.go                    # 投递载荷（meta_*）与 leader 渲染（render_leader_*）
+//	├── scheduler.go                 # TeamScheduler：唤醒过滤 + 五遍 reconcile 扫描 + 投递原语
+//	├── adapter.go                   # 本文件提供 scheduling 窄接口对具体类型的适配器
+//	├── review_feedback_evolution.go # 评审反馈演进协调器（Task 11）
+//	├── reviewer_runner.go           # 临时 reviewer 运行体的生产实现（D-25.2b-13① 的默认缝）
+//	├── reviewer_spec.go             # 把成员规格收窄为一次性评审人所需的最小面
+//	├── scheduler_review.go          # 调度器评审半区（F_62）：派发、判定、结算与升级
+//	└── verdict.go                   # 纯评审票判定数学（F_62）。无 IO、无状态
 //
 // 对应 Python 代码：openjiuwen/agent_teams/agent/scheduling/{render.py,scheduler.py}
 package scheduling

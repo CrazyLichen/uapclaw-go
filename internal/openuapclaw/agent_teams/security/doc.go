@@ -7,8 +7,8 @@
 // 文件目录：
 //
 //	security/
-//	├── doc.go           # 包文档
-//	└── narrowing.go    # NarrowPermissions 收窄 + FormatBasePermissionsForDesc 描述格式化
+//	├── doc.go       # 包文档
+//	└── narrowing.go # NarrowPermissions 收窄 + FormatBasePermissionsForDesc 描述格式化
 //
 // 对应 Python 代码：openjiuwen/agent_teams/security/narrowing.py
 package security

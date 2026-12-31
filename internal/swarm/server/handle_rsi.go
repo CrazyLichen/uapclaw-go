@@ -237,13 +237,13 @@ func payloadMap(v any) map[string]any {
 	return m
 }
 
-// boolOf any → bool。
+// boolOf 把任意值转成布尔值。
 func boolOf(v any) bool {
 	b, _ := v.(bool)
 	return b
 }
 
-// valueOf any → string。
+// valueOf 把任意值转成字符串。
 func valueOf(v any) string {
 	if s, ok := v.(string); ok {
 		return s

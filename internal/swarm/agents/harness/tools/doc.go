@@ -10,8 +10,8 @@
 // 文件目录：
 //
 //	tools/
-//	├── doc.go              # 包文档
-//	└── skill_toolkit.go    # SkillToolkit 结构体与 3 个工具实现
+//	├── doc.go           # 包文档
+//	└── skill_toolkit.go # SkillToolkit 结构体与 3 个工具实现
 //
 // 对应 Python 代码：jiuwenswarm/agents/harness/common/tools/skill_toolkits.py
 package tools

@@ -343,6 +343,7 @@ func FromEventMessage(msg *events.EventMessage) *MonitorEvent {
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
+// init 装配：初始化 monitorEventValues，对齐 Python _MONITOR_EVENT_VALUES。
 func init() {
 	// 初始化 monitorEventValues，对齐 Python _MONITOR_EVENT_VALUES
 	monitorEventValues = make(map[string]bool, 19)

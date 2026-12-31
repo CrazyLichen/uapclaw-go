@@ -12,7 +12,7 @@
 // 文件目录：
 //
 //	agentface/
-//	└── agent.go        # Agent 载体 + EvidenceFinalizer 接口
+//	└── agent.go # Agent 载体 + EvidenceFinalizer 接口
 //
 // 对应 Python 代码：无独立对应物（Python 鸭子类型的 agent 对象直传）。
 package agentface

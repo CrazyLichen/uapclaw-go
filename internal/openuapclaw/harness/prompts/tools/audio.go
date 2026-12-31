@@ -137,6 +137,7 @@ func buildAudioInputParams(language string, props map[string]map[string]string, 
 	}
 }
 
+// init 注册本文件的工具元数据提供者。
 func init() {
 	RegisterToolProvider(&AudioTranscriptionMetadataProvider{})
 	RegisterToolProvider(&AudioQuestionAnsweringMetadataProvider{})

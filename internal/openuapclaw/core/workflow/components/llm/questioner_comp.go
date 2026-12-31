@@ -318,12 +318,12 @@ func (s *QuestionerState) copyWithStatus(st QuestionerExecutionStatus) *Question
 	return &c
 }
 
-// IsUndergoingInteraction Python :196-197
+// IsUndergoingInteraction 判断是否处于交互中。
 func (s *QuestionerState) IsUndergoingInteraction() bool {
 	return s.Status == QuestionerStatusUserInteract
 }
 
-// IsFreshState Python :199-200
+// IsFreshState 判断状态是否全新。
 func (s *QuestionerState) IsFreshState() bool {
 	return s.Status == QuestionerStatusStart && s.ResponseNum == 0
 }
@@ -553,7 +553,7 @@ func questionerValidateAndConvertType(value any, expectedType string) (any, bool
 	return pythonsem.ValidateAndConvertType(value, expectedType)
 }
 
-// validateQuestionerResponseType Python _validate_response_type_config :790-797
+// validateQuestionerResponseType 校验响应类型配置。
 func validateQuestionerResponseType(rt string) error {
 	if rt != ResponseTypeReplyDirectly {
 		return exception.BuildError(exception.StatusComponentQuestionerConfigError,
@@ -562,7 +562,7 @@ func validateQuestionerResponseType(rt string) error {
 	return nil
 }
 
-// validateQuestionerExtractKeyFields Python _validate_extract_key_fields_config :776-788
+// validateQuestionerExtractKeyFields 校验抽取关键字段的配置。
 func validateQuestionerExtractKeyFields(ifExtract bool, fields []QuestionerFieldInfo) error {
 	if ifExtract && len(fields) == 0 {
 		return exception.BuildError(exception.StatusComponentQuestionerConfigError,
@@ -577,7 +577,7 @@ func validateQuestionerExtractKeyFields(ifExtract bool, fields []QuestionerField
 	return nil
 }
 
-// validateQuestionerMaxResponse Python _validate_max_response_num_config :768-774
+// validateQuestionerMaxResponse 校验最大响应次数配置。
 func validateQuestionerMaxResponse(n int) error {
 	if n <= 0 {
 		return exception.BuildError(exception.StatusComponentQuestionerConfigError,
@@ -600,7 +600,7 @@ func loadQuestionerStateFromSession(sess *session.NodeSessionFacade) *Questioner
 	return NewQuestionerState()
 }
 
-// storeQuestionerStateToSession Python _store_state_to_session :763-766
+// storeQuestionerStateToSession 把问答状态存入会话。
 func storeQuestionerStateToSession(st *QuestionerState, sess *session.NodeSessionFacade) {
 	sess.UpdateState(map[string]any{questionerStateKey: st.Serialize()})
 }
@@ -850,7 +850,7 @@ func (h *questionerDirectReplyHandler) handleEndState() map[string]any {
 	return out
 }
 
-// isSetQuestionContent Python :496-497
+// isSetQuestionContent 判断题目内容是否已设置。
 func (h *questionerDirectReplyHandler) isSetQuestionContent() bool {
 	return len(h.cfg.QuestionContent) > 0
 }
@@ -860,7 +860,7 @@ func (h *questionerDirectReplyHandler) needExtractFields() bool {
 	return h.cfg.IfExtractFields() && len(h.cfg.FieldNames) > len(h.state.ExtractedKeyFields)
 }
 
-// initialExtractFromChatHistory Python :503-509
+// initialExtractFromChatHistory 首次从聊天记录里提取内容。
 func (h *questionerDirectReplyHandler) initialExtractFromChatHistory(ctx context.Context,
 	chatHistory []llmschema.BaseMessage, output *QuestionerOutputCache) (bool, error) {
 	if err := h.invokeLLMAndParseResult(ctx, chatHistory, output); err != nil {
@@ -1104,12 +1104,12 @@ func (h *questionerDirectReplyHandler) updateParamDefaultValue(output *Questione
 	}
 }
 
-// incrementStateOfResponseNum Python :678-679
+// incrementStateOfResponseNum 响应次数加一。
 func (h *questionerDirectReplyHandler) incrementStateOfResponseNum() {
 	h.state.ResponseNum++
 }
 
-// exceedMaxResponse Python :681-682
+// exceedMaxResponse 判断是否超过最大响应次数。
 func (h *questionerDirectReplyHandler) exceedMaxResponse() bool {
 	return h.state.ResponseNum >= h.cfg.MaxResponse
 }
@@ -1177,7 +1177,7 @@ func (h *questionerDirectReplyHandler) getLatestHumanFeedback(ctx context.Contex
 	return nil
 }
 
-// updateQuestionerStatesQuestion Python :718-719
+// updateQuestionerStatesQuestion 更新问答状态里的问题内容。
 func (h *questionerDirectReplyHandler) updateQuestionerStatesQuestion(question string) {
 	h.state.Question = question
 }
@@ -1196,7 +1196,7 @@ func (h *questionerDirectReplyHandler) writeUserMessageToContext(ctx context.Con
 	return err
 }
 
-// writeAssistantMessageToContext Python :732-741
+// writeAssistantMessageToContext 把助手消息写入上下文。
 func (h *questionerDirectReplyHandler) writeAssistantMessageToContext(ctx context.Context,
 	content string, context iface.ModelContext) error {
 	if context == nil || !h.cfg.WithChatHistory {

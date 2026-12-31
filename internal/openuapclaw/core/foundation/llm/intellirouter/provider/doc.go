@@ -6,7 +6,7 @@
 // 文件目录：
 //
 //	provider/
-//	├── doc.go                          # 包文档
+//	├── doc.go                         # 包文档
 //	├── base_provider.go               # BaseProviderAdapter 接口与透传默认实现
 //	├── registry.go                    # adapter 注册表（GetProviderAdapter）
 //	├── openai_provider.go             # OpenAIAdapter（透传基准实现）

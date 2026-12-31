@@ -11,7 +11,7 @@
 // 文件目录：
 //
 //	runner/
-//	├── doc.go          # 包文档
+//	├── doc.go         # 包文档
 //	├── runner.go      # RunOnce / 三格式输出 / PrintError
 //	└── runner_test.go
 //

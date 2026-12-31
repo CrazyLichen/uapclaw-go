@@ -10,11 +10,11 @@
 // 文件目录：
 //
 //	a2a/
-//	├── doc.go           # 包文档
-//	├── a2a_channel.go   # A2AChannelConfig + A2AChannel（pending/生命周期/HTTP 三路由）
-//	├── a2a_executor.go  # a2aExecutor（a2asrv.AgentExecutor）事件序列
-//	├── a2a_parts.go     # A2A parts ⇄ 内部 Message 映射（纯函数）
-//	└── a2a_card.go      # AgentCard 构造
+//	├── doc.go          # 包文档
+//	├── a2a_channel.go  # A2AChannelConfig + A2AChannel（pending/生命周期/HTTP 三路由）
+//	├── a2a_executor.go # a2aExecutor（a2asrv.AgentExecutor）事件序列
+//	├── a2a_parts.go    # A2A parts ⇄ 内部 Message 映射（纯函数）
+//	└── a2a_card.go     # AgentCard 构造
 //
 // 对应 Python 代码：jiuwenswarm/gateway/channel_manager/protocol/a2a/a2a_connect.py
 // 设计文档：docs/superpowers/specs/2026-10-31-a2a-channel-11.26-design.md

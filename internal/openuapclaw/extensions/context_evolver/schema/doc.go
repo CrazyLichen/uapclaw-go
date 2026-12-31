@@ -15,11 +15,11 @@
 // 文件目录：
 //
 //	schema/
-//	├── doc.go           # 包文档
-//	├── trajectory.go    # FeedbackType + Trajectory + TrajectoryBatch 轨迹系列
-//	├── memory.go        # BaseMemory + MemoryInterface + ACE/RB/ReMe/Cognition/Task/Personal Memory + 跨算法回退接入
-//	├── io_schema.go     # MemoryItem/MemoryFields + ACE/RB/ReMe/Cognition Request/Response + 泛型 Response
-//	└── io_fallback.go   # 跨算法元数据回退映射（InferStoredMemoryAlgorithm 等 16 符号）
+//	├── doc.go         # 包文档
+//	├── trajectory.go  # FeedbackType + Trajectory + TrajectoryBatch 轨迹系列
+//	├── memory.go      # BaseMemory + MemoryInterface + ACE/RB/ReMe/Cognition/Task/Personal Memory + 跨算法回退接入
+//	├── io_schema.go   # MemoryItem/MemoryFields + ACE/RB/ReMe/Cognition Request/Response + 泛型 Response
+//	└── io_fallback.go # 跨算法元数据回退映射（InferStoredMemoryAlgorithm 等 16 符号）
 //
 // 对应 Python 代码：openjiuwen/extensions/context_evolver/schema/
 package schema

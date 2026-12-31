@@ -9,8 +9,8 @@
 // 文件目录：
 //
 //	workspace/
-//	├── doc.go           # 包文档
-//	└── workspace.go     # Workspace 结构体、WorkspaceNode 枚举、目录管理方法及链接管理方法
+//	├── doc.go       # 包文档
+//	└── workspace.go # Workspace 结构体、WorkspaceNode 枚举、目录管理方法及链接管理方法
 //
 // 对应 Python 代码：openjiuwen/harness/workspace/
 package workspace

@@ -61,6 +61,7 @@ func DetectSkillType(skillDir string) string {
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
+// frontmatterKindIsSwarm 判断技能 frontmatter 里的 kind 是否属于 swarm 类型。
 func frontmatterKindIsSwarm(skillDir string) bool {
 	return swarmSkillKinds[readFrontmatterKind(skillDir)]
 }

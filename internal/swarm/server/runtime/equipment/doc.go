@@ -13,20 +13,20 @@
 // 文件目录：
 //
 //	equipment/
-//	├── doc.go               # 包文档
-//	├── equipment_slice.go   # 切片总注记 + kind 常量/provider 闭集（extension_package_manager.py）
-//	├── package_dirs.go      # builtin/local 包目录扫描 + 冲突错误
-//	├── local_mgmt.go        # 本地建包（agent_template/agent_group/plugin）+ 专有错误
-//	├── import_package.go    # zip/tar.gz 包导入与安装规格
-//	├── install_state.go     # marketplace.json 安装状态记录（hub_install_state）
-//	├── cards.go             # 模板/分组列表卡与卡片构建（读路径）
-//	├── cards_helpers.go     # 卡片构建助手（localized wire/预览扩展名等）
-//	├── show.go              # 模板/分组详情卡查询
-//	├── files.go             # 包内文件树与预览（含敏感键脱敏）
-//	├── form_params.go       # 表单参数校验助手
-//	├── uninstall_notice.go  # 卸载 + connector 通知载荷
-//	├── plugin_resolve.go    # 插件包目录解析与安装状态查询
-//	└── unload_live.go       # 运行会话设备卸载宿主缝
+//	├── doc.go              # 包文档
+//	├── equipment_slice.go  # 切片总注记 + kind 常量/provider 闭集（extension_package_manager.py）
+//	├── package_dirs.go     # builtin/local 包目录扫描 + 冲突错误
+//	├── local_mgmt.go       # 本地建包（agent_template/agent_group/plugin）+ 专有错误
+//	├── import_package.go   # zip/tar.gz 包导入与安装规格
+//	├── install_state.go    # marketplace.json 安装状态记录（hub_install_state）
+//	├── cards.go            # 模板/分组列表卡与卡片构建（读路径）
+//	├── cards_helpers.go    # 卡片构建助手（localized wire/预览扩展名等）
+//	├── show.go             # 模板/分组详情卡查询
+//	├── files.go            # 包内文件树与预览（含敏感键脱敏）
+//	├── form_params.go      # 表单参数校验助手
+//	├── uninstall_notice.go # 卸载 + connector 通知载荷
+//	├── plugin_resolve.go   # 插件包目录解析与安装状态查询
+//	└── unload_live.go      # 运行会话设备卸载宿主缝
 //
 // 对应 Python 代码：jiuwenswarm/server/runtime/extension_package_manager.py（15.18a 切片）
 package equipment

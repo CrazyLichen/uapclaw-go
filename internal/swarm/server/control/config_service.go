@@ -819,7 +819,7 @@ func sortedMapKeys(m map[string]any) []string {
 // osRuntimeGOOS 平台名（Go runtime.GOOS 等价；独立函数便于测试注入）。
 func osRuntimeGOOS() string { return goos }
 
-// boolTextStr bool → "true"/"false"。
+// boolTextStr 把布尔值转成 "true"/"false" 文本。
 func boolTextStr(b bool) string {
 	if b {
 		return "true"

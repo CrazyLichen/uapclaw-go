@@ -818,6 +818,7 @@ func deepCopyAnyValue(v any) any {
 
 // contextEvolveInvokeState 方法集合
 
+// setQuery 设置本轮查询文本（加锁保护）。
 func (s *contextEvolveInvokeState) setQuery(query string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -5,11 +5,11 @@
 // 文件目录：
 //
 //	metrics/
-//	├── doc.go             # 包文档
-//	├── base.go            # Metric 接口 + MetricResult + MetricOption
-//	├── exact_match.go     # ExactMatchMetric 精确匹配指标
-//	├── llm_as_judge.go    # LLMAsJudgeMetric LLM 语义评估指标
-//	└── templates.go       # LLMMetricTemplate + LLMMetricRetryTemplate 评估模板
+//	├── doc.go          # 包文档
+//	├── base.go         # Metric 接口 + MetricResult + MetricOption
+//	├── exact_match.go  # ExactMatchMetric 精确匹配指标
+//	├── llm_as_judge.go # LLMAsJudgeMetric LLM 语义评估指标
+//	└── templates.go    # LLMMetricTemplate + LLMMetricRetryTemplate 评估模板
 //
 // 对应 Python 代码：openjiuwen/agent_evolving/evaluator/metrics/
 package metrics

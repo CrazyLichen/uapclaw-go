@@ -3513,7 +3513,7 @@ func (a *EvaluationResultAnalyzer) Analyze(ctx context.Context, invocation harne
 	return analysisRefPath, nil
 }
 
-// teamIssueToDict TeamIssue → dict（Python asdict）
+// teamIssueToDict 把团队问题转成字典。
 func teamIssueToDict(issue harnessrsi.TeamIssue) map[string]any {
 	raw, _ := json.Marshal(issue)
 	var out map[string]any

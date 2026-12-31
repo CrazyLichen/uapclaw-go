@@ -14,9 +14,9 @@
 // 文件目录：
 //
 //	project_memory/
-//	├── doc.go           # 包文档
-//	├── files.go         # 文件发现/加载/缓存/合并
-//	└── section.go       # PromptSection 工厂
+//	├── doc.go     # 包文档
+//	├── files.go   # 文件发现/加载/缓存/合并
+//	└── section.go # PromptSection 工厂
 //
 // 对应 Python 代码：jiuwenswarm/agents/harness/common/rails/project_memory/
 package project_memory

@@ -11,8 +11,8 @@
 // 文件目录：
 //
 //	todo_render/
-//	├── doc.go                # 包文档
-//	├── todo_render.go       # 渲染 / 解析 / modify 应用
+//	├── doc.go              # 包文档
+//	├── todo_render.go      # 渲染 / 解析 / modify 应用
 //	└── todo_render_test.go
 //
 // 对应 Python 代码：openjiuwen/harness/cli/ui/todo_render.py（392 行）

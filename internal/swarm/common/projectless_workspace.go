@@ -263,7 +263,7 @@ func coerceTimestamp(value any) float64 {
 	}
 }
 
-// mustPositive Python `timestamp if timestamp > 0 and math.isfinite(timestamp) else 0`。
+// mustPositive 只保留正数且有限的时间戳，其余返回 0。
 func mustPositive(f float64) float64 {
 	if f > 0 && !math.IsInf(f, 0) && !math.IsNaN(f) {
 		return f

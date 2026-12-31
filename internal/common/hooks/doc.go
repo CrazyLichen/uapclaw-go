@@ -7,10 +7,10 @@
 // 文件目录：
 //
 //	hooks/
-//	├── doc.go              # 包文档
-//	├── types.go            # HookType 枚举 + HookEvent 常量 + AgentRailEvents/GatewayEvents 分组
-//	├── config.go           # CommandHookConfig/PromptHookConfig/HookMatcher/HooksConfig/LoadHooksConfig
-//	└── executor.go         # HookExecutor + HookResult + RegisterConfig + ParseCommandOutput + ExtractJSONFromResponse
+//	├── doc.go      # 包文档
+//	├── types.go    # HookType 枚举 + HookEvent 常量 + AgentRailEvents/GatewayEvents 分组
+//	├── config.go   # CommandHookConfig/PromptHookConfig/HookMatcher/HooksConfig/LoadHooksConfig
+//	└── executor.go # HookExecutor + HookResult + RegisterConfig + ParseCommandOutput + ExtractJSONFromResponse
 //
 // 对应 Python 代码：jiuwenswarm/common/hooks_config.py + jiuwenswarm/server/hooks/executor.py
 package hooks

@@ -272,6 +272,7 @@ func (o *InstructionOptimizer) step() (map[schema.UpdateKey]any, error) {
 	return updates, nil
 }
 
+// generateTextualGradient 生成文本形式的改进梯度。
 // Python: InstructionOptimizer._generate_textual_gradient(op)
 //
 //	Python: system_tpl = self._get_prompt_template(op, "system_prompt")

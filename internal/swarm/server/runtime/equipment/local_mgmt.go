@@ -591,7 +591,7 @@ func dedupe(items []string) []string {
 	return out
 }
 
-// listAnyFromStrings []string → []any。
+// listAnyFromStrings 把字符串列表转成任意值列表。
 func listAnyFromStrings(items []string) []any {
 	out := make([]any, 0, len(items))
 	for _, s := range items {

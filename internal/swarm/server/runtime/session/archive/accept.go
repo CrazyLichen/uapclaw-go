@@ -50,6 +50,7 @@ func WithPreloadedMeta(meta map[string]any) SessionOption {
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 
+// Session 按动作对会话执行删除、归档或恢复操作。
 func (s *Service) Session(
 	ctx context.Context, sessionID, action, channelID, parentOperation string,
 	opts ...SessionOption,

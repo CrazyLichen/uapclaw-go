@@ -4,8 +4,8 @@
 // 文件目录：
 //
 //	cn/
-//	├── doc.go           # 包文档
-//	└── register.go      # 中文语言注册（init）
+//	├── doc.go      # 包文档
+//	└── register.go # 中文语言注册（init）
 //
 // 对应 Python 代码：openjiuwen/core/memory/graph/extraction/entity_extraction/cn.py
 package cn

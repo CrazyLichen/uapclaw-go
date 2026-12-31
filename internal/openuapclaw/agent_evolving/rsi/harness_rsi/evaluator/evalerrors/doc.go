@@ -11,7 +11,7 @@
 // 文件目录：
 //
 //	evalerrors/
-//	└── evalerrors.go      # EvaluationInfrastructureError 单一真身
+//	└── evalerrors.go # EvaluationInfrastructureError 单一真身
 //
 // 对应 Python 代码：openjiuwen/rsi/harness_rsi/evaluator/errors.py（层级偏差：
 // Python 在 evaluator 包根，Go 下沉子包，规则 9.1 已登记）。

@@ -7,8 +7,8 @@
 // 文件目录：
 //
 //	mcp/
-//	├── doc.go              # 包文档
-//	└── mcp_resources.go    # ListMcpResourcesTool + ReadMcpResourceTool
+//	├── doc.go           # 包文档
+//	└── mcp_resources.go # ListMcpResourcesTool + ReadMcpResourceTool
 //
 // 对应 Python 代码：openjiuwen/harness/tools/mcp_tools.py
 package mcp

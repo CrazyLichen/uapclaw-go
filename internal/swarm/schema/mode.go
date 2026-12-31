@@ -211,6 +211,7 @@ func (m Mode) ToRuntimeMode() string {
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
+// init 装配：构建查找表。
 func init() {
 	// 构建查找表
 	modes := AllModes()

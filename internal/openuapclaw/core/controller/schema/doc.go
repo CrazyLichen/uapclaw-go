@@ -5,13 +5,13 @@
 // 文件目录：
 //
 //	schema/
-//	├── doc.go                # 包文档
-//	├── dataframe.go          # DataFrame 数据帧接口及 Text/Json/File 实现（含多态 JSON 序列化）
-//	├── event.go              # Event 事件接口、EventType 枚举及各事件类型（含多态 JSON 序列化）
-//	├── controller_output.go  # ControllerOutput 输出载荷、输出分片及批量输出
-//	├── intent.go             # IntentType 意图类型枚举及 Intent 结构体
-//	├── task.go               # Task 任务实体（含校验、多态 JSON 序列化）
-//	└── task_status.go        # TaskStatus 任务状态枚举
+//	├── doc.go               # 包文档
+//	├── dataframe.go         # DataFrame 数据帧接口及 Text/Json/File 实现（含多态 JSON 序列化）
+//	├── event.go             # Event 事件接口、EventType 枚举及各事件类型（含多态 JSON 序列化）
+//	├── controller_output.go # ControllerOutput 输出载荷、输出分片及批量输出
+//	├── intent.go            # IntentType 意图类型枚举及 Intent 结构体
+//	├── task.go              # Task 任务实体（含校验、多态 JSON 序列化）
+//	└── task_status.go       # TaskStatus 任务状态枚举
 //
 // 对应 Python 代码：openjiuwen/core/controller/schema/
 package schema

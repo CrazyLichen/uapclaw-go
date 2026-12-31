@@ -8,7 +8,7 @@
 // 文件目录：
 //
 //	llmjson/
-//	├── doc.go           # 包文档
+//	├── doc.go          # 包文档
 //	├── llmjson.go      # ExtractJSON/ParseLLMJSON/SchemaRepair/force 三兄弟
 //	└── llmjson_test.go # 测试
 //

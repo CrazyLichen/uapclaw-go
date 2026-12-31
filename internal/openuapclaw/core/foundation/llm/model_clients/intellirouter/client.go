@@ -305,7 +305,7 @@ func (c *IntelliRouterModelClient) triggerCallError(ctx context.Context, modelNa
 	})
 }
 
-// toOwAssistantMessage intelli_router AssistantMessage → openjiuwen。
+// toOwAssistantMessage 把 intelli_router 的助手消息转成 openjiuwen 格式。
 // Python: intelli_router_model_client.py:907-961 _to_ow_assistant_message。
 func (c *IntelliRouterModelClient) toOwAssistantMessage(msg *intelliroutertypes.AssistantMessage, outputParser model_clients.BaseOutputParser) (*llmschema.AssistantMessage, error) {
 	originalContent := msg.Content

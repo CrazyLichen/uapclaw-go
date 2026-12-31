@@ -4,8 +4,8 @@
 // 文件目录：
 //
 //	embedding/
-//	├── doc.go           # 包文档
-//	└── base.go          # BaseEmbedding 接口、EmbedOption、Callback 定义
+//	├── doc.go  # 包文档
+//	└── base.go # BaseEmbedding 接口、EmbedOption、Callback 定义
 //
 // 对应 Python 代码：
 //

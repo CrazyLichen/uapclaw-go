@@ -8,12 +8,12 @@
 // 文件目录：
 //
 //	index/
-//	├── doc.go               # 包文档
-//	├── base_manager.go      # BaseMemoryManager 接口 + memoryManagerBase 嵌入结构体 + MemoryOption 类型
-//	├── fragment_manager.go  # FragmentMemoryManager 碎片记忆管理器
-//	├── summary_manager.go   # SummaryManager 摘要记忆管理器
-//	├── variable_manager.go  # VariableManager 变量记忆管理器
-//	└── write_manager.go     # WriteManager 写入操作统一路由器
+//	├── doc.go              # 包文档
+//	├── base_manager.go     # BaseMemoryManager 接口 + memoryManagerBase 嵌入结构体 + MemoryOption 类型
+//	├── fragment_manager.go # FragmentMemoryManager 碎片记忆管理器
+//	├── summary_manager.go  # SummaryManager 摘要记忆管理器
+//	├── variable_manager.go # VariableManager 变量记忆管理器
+//	└── write_manager.go    # WriteManager 写入操作统一路由器
 //
 // 对应 Python 代码：
 //

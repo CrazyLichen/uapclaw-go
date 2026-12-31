@@ -348,6 +348,7 @@ func (s *SwarmSymphonyService) InstallCandidate(
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
+// resolveFlowRoot 取流程引擎的存储根目录绝对路径，并解析符号链接。
 func resolveFlowRoot(flowEngine *flow.SymphonyFlowEngine) (string, error) {
 	if flowEngine == nil || flowEngine.Store == nil {
 		return "", errors.New("flow store missing")

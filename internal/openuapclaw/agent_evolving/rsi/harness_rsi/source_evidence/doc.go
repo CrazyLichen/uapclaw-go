@@ -11,7 +11,7 @@
 // 文件目录：
 //
 //	source_evidence/
-//	├── doc.go              # 包文档
+//	├── doc.go               # 包文档
 //	└── material_identity.go # EvidenceDigest/MaterialIdentity/HarnessIdentity
 //
 // 对应 Python 代码：openjiuwen/rsi/harness_rsi/single_harness/source_evidence.py（L23-87 子集）。

@@ -21,10 +21,10 @@
 // 文件目录：
 //
 //	service_api/
-//	├── doc.go                # 包文档
-//	├── restful_api.go        # RestfulApiCard + RestfulApi + processFormData + prepareHeadersForFormData
-//	├── api_param_mapper.go   # APIParamLocation 枚举 + APIParamMapper
-//	└── response_parser.go    # BaseResponseParser + JSON/Text 解析器 + 解压器 + ParserRegistry
+//	├── doc.go              # 包文档
+//	├── restful_api.go      # RestfulApiCard + RestfulApi + processFormData + prepareHeadersForFormData
+//	├── api_param_mapper.go # APIParamLocation 枚举 + APIParamMapper
+//	└── response_parser.go  # BaseResponseParser + JSON/Text 解析器 + 解压器 + ParserRegistry
 //
 // 对应 Python 代码：openjiuwen/core/foundation/tool/service_api/
 package service_api

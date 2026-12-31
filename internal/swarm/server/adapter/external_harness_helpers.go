@@ -1324,7 +1324,7 @@ func externalBindingOfChild(child AgentAdapter) *ResolvedExternalHarnessBinding 
 	return nil
 }
 
-// environMap os.environ → map（Python dict(os.environ)）。
+// environMap 把进程环境变量整理成键值映射。
 func environMap() map[string]string {
 	env := make(map[string]string)
 	for _, item := range os.Environ() {

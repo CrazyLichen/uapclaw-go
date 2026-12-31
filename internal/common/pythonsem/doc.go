@@ -11,8 +11,10 @@
 // 文件目录：
 //
 //	pythonsem/
-//	├── doc.go       # 包文档
-//	└── helpers.go   # 全部 Python 语义助手
+//	├── doc.go            # 包文档
+//	├── helpers.go        # 全部 Python 语义助手
+//	├── literal_format.go # 复刻 str.format 的字面花括号模板填充（{{}}→{}，
+//	└── mtrand.go         # 复刻 CPython random 模块的 Mersenne Twister 伪随机数生成器
 //
 // 对应 Python 代码：无独立对应物（语言级语义适配层）。
 package pythonsem

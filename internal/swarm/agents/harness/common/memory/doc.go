@@ -14,16 +14,16 @@
 // 文件目录：
 //
 //	memory/
-//	├── doc.go          # 包文档
-//	├── types.go        # 记忆数据类型（MemorySearchResult/SearchOpts/FileEntry/MemoryChunk 等）
-//	├── internal.go     # 纯函数（递归 ListMemoryFiles/ChunkMarkdown/FTS 构建等，swarm 语义）
-//	├── config.go       # 配置（EmbedConfig/MemorySettings/mode 解析 + 包内缓存）
-//	├── embeddings.go   # EmbeddingProvider 接口 + OpenAICompatible + Mock + 工厂（10.6.15）
-//	├── manager.go      # MemoryIndexManager（sync/混合检索/文件监听/嵌入缓存）
-//	├── external_memory_config.go # 外接记忆配置（engine 门禁/external 段解析/LTM 目录/openjiuwen 映射）
+//	├── doc.go                     # 包文档
+//	├── types.go                   # 记忆数据类型（MemorySearchResult/SearchOpts/FileEntry/MemoryChunk 等）
+//	├── internal.go                # 纯函数（递归 ListMemoryFiles/ChunkMarkdown/FTS 构建等，swarm 语义）
+//	├── config.go                  # 配置（EmbedConfig/MemorySettings/mode 解析 + 包内缓存）
+//	├── embeddings.go              # EmbeddingProvider 接口 + OpenAICompatible + Mock + 工厂（10.6.15）
+//	├── manager.go                 # MemoryIndexManager（sync/混合检索/文件监听/嵌入缓存）
+//	├── external_memory_config.go  # 外接记忆配置（engine 门禁/external 段解析/LTM 目录/openjiuwen 映射）
 //	├── external_memory_builder.go # ExternalMemoryRail 构建入口（四路 provider 分发，失败返回 nil）
-//	├── forbidden.go    # 记忆禁止配置与提示词生成
-//	└── dreaming/       # Dreaming 记忆整理（Sweeper 业务管线）
+//	├── forbidden.go               # 记忆禁止配置与提示词生成
+//	└── dreaming/                  # Dreaming 记忆整理（Sweeper 业务管线）
 //
 // 对应 Python 代码：jiuwenswarm/agents/harness/common/memory/
 package memory

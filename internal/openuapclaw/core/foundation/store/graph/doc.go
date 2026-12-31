@@ -6,12 +6,12 @@
 // 文件目录：
 //
 //	graph/
-//	├── doc.go           # 包文档
-//	├── base.go          # BaseGraphStore 接口 / Options / Option / 常量 / 工厂
-//	├── graph_object.go  # BaseGraphObject / NamedGraphObject / Entity / Relation / Episode / EmbedTask
-//	├── config.go        # GraphConfig / GraphStoreStorageConfig / GraphStoreIndexConfig / BM25Config
-//	├── ranking.go       # BaseRankConfig / WeightedRankConfig / RRFRankConfig / RankerRegistry
-//	└── utils.go         # UUID生成 / 时间戳转换 / 批处理 / 格式化
+//	├── doc.go          # 包文档
+//	├── base.go         # BaseGraphStore 接口 / Options / Option / 常量 / 工厂
+//	├── graph_object.go # BaseGraphObject / NamedGraphObject / Entity / Relation / Episode / EmbedTask
+//	├── config.go       # GraphConfig / GraphStoreStorageConfig / GraphStoreIndexConfig / BM25Config
+//	├── ranking.go      # BaseRankConfig / WeightedRankConfig / RRFRankConfig / RankerRegistry
+//	└── utils.go        # UUID生成 / 时间戳转换 / 批处理 / 格式化
 //
 // 对应 Python 代码：
 //

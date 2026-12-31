@@ -4,10 +4,10 @@
 // 文件目录：
 //
 //	task/reme/
-//	├── doc.go       # 包文档
-//	├── run.go       # RecallMemoryOp + RerankMemoryOp + RewriteMemoryOp
-//	├── prompt.go    # rerank + rewrite 提示词
-//	└── utils.go     # ParseJSONListResponse + ParseJSONField
+//	├── doc.go    # 包文档
+//	├── run.go    # RecallMemoryOp + RerankMemoryOp + RewriteMemoryOp
+//	├── prompt.go # rerank + rewrite 提示词
+//	└── utils.go  # ParseJSONListResponse + ParseJSONField
 //
 // 对应 Python 代码：openjiuwen/extensions/context_evolver/retrieve/task/reme/
 package reme

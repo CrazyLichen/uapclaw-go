@@ -4,9 +4,9 @@
 // 文件目录：
 //
 //	schema/
-//	├── doc.go            # 包文档
-//	├── message.go        # Message/Role 聊天消息模式
-//	└── vector_node.go    # VectorNode 向量存储格式
+//	├── doc.go         # 包文档
+//	├── message.go     # Message/Role 聊天消息模式
+//	└── vector_node.go # VectorNode 向量存储格式
 //
 // 对应 Python 代码：openjiuwen/extensions/context_evolver/core/schema/
 package schema

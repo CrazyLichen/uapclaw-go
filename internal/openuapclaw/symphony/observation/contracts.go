@@ -667,6 +667,7 @@ func (i *GraphEvolutionInput) UnmarshalJSON(data []byte) error {
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
+// validateGraphContract 校验图演化输入的结构是否合法。
 func validateGraphContract(value *GraphEvolutionInput) error {
 	if value.PlannedGraph != nil && value.PlannedGraph.Type != "planned_graph" {
 		return fmt.Errorf("planned_graph.type must be planned_graph")

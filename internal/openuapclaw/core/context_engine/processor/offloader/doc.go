@@ -12,10 +12,10 @@
 // 文件目录：
 //
 //	offloader/
-//	├── doc.go                              # 包文档
-//	├── message_offloader.go                # MessageOffloader + Config
-//	├── message_summary_offloader.go        # MessageSummaryOffloader + Config
-//	└── tool_result_budget_processor.go     # ToolResultBudgetProcessor + Config
+//	├── doc.go                          # 包文档
+//	├── message_offloader.go            # MessageOffloader + Config
+//	├── message_summary_offloader.go    # MessageSummaryOffloader + Config
+//	└── tool_result_budget_processor.go # ToolResultBudgetProcessor + Config
 //
 // 对应 Python 代码：openjiuwen/core/context_engine/processor/offloader/
 package offloader

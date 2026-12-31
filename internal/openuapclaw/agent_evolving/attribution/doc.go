@@ -9,21 +9,25 @@
 // 文件目录：
 //
 //	attribution/
-//	├── doc.go               # 包文档
-//	├── model.go            # 三阶段管线不可变值对象（DiagnosticSignal/RewardOverall 等）
-//	├── language.go          # 输出语言指令（所有阶段 prompt 共享）
-//	├── closure.go           # 收口判定（check 工具与 run loop 共用一份）
-//	├── events.go            # 单调用 LLM 状态事件（task parse / keyword Jev 共享）
-//	├── nodes.go             # 轨迹节点池与字段窗口渲染（Task 2）
-//	├── snapshot.go          # 快照→节点池拍平（Task 3）
-//	├── jev.go               # JEV System One 决策客户端（Task 4）
-//	├── keyword_detect.go    # 规则 + JEV 信号检测（Task 5）
-//	├── task_parse.go        # 任务解析（Task 6）
-//	├── skill_inventory.go   # 技能使用清单（Task 7）
-//	├── tools.go             # 字段窗口工具族与 NodeBackedRuntime（Task 8）
-//	├── agent.go             # attribution agent 装配（Task 9）
-//	├── run.go               # 三阶段编排（Task 11）
-//	└── reward_stage/       # Fast Reward 子包（Task 10）
+//	├── doc.go             # 包文档
+//	├── model.go           # 三阶段管线不可变值对象（DiagnosticSignal/RewardOverall 等）
+//	├── language.go        # 输出语言指令（所有阶段 prompt 共享）
+//	├── closure.go         # 收口判定（check 工具与 run loop 共用一份）
+//	├── events.go          # 单调用 LLM 状态事件（task parse / keyword Jev 共享）
+//	├── nodes.go           # 轨迹节点池与字段窗口渲染（Task 2）
+//	├── snapshot.go        # 快照→节点池拍平（Task 3）
+//	├── jev.go             # JEV System One 决策客户端（Task 4）
+//	├── keyword_detect.go  # 规则 + JEV 信号检测（Task 5）
+//	├── task_parse.go      # 任务解析（Task 6）
+//	├── skill_inventory.go # 技能使用清单（Task 7）
+//	├── tools.go           # 字段窗口工具族与 NodeBackedRuntime（Task 8）
+//	├── agent.go           # attribution agent 装配（Task 9）
+//	├── run.go             # 三阶段编排（Task 11）
+//	├── reward_stage/      # Fast Reward 子包（Task 10）
+//	├── prompts.go         # promptFS 内嵌双语 prompt 资源（D-22.10-4：Python 按路径读 → //go:embed）
+//	├── reward_adapter.go  # ──────────────────────────── 常量 ────────────────────────────
+//	├── reward_agent.go    # LoadRewardPrompt 读取 Reward agent prompt（reward_agent.py:40）
+//	└── reward_schema.go   # SchemaVersion Reward 提交的线协议版本（reward_schema.py:20）
 //
 // 对应 Python 代码：openjiuwen/agent_evolving/attribution/
 package attribution

@@ -22,7 +22,8 @@
 //	├── channel.go        # 通道工具：DrainWithTimeout（流异常路径排空 + 超时兜底）
 //	├── pystr.go          # 文本化：PyText（展示用紧凑 JSON）+ PyStr/PyFloatStr（Python str() 标量语义）
 //	├── pyint.go          # Python int() 语义转换：PyInt（兼容 float64/字符串/JSON Number）
-//	└── copy_file.go      # 文件复制：CopyFile（shutil.copy2 等价：内容+权限+mtime）
+//	├── copy_file.go      # 文件复制：CopyFile（shutil.copy2 等价：内容+权限+mtime）
+//	└── mask_sensitive.go # Python 源：jiuwenswarm/common/utils.py:2541-2717 + :2846-2861（G1 缺口，用户 1
 //
 // 对应 Python 代码：
 //   - jiuwenswarm/common/utils.py

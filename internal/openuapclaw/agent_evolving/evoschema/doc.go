@@ -11,8 +11,8 @@
 // 文件目录：
 //
 //	evoschema/
-//	├── doc.go              # 包文档
-//	└── draft_schema.go    # subject/草稿归一化契约（draft_schema.py 283 行 1:1）
+//	├── doc.go          # 包文档
+//	└── draft_schema.go # subject/草稿归一化契约（draft_schema.py 283 行 1:1）
 //
 // 对应 Python 代码：openjiuwen/agent_evolving/experience/draft_schema.py
 package evoschema

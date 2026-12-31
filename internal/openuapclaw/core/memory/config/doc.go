@@ -6,11 +6,11 @@
 // 文件目录：
 //
 //	config/
-//	├── doc.go              # 包文档
-//	├── graph_config.go     # 图记忆配置类型（EpisodeType/BaseStrategy/AddMemStrategy/SearchConfig 等）
-//	├── scope_config.go     # 记忆作用域配置（MemoryScopeConfig + 补全模型/嵌入配置）
-//	├── engine_config.go    # 记忆引擎配置（MemoryEngineConfig）
-//	└── agent_config.go     # Agent 记忆配置（AgentMemoryConfig）
+//	├── doc.go           # 包文档
+//	├── graph_config.go  # 图记忆配置类型（EpisodeType/BaseStrategy/AddMemStrategy/SearchConfig 等）
+//	├── scope_config.go  # 记忆作用域配置（MemoryScopeConfig + 补全模型/嵌入配置）
+//	├── engine_config.go # 记忆引擎配置（MemoryEngineConfig）
+//	└── agent_config.go  # Agent 记忆配置（AgentMemoryConfig）
 //
 // 对应 Python 代码：openjiuwen/core/memory/config/graph.py、openjiuwen/core/memory/config/config.py
 package config

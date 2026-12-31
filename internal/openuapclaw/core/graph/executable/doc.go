@@ -9,8 +9,8 @@
 // 文件目录：
 //
 //	executable/
-//	├── doc.go           # 包文档
-//	└── executable.go    # StreamChunk/BaseExecutable/Executable 契约
+//	├── doc.go        # 包文档
+//	└── executable.go # StreamChunk/BaseExecutable/Executable 契约
 //
 // 对应 Python 代码：openjiuwen/core/graph/executable.py
 package executable

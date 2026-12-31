@@ -1570,7 +1570,7 @@ func marshalNoEscapeJSONCompact(value any) string {
 	return string(raw)
 }
 
-// pythonStrOrEmpty str(value or "")。
+// pythonStrOrEmpty 模拟 Python 的 str(value or "")，空值返回空串。
 func pythonStrOrEmpty(value any) string {
 	switch v := value.(type) {
 	case nil:
@@ -1605,7 +1605,7 @@ func stringSliceEqual(a, b []string) bool {
 	return true
 }
 
-// anySlice []string → []any。
+// anySlice 把字符串列表转成任意值列表。
 func anySlice(list []string) []any {
 	out := make([]any, 0, len(list))
 	for _, item := range list {

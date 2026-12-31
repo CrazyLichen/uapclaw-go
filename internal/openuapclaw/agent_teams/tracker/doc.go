@@ -20,7 +20,7 @@
 // 文件目录：
 //
 //	tracker/
-//	└── team_context.go  # TeamContextTracker + 任务通知三兄弟
+//	└── team_context.go # TeamContextTracker + 任务通知三兄弟
 //
 // 对应 Python 代码：openjiuwen/agent_teams/team_context.py (1007 行)
 package tracker

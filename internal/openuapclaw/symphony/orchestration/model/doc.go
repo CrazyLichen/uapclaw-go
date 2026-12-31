@@ -11,6 +11,6 @@
 // 文件目录：
 //
 //	model/
-//	├── doc.go     # 包文档
-//	└── model.go   # InvokeJSON/ModelIdentity/使用上下文助手
+//	├── doc.go   # 包文档
+//	└── model.go # InvokeJSON/ModelIdentity/使用上下文助手
 package model

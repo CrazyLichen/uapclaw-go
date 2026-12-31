@@ -76,13 +76,13 @@ func pyRStrip(s string) string {
 	return strings.TrimRightFunc(s, isPySpace)
 }
 
-// pyLower str.lower()。
+// pyLower 转小写（等同 Python 的 str.lower）。
 func pyLower(s string) string { return strings.ToLower(s) }
 
-// pyReplace str.replace(old, new)。
+// pyReplace 替换子串（等同 Python 的 str.replace）。
 func pyReplace(s, old, new string) string { return strings.ReplaceAll(s, old, new) }
 
-// pyJoin str.join。
+// pyJoin 用分隔符拼接字符串（等同 Python 的 str.join）。
 func pyJoin(sep string, parts []string) string { return strings.Join(parts, sep) }
 
 // pyTruncateBytes 按 Unicode 码点截断（对齐 Python 字符串切片

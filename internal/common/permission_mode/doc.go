@@ -6,8 +6,8 @@
 // 文件目录：
 //
 //	permission_mode/
-//	├── doc.go              # 包文档
-//	└── permission_mode.go  # 模式常量与四个判定函数
+//	├── doc.go             # 包文档
+//	└── permission_mode.go # 模式常量与四个判定函数
 //
 // 对应 Python 代码：jiuwenswarm/common/permission_mode.py
 package permission_mode

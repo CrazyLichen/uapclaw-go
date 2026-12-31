@@ -417,6 +417,7 @@ func registerEvolutionProviders() {
 	harnessprompts.RegisterToolProvider(&SimplifySkillExperiencesMetadataProvider{})
 }
 
+// init 初始化本包的查找表与默认值。
 func init() {
 	registerEvolutionProviders()
 }

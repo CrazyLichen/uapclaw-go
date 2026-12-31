@@ -12,23 +12,23 @@
 // 文件目录：
 //
 //	gateway/
-//	├── doc.go              # 包文档
-//	├── app_gateway.go      # AppGatewayServer 启动入口（对应 Python _run() 组装），chi router 组装，
-//	├── gateway_server.go   # GatewayServer 多路由 WS 服务器本体（对齐 Python app_gateway.py GatewayServer 类 L240-720）
-//	├── acp_bridge.go       # AcpGatewayBridge /acp 路由协议对端（11.25：六方法分派 + 三拦截器 + SendMessage 出站链）
-//	├── res_frame.go        # SendResFrame：res 帧写入的导出入口（供通道包本地 handler 注入使用）
+//	├── doc.go                    # 包文档
+//	├── app_gateway.go            # AppGatewayServer 启动入口（对应 Python _run() 组装），chi router 组装，
+//	├── gateway_server.go         # GatewayServer 多路由 WS 服务器本体（对齐 Python app_gateway.py GatewayServer 类 L240-720）
+//	├── acp_bridge.go             # AcpGatewayBridge /acp 路由协议对端（11.25：六方法分派 + 三拦截器 + SendMessage 出站链）
+//	├── res_frame.go              # SendResFrame：res 帧写入的导出入口（供通道包本地 handler 注入使用）
 //	├── inbound_gateway_server.go # InboundGatewayServer 入站队列服务 + NormalizeAndForwardMessage（对齐 Python _InboundGatewayServer/_normalize_and_forward_message）
-//	├── route_config.go     # RouteConfig/GatewayServerConfig + binding 工厂链（BuildACPRouteBinding / BuildRouteConfigMap，对齐 Python L723-752）
-//	├── config_push.go      # 配置热重载回调（onConfigSavedImpl）
-//	├── config_env_map.go   # 配置键→环境变量映射 + browserRuntimeKeys
-//	├── normalize.go        # 转发方法集合（ForwardReqMethods/ForwardNoLocalHandlerMethods）+ NormAndForwardFunc（对齐 Python _normalize_and_forward_message）
-//	├── cron/               # 定时任务调度（11.10：CronSchedulerService 事件堆 + CronController）
-//	├── hooks/              # Gateway Hook（11.13：GatewayHookHandler 4 事件）
-//	├── heartbeat/          # 心跳服务（11.11：GatewayHeartbeatService 旁路定时器）
-//	├── im_pipeline/        # 数字分身入站/出站管线（11.12：相关性过滤+LLM 改写+路由决策+追问前缀）
-//	├── channel_manager/    # 渠道管理（web：Web 渠道 WS 服务端；tui：/tui 路由装配，2026-11-01 自本包迁入）
-//	├── message_handler/    # 消息处理器
-//	└── routing/            # 路由与 AgentServer 客户端
+//	├── route_config.go           # RouteConfig/GatewayServerConfig + binding 工厂链（BuildACPRouteBinding / BuildRouteConfigMap，对齐 Python L723-752）
+//	├── config_push.go            # 配置热重载回调（onConfigSavedImpl）
+//	├── config_env_map.go         # 配置键→环境变量映射 + browserRuntimeKeys
+//	├── normalize.go              # 转发方法集合（ForwardReqMethods/ForwardNoLocalHandlerMethods）+ NormAndForwardFunc（对齐 Python _normalize_and_forward_message）
+//	├── cron/                     # 定时任务调度（11.10：CronSchedulerService 事件堆 + CronController）
+//	├── hooks/                    # Gateway Hook（11.13：GatewayHookHandler 4 事件）
+//	├── heartbeat/                # 心跳服务（11.11：GatewayHeartbeatService 旁路定时器）
+//	├── im_pipeline/              # 数字分身入站/出站管线（11.12：相关性过滤+LLM 改写+路由决策+追问前缀）
+//	├── channel_manager/          # 渠道管理（web：Web 渠道 WS 服务端；tui：/tui 路由装配，2026-11-01 自本包迁入）
+//	├── message_handler/          # 消息处理器
+//	└── routing/                  # 路由与 AgentServer 客户端
 //
 // 对应 Python 代码：jiuwenswarm/gateway/
 package gateway

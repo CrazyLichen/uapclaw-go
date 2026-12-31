@@ -18,17 +18,17 @@
 // 文件目录：
 //
 //	stages/
-//	├── doc.go               # 包文档
-//	├── base.go              # 日志组件常量
-//	├── init_stage.go        # INIT 阶段处理器
-//	├── plan_stage.go        # PLAN 阶段处理器
-//	├── generate_stage.go    # GENERATE 阶段处理器
-//	├── validate_stage.go    # VALIDATE 阶段处理器
-//	├── test_design_stage.go # TEST_DESIGN 阶段处理器
-//	├── test_run_stage.go    # TEST_RUN 阶段处理器
-//	├── evaluate_stage.go    # EVALUATE 阶段处理器
-//	├── improve_stage.go     # IMPROVE 阶段处理器
-//	├── package_stage.go     # PACKAGE 阶段处理器
+//	├── doc.go                 # 包文档
+//	├── base.go                # 日志组件常量
+//	├── init_stage.go          # INIT 阶段处理器
+//	├── plan_stage.go          # PLAN 阶段处理器
+//	├── generate_stage.go      # GENERATE 阶段处理器
+//	├── validate_stage.go      # VALIDATE 阶段处理器
+//	├── test_design_stage.go   # TEST_DESIGN 阶段处理器
+//	├── test_run_stage.go      # TEST_RUN 阶段处理器
+//	├── evaluate_stage.go      # EVALUATE 阶段处理器
+//	├── improve_stage.go       # IMPROVE 阶段处理器
+//	├── package_stage.go       # PACKAGE 阶段处理器
 //	└── desc_optimize_stage.go # DESC_OPTIMIZE 阶段处理器
 //
 // 对应 Python 代码：jiwenswarm/server/runtime/skill/skilldev/stages/

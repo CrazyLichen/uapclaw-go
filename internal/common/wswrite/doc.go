@@ -10,8 +10,8 @@
 // 文件目录：
 //
 //	wswrite/
-//	├── doc.go            # 包文档
-//	└── guard.go          # 连接写锁注册表
+//	├── doc.go   # 包文档
+//	└── guard.go # 连接写锁注册表
 //
 // 对应 Python 代码：无（Python websockets 库事件循环天然串行化 send）。
 package wswrite

@@ -7,8 +7,8 @@
 // 文件目录：
 //
 //	router/
-//	├── doc.go               # 包文档
-//	├── base_router.go      # Router 路由器主链路（请求/重试/状态更新）
+//	├── doc.go             # 包文档
+//	├── base_router.go     # Router 路由器主链路（请求/重试/状态更新）
 //	└── reliable_router.go # ReliableRouter 带故障转移的重试编排
 //
 // 对应 Python 代码：openjiuwen/core/foundation/llm/intelli_router/router/

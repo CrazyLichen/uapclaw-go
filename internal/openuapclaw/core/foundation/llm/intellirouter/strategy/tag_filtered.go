@@ -64,10 +64,10 @@ func (s *TagFiltered) OnFailure(d *intelliroutercore.Deployment, err error) {
 	s.fallbackStrategy.OnFailure(d, err)
 }
 
-// StrictFallbackErrors ← py:25 strict_fallback_errors = True
+// StrictFallbackErrors 标记严格回退错误。
 func (s *TagFiltered) StrictFallbackErrors() bool { return true }
 
-// FallbackToFirstOnEmptySelection ← py:26 fallback_to_first_on_empty_selection = False
+// FallbackToFirstOnEmptySelection 标记选择为空时是否回退到第一个模型。
 func (s *TagFiltered) FallbackToFirstOnEmptySelection() bool { return false }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────

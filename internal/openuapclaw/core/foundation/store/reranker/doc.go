@@ -7,8 +7,8 @@
 // 文件目录：
 //
 //	reranker/
-//	├── doc.go              # 包文档
-//	└── base.go             # BaseReranker 接口 + RerankerConfig + Document + RerankOption
+//	├── doc.go  # 包文档
+//	└── base.go # BaseReranker 接口 + RerankerConfig + Document + RerankOption
 //
 // 对应 Python 代码：
 //

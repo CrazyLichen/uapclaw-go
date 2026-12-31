@@ -9,8 +9,8 @@
 // 文件目录：
 //
 //	tools/
-//	├── doc.go         # 包文档
-//	├── evolution.go   # 六个元数据提供者 + subject schema + 注册段
+//	├── doc.go                      # 包文档
+//	├── evolution.go                # 六个元数据提供者 + subject schema + 注册段
 //	└── evolution_test.go（测试，不入文件树）
 //
 // 对应 Python 代码：openjiuwen/agent_evolving/prompts/tools/
