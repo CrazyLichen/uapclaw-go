@@ -250,6 +250,7 @@ func (r *streamHistoryRecorder) finish() {
 func (r *streamHistoryRecorder) persistInputBoundary(payload map[string]any) {
 	completedAt := 0.0
 	if ts, ok := floatValue(payload["timestamp"]); ok && ts > 0 {
+		// payload.timestamp 为毫秒（PublishInputReceived 对齐 Python time.time()*1000），此处转秒。
 		completedAt = ts / 1000.0
 	}
 	var completedPtr *float64
