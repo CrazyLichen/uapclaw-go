@@ -37,25 +37,25 @@
 //	│   ├── confirm_rail.go                # ConfirmInterruptRail + ConfirmPayload/ConfirmRequest
 //	│   └── helpers.go                     # 中断辅助工具函数
 //	├── context_engineer/              # 上下文引擎护栏子包
-//	    ├── doc.go                         # 包文档
-//	    ├── merge_config.go                # 反射配置合并工具
-//	    ├── refresh_task_state.go          # 任务状态刷新
-//	    ├── fix_incomplete_tool_context.go # 不完整工具上下文修复
-//	    ├── context_processor_rail.go      # ContextProcessorRail 实现
-//	    └── context_assemble_rail.go       # ContextAssembleRail 实现
+//	│   ├── doc.go                         # 包文档
+//	│   ├── merge_config.go                # 反射配置合并工具
+//	│   ├── refresh_task_state.go          # 任务状态刷新
+//	│   ├── fix_incomplete_tool_context.go # 不完整工具上下文修复
+//	│   ├── context_processor_rail.go      # ContextProcessorRail 实现
+//	│   └── context_assemble_rail.go       # ContextAssembleRail 实现
 //	├── subagent/                      # 子代理委派和验证约束 Rail 子包
-//	    ├── doc.go                         # 包文档
-//	    ├── subagent_rail.go               # SubagentRail 子代理委派 Rail
-//	    ├── verification_rail.go           # VerificationRail 验证代理约束 Rail
-//	    └── verification_contract_rail.go  # VerificationContractRail 验证门控契约 Rail
-//	└── memory/                        # 记忆护栏子包
-//	    ├── doc.go                         # 包文档
-//	    ├── coding_memory_rail.go          # CodingMemoryRail 编程记忆护栏（自动召回 + 互斥注入 + 数据隔离）
-//	    └── memory_rail.go                 # MemoryRail 通用记忆护栏（工具注册 + 提示词注入 + 管理器初始化）
+//	│   ├── doc.go                         # 包文档
+//	│   ├── subagent_rail.go               # SubagentRail 子代理委派 Rail
+//	│   ├── verification_rail.go           # VerificationRail 验证代理约束 Rail
+//	│   └── verification_contract_rail.go  # VerificationContractRail 验证门控契约 Rail
+//	├── memory/                        # 记忆护栏子包
+//	│   ├── doc.go                         # 包文档
+//	│   ├── coding_memory_rail.go          # CodingMemoryRail 编程记忆护栏（自动召回 + 互斥注入 + 数据隔离）
+//	│   └── memory_rail.go                 # MemoryRail 通用记忆护栏（工具注册 + 提示词注入 + 管理器初始化）
 //	├── skills/                        # 技能使用护栏子包
-//	    ├── doc.go                         # 包文档
-//	    ├── skill_use_rail.go              # SkillUseRail 技能使用护栏（提示词注入 + 工具注册）
-//	    └── multimodal.go                  # 本文件为 harness rails 共享的原生图片输入策略助手
+//	│   ├── doc.go                         # 包文档
+//	│   └── skill_use_rail.go              # SkillUseRail 技能使用护栏（提示词注入 + 工具注册）
+//	└── multimodal.go                  # 本文件为 harness rails 共享的原生图片输入策略助手
 //
 // 对应 Python 代码：openjiuwen/harness/rails/
 package rails

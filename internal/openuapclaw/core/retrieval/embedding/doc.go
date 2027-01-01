@@ -14,13 +14,13 @@
 //	embedding/
 //	├── doc.go          # 包文档
 //	├── apiEmbedding.go # APIEmbedding 客户端与三种响应形态解析
-//	├── api.go          # ──────────────────────────── 结构体 ────────────────────────────
-//	├── callback.go     # ──────────────────────────── 结构体 ────────────────────────────
-//	├── common.go       # ──────────────────────────── 结构体 ────────────────────────────
-//	├── dashscope.go    # ──────────────────────────── 结构体 ────────────────────────────
-//	├── openai.go       # ──────────────────────────── 结构体 ────────────────────────────
-//	├── utils.go        # ──────────────────────────── 全局变量 ────────────────────────────
-//	└── vllm.go         # ──────────────────────────── 结构体 ────────────────────────────
+//	├── api.go          # APIEmbeddingOption APIEmbedding 可选配置
+//	├── callback.go     # NewNoopCallback 创建空回调实例
+//	├── common.go       # MultimodalEmbedder 多模态嵌入接口，支持文本+图片+音频+视频
+//	├── dashscope.go    # dashscopeResponse DashScope API 响应结构
+//	├── openai.go       # OpenAIEmbeddingOption OpenAIEmbedding 可选配置
+//	├── utils.go        # ParseBase64Embedding 定义
+//	└── vllm.go         # 接收已配置的 OpenAIEmbedding 实例（baseURL 应指向 vLLM 服务地址）
 //
 // 对应 Python 代码：openjiuwen/core/retrieval/embedding/api_embedding.py · core/foundation/store/base_embedding.py
 package embedding

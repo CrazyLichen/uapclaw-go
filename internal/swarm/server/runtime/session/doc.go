@@ -17,7 +17,7 @@
 //	├── session_token_usage_test.go # 台账单测
 //	├── history_cursor_unix.go      # fileIdentity 平台实现：Unix 取 syscall.Stat_t 的 Dev/Ino
 //	├── history_cursor_windows.go   # fileIdentity 平台实现：Windows 无标准 dev/ino → 恒 0，
-//	└── session_pin.go              # ──────────────────────────── 全局变量 ────────────────────────────
+//	└── session_pin.go              # pinnedItem 收集态（对齐 Python pinned_list 元组）
 //
 // 对应 Python 代码：jiuwenswarm/server/runtime/session/
 package session

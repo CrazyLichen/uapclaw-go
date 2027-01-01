@@ -21,7 +21,7 @@
 //	├── codes_toolchain.go          # Toolchain + AgentRL 区间 (170000-179999)
 //	├── codes_tool.go               # Tool 定义与执行区间 (182000-182999)
 //	├── codes_security.go           # Security + SysOperation 区间 (190000-199999)
-//	└── codes_component_symphony.go # ──────────────────────────── 全局变量 ────────────────────────────
+//	└── codes_component_symphony.go # 实现文件
 //
 // 使用方式：
 //

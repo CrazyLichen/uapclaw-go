@@ -27,8 +27,8 @@
 //	├── web_delivery_registry.go# 27-A B2：请求级 outbound 注册表（B3 前置）
 //	├── web_invoke.go                   # 27-A B2：dispatch_web_request 共享入站管线
 //	├── container_file_http_download.go # 27-A B2：verified-asset 下载半区（E2A 分块 + HEAD/Range/416）
-//	├── web_handlers_kb_file.go         # ──────────────────────────── 导出函数 ────────────────────────────
-//	├── web_handlers_media.go           # ──────────────────────────── 常量 ────────────────────────────
+//	├── web_handlers_kb_file.go         # server 落盘/消毒/去重/50MB 护栏全部复用 upload_storage
+//	├── web_handlers_media.go           # gwUploadSeq 上传请求 id 单调计数器
 //	└── web_handlers_rsi_artifact.go    # rsi.artifact 三代理：把 web 通道的 rsi.artifact.* 一元请求经 E2A 原样转发给
 //
 // 对应 Python 代码：jiuwenswarm/gateway/channel_manager/web/

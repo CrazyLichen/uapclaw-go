@@ -14,7 +14,7 @@
 //	├── opencode_zen.go         # Zen 免费模型内存缓存
 //	├── coerce_helpers.go       # 对齐 Python coerce_config_panel_value 内联的 int/float 转换语义
 //	├── config_env_map_write.go # configSetEnvMap 写侧参数→env 键映射（Python: config_panel/config_set_handlers.
-//	├── set_methods.go          # ──────────────────────────── 导出函数 ────────────────────────────
+//	├── set_methods.go          # 分支 + update_preferred_language_in_config：仅接受 zh/en，写 preferred_language）
 //	├── yaml_helpers.go         # 对齐 Python common/config.py 的 load_yaml_round_trip/_set_config_path 与
 //	└── zhipu_free_models.go    # zhipu_free_models 内置智谱免费模型域（用户拍板 2026-12-06）
 //

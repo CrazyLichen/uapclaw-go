@@ -33,7 +33,7 @@
 //	├── sanitizer.go       # 敏感数据脱敏（4 层正则 + 7 种模式 + SanitizerWriter）
 //	├── rotation.go        # RotationConfig + MutexWriter（包装 lumberjack）
 //	├── component.go       # Component 枚举
-//	├── context_ids.go     # ──────────────────────────── 全局变量 ────────────────────────────
+//	├── context_ids.go     # 上下文键类型（非导出防碰撞）。Python 用 contextvars.ContextVar 等价
 //	└── invocation_hook.go # 调用日志捕获钩子：logger 写入口单点接线（Python 在 loguru/base/default 三 backend
 //
 // 对应 Python 代码：jiuwenswarm/common/utils.py (logging setup)

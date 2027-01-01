@@ -53,7 +53,7 @@
 //	├── member_skill_lock_unix.go        # acquireFileLockDefault 成员拷贝互斥文件锁（syscall.Flock 独占）
 //	├── member_skill_lock_windows.go     # acquireFileLockDefault Windows 侧进程内互斥降级实现（无 flock；
 //	├── span_helpers.go                  # rails 的 span 模型读面助手（25.2b，12-04 迁移）
-//	├── submission_adapter.go            # ──────────────────────────── 结构体 ────────────────────────────
+//	├── submission_adapter.go            # 服务方法内部持有 runtime 引用，Go 由适配器组合，归属不变）
 //	└── symphony_evaluation_cases.go     # 从 16.7 rail 的 prepared 输入投影评估轨迹（Go-only，D-16.10-8）
 //
 // 对应 Python 代码：openjiuwen/harness/rails/evolution/

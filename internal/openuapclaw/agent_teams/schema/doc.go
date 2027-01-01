@@ -24,20 +24,20 @@
 //	├── session_context.go              # SessionState/GetSessionID 委托（定义已迁移至 sessionctx 包）
 //	├── constants.go                    # 保留成员名常量（HumanAgentMemberName 等）
 //	├── i18n.go                         # 国际化字符串字典与 T() 函数
-//	└── events/                         # 事件类型子包（BaseEventMessage/TypedEvent/TeamTopic/30+ 事件结构体/TeamEvent 常量）
-//	    ├── doc.go                          # 子包文档
-//	    ├── base.go                         # BaseEventMessage + TypedEvent + EventMessage
-//	    ├── topic.go                        # TeamTopic 类型 + Build 方法
-//	    ├── constants.go                    # TeamEvent* 字符串常量
-//	    ├── team_events.go                  # 团队生命周期事件
-//	    ├── member_events.go                # 成员生命周期事件
-//	    ├── task_events.go                  # 任务事件
-//	    ├── message_events.go               # 消息事件
-//	    ├── workspace_events.go             # 工作空间事件
-//	    ├── worktree_events.go              # Worktree 事件
-//	    ├── approval_events.go              # 审批事件
-//	    ├── external_cli_spec.go            # ExternalCliModelConfig SDK 外部 CLI 成员的模型端点配置
-//	    └── ssh_transport.go                # ──────────────────────────── 结构体 ────────────────────────────
+//	├── events/                         # 事件类型子包（BaseEventMessage/TypedEvent/TeamTopic/30+ 事件结构体/TeamEvent 常量）
+//	│   ├── doc.go                          # 子包文档
+//	│   ├── base.go                         # BaseEventMessage + TypedEvent + EventMessage
+//	│   ├── topic.go                        # TeamTopic 类型 + Build 方法
+//	│   ├── constants.go                    # TeamEvent* 字符串常量
+//	│   ├── team_events.go                  # 团队生命周期事件
+//	│   ├── member_events.go                # 成员生命周期事件
+//	│   ├── task_events.go                  # 任务事件
+//	│   ├── message_events.go               # 消息事件
+//	│   ├── workspace_events.go             # 工作空间事件
+//	│   ├── worktree_events.go              # Worktree 事件
+//	│   └── approval_events.go              # 审批事件
+//	├── external_cli_spec.go            # ExternalCliModelConfig SDK 外部 CLI 成员的模型端点配置
+//	└── ssh_transport.go                # SshTransportConfig 定义
 //
 // 对应 Python 代码：openjiuwen/agent_teams/schema/
 package schema

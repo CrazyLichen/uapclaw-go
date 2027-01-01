@@ -81,10 +81,10 @@
 //	├── deep_adapter_session_input.go           # 补充输入投递链（deliver 链）：host 侧三段式——校验入口、活跃轮投递、
 //	├── deep_adapter_session_messaging.go       # + :14305-14312 _update_session_tools 首块（messaging 先于 send_file/cron）
 //	├── deep_adapter_session_messaging_route.go # Python: interface_deep.py:18319-18324（非流式）/ :19570-19575（流式）
-//	├── deep_adapter_videotask.go               # ──────────────────────────── 导出函数 ────────────────────────────
+//	├── deep_adapter_videotask.go               # 仅 channel_id==video_tool 的请求生效；rail 只装一次；绑定失败报错中止本轮
 //	├── ensure_chat_equipment.go                # 会话阶段专家装备热加载门卫
 //	├── equipment_session_state.go              # 会话装备快照读写（session_equipment）
-//	├── equipment_unload.go                     # ──────────────────────────── 导出函数 ────────────────────────────
+//	├── equipment_unload.go                     # 本方法即 15.18 交付记录"unload 半区 ⤴️"的回收实现
 //	├── session_input_guard.go                  # SessionInputGuard 全状态机（补充输入交付义务/准入窗口/未交付回复保留）
 //	└── swarm_provider_wiring.go                # —— providers 包基座构造函数注入（D-15.16f-view
 //

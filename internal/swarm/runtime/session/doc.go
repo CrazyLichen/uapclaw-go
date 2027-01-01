@@ -20,7 +20,7 @@
 //	└── session_input_errors.go # 会话补充输入的三个拒收异常与意图枚举
 //	├── work_scheduler.go       # 每会话串行 lane 与两级优先级
 //	├── coordinator.go          # 账本门面：登记、运行、取消、关闭
-//	└── session_input.go        # ──────────────────────────── 全局变量 ────────────────────────────
+//	└── session_input.go        # 需要错误时用 ResolveSessionInputModeChecked
 //
 // 对应 Python 代码：jiuwenswarm/runtime/session/
 package session

@@ -99,10 +99,10 @@
 //	├── root_context_rail.go              # RootContextRail 上下文绑定 rail
 //	├── rootcontext/                      # 叶子包：RootIntentTurn/RootDecisionContext 意图窗口数据类（root_context.py，23.8d 拆分回收 D-23.8-4）
 //	├── permission_rail_group.go          # 权限 rail 组装配配方 + validate/verify
-//	└── auto_permission/                  # 自动权限审查层共享契约 + 身份原语（9.90a）
-//	    ├── models.go                         # ToolInvocation / PermissionHandlingResult / PermissionInterruptRequest + 11 常量
-//	    ├── tool_binding.go                   # MatchesBoundMethod / ResolveToolBinding——实现身份背书
-//	    └── send_file_authorization_wiring.go # send_file 执行授权消费接线（D-x3 注入缝）
+//	├── auto_permission/                  # 自动权限审查层共享契约 + 身份原语（9.90a）
+//	│   ├── models.go                         # ToolInvocation / PermissionHandlingResult / PermissionInterruptRequest + 11 常量
+//	│   └── tool_binding.go                   # MatchesBoundMethod / ResolveToolBinding——实现身份背书
+//	└── send_file_authorization_wiring.go # send_file 执行授权消费接线（D-x3 注入缝）
 //
 // 对应 Python 代码：jiuwenswarm/agents/harness/common/rails/permissions/ + jiuwenswarm/common/config.py（CRUD 部分）
 package permissions
