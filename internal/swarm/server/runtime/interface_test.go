@@ -426,20 +426,6 @@ func TestNormalizeSessionID(t *testing.T) {
 	assert.Equal(t, "my-session", session.NormalizeSessionID("my-session"))
 }
 
-func TestShouldRecordHistory(t *testing.T) {
-	assert.True(t, shouldRecordHistory("chat.delta"))
-	assert.True(t, shouldRecordHistory("chat.final"))
-	assert.True(t, shouldRecordHistory("chat.tool_result"))
-	assert.False(t, shouldRecordHistory("heartbeat"))
-	assert.False(t, shouldRecordHistory("system"))
-}
-
-func TestExtractChunkContent(t *testing.T) {
-	assert.Equal(t, "hello", extractChunkContent(map[string]any{"content": "hello"}))
-	assert.Equal(t, "", extractChunkContent(map[string]any{}))
-	assert.Equal(t, "", extractChunkContent(nil))
-}
-
 func TestParseRequestParams(t *testing.T) {
 	// nil 参数
 	req := schema.NewAgentRequest("r1", "web", schema.ReqMethodChatSend, nil)

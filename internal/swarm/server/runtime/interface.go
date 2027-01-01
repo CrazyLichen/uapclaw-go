@@ -1323,18 +1323,6 @@ func mergeTeamEventExtras(extra, payload map[string]any) map[string]any {
 	return extra
 }
 
-// extractChunkContent 从 chunk payload 中提取 history 记录的 content。
-// Python: interface.py:1085 —— payload.get("content") or payload.get("error") or ""
-func extractChunkContent(payload map[string]any) string {
-	if content, ok := payload["content"].(string); ok && content != "" {
-		return content
-	}
-	if errText, ok := payload["error"].(string); ok {
-		return errText
-	}
-	return ""
-}
-
 // streamRequestMode 取请求 params.mode（空时 "unknown"）。
 func streamRequestMode(request *schema.AgentRequest) string {
 	if p := parseRequestParams(request); p != nil {
@@ -1343,16 +1331,6 @@ func streamRequestMode(request *schema.AgentRequest) string {
 		}
 	}
 	return "unknown"
-}
-
-// shouldRecordHistory 判断 event_type 是否需要记录到 history。
-// Python: should_record = et.startswith("chat.") or et == "team.message"
-func shouldRecordHistory(eventType string) bool {
-	if strings.HasPrefix(eventType, "chat.") {
-		return true
-	}
-	// Python: team.message 也记录 history
-	return eventType == "team.message"
 }
 
 // handleSkillsRequest 处理 skills.* 请求。

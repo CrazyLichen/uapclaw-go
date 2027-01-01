@@ -1,8 +1,10 @@
 package ttse
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 )
 
@@ -185,4 +187,45 @@ func TestStore_IndexHooks联动(t *testing.T) {
 	if got := idx.ScoreBM25("alpha", "fact", ""); len(got) != 0 {
 		t.Fatalf("retire 后索引未删: %v", got)
 	}
+}
+
+func TestTTSEIndex_并发RetrieveAlign与写路径无竞争(t *testing.T) {
+	store, _, _ := newTestStore(t)
+	store.AddFact("matplotlib Chinese chart font")
+	idx := store.indexRef()
+	facts := store.FactsRecords()
+	tips := store.TipsRecords()
+	catFn := func(r map[string]any) string {
+		return NormalizeCategory(getString(r, "category"))
+	}
+	for _, r := range append(append([]map[string]any{}, facts...), tips...) {
+		EnsureID(r, "fact")
+	}
+	var wg sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		wg.Add(3)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 40; j++ {
+				_ = idx.Retrieve(store, "matplotlib", "", 1, 60, "bm25")
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 40; j++ {
+				idx.Align(facts, tips, catFn)
+			}
+		}()
+		go func(worker int) {
+			defer wg.Done()
+			for j := 0; j < 40; j++ {
+				rec := map[string]any{"text": fmt.Sprintf("concurrent rule %d %d", worker, j)}
+				idx.UpsertBM25(rec, "fact", "other")
+				_ = idx.ScoreBM25("concurrent", "fact", "")
+				idx.Move(rec, "fact", "other", "software-engineering-devops")
+				idx.DeleteBM25(rec, "fact", "software-engineering-devops")
+			}
+		}(i)
+	}
+	wg.Wait()
 }

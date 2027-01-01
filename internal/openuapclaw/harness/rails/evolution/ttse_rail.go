@@ -83,6 +83,8 @@ type TTSERail struct {
 	capabilitySource ttse.CapabilitySource
 	// mu 保护 config/closing/catalogSessions/lastCapabilities/agent/consultTools
 	mu sync.Mutex
+	// consultMu 串行化 consult 工具注册/注销的状态判断与 AbilityManager 调用
+	consultMu sync.Mutex
 	// agent 宿主 BaseAgent
 	agent agentinterfaces.BaseAgent
 	// attachmentManager 会话级附件管理器（Init 时缓存）
@@ -201,8 +203,9 @@ func (r *TTSERail) Init(ctx context.Context, agent agentinterfaces.BaseAgent) er
 // Python: ttse_rail.py:206-220 uninit
 func (r *TTSERail) Uninit(agent agentinterfaces.BaseAgent) error {
 	r.BeginClose()
+	r.consultMu.Lock()
 	if agent != nil {
-		r.dropConsultTool(agent)
+		r.dropConsultToolLocked(agent)
 		if builder := r.builderForAgent(agent); builder != nil {
 			builder.RemoveSection(hsections.SectionTTSEFactsTips)
 		}
@@ -212,6 +215,7 @@ func (r *TTSERail) Uninit(agent agentinterfaces.BaseAgent) error {
 	r.attachmentManager = nil
 	r.consultTools = nil
 	r.mu.Unlock()
+	r.consultMu.Unlock()
 	r.clearScopeWindows()
 	return nil
 }
@@ -258,35 +262,46 @@ func (r *TTSERail) SyncInjectMode() {
 // Python: ttse_rail.py:303-325 apply_runtime_config
 func (r *TTSERail) ApplyRuntimeConfig(cfg TTSERuntimeConfig) {
 	r.mu.Lock()
-	oldPath := r.config.StorePath
-	if cfg.StorePath != "" {
-		r.config.StorePath = cfg.StorePath
+	// 构建并发布新的不可变配置快照，避免原地改写与 store/后台 goroutine 读共享。
+	var next ttse.TTSEConfig
+	if r.config != nil {
+		next = *r.config
+	} else {
+		next = *ttse.NewTTSEConfig()
 	}
-	r.config.EvolveEnabled = cfg.EvolveEnabled
-	r.config.InjectEnabled = cfg.InjectEnabled
-	r.config.DreamEnabled = cfg.DreamEnabled
+	oldPath := next.StorePath
+	if cfg.StorePath != "" {
+		next.StorePath = cfg.StorePath
+	}
+	next.EvolveEnabled = cfg.EvolveEnabled
+	next.InjectEnabled = cfg.InjectEnabled
+	next.DreamEnabled = cfg.DreamEnabled
 	if cfg.DreamInterval > 0 {
-		r.config.DreamInterval = cfg.DreamInterval
+		next.DreamInterval = cfg.DreamInterval
 	}
 	if cfg.DreamMinHours > 0 {
-		r.config.DreamMinHours = cfg.DreamMinHours
+		next.DreamMinHours = cfg.DreamMinHours
 	}
 	if cfg.DreamTTLDays > 0 {
-		r.config.DreamTTLDays = cfg.DreamTTLDays
+		next.DreamTTLDays = cfg.DreamTTLDays
 	}
 	if cfg.ConsultTopK > 0 {
-		r.config.ConsultTopK = cfg.ConsultTopK
+		next.ConsultTopK = cfg.ConsultTopK
 	}
 	if cfg.ConsultRetrieveMode != "" {
-		r.config.ConsultRetrieveMode = string(ttse.NormalizeConsultRetrieveMode(cfg.ConsultRetrieveMode))
+		next.ConsultRetrieveMode = string(ttse.NormalizeConsultRetrieveMode(cfg.ConsultRetrieveMode))
 	}
 	if cfg.ConsultRRFK > 0 {
-		r.config.ConsultRRFK = cfg.ConsultRRFK
+		next.ConsultRRFK = cfg.ConsultRRFK
 	}
-	r.config.InduceLLMPolicy = cfg.InducePolicy
+	next.InduceLLMPolicy = cfg.InducePolicy
+	r.config = &next
 	agent := r.agent
 	r.mu.Unlock()
-	if oldPath != cfg.StorePath && cfg.StorePath != "" {
+	if r.store != nil {
+		r.store.SetConfig(next)
+	}
+	if oldPath != cfg.StorePath && cfg.StorePath != "" && r.store != nil {
 		r.store.Reload()
 	}
 	r.SyncInjectMode()
@@ -397,7 +412,7 @@ func (r *TTSERail) DrainBackgroundTasks(ctx context.Context, timeout time.Durati
 			Str("task", task.Name()).
 			Dur("timeout", timeout).
 			Msg("[TTSERail] background task still running after wait; cancelling")
-		_ = task.Stop(0)
+		task.Cancel()
 		cancelled = append(cancelled, task.Name())
 	}
 	if len(cancelled) > 0 {
@@ -569,6 +584,8 @@ func (r *TTSERail) attachDiskCatalog(cbc *agentinterfaces.AgentCallbackContext) 
 // syncConsultTool 按 inject_enabled 注册/注销 consult 工具。
 // Python: ttse_rail.py:319-346 _sync_consult_tool / _drop_consult_tool
 func (r *TTSERail) syncConsultTool(agent agentinterfaces.BaseAgent) {
+	r.consultMu.Lock()
+	defer r.consultMu.Unlock()
 	cfg := r.configSnapshot()
 	r.mu.Lock()
 	have := len(r.consultTools) > 0
@@ -599,13 +616,20 @@ func (r *TTSERail) syncConsultTool(agent agentinterfaces.BaseAgent) {
 		r.mu.Unlock()
 		logger.Info(logComponent).Str("tool", ttse.TTSEConsultToolName).Msg("[TTSERail] registered ttse_consult")
 	} else if have && !want {
-		r.dropConsultTool(agent)
+		r.dropConsultToolLocked(agent)
 	}
 }
 
 // dropConsultTool 注销 consult 工具并清空缓存。
 // Python: ttse_rail.py:348-353 _drop_consult_tool
 func (r *TTSERail) dropConsultTool(agent agentinterfaces.BaseAgent) {
+	r.consultMu.Lock()
+	defer r.consultMu.Unlock()
+	r.dropConsultToolLocked(agent)
+}
+
+// dropConsultToolLocked 在已持有 consultMu 时注销 consult 工具并清空缓存。
+func (r *TTSERail) dropConsultToolLocked(agent agentinterfaces.BaseAgent) {
 	r.mu.Lock()
 	have := len(r.consultTools) > 0
 	r.consultTools = nil
@@ -897,9 +921,6 @@ func (r *TTSERail) OnAfterInvoke(ctx context.Context, cbc *agentinterfaces.Agent
 // Flush 强制冲刷批缓冲（任务组边界/关闭前调用）。
 // Python: ttse_rail.py:808-823 flush
 func (r *TTSERail) Flush(ctx context.Context) error {
-	if len(r.batchBuffer) == 0 {
-		return nil
-	}
 	r.evolutionLock.Lock()
 	defer r.evolutionLock.Unlock()
 	r.store.ReloadIfDiskNewer()

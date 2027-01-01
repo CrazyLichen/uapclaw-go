@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/recommendation"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
@@ -262,7 +263,10 @@ func (r *streamHistoryRecorder) persistInputBoundary(payload map[string]any) {
 
 	inputRequestID, _ := payload["input_request_id"].(string)
 	if inputRequestID == "" {
-		inputRequestID = r.requestID
+		logger.Warn(logComponent).
+			Str("session_id", r.sessionID).
+			Msg("[JiuWenSwarm] chat.input_received missing input_request_id; skip history record")
+		return
 	}
 	content, _ := payload["content"].(string)
 	timestamp := nowUnixSeconds()
@@ -666,7 +670,7 @@ func (h *teamMemberStreamHistory) takePendingFinal(memberKey string, completedAt
 	if _, hasRole := extra["role"]; !hasRole {
 		extra["role"] = "teammate"
 	}
-	if order != nil {
+	if !isNilOrder(order) {
 		extra["output_order"] = order
 	}
 	if completedAt != nil {

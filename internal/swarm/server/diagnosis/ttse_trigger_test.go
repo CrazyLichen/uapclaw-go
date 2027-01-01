@@ -200,11 +200,11 @@ func TestTriggerTtseInduction_额外分支覆盖(t *testing.T) {
 		{"id": "b", "snapshot": map[string]any{"messages": []any{}}},
 	}, RailRun: func(map[string]any) error { return errRail.runErr }}
 	ttseTriggerState.mu.Lock()
-	ttseTriggerState.tasks["s-err"] = errJob
+	ttseTriggerState.tasks[errJob] = struct{}{}
 	ttseTriggerState.mu.Unlock()
 	runInductionAsync(errJob)
 	ttseTriggerState.mu.Lock()
-	_, remains := ttseTriggerState.tasks["s-err"]
+	_, remains := ttseTriggerState.tasks[errJob]
 	ttseTriggerState.mu.Unlock()
 	if remains {
 		t.Fatal("runInductionAsync 完成后应清理任务记录")
@@ -217,4 +217,30 @@ func TestTriggerTtseInduction_额外分支覆盖(t *testing.T) {
 			}
 			return nil
 		})
+}
+
+func TestRunInductionAsync_同会话任务按对象清理互不影响(t *testing.T) {
+	jobA := &ttseInductionJob{SessionID: "same-session", RailRun: func(map[string]any) error { return nil }}
+	jobB := &ttseInductionJob{SessionID: "same-session", RailRun: func(map[string]any) error { return nil }}
+	ttseTriggerState.mu.Lock()
+	ttseTriggerState.tasks[jobA] = struct{}{}
+	ttseTriggerState.tasks[jobB] = struct{}{}
+	ttseTriggerState.mu.Unlock()
+	defer func() {
+		ttseTriggerState.mu.Lock()
+		delete(ttseTriggerState.tasks, jobA)
+		delete(ttseTriggerState.tasks, jobB)
+		ttseTriggerState.mu.Unlock()
+	}()
+	runInductionAsync(jobA)
+	ttseTriggerState.mu.Lock()
+	_, remainsA := ttseTriggerState.tasks[jobA]
+	_, remainsB := ttseTriggerState.tasks[jobB]
+	ttseTriggerState.mu.Unlock()
+	if remainsA {
+		t.Fatal("完成的任务应从任务集移除")
+	}
+	if !remainsB {
+		t.Fatal("同会话另一任务不应被误删")
+	}
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sync"
 	"testing"
 
@@ -516,4 +517,39 @@ func TestTTSERailExtra_BuildDefaultAndSyncMissing(t *testing.T) {
 	d.syncTTSERailConfig(d.configCacheSnapshot())
 	assert.NotNil(t, d.ttseRailSnapshot())
 	assert.NoError(t, d.drainTTSERailBackgroundTasks(context.Background(), rail2, -1))
+}
+
+func TestEnsureTTSEConcurrent_只注册一个Rail(t *testing.T) {
+	ttse.ResetSharedStoresForTest()
+	t.Cleanup(ttse.ResetSharedStoresForTest)
+	d := NewDeepAdapter()
+	d.workspaceDir = t.TempDir()
+	d.SetModelForTest(usableTestModel(), "test-model")
+	d.SetConfigSnapshotsForTest(map[string]any{}, map[string]any{
+		"react": map[string]any{"ttse": map[string]any{"enabled": true}},
+	})
+	card := agentschema.NewAgentCard(agentschema.WithAgentName("ttse-concurrent-ensure"))
+	d.instance = harness.NewDeepAgent(card)
+
+	const workers = 8
+	start := make(chan struct{})
+	rails := make([]*evolution.TTSERail, workers)
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			<-start
+			d.ensureTTSERailRegistered(context.Background())
+			rails[idx] = d.ttseRailSnapshot()
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+	for i, rail := range rails {
+		require.NotNil(t, rail, "worker %d 应拿到 rail", i)
+		require.Same(t, rails[0], rail, "并发 ensure 应只有一个 rail 实例")
+	}
+	registered := d.instance.FindRailsByType(reflect.TypeOf(&evolution.TTSERail{}))
+	require.Len(t, registered, 1, "DeepAgent 只应注册一个 TTSERail")
 }

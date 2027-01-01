@@ -1,8 +1,10 @@
 package adapter
 
 import (
+	"context"
 	"testing"
 
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/stream"
 	agentinterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
 )
 
@@ -238,5 +240,23 @@ func TestIsEmptyLLMRun_判定条件(t *testing.T) {
 		if isEmptyLLMRun(st, gate, "success", false, flags[0], flags[1], flags[2]) {
 			t.Fatalf("豁免条件 %d 未生效: %+v", i, flags)
 		}
+	}
+}
+
+// TestNextStreamChunk_取消与正常关闭 区分流正常关闭与 ctx 取消提前退出。
+func TestNextStreamChunk_取消与正常关闭(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	ch := make(chan stream.Schema)
+	_, ok, cancelled := nextStreamChunk(ctx, ch)
+	if ok || !cancelled {
+		t.Fatalf("ctx 已取消时应返回 cancelled=true, ok=%v cancelled=%v", ok, cancelled)
+	}
+
+	closed := make(chan stream.Schema)
+	close(closed)
+	_, ok, cancelled = nextStreamChunk(context.Background(), closed)
+	if ok || cancelled {
+		t.Fatalf("通道正常关闭不应判为取消, ok=%v cancelled=%v", ok, cancelled)
 	}
 }

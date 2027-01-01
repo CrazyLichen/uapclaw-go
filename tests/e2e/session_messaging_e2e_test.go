@@ -253,18 +253,20 @@ func (s *SessionMessagingE2ESuite) Test03_会话补充输入steer() {
 	// 等工具调用出现（守卫在工具执行窗口 open）后立刻插话。
 	const activeToken = "STEER-ACTIVE-7319"
 	var (
-		steerSent         bool
-		steerReqID        = "sm-steer-inject-1"
-		acceptedSeen      bool
-		streamBound       bool
-		activeTokenSeen   bool
-		finalSeen         bool
-		chatErr           string
-		finalText         string
-		inputBoundarySeen bool
-		appliedPhaseSeen  bool
-		inputPayload      map[string]any
-		appliedPhaseBody  map[string]any
+		steerSent           bool
+		steerReqID          = "sm-steer-inject-1"
+		acceptedSeen        bool
+		streamBound         bool
+		activeTokenSeen     bool
+		finalSeen           bool
+		chatErr             string
+		finalText           string
+		inputBoundarySeen   bool
+		appliedPhaseSeen    bool
+		oldPhaseSuppressed  bool
+		generationStartSeen bool
+		inputPayload        map[string]any
+		appliedPhaseBody    map[string]any
 	)
 	deadline := time.Now().Add(4 * time.Minute)
 	for time.Now().Before(deadline) && !finalSeen {
@@ -276,6 +278,21 @@ func (s *SessionMessagingE2ESuite) Test03_会话补充输入steer() {
 				continue
 			}
 			evt := staleEventName(frame)
+			if strings.HasPrefix(evt, "chat.") && inputBoundarySeen && !appliedPhaseSeen &&
+				payloadBool(frame, "output_suppressed") {
+				if !oldPhaseSuppressed {
+					s.T().Logf("旧相位抑制帧: evt=%s payload=%s", evt, staleTruncateJSON(frame, 300))
+				}
+				oldPhaseSuppressed = true
+			}
+			if appliedPhaseSeen && !payloadBool(frame, "output_suppressed") &&
+				payloadBool(frame, "steering_generation_start") &&
+				(evt == "chat.delta" || evt == "chat.final") {
+				if !generationStartSeen {
+					s.T().Logf("新代次起始帧: evt=%s payload=%s", evt, staleTruncateJSON(frame, 300))
+				}
+				generationStartSeen = true
+			}
 			switch evt {
 			case "chat.tool_call":
 				payload, _ := frame["payload"].(map[string]any)
@@ -331,6 +348,8 @@ func (s *SessionMessagingE2ESuite) Test03_会话补充输入steer() {
 	s.Require().True(streamBound, "活跃轮 steer 的 runtime.accepted 应带 input_boundary=stream")
 	s.Require().True(inputBoundarySeen, "活跃轮 steer 应收到 chat.input_received 输入边界帧")
 	s.Require().True(appliedPhaseSeen, "steer 被下一轮模型调用消费时应出现带 applied_input_ids 的 chat.output_phase 帧")
+	s.Require().True(oldPhaseSuppressed, "steer 输入边界后、新相位应用前应出现旧相位输出带 output_suppressed=true")
+	s.Require().True(generationStartSeen, "应用 steer 后首个可见 chat.delta/chat.final 应带 steering_generation_start=true")
 	s.Require().True(activeTokenSeen, "最终输出应吸收 steer 令牌；final=%q", finalText)
 	// 输入边界帧字段：content + 相位盖章（output_phase_id/output_order/timestamp）
 	s.Require().NotEmpty(payloadStringMap(inputPayload, "content"), "input_received 应带用户补充正文")

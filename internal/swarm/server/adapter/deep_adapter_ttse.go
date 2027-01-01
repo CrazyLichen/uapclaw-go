@@ -420,6 +420,8 @@ func (d *DeepAdapter) ensureTTSERailRegistered(ctx context.Context) {
 	if d == nil || d.instance == nil {
 		return
 	}
+	d.ttseRailLifecycleMu.Lock()
+	defer d.ttseRailLifecycleMu.Unlock()
 	if rail := d.ttseRailSnapshot(); rail != nil {
 		d.syncTTSERailConfig(d.configCacheSnapshot())
 		d.markTTSEConsultDirectExposure()
@@ -444,6 +446,8 @@ func (d *DeepAdapter) unconfigureTTSERail(ctx context.Context) {
 	if d == nil {
 		return
 	}
+	d.ttseRailLifecycleMu.Lock()
+	defer d.ttseRailLifecycleMu.Unlock()
 	rail := d.ttseRailSnapshot()
 	d.setTTSERail(nil)
 	if d.instance == nil || rail == nil {

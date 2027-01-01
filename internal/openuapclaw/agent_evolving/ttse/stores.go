@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
@@ -31,8 +32,8 @@ type CategoryAssignment struct {
 // TTSERecordStore FACT/TIP 共享经验库（内存态 + JSON 持久化）。
 // Python: stores.py TTSERecordStore
 type TTSERecordStore struct {
-	// config 配置引用
-	config *TTSEConfig
+	// config 不可变配置快照（原子发布；读侧每次取副本）
+	config atomic.Pointer[TTSEConfig]
 	// index 检索索引（Bind 时绑定）
 	index *TTSEIndex
 	// facts FACT 记录
@@ -117,20 +118,34 @@ func NewTTSERecordStore(config *TTSEConfig) *TTSERecordStore {
 	if config == nil {
 		config = NewTTSEConfig()
 	}
+	cfgCopy := *config
 	store := &TTSERecordStore{
-		config:          config,
 		facts:           []map[string]any{},
 		tips:            []map[string]any{},
 		retired:         []map[string]any{},
 		lastPersistMono: time.Now(),
 	}
+	store.config.Store(&cfgCopy)
 	store.loadSync()
 	BindTTSEIndex(store)
 	return store
 }
 
-// Config 返回配置引用。
-func (s *TTSERecordStore) Config() *TTSEConfig { return s.config }
+// Config 返回配置副本（不可变快照语义，调用方修改不影响 store）。
+func (s *TTSERecordStore) Config() *TTSEConfig {
+	cfg := s.config.Load()
+	if cfg == nil {
+		return nil
+	}
+	cp := *cfg
+	return &cp
+}
+
+// SetConfig 原子发布新的配置快照（深拷贝值，供 rail 热重载使用）。
+func (s *TTSERecordStore) SetConfig(cfg TTSEConfig) {
+	cp := cfg
+	s.config.Store(&cp)
+}
 
 // EvolutionLock 返回跨会话演化锁（调用方自行加锁/解锁）。
 func (s *TTSERecordStore) EvolutionLock() *sync.Mutex { return &s.evolutionLock }
@@ -168,9 +183,10 @@ func (s *TTSERecordStore) ReloadIfDiskNewer() bool {
 	if mtime <= 0 || mtime <= s.loadedMtime {
 		return false
 	}
+	cfg := s.configSnapshot()
 	logger.Info(logComponent).
 		Float64("mtime", mtime).
-		Str("path", s.config.StorePath).
+		Str("path", cfg.StorePath).
 		Msg("[TTSERail] reloading bank from disk")
 	clocks := s.captureInjectClocks()
 	s.persistMu.Lock()
@@ -205,7 +221,7 @@ func (s *TTSERecordStore) FlushInjectMetadata() bool {
 	s.mu.Lock()
 	dirty := s.injectDirty
 	s.mu.Unlock()
-	if !dirty || s.config.StorePath == "" {
+	if !dirty || s.configSnapshot().StorePath == "" {
 		return false
 	}
 	s.persistMu.Lock()
@@ -595,6 +611,15 @@ func (s *TTSERecordStore) Stats() map[string]int {
 	return map[string]int{"facts": len(s.facts), "tips": len(s.tips), "retired": len(s.retired)}
 }
 
+// configSnapshot 返回当前配置副本（原子快照值）。
+func (s *TTSERecordStore) configSnapshot() TTSEConfig {
+	cfg := s.config.Load()
+	if cfg == nil {
+		return *NewTTSEConfig()
+	}
+	return *cfg
+}
+
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
 // storeKey 归一化共享库缓存键。
@@ -630,7 +655,7 @@ func (s *TTSERecordStore) bankSnapshot() map[string][]map[string]any {
 
 // diskMtime 返回 bank 文件 mtime（秒），不存在/失败返回 0。
 func (s *TTSERecordStore) diskMtime() float64 {
-	path := s.config.StorePath
+	path := s.configSnapshot().StorePath
 	if path == "" {
 		return 0
 	}
@@ -647,7 +672,7 @@ func (s *TTSERecordStore) loadSync() { s.loadSyncUnlocked() }
 // loadSyncUnlocked 加载磁盘快照与字段迁移。
 // Python: stores.py:367-384 _load_sync
 func (s *TTSERecordStore) loadSyncUnlocked() {
-	path := s.config.StorePath
+	path := s.configSnapshot().StorePath
 	if path == "" {
 		return
 	}
@@ -691,7 +716,7 @@ func (s *TTSERecordStore) loadSyncUnlocked() {
 // saveBlocking 原子写 bank.json（tmp + rename），best-effort 不返回错误。
 // Python: stores.py:470-495 _save_blocking
 func (s *TTSERecordStore) saveBlocking(data map[string][]map[string]any) {
-	path := s.config.StorePath
+	path := s.configSnapshot().StorePath
 	if path == "" {
 		return
 	}
@@ -811,7 +836,8 @@ func (s *TTSERecordStore) maybeScheduleInjectSave() {
 	hits := s.injectUnsavedHits
 	last := s.lastPersistMono
 	s.mu.Unlock()
-	if !dirty || s.config.StorePath == "" {
+	cfg := s.configSnapshot()
+	if !dirty || cfg.StorePath == "" {
 		return
 	}
 	if s.shouldFlushInjectNow(hits, last) {
@@ -824,7 +850,7 @@ func (s *TTSERecordStore) maybeScheduleInjectSave() {
 		s.timerMu.Unlock()
 		return
 	}
-	delay := time.Duration(s.config.InjectPersistMinSecs*float64(time.Second)) - time.Since(last)
+	delay := time.Duration(cfg.InjectPersistMinSecs*float64(time.Second)) - time.Since(last)
 	if delay <= 0 {
 		s.timerMu.Unlock()
 		_ = s.FlushInjectMetadata()
@@ -841,10 +867,11 @@ func (s *TTSERecordStore) maybeScheduleInjectSave() {
 
 // shouldFlushInjectNow 判断是否应立即触发注入时钟落盘。
 func (s *TTSERecordStore) shouldFlushInjectNow(hits int, last time.Time) bool {
-	if s.config.InjectPersistMinHits > 0 && hits >= s.config.InjectPersistMinHits {
+	cfg := s.configSnapshot()
+	if cfg.InjectPersistMinHits > 0 && hits >= cfg.InjectPersistMinHits {
 		return true
 	}
-	return s.config.InjectPersistMinSecs <= 0 || time.Since(last) >= time.Duration(s.config.InjectPersistMinSecs*float64(time.Second))
+	return cfg.InjectPersistMinSecs <= 0 || time.Since(last) >= time.Duration(cfg.InjectPersistMinSecs*float64(time.Second))
 }
 
 // cancelInjectTimer 取消防抖定时器。

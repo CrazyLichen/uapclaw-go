@@ -196,6 +196,8 @@ type DeepAdapter struct {
 	// map 视为不可变；读侧统一走 snapshot 助手。这样 reload 与请求并发时不会出现
 	// "一边 range 一边写 map" 的 fatal。
 	stateMu sync.RWMutex
+	// ttseRailLifecycleMu 串行化 TTSE rail 的检查/构建/注册/注销，防止并发双注册。
+	ttseRailLifecycleMu sync.Mutex
 	// railMu 保护 skillEvolutionRail / evolutionInterruptRail 的引用读写（M-02）。
 	// 背景：这两个字段在模式切换/关闭演进栈时被置 nil（unconfigureActiveEvolutionRails、
 	// refreshActiveEvolutionRailRefs、code_adapter.go），而演进 watcher 的 goroutine
@@ -2185,6 +2187,7 @@ func (d *DeepAdapter) ProcessMessageStreamImpl(ctx context.Context, req *schema.
 		st := newStreamParseState()
 		streamGate := newSessionOutputStreamGate(req.RequestID, d.sessionInputGuard)
 		emptyRunGuardArmed := false
+		streamConsumerCancelled := false
 		emitChunk := func(payload map[string]any) {
 			if payload == nil {
 				return
@@ -2193,7 +2196,15 @@ func (d *DeepAdapter) ProcessMessageStreamImpl(ctx context.Context, req *schema.
 			outCh <- schema.NewAgentResponseChunk(req.RequestID, req.ChannelID, payload)
 		}
 
-		for raw := range rawCh {
+		for {
+			raw, open, cancelled := nextStreamChunk(ctx, rawCh)
+			if cancelled {
+				streamConsumerCancelled = true
+				break
+			}
+			if !open {
+				break
+			}
 			// 值/指针双分支（对齐 deep_adapter_team.go T-01 遗留点 C 的修复模式）：
 			// session 流写入路径（normalizeOutputStream）将 *OutputSchema 解引用为
 			// 值 OutputSchema 出队；仅断言指针时全部业务 chunk 静默跳过
@@ -2389,7 +2400,6 @@ func (d *DeepAdapter) ProcessMessageStreamImpl(ctx context.Context, req *schema.
 		// 空 LLM 运行守卫（Issue #1447）：本轮消耗 0 token、无 assistant/tool 输出、
 		// 无错误、无取消/交互挂起/Goal 活跃/中止请求时，说明模型根本没被调用。
 		// Python: interface_deep.py:20463 _detect_empty_llm_run
-		streamConsumerCancelled := ctx.Err() != nil
 		railAborted := d.streamEventRail != nil && d.streamEventRail.IsAbortRequested(sessionID)
 		emptyLLMRun := isEmptyLLMRun(st, streamGate, status, streamConsumerCancelled,
 			d.goalRecordIsActive(), d.hasActiveGoalRound(), railAborted)
@@ -4818,4 +4828,20 @@ func (d *DeepAdapter) registerSkillRetrievalPromptRail(configBase map[string]any
 	logger.Info(logComponent).
 		Str("event_type", "skill_retrieval_queued").
 		Msg("[JiuWenSwarmDeepAdapter] SkillRetrievalPromptRail registered")
+}
+
+// nextStreamChunk 从 rawCh 或 ctx.Done 取下一帧。
+// ok=false 表示流正常关闭；cancelled=true 表示消费过程中因 ctx 取消提前退出。
+func nextStreamChunk(ctx context.Context, rawCh <-chan stream.Schema) (raw stream.Schema, ok bool, cancelled bool) {
+	select {
+	case <-ctx.Done():
+		return nil, false, true
+	default:
+	}
+	select {
+	case <-ctx.Done():
+		return nil, false, true
+	case v, open := <-rawCh:
+		return v, open, false
+	}
 }

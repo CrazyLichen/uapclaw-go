@@ -93,20 +93,6 @@ func TestPayloadExtras_TeamMessageKeepsEvent(t *testing.T) {
 	}
 }
 
-// TestExtractChunkContent_ErrorFallback 防 D6 回归：content 为空时取 error。
-// 对齐 Python interface.py:1085（content or error or ""）。
-func TestExtractChunkContent_ErrorFallback(t *testing.T) {
-	if got := extractChunkContent(map[string]any{"error": "模型调用失败"}); got != "模型调用失败" {
-		t.Fatalf("应回退到 error 字段，实际 %q", got)
-	}
-	if got := extractChunkContent(map[string]any{"content": "正文", "error": "忽略"}); got != "正文" {
-		t.Fatalf("content 优先，实际 %q", got)
-	}
-	if got := extractChunkContent(map[string]any{}); got != "" {
-		t.Fatalf("空 payload 应返回空串，实际 %q", got)
-	}
-}
-
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
 // TestAppendHistoryRecord_ChannelMetadata 防 D7 回归：user 记录必须把
@@ -856,5 +842,58 @@ func TestStreamHistoryValueHelpers(t *testing.T) {
 	}
 	if got := firstPositiveFloat(0, 0, 5); got != 5 {
 		t.Fatalf("firstPositiveFloat=%v", got)
+	}
+}
+
+func TestStreamHistoryRecorder_补充输入缺request_id不落盘(t *testing.T) {
+	sid := "sess-rec-boundary-missing-id"
+	readHistory := withHistoryTestDir(t, sid)
+	rec := newStreamHistoryRecorder(sid, newRecorderTestRequest(`{"mode":"agent.work.normal"}`), "agent.work.normal")
+	rec.handlePayload(phaseMarker("ph-1", []any{}))
+	rec.handlePayload(chunkPayload("chat.delta", "visible prefix", "ph-1", 2, false))
+	in := chunkPayload("chat.input_received", "missing id input", "ph-1", 3, false)
+	rec.handlePayload(in)
+	rec.handlePayload(chunkPayload("chat.final", "final answer", "ph-1", 4, false))
+	rec.finish()
+	records := readHistory()
+	for _, r := range records {
+		if r["role"] == "user" {
+			t.Fatalf("缺 input_request_id 的 chat.input_received 不应落 user 记录: %+v", r)
+		}
+		if v, _ := r["is_supplemental_input"].(bool); v {
+			t.Fatalf("缺 input_request_id 不应写补充输入标记: %+v", r)
+		}
+	}
+}
+
+func TestTeamMemberStreamHistory_output_order空map不写入(t *testing.T) {
+	h := newTeamMemberStreamHistory()
+	payload := map[string]any{
+		"role": "teammate", "member_name": "m1",
+		"output_order": map[string]any{},
+	}
+	key := teamMemberStreamKey(payload)
+	h.noteDelta(key, "member text", payload)
+	item := h.takePendingFinal(key, nil)
+	if item == nil {
+		t.Fatal("应取出待落盘成员 final")
+	}
+	if _, exists := item.extra["output_order"]; exists {
+		t.Fatalf("空 output_order 不应写入 extra: %+v", item.extra)
+	}
+
+	h2 := newTeamMemberStreamHistory()
+	payload2 := map[string]any{
+		"role": "teammate", "member_name": "m2",
+		"output_order": map[string]any{"request_id": "r", "sequence": 2},
+	}
+	key2 := teamMemberStreamKey(payload2)
+	h2.noteDelta(key2, "member text 2", payload2)
+	item2 := h2.takePendingFinal(key2, nil)
+	if item2 == nil {
+		t.Fatal("应取出待落盘成员 final 2")
+	}
+	if _, exists := item2.extra["output_order"]; !exists {
+		t.Fatalf("非空 output_order 应保留: %+v", item2.extra)
 	}
 }

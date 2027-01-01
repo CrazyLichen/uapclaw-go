@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	recall "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/processor/forked/compressor/recall"
@@ -73,6 +74,8 @@ type TTSEIndex struct {
 	bm25 map[string]*bm25Index
 	// dirty 待落盘 key 集合
 	dirty map[string]bool
+	// mu 保护 bm25/dirty 与 bm25Index 内部 map 的并发访问（读写分离）
+	mu sync.RWMutex
 }
 
 // ──────────────────────────── 常量 ────────────────────────────
@@ -420,50 +423,76 @@ func (idx *TTSEIndex) DeleteRecord(record map[string]any, track, category string
 // UpsertBM25 将记录写入 category/track 与 all/track 两个 BM25 sidecar 并落盘。
 // Python: index.py:474-481 upsert_bm25
 func (idx *TTSEIndex) UpsertBM25(record map[string]any, track, category string) {
+	idx.mu.Lock()
+	defer idx.mu.Unlock()
 	recordID := EnsureID(record, track)
 	text := getString(record, "text")
-	idx.loadBM25(category, track).AddDocument(recordID, text)
-	idx.loadBM25("", track).AddDocument(recordID, text)
+	idx.loadBM25KeyLocked(idx.key(category, track)).AddDocument(recordID, text)
+	idx.loadBM25KeyLocked(idx.key("", track)).AddDocument(recordID, text)
 	idx.dirty[idx.key(category, track)] = true
 	idx.dirty[idx.key("", track)] = true
-	idx.Persist()
+	idx.persistLocked()
 }
 
 // DeleteBM25 从 category/track 与 all/track 两个 BM25 sidecar 删除记录并落盘。
 // Python: index.py:483-491 delete_bm25
 func (idx *TTSEIndex) DeleteBM25(record map[string]any, track, category string) {
+	idx.mu.Lock()
+	defer idx.mu.Unlock()
 	recordID := EnsureID(record, track)
-	if idx.loadBM25(category, track).RemoveDocument(recordID) {
+	if idx.loadBM25KeyLocked(idx.key(category, track)).RemoveDocument(recordID) {
 		idx.dirty[idx.key(category, track)] = true
 	}
-	if idx.loadBM25("", track).RemoveDocument(recordID) {
+	if idx.loadBM25KeyLocked(idx.key("", track)).RemoveDocument(recordID) {
 		idx.dirty[idx.key("", track)] = true
 	}
-	idx.Persist()
+	idx.persistLocked()
 }
 
 // Move 规则类目迁移：旧类目键删文档、新类目键加文档（all 键不变）。
 // Python: index.py:904-925 TTSEIndex.move
 func (idx *TTSEIndex) Move(record map[string]any, track, oldCategory, newCategory string) {
+	idx.mu.Lock()
+	defer idx.mu.Unlock()
 	recordID := EnsureID(record, track)
 	text := getString(record, "text")
-	if idx.loadBM25(oldCategory, track).RemoveDocument(recordID) {
+	if idx.loadBM25KeyLocked(idx.key(oldCategory, track)).RemoveDocument(recordID) {
 		idx.dirty[idx.key(oldCategory, track)] = true
 	}
-	idx.loadBM25(newCategory, track).AddDocument(recordID, text)
+	idx.loadBM25KeyLocked(idx.key(newCategory, track)).AddDocument(recordID, text)
 	idx.dirty[idx.key(newCategory, track)] = true
-	idx.Persist()
+	idx.persistLocked()
 }
 
 // ScoreBM25 返回指定 scope 下 BM25 分数表。
 // Python: index.py:927-928 score_bm25
 func (idx *TTSEIndex) ScoreBM25(query, track, category string) map[string]float64 {
-	return idx.loadBM25(category, track).Score(query)
+	key := idx.key(category, track)
+	for {
+		idx.mu.RLock()
+		if cached := idx.bm25[key]; cached != nil {
+			scores := cached.Score(query)
+			idx.mu.RUnlock()
+			return scores
+		}
+		idx.mu.RUnlock()
+		// 缓存未命中需要写缓存，升级为写锁加载后重新读取。
+		idx.mu.Lock()
+		idx.loadBM25KeyLocked(key)
+		idx.mu.Unlock()
+	}
 }
 
 // Persist 把 dirty BM25 sidecar 原子写入磁盘。
 // Python: index.py:493-511 persist
 func (idx *TTSEIndex) Persist() {
+	idx.mu.Lock()
+	defer idx.mu.Unlock()
+	idx.persistLocked()
+}
+
+// persistLocked 在已持有 idx.mu 写锁时落盘 dirty sidecar。
+func (idx *TTSEIndex) persistLocked() {
 	if len(idx.dirty) == 0 {
 		return
 	}
@@ -498,6 +527,8 @@ func (idx *TTSEIndex) Persist() {
 // Align 使磁盘 BM25 sidecar 与当前 bank 对齐（不一致则重建并清理 stale）。
 // Python: index.py:513-558 align
 func (idx *TTSEIndex) Align(facts, tips []map[string]any, categoryOf func(map[string]any) string) {
+	idx.mu.Lock()
+	defer idx.mu.Unlock()
 	expected := idx.expectedBM25Docs(facts, tips, categoryOf)
 	if idx.bm25MatchesBank(expected) {
 		return
@@ -540,7 +571,7 @@ func (idx *TTSEIndex) Align(facts, tips []map[string]any, categoryOf func(map[st
 		idx.bm25[key] = index
 		idx.dirty[key] = true
 	}
-	idx.Persist()
+	idx.persistLocked()
 	idx.purgeStaleSidecars()
 }
 
@@ -638,14 +669,30 @@ func (idx *TTSEIndex) Retrieve(
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
-// loadBM25 读取或加载指定 category/track 的 BM25 索引。
+// loadBM25 读取或加载指定 category/track 的 BM25 索引（加读锁查询缓存）。
 // Python: index.py:400-417 _load_bm25 / _load_bm25_key
 func (idx *TTSEIndex) loadBM25(category, track string) *bm25Index {
-	return idx.loadBM25Key(idx.key(category, track))
+	key := idx.key(category, track)
+	for {
+		idx.mu.RLock()
+		if cached := idx.bm25[key]; cached != nil {
+			idx.mu.RUnlock()
+			return cached
+		}
+		idx.mu.RUnlock()
+		idx.mu.Lock()
+		if cached := idx.bm25[key]; cached != nil {
+			idx.mu.Unlock()
+			return cached
+		}
+		loaded := idx.loadBM25KeyLocked(key)
+		idx.mu.Unlock()
+		return loaded
+	}
 }
 
-// loadBM25Key 按 key 读取缓存或磁盘 sidecar。
-func (idx *TTSEIndex) loadBM25Key(key string) *bm25Index {
+// loadBM25KeyLocked 在已持有 idx.mu 写锁时按 key 读取缓存或磁盘 sidecar。
+func (idx *TTSEIndex) loadBM25KeyLocked(key string) *bm25Index {
 	if cached, ok := idx.bm25[key]; ok && cached != nil {
 		return cached
 	}
@@ -721,7 +768,7 @@ func (idx *TTSEIndex) bm25MatchesBank(expected map[string]map[string]bool) bool 
 		keys[key] = true
 	}
 	for key := range keys {
-		index := idx.loadBM25Key(key)
+		index := idx.loadBM25KeyLocked(key)
 		if index.tokenizer != tokenizerVersion {
 			return false
 		}

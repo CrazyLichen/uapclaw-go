@@ -43,6 +43,23 @@ func TestBackgroundTask_Stop(t *testing.T) {
 	}
 }
 
+func TestBackgroundTask_Cancel仅下发取消(t *testing.T) {
+	canceled := make(chan struct{})
+	task := NewBackgroundTask("cancel-only", "group1", func(ctx context.Context) error {
+		<-ctx.Done()
+		close(canceled)
+		return ctx.Err()
+	})
+	task.Start(context.Background())
+	task.Cancel()
+	select {
+	case <-canceled:
+	case <-time.After(time.Second):
+		t.Fatal("Cancel 未在任务内触发 ctx 取消")
+	}
+	<-task.Done()
+}
+
 func TestBackgroundTask_Done(t *testing.T) {
 	task := NewBackgroundTask("test", "group1", func(ctx context.Context) error {
 		time.Sleep(50 * time.Millisecond)

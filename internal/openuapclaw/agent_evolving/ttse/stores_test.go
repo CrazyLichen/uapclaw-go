@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -274,4 +275,45 @@ func TestStore_RetiredRecords与NormalizeRuleText(t *testing.T) {
 	if got := NormalizeRuleText("  A\t b \n"); got != "a b" {
 		t.Fatalf("NormalizeRuleText=%q want %q", got, "a b")
 	}
+}
+
+func TestStore_Config副本与SetConfig并发安全(t *testing.T) {
+	store, cfg, _ := newTestStore(t)
+	cfg.ConsultTopK = 7
+	store.SetConfig(*cfg)
+	got1 := store.Config()
+	if got1.ConsultTopK != 7 {
+		t.Fatalf("SetConfig 后 ConsultTopK=%d want 7", got1.ConsultTopK)
+	}
+	got1.ConsultTopK = 99
+	if got2 := store.Config(); got2.ConsultTopK != 7 {
+		t.Fatalf("Config 必须返回副本，修改副本不应影响 store: %d", got2.ConsultTopK)
+	}
+	var wg sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		wg.Add(2)
+		go func(worker int) {
+			defer wg.Done()
+			for j := 0; j < 100; j++ {
+				next := *cfg
+				next.ConsultTopK = (worker+j)%10 + 1
+				next.ConsultRetrieveMode = []string{"bm25", "hybrid", "embed"}[j%3]
+				store.SetConfig(next)
+			}
+		}(i)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 100; j++ {
+				snapshot := store.Config()
+				if snapshot == nil {
+					t.Error("Config 不应为 nil")
+					return
+				}
+				_ = snapshot.ConsultTopK
+				_ = snapshot.ConsultRetrieveMode
+				_ = snapshot.StorePath
+			}
+		}()
+	}
+	wg.Wait()
 }

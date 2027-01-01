@@ -31,8 +31,8 @@ type TTSERailHandle interface {
 // asyncio.create_task 的后台语义 → Go goroutine + 任务表，偏差 D-22.10-2）。
 var ttseTriggerState = struct {
 	mu    sync.Mutex
-	tasks map[string]*ttseInductionJob
-}{tasks: map[string]*ttseInductionJob{}}
+	tasks map[*ttseInductionJob]struct{}
+}{tasks: map[*ttseInductionJob]struct{}{}}
 
 // ttseInductionJob 一个后台归纳任务。
 type ttseInductionJob struct {
@@ -151,7 +151,7 @@ func TriggerTtseInduction(
 		}
 		job := &ttseInductionJob{SessionID: sessionID, Jobs: jobs, RailRun: railRun}
 		ttseTriggerState.mu.Lock()
-		ttseTriggerState.tasks[sessionID] = job
+		ttseTriggerState.tasks[job] = struct{}{}
 		ttseTriggerState.mu.Unlock()
 		go runInductionAsync(job)
 	}
@@ -189,7 +189,7 @@ func runInductionAsync(job *ttseInductionJob) {
 	}
 	defer func() {
 		ttseTriggerState.mu.Lock()
-		delete(ttseTriggerState.tasks, job.SessionID)
+		delete(ttseTriggerState.tasks, job)
 		ttseTriggerState.mu.Unlock()
 	}()
 	if job.RailRun == nil {

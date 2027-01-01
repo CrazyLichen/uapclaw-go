@@ -14,9 +14,11 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/trajectory"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/ttse"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/tool"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/ability"
 	agentinterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
 	saprompt "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/prompts"
+	agentschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/schema"
 	hprompts "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/prompts"
 	hsections "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/prompts/sections"
 )
@@ -25,7 +27,7 @@ type ttseFakeAgent struct {
 	agentinterfaces.BaseAgent
 	builder     saprompt.SystemPromptBuilderInterface
 	attachments *hprompts.Manager
-	abilities   *ability.AbilityManager
+	abilities   agentinterfaces.AbilityManagerInterface
 }
 
 func (a *ttseFakeAgent) SystemPromptBuilder() saprompt.SystemPromptBuilderInterface {
@@ -41,6 +43,26 @@ func (a *ttseFakeAgent) AbilityManager() agentinterfaces.AbilityManagerInterface
 		return nil
 	}
 	return a.abilities
+}
+
+// countingAbilityManager 包装真实 AbilityManager 统计 AddAbility 调用次数。
+type countingAbilityManager struct {
+	agentinterfaces.AbilityManagerInterface
+	mu       sync.Mutex
+	addCalls int
+}
+
+func (c *countingAbilityManager) AddAbility(card *tool.ToolCard, resource tool.Tool) agentschema.AddAbilityResult {
+	c.mu.Lock()
+	c.addCalls++
+	c.mu.Unlock()
+	return c.AbilityManagerInterface.AddAbility(card, resource)
+}
+
+func (c *countingAbilityManager) AddCount() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.addCalls
 }
 
 type ttseFakeDetector struct {
@@ -340,4 +362,131 @@ func TestTTSERail_多任务超时不死锁(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "closing_timeout")
 	require.Less(t, elapsed, 500*time.Millisecond)
+}
+
+func TestTTSERail_DrainBackgroundTasks超时取消任务(t *testing.T) {
+	rail, _, _, _ := newTTSETestFixture(t, &ttseFakeDetector{})
+	canceled := make(chan struct{})
+	task := utils.NewBackgroundTask("ttse-cancel-drain", "evolution", func(ctx context.Context) error {
+		<-ctx.Done()
+		close(canceled)
+		return ctx.Err()
+	})
+	task.Start(context.Background())
+	rail.EvolutionRail.bgTasksMu.Lock()
+	rail.EvolutionRail.bgTasks[task] = true
+	rail.EvolutionRail.bgTasksMu.Unlock()
+
+	err := rail.DrainBackgroundTasks(context.Background(), 10*time.Millisecond)
+	require.Error(t, err)
+	select {
+	case <-canceled:
+	case <-time.After(time.Second):
+		t.Fatal("Drain 超时后未取消后台任务")
+	}
+	select {
+	case <-task.Done():
+	case <-time.After(time.Second):
+		t.Fatal("取消后后台任务未退出")
+	}
+}
+
+func TestTTSERail_ApplyRuntimeConfig并发读取无数据竞争(t *testing.T) {
+	rail, cfg, _, _ := newTTSETestFixture(t, &ttseFakeDetector{})
+	var wg sync.WaitGroup
+	stop := make(chan struct{})
+	for i := 0; i < 4; i++ {
+		wg.Add(2)
+		go func(worker int) {
+			defer wg.Done()
+			for j := 0; ; j++ {
+				select {
+				case <-stop:
+					return
+				default:
+					rail.ApplyRuntimeConfig(TTSERuntimeConfig{
+						StorePath:           cfg.StorePath,
+						EvolveEnabled:       (worker+j)%2 == 0,
+						InjectEnabled:       true,
+						ConsultTopK:         (worker+j)%10 + 1,
+						ConsultRetrieveMode: []string{"bm25", "hybrid"}[j%2],
+						ConsultRRFK:         60,
+						InducePolicy:        cfg.InduceLLMPolicy,
+					})
+				}
+			}
+		}(i)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					_ = rail.Config()
+					_ = rail.EvolveEnabled()
+					_ = rail.SuccessThreshold()
+					snapshot := rail.store.Config()
+					_ = snapshot.ConsultTopK
+					_ = snapshot.ConsultRetrieveMode
+					_ = snapshot.StorePath
+				}
+			}
+		}()
+	}
+	time.Sleep(100 * time.Millisecond)
+	close(stop)
+	wg.Wait()
+}
+
+func TestTTSERail_syncConsultTool并发只注册一次(t *testing.T) {
+	rail, _, agent, _ := newTTSETestFixture(t, &ttseFakeDetector{})
+	countMgr := &countingAbilityManager{AbilityManagerInterface: ability.NewAbilityManager(nil)}
+	agent.abilities = countMgr
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < 32; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			rail.syncConsultTool(agent)
+		}()
+	}
+	close(start)
+	wg.Wait()
+	if got := countMgr.AddCount(); got != 1 {
+		t.Fatalf("并发 syncConsultTool 应只注册一次 consult 工具，实际 AddAbility 调用 %d 次", got)
+	}
+}
+
+func TestTTSERail_Flush并发读写batchBuffer无竞争(t *testing.T) {
+	rail, _, _, _ := newTTSETestFixture(t, &ttseFakeDetector{})
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		<-start
+		for i := 0; i < 200; i++ {
+			rail.evolutionLock.Lock()
+			rail.batchBuffer = append(rail.batchBuffer, ttseBatchEntry{
+				item: ttse.InduceBatchItem{TaskID: "task"},
+			})
+			rail.batchBuffer = nil
+			rail.evolutionLock.Unlock()
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		<-start
+		for i := 0; i < 200; i++ {
+			if err := rail.Flush(context.Background()); err != nil {
+				t.Errorf("Flush 失败: %v", err)
+				return
+			}
+		}
+	}()
+	close(start)
+	wg.Wait()
 }

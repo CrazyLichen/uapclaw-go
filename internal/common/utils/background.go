@@ -276,6 +276,25 @@ func (t *BackgroundTask) Start(ctx context.Context) {
 	close(t.ready)
 }
 
+// Cancel 仅下发取消信号，不等待就绪或任务结束。
+// Python: BackgroundTask.cancel 的下发路径（不等 done），用于超时强停等已等待完
+// 截止时间的调用方，避免 Stop(0) 的 select 随机跳过 cancel。
+func (t *BackgroundTask) Cancel() {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	mgrTask := t.managerTask
+	t.mu.Unlock()
+	if mgrTask != nil {
+		GetTaskManager().Cancel(mgrTask.ID, "background_task_cancel", "")
+		return
+	}
+	if t.cancel != nil {
+		t.cancel()
+	}
+}
+
 // Stop 停止后台任务，等待完成或超时。
 // Python: BackgroundTask.cancel(reason, timeout) — 先等 _ready，再委托 _manager_task.cancel 或 asyncio_task.cancel
 func (t *BackgroundTask) Stop(timeout time.Duration) error {
