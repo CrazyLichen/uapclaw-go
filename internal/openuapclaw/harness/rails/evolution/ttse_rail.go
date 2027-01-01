@@ -38,7 +38,7 @@ type TTSERuntimeConfig struct {
 	EvolveEnabled bool
 	// InjectEnabled 是否注入目录指引并暴露 ttse_consult
 	InjectEnabled bool
-	// DreamEnabled 是否启用 Auto-dream（24.5c 生效，24.5b 仅存储配置）
+	// DreamEnabled 是否启用 Auto-dream
 	DreamEnabled bool
 	// DreamInterval 两次 dream 尝试间的非 follow-up 迭代数
 	DreamInterval int
@@ -101,6 +101,8 @@ type TTSERail struct {
 	batchBuffer []ttseBatchEntry
 	// closeWaiters Close 重复调用的等待监视器
 	closeWaiters []*utils.BackgroundTask
+	// dreamTask 在途 Auto-dream 后台任务
+	dreamTask *utils.BackgroundTask
 }
 
 // ttseBatchEntry 批诱导缓冲条目（含 per-task blame 证据）。
@@ -228,6 +230,10 @@ func (r *TTSERail) GetCallbacks() map[agentinterfaces.AgentCallbackEvent]cb.PerA
 		cbc, _ := railCtx.(*agentinterfaces.AgentCallbackContext)
 		return r.BeforeModelCall(ctx, cbc)
 	}
+	callbacks[agentinterfaces.CallbackAfterTaskIteration] = func(ctx context.Context, railCtx any) error {
+		cbc, _ := railCtx.(*agentinterfaces.AgentCallbackContext)
+		return r.OnAfterTaskIteration(ctx, cbc)
+	}
 	return callbacks
 }
 
@@ -331,6 +337,7 @@ func (r *TTSERail) BeginClose() {
 	r.mu.Lock()
 	r.closing = true
 	r.mu.Unlock()
+	r.pruneDoneBackgroundTasks()
 }
 
 // Closing 返回是否已进入关闭状态。
@@ -934,8 +941,8 @@ func (r *TTSERail) Flush(ctx context.Context) error {
 	return r.flushBatchLocked(ctx, capabilities)
 }
 
-// OnAfterModelCall/OnAfterToolCall/OnAfterEvolutionTriggered/OnAfterTaskIteration/...
-// 未覆写的 EvolutionExtension 方法由内嵌 NoOpExtension 提供；24.5b 不实现 dream 调度。
+// OnAfterModelCall/OnAfterToolCall/OnAfterEvolutionTriggered/...
+// 未覆写的 EvolutionExtension 方法由内嵌 NoOpExtension 提供。
 
 // ──────────────────────────── 写路径非导出实现 ────────────────────────────
 
@@ -1330,6 +1337,17 @@ func (r *TTSERail) safeRenderCapabilities(ctx context.Context) (out string) {
 	return ttse.RenderCapabilities(ctx, r.capabilitySourceSnapshot())
 }
 
+// safeListCapabilityNames 实时列出能力名集合，panic 时记录警告并返回空集合。
+func (r *TTSERail) safeListCapabilityNames(ctx context.Context) (out map[string]bool) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			logger.Warn(logComponent).Any("panic", rec).Msg("[TTSERail] dream capability name fallback failed")
+			out = map[string]bool{}
+		}
+	}()
+	return ttse.ListCapabilityNames(ctx, r.capabilitySourceSnapshot())
+}
+
 // llmSnapshot 一次性取出模型客户端、模型名与配置副本（r.mu 保护）。
 func (r *TTSERail) llmSnapshot() (*llm.Model, string, ttse.TTSEConfig) {
 	r.mu.Lock()
@@ -1651,4 +1669,178 @@ func truncateRunesText(text string, limit int) string {
 		return text
 	}
 	return string(runes[:limit])
+}
+
+// ──────────────────────────── Auto-dream 调度 ────────────────────────────
+
+// OnAfterTaskIteration 计数非 follow-up 迭代并在达到间隔时调度静默 dream。
+// Python: ttse_rail.py:829-855 _on_after_task_iteration
+func (r *TTSERail) OnAfterTaskIteration(ctx context.Context, cbc *agentinterfaces.AgentCallbackContext) error {
+	if r.isClosing() {
+		return nil
+	}
+	_, _, cfg := r.llmSnapshot()
+	if !cfg.DreamEnabled {
+		return nil
+	}
+	if dreamIterationBlocked(cbc) {
+		return nil
+	}
+	interval := cfg.DreamInterval
+	if interval < 1 {
+		interval = 1
+	}
+	count, reached := ttse.BumpDreamSessionCount(cfg.ResolvedDreamStatePath(), interval)
+	logger.Info(logComponent).Int("count", count).Int("interval", interval).Msg("[TTSERail] dream session count")
+	if !reached {
+		return nil
+	}
+	logger.Info(logComponent).Msg("[TTSERail] dream interval reached; scheduling offline dream")
+	r.scheduleDream(cbc)
+	return nil
+}
+
+// dreamIterationBlocked 判断本轮是否不应计入 dream 迭代（后台运行或 follow-up）。
+// Python: ttse_rail.py:857-864 _dream_iteration_blocked
+func dreamIterationBlocked(cbc *agentinterfaces.AgentCallbackContext) bool {
+	if isTTSEBackgroundRun(cbc) {
+		return true
+	}
+	if cbc == nil {
+		return false
+	}
+	if inputs, ok := cbc.Inputs().(*agentinterfaces.TaskIterationInputs); ok && inputs != nil {
+		if inputs.IsFollowUp {
+			return true
+		}
+	}
+	if extra := cbc.Extra(); extra != nil && truthyBool(extra["is_follow_up"]) {
+		return true
+	}
+	return false
+}
+
+func truthyBool(value any) bool {
+	switch v := value.(type) {
+	case bool:
+		return v
+	case string:
+		return strings.EqualFold(strings.TrimSpace(v), "true") || strings.TrimSpace(v) == "1"
+	case int:
+		return v != 0
+	}
+	return false
+}
+
+// scheduleDream 启动后台 dream；在途任务未完成时跳过。
+// Python: ttse_rail.py:866-893 _schedule_dream
+func (r *TTSERail) scheduleDream(cbc *agentinterfaces.AgentCallbackContext) {
+	r.mu.Lock()
+	if r.closing {
+		r.mu.Unlock()
+		return
+	}
+	if r.dreamTask != nil && !backgroundTaskCompleted(r.dreamTask) {
+		r.mu.Unlock()
+		logger.Info(logComponent).Msg("[TTSERail] dream schedule skipped: prior dream still running")
+		return
+	}
+	capabilities := r.lastCapabilities
+	r.mu.Unlock()
+
+	task, err := utils.CreateBackgroundTask(context.Background(), func(ctx context.Context) error {
+		caps := capabilities
+		if caps == "" {
+			func() {
+				defer func() {
+					if rec := recover(); rec != nil {
+						logger.Warn(logComponent).Any("panic", rec).Msg("[TTSERail] dream capability render failed")
+						caps = ""
+					}
+				}()
+				caps = r.safeRenderCapabilities(ctx)
+			}()
+		}
+		if err := r.RunDream(ctx, caps); err != nil {
+			logger.Warn(logComponent).Err(err).Msg("[TTSERail] dream task failed")
+		}
+		return nil
+	}, "ttse-dream", "ttse_dream")
+	if err != nil {
+		logger.Warn(logComponent).Err(err).Msg("[TTSERail] dream task create failed")
+		return
+	}
+	r.mu.Lock()
+	r.dreamTask = task
+	r.mu.Unlock()
+	r.bgTasksMu.Lock()
+	r.bgTasks[task] = true
+	r.bgTasksMu.Unlock()
+	r.pruneDoneBackgroundTasks()
+	logger.Info(logComponent).Msg("[TTSERail] offline dream task scheduled")
+}
+
+// RunDream 在演化锁内执行 Auto-dream（prune → merge → purge）。
+// Python: ttse_rail.py:895-936 run_dream
+func (r *TTSERail) RunDream(ctx context.Context, capabilities string) error {
+	caps := capabilities
+	if caps == "" {
+		r.mu.Lock()
+		caps = r.lastCapabilities
+		r.mu.Unlock()
+	}
+	names := map[string]struct{}{}
+	if caps != "" {
+		for k, ok := range ttse.ParseCapabilityNamesFromText(caps) {
+			if ok {
+				names[k] = struct{}{}
+			}
+		}
+	}
+	if len(names) == 0 {
+		logger.Warn(logComponent).Msg("[TTSERail] dream capabilities empty; falling back to ListCapabilityNames")
+		for k, ok := range r.safeListCapabilityNames(ctx) {
+			if ok {
+				names[k] = struct{}{}
+			}
+		}
+	}
+	model, modelName, cfg := r.llmSnapshot()
+	logger.Info(logComponent).Str("model", modelName).Int("caps", len(names)).Any("bank", r.store.Stats()).Msg("[TTSERail] offline dream begin")
+	r.store.EvolutionLock().Lock()
+	r.store.ReloadIfDiskNewer()
+	result, _, err := ttse.RunDreamPass(ctx, r.store, &cfg, model, modelName, caps, names, 0)
+	if err != nil {
+		r.store.EvolutionLock().Unlock()
+		return err
+	}
+	if !result.Skipped {
+		var need []ttse.RuleEntry
+		for _, item := range result.AddedItems {
+			if r.recordNeedsCategory(item[0], item[1]) {
+				need = append(need, ttse.RuleEntry{Text: item[0], RType: item[1]})
+			}
+		}
+		if len(need) > 0 {
+			r.classifyAddedRules(ctx, need)
+		}
+		r.maybeProjectCatalog()
+	}
+	r.store.EvolutionLock().Unlock()
+	return nil
+}
+
+func (r *TTSERail) recordNeedsCategory(text, rtype string) bool {
+	records := r.store.FactsRecords()
+	if strings.EqualFold(rtype, "tip") {
+		records = r.store.TipsRecords()
+	}
+	target := ttse.NormalizeRuleText(text)
+	for _, rec := range records {
+		if ttse.NormalizeRuleText(anyToString(rec["text"])) == target {
+			cat := r.store.RecordCategory(rec)
+			return cat == "" || cat == "other"
+		}
+	}
+	return false
 }

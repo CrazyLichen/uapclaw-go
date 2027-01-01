@@ -17,6 +17,7 @@ import (
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	recall "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/processor/forked/compressor/recall"
+	storequery "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/query"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/vector_fields"
 	retrievalcommon "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 	vectorstore "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/vector_store"
@@ -536,16 +537,30 @@ func (idx *TTSEIndex) markChromaTransientLocked(err error) {
 // EnsureChroma 在 provider 到达或指纹变化时重建语义索引。
 // Python: index.py:603-619 ensure_chroma
 func (idx *TTSEIndex) EnsureChroma(ctx context.Context, store *TTSERecordStore) error {
-	if store == nil {
+	if store == nil || store.Config() == nil {
 		return nil
 	}
 	provider := store.Config().Embedding
-	if provider == nil || !store.EmbeddingAvailable(ctx) {
+	if provider == nil {
+		return nil
+	}
+	if !store.EmbeddingAvailable(ctx) {
 		return nil
 	}
 	expected := embeddingFingerprint(provider)
 	idx.chromaMu.Lock()
 	defer idx.chromaMu.Unlock()
+	if !idx.chromaStale && expected == idx.chromaFingerprint {
+		return nil
+	}
+	provider = store.Config().Embedding
+	expected = embeddingFingerprint(provider)
+	if expected == "" {
+		return nil
+	}
+	if !store.EmbeddingAvailable(ctx) {
+		return nil
+	}
 	if !idx.chromaStale && expected == idx.chromaFingerprint {
 		return nil
 	}
@@ -565,9 +580,12 @@ func (idx *TTSEIndex) RebuildChroma(ctx context.Context, store *TTSERecordStore)
 }
 
 func (idx *TTSEIndex) rebuildChromaLocked(ctx context.Context, store *TTSERecordStore, expected string) error {
-	if store == nil || store.Config().Embedding == nil {
+	if store == nil || store.Config() == nil || store.Config().Embedding == nil {
 		idx.chromaStale = false
 		return nil
+	}
+	if expected == "" {
+		expected = embeddingFingerprint(store.Config().Embedding)
 	}
 	if !store.EmbeddingAvailable(ctx) {
 		return nil
@@ -587,50 +605,60 @@ func (idx *TTSEIndex) rebuildChromaLocked(ctx context.Context, store *TTSERecord
 	if chroma == nil {
 		return nil
 	}
-	var texts []string
+	type bankItem struct {
+		record   map[string]any
+		track    string
+		category string
+	}
+	var items []bankItem
 	for _, rec := range store.FactsRecords() {
-		texts = append(texts, getString(rec, "text"))
+		items = append(items, bankItem{record: rec, track: "fact", category: store.RecordCategory(rec)})
 	}
 	for _, rec := range store.TipsRecords() {
-		texts = append(texts, getString(rec, "text"))
+		items = append(items, bankItem{record: rec, track: "tip", category: store.RecordCategory(rec)})
+	}
+	texts := make([]string, 0, len(items))
+	for _, item := range items {
+		texts = append(texts, getString(item.record, "text"))
 	}
 	store.fillEmbeddingCache(ctx, texts)
 	var payload []map[string]any
-	var tracks []string
-	var categories []string
-	for _, pair := range []struct {
-		track   string
-		records []map[string]any
-	}{{"fact", store.FactsRecords()}, {"tip", store.TipsRecords()}} {
-		for _, record := range pair.records {
-			vec, err := store.EmbeddingOf(ctx, getString(record, "text"))
-			if err != nil || len(vec) == 0 {
-				idx.chromaStale = true
-				loggerWarn("chroma rebuild embed failed", err, getString(record, "text"))
-				return err
-			}
-			id := EnsureID(record, pair.track)
-			payload = append(payload, map[string]any{
-				"id": id, "document_id": id, "content": getString(record, "text"), "embedding": vec,
-				"metadata": map[string]any{"track": pair.track, "category": store.RecordCategory(record)},
-			})
-			tracks = append(tracks, pair.track)
-			categories = append(categories, store.RecordCategory(record))
+	for _, item := range items {
+		vec, err := store.EmbeddingOf(ctx, getString(item.record, "text"))
+		if err != nil || len(vec) == 0 {
+			logger.Warn(logComponent).Err(err).Str("text", getString(item.record, "text")).Msg("[TTSERail] chroma rebuild embed failed")
+			continue
 		}
+		id := EnsureID(item.record, item.track)
+		payload = append(payload, map[string]any{
+			"id": id, "document_id": id, "content": getString(item.record, "text"), "embedding": vec,
+			"metadata": map[string]any{"track": item.track, "category": item.category},
+		})
 	}
+	complete := len(payload) == len(items)
 	if len(payload) > 0 {
 		if err := chroma.Add(ctx, payload); err != nil {
 			idx.chromaStale = true
 			idx.markChromaTransientLocked(err)
-			loggerWarn("chroma rebuild add failed", err, ttseChromaCollection)
+			logger.Warn(logComponent).Err(err).Msg("[TTSERail] chroma rebuild add failed")
+			if err == nil {
+				return nil
+			}
 			return err
 		}
 	}
-	idx.chromaStale = false
-	idx.writeChromaFingerprint(expected)
-	loggerInfo("chroma rebuilt", idx.chromaDir, fmt.Sprintf("records=%d complete=true fingerprint=%s", len(payload), expected))
-	_ = tracks
-	_ = categories
+	if complete {
+		idx.writeChromaFingerprint(expected)
+		idx.chromaStale = false
+	} else {
+		idx.chromaStale = true
+		logger.Warn(logComponent).Int("records", len(payload)).Int("total", len(items)).Msg("[TTSERail] chroma rebuilt incomplete; fingerprint not written")
+	}
+	fpLog := expected
+	if !complete {
+		fpLog = "(skipped)"
+	}
+	logger.Info(logComponent).Str("fingerprint", fpLog).Int("records", len(payload)).Int("total", len(items)).Bool("complete", complete).Msg("[TTSERail] chroma rebuilt")
 	return nil
 }
 
@@ -815,9 +843,63 @@ type chromaHit struct {
 }
 
 // UpsertVector 写入单条语义向量（必要时先重建）。
-// Python: index.py:853-881 _upsert_vector
+// Python: index.py:872-876 upsert（向量半区）
 func (idx *TTSEIndex) UpsertVector(ctx context.Context, store *TTSERecordStore, record map[string]any, track, category string) error {
-	if store == nil || store.Config().Embedding == nil {
+	if store == nil || store.Config() == nil || store.Config().Embedding == nil {
+		return nil
+	}
+	if err := idx.EnsureChroma(ctx, store); err != nil {
+		return err
+	}
+	vec, err := store.EmbeddingOf(ctx, getString(record, "text"))
+	if err != nil || len(vec) == 0 {
+		return nil
+	}
+	idx.upsertVectorWithVec(ctx, store, record, track, category, vec)
+	return nil
+}
+
+// upsertVectorWithVec 以已算好的向量写入语义索引（对齐 Python _upsert_vector）。
+// Python: index.py:765-810 _upsert_vector
+func (idx *TTSEIndex) upsertVectorWithVec(ctx context.Context, store *TTSERecordStore, record map[string]any, track, category string, vec []float64) {
+	if store == nil || len(vec) == 0 {
+		return
+	}
+	idx.chromaMu.Lock()
+	defer idx.chromaMu.Unlock()
+	chroma := idx.getChromaStoreLocked()
+	if chroma == nil {
+		return
+	}
+	expected := embeddingFingerprint(store.Config().Embedding)
+	fingerprintChanged := expected != "" && idx.chromaFingerprint != "" && idx.chromaFingerprint != expected
+	if idx.chromaStale || fingerprintChanged {
+		idx.chromaStale = true
+		return
+	}
+	id := EnsureID(record, track)
+	if _, err := chroma.Delete(ctx, []string{id}, nil); err != nil {
+		// 删除旧向量失败不阻断后续写入（Python 同样忽略）。
+	}
+	payload := []map[string]any{{
+		"id": id, "document_id": id, "content": getString(record, "text"), "embedding": vec,
+		"metadata": map[string]any{"track": trackName(track), "category": category},
+	}}
+	if err := chroma.Add(ctx, payload); err != nil {
+		idx.markChromaTransientLocked(err)
+		loggerWarn("chroma upsert failed", err, id)
+		return
+	}
+	if expected != "" && idx.chromaFingerprint == "" {
+		idx.writeChromaFingerprint(expected)
+	}
+	logger.Info(logComponent).Str("track", trackName(track)).Str("category", category).Str("id", clipText(id, 12)).Msg("[TTSERail] chroma upsert")
+}
+
+// MoveVector 类目迁移后更新语义元数据。
+// Python: index.py:882-901 move 的向量半区
+func (idx *TTSEIndex) MoveVector(ctx context.Context, store *TTSERecordStore, record map[string]any, track, category string) error {
+	if store == nil || store.Config() == nil || store.Config().Embedding == nil {
 		return nil
 	}
 	if err := idx.EnsureChroma(ctx, store); err != nil {
@@ -828,39 +910,13 @@ func (idx *TTSEIndex) UpsertVector(ctx context.Context, store *TTSERecordStore, 
 		idx.chromaMu.Lock()
 		idx.chromaStale = true
 		idx.chromaMu.Unlock()
-		return err
-	}
-	idx.chromaMu.Lock()
-	defer idx.chromaMu.Unlock()
-	chroma := idx.getChromaStoreLocked()
-	if chroma == nil {
 		return nil
 	}
-	id := EnsureID(record, track)
-	payload := []map[string]any{{
-		"id": id, "document_id": id, "content": getString(record, "text"), "embedding": vec,
-		"metadata": map[string]any{"track": track, "category": category},
-	}}
-	if err := chroma.Add(ctx, payload); err != nil {
-		idx.chromaStale = true
-		idx.markChromaTransientLocked(err)
-		loggerWarn("chroma upsert failed", err, id)
-		return err
-	}
-	if idx.chromaFingerprint == "" {
-		idx.writeChromaFingerprint(embeddingFingerprint(store.Config().Embedding))
-	}
-	loggerInfo("chroma upsert", id, fmt.Sprintf("track=%s category=%s", track, category))
+	idx.upsertVectorWithVec(ctx, store, record, track, category, vec)
 	return nil
 }
 
-// MoveVector 类目迁移后更新语义元数据。
-// Python: index.py:886-906 move 的向量半区
-func (idx *TTSEIndex) MoveVector(ctx context.Context, store *TTSERecordStore, record map[string]any, track, category string) error {
-	return idx.UpsertVector(ctx, store, record, track, category)
-}
-
-// DeleteVector 从语义索引删除记录；失败只告警并标记 stale。
+// DeleteVector 从语义索引删除记录；失败只告警不回写 stale（对齐 Python）。
 // Python: index.py:812-825 _delete_vector
 func (idx *TTSEIndex) DeleteVector(ctx context.Context, record map[string]any, track string) {
 	idx.chromaMu.Lock()
@@ -872,15 +928,15 @@ func (idx *TTSEIndex) DeleteVector(ctx context.Context, record map[string]any, t
 	id := EnsureID(record, track)
 	if _, err := chroma.Delete(ctx, []string{id}, nil); err != nil {
 		loggerWarn("chroma delete failed", err, id)
-		idx.chromaStale = true
-		idx.markChromaTransientLocked(err)
+		return
 	}
+	logger.Info(logComponent).Str("track", trackName(track)).Str("id", clipText(id, 12)).Msg("[TTSERail] chroma deleted")
 }
 
 // SearchChroma 查询向量并返回按分数降序的 id/score。
-// Python: index.py:827-851 _search_vector
+// Python: index.py:827-857 _search_ann
 func (idx *TTSEIndex) SearchChroma(ctx context.Context, store *TTSERecordStore, query, track, category string, topK int) ([]chromaHit, error) {
-	if store == nil || store.Config().Embedding == nil {
+	if store == nil || store.Config() == nil || store.Config().Embedding == nil {
 		return nil, nil
 	}
 	if err := idx.EnsureChroma(ctx, store); err != nil {
@@ -890,39 +946,50 @@ func (idx *TTSEIndex) SearchChroma(ctx context.Context, store *TTSERecordStore, 
 	if err != nil || len(queryVec) == 0 {
 		return nil, err
 	}
+	return idx.searchANN(ctx, store, queryVec, track, category, topK), nil
+}
+
+// searchANN 以查询向量执行 ANN 检索并返回 hits（失败返回空，标记 transient）。
+// Python: index.py:827-857 _search_ann
+func (idx *TTSEIndex) searchANN(ctx context.Context, store *TTSERecordStore, queryVec []float64, track, category string, topK int) []chromaHit {
 	idx.chromaMu.Lock()
 	defer idx.chromaMu.Unlock()
 	chroma := idx.getChromaStoreLocked()
 	if chroma == nil {
-		return nil, nil
+		return nil
 	}
-	results, err := chroma.Search(ctx, queryVec, topK, nil)
+	expected := ""
+	if store != nil && store.Config() != nil && store.Config().Embedding != nil {
+		expected = embeddingFingerprint(store.Config().Embedding)
+	}
+	if expected != "" && idx.chromaFingerprint != "" && idx.chromaFingerprint != expected {
+		return nil
+	}
+	filters := map[string]any{"track": trackName(track)}
+	if category != "" {
+		filters["category"] = category
+	}
+	if topK < 1 {
+		topK = 1
+	}
+	results, err := chroma.Search(ctx, queryVec, topK, storequery.EqMap(filters))
 	if err != nil {
+		logger.Warn(logComponent).Err(err).Msg("[TTSERail] chroma search failed")
 		idx.markChromaTransientLocked(err)
-		loggerWarn("chroma search failed", err, query)
-		return nil, err
+		return nil
 	}
 	out := make([]chromaHit, 0, len(results))
 	for _, result := range results {
-		meta := result.Metadata
-		if meta != nil {
-			if got, _ := meta["track"].(string); got != "" && got != track {
-				continue
-			}
-			if category != "" {
-				if got, _ := meta["category"].(string); got != category {
-					continue
-				}
-			}
+		if result.ID == "" {
+			continue
 		}
 		out = append(out, chromaHit{ID: result.ID, Score: result.Score})
 	}
-	return out, nil
+	return out
 }
 
-// RankTrack 对单条轨的候选池打分/裁剪。
-// 24.5a 无 embedding：hybrid/embed 降级 BM25/dump（embedRank 恒空）。
-// Python: index.py:930-1072 rank_track
+// RankTrack 对单条轨的候选池打分/裁剪（hybrid RRF / embed / bm25 / dump）。
+// Python: index.py:906-1087 rank_track
 func (idx *TTSEIndex) RankTrack(
 	records []map[string]any,
 	query string,
@@ -933,19 +1000,45 @@ func (idx *TTSEIndex) RankTrack(
 	retrieveMode string,
 ) ([]map[string]any, string) {
 	pool := append([]map[string]any(nil), records...)
+	scope := category
+	if scope == "" {
+		scope = "all"
+	}
+	trackStr := trackName(track)
+	prefer := string(NormalizeConsultRetrieveMode(retrieveMode))
+	rankLog := func(mode, reason string, hits []map[string]any, bm25N, embedN int, bm25Top, embedTop, rrfTop string) {
+		logger.Info(logComponent).
+			Str("category", scope).Str("track", trackStr).Str("want", prefer).
+			Str("mode", mode).Str("reason", reason).Int("pool", len(pool)).Int("hits", len(hits)).
+			Int("bm25", bm25N).Int("embed", embedN).Str("query", clipText(query, 80)).
+			Msg(fmt.Sprintf("[TTSERail] consult rank category=%s track=%s want=%s mode=%s reason=%s pool=%d hits=%d bm25=%d embed=%d query=%s",
+				scope, trackStr, prefer, mode, reason, len(pool), len(hits), bm25N, embedN, clipText(query, 80)))
+		if reason == "empty_pool" || reason == "pool_le_topk" {
+			return
+		}
+		logger.Info(logComponent).
+			Str("category", scope).Str("track", trackStr).Str("mode", mode).
+			Str("bm25", bm25Top).Str("embed", embedTop).Str("rrf", rrfTop).
+			Msg(fmt.Sprintf("[TTSERail] consult scores category=%s track=%s mode=%s bm25=[%s] embed=[%s] rrf=[%s]",
+				scope, trackStr, mode, bm25Top, embedTop, rrfTop))
+	}
 	if len(pool) == 0 {
+		rankLog(retrieveModeDump, "empty_pool", nil, 0, 0, "-", "-", "-")
 		return []map[string]any{}, retrieveModeDump
 	}
 	if len(pool) <= topK {
+		rankLog(retrieveModeDump, "pool_le_topk", pool, 0, 0, "-", "-", "-")
 		return pool, retrieveModeDump
 	}
-	prefer := NormalizeConsultRetrieveMode(retrieveMode)
 	byID := make(map[string]map[string]any, len(pool))
 	for _, record := range pool {
 		byID[EnsureID(record, track)] = record
 	}
+	wantEmbed := prefer == string(ConsultRetrieveHybrid) || prefer == string(ConsultRetrieveEmbed)
 	bm25Scores := map[string]float64{}
-	for id, score := range idx.ScoreBM25(query, track, category) {
+	rawBM25 := idx.ScoreBM25(query, track, category)
+	for _, id := range sortedIDsDesc(rawBM25) {
+		score := rawBM25[id]
 		if score > 0 {
 			if _, ok := byID[id]; ok {
 				bm25Scores[id] = score
@@ -953,56 +1046,100 @@ func (idx *TTSEIndex) RankTrack(
 		}
 	}
 	bm25Rank := sortedIDsDesc(bm25Scores)
-	var embedRank []string
-	embedScores := map[string]float64{}
-	if idx.store != nil && idx.store.HasEmbeddingProvider() {
-		if hits, err := idx.SearchChroma(context.Background(), idx.store, query, track, category, max(topK, len(pool))); err == nil {
-			for _, hit := range hits {
-				if _, ok := byID[hit.ID]; !ok {
-					continue
-				}
-				if _, seen := embedScores[hit.ID]; seen {
-					continue
-				}
-				embedRank = append(embedRank, hit.ID)
-				embedScores[hit.ID] = hit.Score
+	var queryVec []float64
+	if wantEmbed && idx.store != nil && idx.store.HasEmbeddingProvider() {
+		ctx := context.Background()
+		_ = idx.EnsureChroma(ctx, idx.store)
+		if idx.store.EmbeddingAvailable(ctx) {
+			vec, err := idx.store.EmbeddingOf(ctx, query)
+			if err != nil {
+				logger.Warn(logComponent).Err(err).Msg("[TTSERail] consult query embedding failed")
+			} else if len(vec) > 0 {
+				queryVec = vec
 			}
 		}
 	}
-	_ = embedScores
-
-	if prefer == ConsultRetrieveEmbed {
+	var embedRank []string
+	embedScores := map[string]float64{}
+	if len(queryVec) > 0 {
+		annTopK := topK * 4
+		if annTopK < 16 {
+			annTopK = 16
+		}
+		rawANN := idx.searchANN(context.Background(), idx.store, queryVec, track, category, annTopK)
+		for _, hit := range rawANN {
+			if hit.ID == "" {
+				continue
+			}
+			embedRank = append(embedRank, hit.ID)
+			embedScores[hit.ID] = hit.Score
+		}
+		filteredRank := make([]string, 0, len(embedRank))
+		filteredScores := map[string]float64{}
+		for _, id := range embedRank {
+			if _, ok := byID[id]; !ok {
+				continue
+			}
+			filteredRank = append(filteredRank, id)
+			filteredScores[id] = embedScores[id]
+		}
+		embedRank = filteredRank
+		embedScores = filteredScores
+	}
+	previewLimit := topK
+	if previewLimit < 8 {
+		previewLimit = 8
+	}
+	bm25Top := rankedPreview(bm25Rank, bm25Scores, byID, previewLimit)
+	embedTop := rankedPreview(embedRank, embedScores, byID, previewLimit)
+	if prefer == string(ConsultRetrieveEmbed) {
 		if len(embedRank) > 0 {
-			return pickRecords(byID, embedRank, topK), retrieveModeEmbed
+			hits := pickRecords(byID, embedRank, topK)
+			rankLog(retrieveModeEmbed, "config", hits, len(bm25Rank), len(embedRank), bm25Top, embedTop, "-")
+			return hits, retrieveModeEmbed
 		}
 		if len(bm25Rank) > 0 {
-			return pickRecords(byID, bm25Rank, topK), retrieveModeBM25
+			hits := pickRecords(byID, bm25Rank, topK)
+			rankLog(retrieveModeBM25, "embed_empty", hits, len(bm25Rank), len(embedRank), bm25Top, embedTop, "-")
+			return hits, retrieveModeBM25
 		}
-		return pickRecords(byID, recordIDs(pool, track), topK), retrieveModeDump
+		hits := pool[:minInt(topK, len(pool))]
+		rankLog(retrieveModeDump, "no_scores", hits, 0, 0, bm25Top, embedTop, "-")
+		return hits, retrieveModeDump
 	}
-	if prefer == ConsultRetrieveBM25 {
+	if prefer == string(ConsultRetrieveBM25) {
 		if len(bm25Rank) > 0 {
-			return pickRecords(byID, bm25Rank, topK), retrieveModeBM25
+			hits := pickRecords(byID, bm25Rank, topK)
+			rankLog(retrieveModeBM25, "config", hits, len(bm25Rank), 0, bm25Top, embedTop, "-")
+			return hits, retrieveModeBM25
 		}
-		return pickRecords(byID, recordIDs(pool, track), topK), retrieveModeDump
+		hits := pool[:minInt(topK, len(pool))]
+		rankLog(retrieveModeDump, "no_scores", hits, 0, 0, bm25Top, embedTop, "-")
+		return hits, retrieveModeDump
 	}
-	// hybrid 路径（无 embedding 时等价 BM25/dump）。
 	if len(bm25Rank) > 0 && len(embedRank) > 0 {
-		rrfOrder := rrfOrderOf([][]string{bm25Rank, embedRank}, rrfK)
-		return pickRecords(byID, rrfOrder, topK), retrieveModeHybrid
+		rrfOrder, rrfScores := rrfScored([][]string{bm25Rank, embedRank}, rrfK)
+		hits := pickRecords(byID, rrfOrder, topK)
+		rankLog(retrieveModeHybrid, "rrf", hits, len(bm25Rank), len(embedRank), bm25Top, embedTop, rankedPreview(rrfOrder, rrfScores, byID, previewLimit))
+		return hits, retrieveModeHybrid
 	}
 	if len(embedRank) > 0 && len(bm25Rank) == 0 {
-		return pickRecords(byID, embedRank, topK), retrieveModeEmbed
+		hits := pickRecords(byID, embedRank, topK)
+		rankLog(retrieveModeEmbed, "bm25_empty", hits, 0, len(embedRank), bm25Top, embedTop, "-")
+		return hits, retrieveModeEmbed
 	}
 	if len(bm25Rank) > 0 {
-		return pickRecords(byID, bm25Rank, topK), retrieveModeBM25
+		hits := pickRecords(byID, bm25Rank, topK)
+		rankLog(retrieveModeBM25, "embed_empty", hits, len(bm25Rank), len(embedRank), bm25Top, embedTop, "-")
+		return hits, retrieveModeBM25
 	}
-	return pickRecords(byID, recordIDs(pool, track), topK), retrieveModeDump
+	hits := pool[:minInt(topK, len(pool))]
+	rankLog(retrieveModeDump, "no_scores", hits, 0, 0, bm25Top, embedTop, "-")
+	return hits, retrieveModeDump
 }
 
 // Retrieve 执行一次 consult 检索（FACT/TIP 独立排序）。
-// category 为空串表示全库；retrieveMode 为空串时读 store 配置。
-// Python: index.py:1074-1146 retrieve
+// Python: index.py:1089-1154 retrieve
 func (idx *TTSEIndex) Retrieve(
 	store *TTSERecordStore,
 	query string,
@@ -1013,7 +1150,14 @@ func (idx *TTSEIndex) Retrieve(
 ) RetrieveRulesResult {
 	facts, tips := store.ConsultPool(category)
 	cleaned := strings.TrimSpace(query)
+	scope := category
+	if scope == "" {
+		scope = "all"
+	}
 	if cleaned == "" {
+		logger.Info(logComponent).Str("category", scope).Int("facts", len(facts)).Int("tips", len(tips)).
+			Msg(fmt.Sprintf("[TTSERail] consult retrieve category=%s fact_mode=dump tip_mode=dump reason=empty_query fact=%d/%d tip=%d/%d",
+				scope, len(facts), len(facts), len(tips), len(tips)))
 		return RetrieveRulesResult{Facts: facts, Tips: tips, FactMode: retrieveModeDump, TipMode: retrieveModeDump}
 	}
 	prefer := retrieveMode
@@ -1021,9 +1165,14 @@ func (idx *TTSEIndex) Retrieve(
 		prefer = store.Config().ConsultRetrieveMode
 	}
 	prefer = string(NormalizeConsultRetrieveMode(prefer))
+	if prefer != string(ConsultRetrieveBM25) {
+		_ = idx.EnsureChroma(context.Background(), store)
+	}
 	factHits, factMode := idx.RankTrack(facts, cleaned, topK, rrfK, category, "fact", prefer)
 	tipHits, tipMode := idx.RankTrack(tips, cleaned, topK, rrfK, category, "tip", prefer)
-	loggerInfo("consult retrieve", category, fmt.Sprintf("fact=%s/%d tip=%s/%d", factMode, len(factHits), tipMode, len(tipHits)))
+	logger.Info(logComponent).Str("category", scope).Str("fact_mode", factMode).Str("tip_mode", tipMode).
+		Msg(fmt.Sprintf("[TTSERail] consult retrieve category=%s fact_mode=%s fact=%d/%d tip_mode=%s tip=%d/%d query=%s",
+			scope, factMode, len(factHits), len(facts), tipMode, len(tipHits), len(tips), clipText(cleaned, 80)))
 	return RetrieveRulesResult{Facts: factHits, Tips: tipHits, FactMode: factMode, TipMode: tipMode}
 }
 
@@ -1181,6 +1330,68 @@ func (idx *TTSEIndex) key(category, track string) string {
 	return cleaned + "_" + trackName
 }
 
+// minInt 返回较小整数。
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+// rankedPreview 生成排名预览串（对齐 Python _ranked_preview）。
+// Python: index.py:87-108 _ranked_preview
+func rankedPreview(orderedIDs []string, scores map[string]float64, byID map[string]map[string]any, limit int) string {
+	parts := make([]string, 0)
+	upper := limit
+	if upper > len(orderedIDs) {
+		upper = len(orderedIDs)
+	}
+	for rank, docID := range orderedIDs[:upper] {
+		short := docID
+		if len(short) > 8 {
+			short = short[:8]
+		}
+		piece := fmt.Sprintf("%d:%s", rank+1, short)
+		if score, ok := scores[docID]; ok {
+			piece += fmt.Sprintf("=%.4f", score)
+		}
+		if record := byID[docID]; record != nil {
+			if text := clipText(getString(record, "text"), 24); text != "" {
+				piece += ":" + text
+			}
+		}
+		parts = append(parts, piece)
+	}
+	if extra := len(orderedIDs) - limit; extra > 0 {
+		parts = append(parts, fmt.Sprintf("+%d", extra))
+	}
+	if len(parts) == 0 {
+		return "-"
+	}
+	return strings.Join(parts, ",")
+}
+
+// rrfScored RRF 融合并返回排序 id 与分数（同分保持首次出现顺序）。
+// Python: index.py:1157-1164 _rrf_scored
+func rrfScored(rankedLists [][]string, k int) ([]string, map[string]float64) {
+	if k <= 0 {
+		k = defaultRRFK
+	}
+	scores := map[string]float64{}
+	var order []string
+	for _, ranked := range rankedLists {
+		for rank, key := range ranked {
+			if _, ok := scores[key]; !ok {
+				order = append(order, key)
+			}
+			scores[key] += 1.0 / float64(k+rank+1)
+		}
+	}
+	sorted := append([]string(nil), order...)
+	sort.SliceStable(sorted, func(i, j int) bool { return scores[sorted[i]] > scores[sorted[j]] })
+	return sorted, scores
+}
+
 // sortedIDsDesc 按分数降序返回 id（同分按 id 升序稳定）。
 func sortedIDsDesc(scores map[string]float64) []string {
 	ids := make([]string, 0, len(scores))
@@ -1228,28 +1439,10 @@ func pickRecords(byID map[string]map[string]any, ordered []string, topK int) []m
 }
 
 // rrfOrderOf 等权 RRF 融合排序。
-// Python: index.py:1153-1161 _rrf_scored
+// Python: index.py:1167-1169 _rrf
 func rrfOrderOf(rankedLists [][]string, k int) []string {
-	if k <= 0 {
-		k = defaultRRFK
-	}
-	scores := map[string]float64{}
-	for _, ranked := range rankedLists {
-		for rank, key := range ranked {
-			scores[key] += 1.0 / float64(k+rank+1)
-		}
-	}
-	ids := make([]string, 0, len(scores))
-	for id := range scores {
-		ids = append(ids, id)
-	}
-	sort.SliceStable(ids, func(i, j int) bool {
-		if scores[ids[i]] == scores[ids[j]] {
-			return ids[i] < ids[j]
-		}
-		return scores[ids[i]] > scores[ids[j]]
-	})
-	return ids
+	ordered, _ := rrfScored(rankedLists, k)
+	return ordered
 }
 
 // rootDirOf 从 store_path 推导索引根目录。

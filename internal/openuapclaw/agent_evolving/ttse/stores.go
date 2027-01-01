@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"sort"
 	"strconv"
@@ -75,7 +76,22 @@ type TTSERecordStore struct {
 	embeddingCacheOrder []string
 	// embeddingLastCall 最近一次 embedding API 调用单调时刻
 	embeddingLastCall time.Time
+	// bankSize 活跃库记录数（facts+tips，供缓存上限无锁读取）
+	bankSize atomic.Int64
 }
+
+// ──────────────────────────── 常量 ────────────────────────────
+
+const (
+	// embeddingProbeText embedding 可用性探针文本（对齐 Python _EMBED_PROBE_TEXT）。
+	embeddingProbeText = "ttse"
+	// embeddingProbeRetrySecs 失败探针重试窗口（秒）。
+	embeddingProbeRetrySecs = 300.0
+	// embeddingCacheSlack 缓存容量超出活跃库规模的余量。
+	embeddingCacheSlack = 100
+	// embeddingDocBatch 批量 embedding 单批文本数。
+	embeddingDocBatch = 32
+)
 
 // ──────────────────────────── 全局变量 ────────────────────────────
 
@@ -145,6 +161,7 @@ func NewTTSERecordStore(config *TTSEConfig) *TTSERecordStore {
 	}
 	store.config.Store(&cfgCopy)
 	store.loadSync()
+	store.bankSize.Store(int64(len(store.facts) + len(store.tips)))
 	BindTTSEIndex(store)
 	return store
 }
@@ -167,17 +184,6 @@ func (s *TTSERecordStore) SetConfig(cfg TTSEConfig) {
 
 // EvolutionLock 返回跨会话演化锁（调用方自行加锁/解锁）。
 func (s *TTSERecordStore) EvolutionLock() *sync.Mutex { return &s.evolutionLock }
-
-const (
-	// embeddingProbeText embedding 可用性探针文本（对齐 Python _EMBED_PROBE_TEXT）。
-	embeddingProbeText = "ttse"
-	// embeddingProbeRetrySecs 失败探针重试窗口（秒）。
-	embeddingProbeRetrySecs = 300.0
-	// embeddingCacheSlack 缓存容量超出活跃库规模的余量。
-	embeddingCacheSlack = 16
-	// embeddingDocBatch 批量 embedding 单批文本数。
-	embeddingDocBatch = 64
-)
 
 // AttachEmbedding 绑定或替换 embedding provider；指纹变化时重置探针并触发索引重建。
 // Python: stores.py:329-352 attach_embedding
@@ -335,10 +341,9 @@ func (s *TTSERecordStore) storeEmbeddingLocked(key string, vec []float64) {
 	}
 	s.embeddingCache[key] = append([]float64(nil), vec...)
 	s.touchEmbeddingCacheLocked(key)
-	// Python 上限为活跃 FACT+TIP+slack；此处用缓存顺序保守淘汰同规模。
-	limit := len(s.embeddingCacheOrder)
-	_ = limit
-	for len(s.embeddingCache) > embeddingCacheSlack+256 && len(s.embeddingCacheOrder) > 0 {
+	// Python: stores.py:633-640 _store_embedding，上限为活跃 FACT+TIP+slack。
+	limit := int(s.bankSize.Load()) + embeddingCacheSlack
+	for len(s.embeddingCache) > limit && len(s.embeddingCacheOrder) > 0 {
 		old := s.embeddingCacheOrder[0]
 		s.embeddingCacheOrder = s.embeddingCacheOrder[1:]
 		delete(s.embeddingCache, old)
@@ -346,7 +351,10 @@ func (s *TTSERecordStore) storeEmbeddingLocked(key string, vec []float64) {
 }
 
 func (s *TTSERecordStore) fillEmbeddingCache(ctx context.Context, texts []string) {
-	if !s.HasEmbeddingProvider() || !s.EmbeddingAvailable(ctx) {
+	if !s.HasEmbeddingProvider() {
+		return
+	}
+	if !s.EmbeddingAvailable(ctx) {
 		return
 	}
 	missing := make([]string, 0, len(texts))
@@ -401,6 +409,37 @@ func (s *TTSERecordStore) fillEmbeddingCache(ctx context.Context, texts []string
 
 func (s *TTSERecordStore) embeddingOfInternal(ctx context.Context, text string) ([]float64, error) {
 	return s.EmbeddingOf(ctx, text)
+}
+
+// dropStaleEmbeddings 丢弃文本已不在活跃库中的缓存向量。
+// Python: stores.py:642-648 _drop_stale_embeddings
+func (s *TTSERecordStore) dropStaleEmbeddings() {
+	live := map[string]struct{}{}
+	s.mu.Lock()
+	for _, record := range s.facts {
+		if key := normText(getString(record, "text")); key != "" {
+			live[key] = struct{}{}
+		}
+	}
+	for _, record := range s.tips {
+		if key := normText(getString(record, "text")); key != "" {
+			live[key] = struct{}{}
+		}
+	}
+	s.mu.Unlock()
+	s.embeddingMu.Lock()
+	for key := range s.embeddingCache {
+		if _, ok := live[key]; !ok {
+			delete(s.embeddingCache, key)
+			for i, k := range s.embeddingCacheOrder {
+				if k == key {
+					s.embeddingCacheOrder = append(s.embeddingCacheOrder[:i], s.embeddingCacheOrder[i+1:]...)
+					break
+				}
+			}
+		}
+	}
+	s.embeddingMu.Unlock()
 }
 
 // Cosine 计算安全余弦相似度；空/维度不一致返回 0。
@@ -676,6 +715,7 @@ func (s *TTSERecordStore) AddRecordDirect(rtype, text string, count int, categor
 	s.mu.Lock()
 	*store = append(*store, record)
 	sortRecordsByCount(*store)
+	s.bankSize.Store(int64(len(s.facts) + len(s.tips)))
 	s.mu.Unlock()
 	s.notifyIndexAdded(record, track)
 	if index := s.indexRef(); index != nil {
@@ -744,7 +784,11 @@ func (s *TTSERecordStore) Retire(text, rtype, reason, taskID string, save bool) 
 			"text": text, "rtype": rtype, "reason": reason, "retired_at_task": taskID,
 		})
 	}
+	s.bankSize.Store(int64(len(s.facts) + len(s.tips)))
 	s.mu.Unlock()
+	if removed > 0 {
+		s.dropStaleEmbeddings()
+	}
 	if removed > 0 && save {
 		s.Save()
 	}
@@ -776,7 +820,11 @@ func (s *TTSERecordStore) DeleteRecord(text, rtype string, save bool) int {
 	} else {
 		s.tips = kept
 	}
+	s.bankSize.Store(int64(len(s.facts) + len(s.tips)))
 	s.mu.Unlock()
+	if removed > 0 {
+		s.dropStaleEmbeddings()
+	}
 	if removed > 0 && save {
 		s.Save()
 	}
@@ -784,6 +832,36 @@ func (s *TTSERecordStore) DeleteRecord(text, rtype string, save bool) int {
 	if index := s.indexRef(); index != nil {
 		index.Persist()
 	}
+	return removed
+}
+
+// RemoveRecordsByRef 按记录身份移除选中记录，保留同文本未选中的其他记录。
+// Python: dream.py:985 active[:] = [record for record in active if id(record) not in selected_ids]
+func (s *TTSERecordStore) RemoveRecordsByRef(records []map[string]any, rtype string) int {
+	selected := make(map[uintptr]struct{}, len(records))
+	for _, record := range records {
+		if record != nil {
+			selected[recordIdentity(record)] = struct{}{}
+		}
+	}
+	store := s.recordsByTrack(rtype)
+	s.mu.Lock()
+	kept := make([]map[string]any, 0, len(*store))
+	removed := 0
+	for _, record := range *store {
+		if _, ok := selected[recordIdentity(record)]; ok {
+			removed++
+			continue
+		}
+		kept = append(kept, record)
+	}
+	if trackName(rtype) == "fact" {
+		s.facts = kept
+	} else {
+		s.tips = kept
+	}
+	s.bankSize.Store(int64(len(s.facts) + len(s.tips)))
+	s.mu.Unlock()
 	return removed
 }
 
@@ -975,6 +1053,14 @@ func (s *TTSERecordStore) configSnapshot() TTSEConfig {
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
+// recordIdentity 返回记录 map 的身份标识（用于按对象身份比较）。
+func recordIdentity(record map[string]any) uintptr {
+	if record == nil {
+		return 0
+	}
+	return reflect.ValueOf(record).Pointer()
+}
+
 // storeKey 归一化共享库缓存键。
 // Python: stores.py:194-200 _store_key
 func storeKey(storePath string) string {
@@ -1064,6 +1150,8 @@ func (s *TTSERecordStore) loadSyncUnlocked() {
 	s.retired = retired
 	s.mu.Unlock()
 	s.loadedMtime = defaultTS
+	s.bankSize.Store(int64(len(facts) + len(tips)))
+	s.dropStaleEmbeddings()
 }
 
 // saveBlocking 原子写 bank.json（tmp + rename），best-effort 不返回错误。
@@ -1257,6 +1345,7 @@ func (s *TTSERecordStore) addByTrack(track, text string) (string, map[string]any
 	record := newRecord(text, 1)
 	*store = append(*store, record)
 	sortRecordsByCount(*store)
+	s.bankSize.Store(int64(len(s.facts) + len(s.tips)))
 	return "added", record
 }
 
