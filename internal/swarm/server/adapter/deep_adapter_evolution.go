@@ -16,6 +16,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/stream"
 	sainterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/prompts"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness"
 	evolutionlogic "github.com/uapclaw/uapclaw-go/internal/swarm/server/adapter/evolution/logic"
 	sessionmd "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
 )
@@ -67,7 +68,7 @@ func (d *DeepAdapter) CompressContext(ctx context.Context, sessionID string, ses
 	// post_compact context.usage 快照能写入会话流（Python: 压缩完成后
 	// build_context_usage_snapshot 经 session.write_stream 下发）。
 	if session == nil {
-		session = resolveLiveAgentSession(d.instance, sessionID)
+		session = harness.ResolveLiveAgentSession(d.instance, sessionID)
 	}
 
 	// 获取上下文
