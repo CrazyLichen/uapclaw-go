@@ -970,6 +970,8 @@ func (t *TaskCreateTool) Invoke(ctx context.Context, inputs map[string]any, _ ..
 			}
 			return toolError(result.Reason)
 		}
+		// Python: tool_task.py:753 await self._auto_start_members()
+		t.autoStartMembers(ctx)
 		brief := taskBrief(result.Task)
 		for k, v := range inlineBrief(assigneeOf(spec), inlineLifetimes) {
 			brief[k] = v
@@ -1016,6 +1018,8 @@ func (t *TaskCreateTool) Invoke(ctx context.Context, inputs map[string]any, _ ..
 		return toolError(fmt.Sprintf("All %d task creations failed: %s", len(failures), strings.Join(msgs, "; ")))
 	}
 
+	// Python: tool_task.py:753 await self._auto_start_members()
+	t.autoStartMembers(ctx)
 	briefs := make([]map[string]any, len(created))
 	for i, task := range created {
 		briefs[i] = taskBrief(task)
@@ -1063,6 +1067,22 @@ func (t *TaskCreateTool) createOne(ctx context.Context, spec map[string]any) (*T
 		return nil, err
 	}
 	return &TaskCreateResult{Task: task}, nil
+}
+
+// autoStartMembers 任务落板后自动启动未启动成员（对齐 Python TaskCreateTool._auto_start_members）。
+// 任务已是提交状态，启动失败只记日志不改工具结果，避免模型重复建任务。
+func (t *TaskCreateTool) autoStartMembers(ctx context.Context) {
+	if t.team == nil {
+		return
+	}
+	started, err := t.team.AutostartUnstarted(ctx, false)
+	if err != nil {
+		logger.Error(logComponent).Err(err).Msg("create_task failed to auto-start members")
+		return
+	}
+	if len(started) > 0 {
+		logger.Info(logComponent).Strs("started", started).Msg("Auto-started members")
+	}
 }
 
 // Stream 实现 Tool 接口（不支持流式调用）。
@@ -1510,7 +1530,8 @@ func (t *SendMessageTool) Invoke(ctx context.Context, inputs map[string]any, _ .
 
 // broadcast 广播消息（对齐 Python SendMessageTool._broadcast）。
 func (t *SendMessageTool) broadcast(ctx context.Context, content, summary string) (map[string]any, error) {
-	t.autoStartMembers(ctx)
+	// Python: tool_message.py:156 _auto_start_members(include_idle_task_scoped=True)
+	t.autoStartMembers(ctx, true)
 	msgID, err := t.messageManager.BroadcastMessage(ctx, content, "")
 	if err != nil || msgID == "" {
 		return toolError("Failed to broadcast message")
@@ -1531,7 +1552,7 @@ func (t *SendMessageTool) send(ctx context.Context, to, content, summary string)
 			return toolError(fmt.Sprintf("Member '%s' not found", to))
 		}
 	}
-	t.autoStartMembers(ctx)
+	t.autoStartMembers(ctx, false)
 	msgID, err := t.messageManager.SendMessage(ctx, content, to, "")
 	if err != nil || msgID == "" {
 		return toolError(fmt.Sprintf("Failed to send message to '%s'", to))
@@ -1600,7 +1621,7 @@ func (t *SendMessageTool) multicast(ctx context.Context, targets []any, content,
 		}
 	}
 
-	t.autoStartMembers(ctx)
+	t.autoStartMembers(ctx, false)
 
 	var delivered []string
 	var failed []map[string]any
@@ -1641,13 +1662,14 @@ func (t *SendMessageTool) multicast(ctx context.Context, targets []any, content,
 }
 
 // autoStartMembers Leader 自动启动未启动的成员（对齐 Python SendMessageTool._auto_start_members）。
-func (t *SendMessageTool) autoStartMembers(ctx context.Context) {
+func (t *SendMessageTool) autoStartMembers(ctx context.Context, includeIdleTaskScoped bool) {
 	if t.team == nil {
 		return
 	}
 	// 回调与 leader 判定都在 AutostartUnstarted 内部（对齐上游 callback-gated）。
-	// 消息路径不是广播，task-scoped 且无开放任务的成员留到有活儿再叫。
-	started, err := t.team.AutostartUnstarted(ctx, false)
+	// 广播路径 includeIdleTaskScoped=true，task-scoped 且无开放任务的成员也要叫起来读广播；
+	// 点对点/群发路径留到有活儿再叫。
+	started, err := t.team.AutostartUnstarted(ctx, includeIdleTaskScoped)
 	if err != nil {
 		logger.Warn(logComponent).Err(err).Msg("auto_start_members failed")
 	}
