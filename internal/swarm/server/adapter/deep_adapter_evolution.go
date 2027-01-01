@@ -62,6 +62,13 @@ func (d *DeepAdapter) CompressContext(ctx context.Context, sessionID string, ses
 	if contextEngine == nil {
 		return map[string]any{"result": "noop"}, nil
 	}
+	// runtime.CompressContext 门面仅有 session_id（无 SessionFacade）；
+	// 从绑定该会话的长生命周期实例解析 live session，使压缩后的
+	// post_compact context.usage 快照能写入会话流（Python: 压缩完成后
+	// build_context_usage_snapshot 经 session.write_stream 下发）。
+	if session == nil {
+		session = resolveLiveAgentSession(d.instance, sessionID)
+	}
 
 	// 获取上下文
 	modelCtx := contextEngine.GetContext("default_context_id", sessionID)
@@ -148,6 +155,13 @@ func (d *DeepAdapter) emitPostCompactUsage(
 	reactAgent sainterfaces.BaseAgent,
 	modelCtx ceinterface.ModelContext,
 ) {
+	// session 为 nil 时无法 WriteStream（runtime.CompressContext 门面刻意传 nil），
+	// 与同文件 guard 测试「session 缺失时直接返回」语义一致。
+	if session == nil {
+		logger.Debug(logComponent).Str("session_id", sessionID).
+			Msg("post_compact usage snapshot skipped: session is nil")
+		return
+	}
 	snapshotter, ok := reactAgent.(PostCompactUsageSnapshotter)
 	if !ok {
 		// Python 无降级分支（compact 必经 agent）；非 ReActAgent 实现按无快照跳过。
