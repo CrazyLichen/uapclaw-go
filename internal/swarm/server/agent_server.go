@@ -15,6 +15,7 @@ import (
 	cronbridge "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/tools/cron"
 	teamharness "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/team"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/e2a"
+	trajstore "github.com/uapclaw/uapclaw-go/internal/swarm/observability/store"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/observability/turn"
 	swruntime "github.com/uapclaw/uapclaw-go/internal/swarm/runtime"
 	swruntimesymphony "github.com/uapclaw/uapclaw-go/internal/swarm/runtime/symphony"
@@ -338,6 +339,13 @@ func (s *AgentServer) Start(ctx context.Context) error {
 	// 16.11a：绑定 Symphony 候选推送传输并异步启动 Flow 候选恢复。
 	s.wireSymphonyRuntime()
 
+	// 27.3 回填：绑定轨迹实时提示桥，SQLite 提交批经桥 drain → sendPushDelivered
+	// 投递到 Gateway（对齐 Python server/worker/telemetry.py:49-51 install_runtime_observability）。
+	trajstore.TrajectoryGatewayHintBridgeSingleton.Bind(func(msg map[string]any) bool {
+		return s.sendPushDelivered(context.Background(), msg)
+	})
+	trajstore.TrajectoryGatewayHintBridgeSingleton.NotifyAvailable()
+
 	ctx, s.cancel = context.WithCancel(ctx)
 	go s.run(ctx)
 
@@ -399,6 +407,9 @@ func (s *AgentServer) imageModalityRefreshContext() context.Context {
 
 // Stop 停止 AgentServer：取消所有任务 → 清理 AgentManager → 等待主循环退出。
 func (s *AgentServer) Stop() error {
+	// 27.3 回填：解绑轨迹实时提示桥（对齐 Python unbind_runtime_observability）。
+	trajstore.TrajectoryGatewayHintBridgeSingleton.Unbind()
+
 	// 1. 取消所有流式任务
 	s.cancelAllStreamTasks()
 	logger.Info(logComponent).Msg("all streaming tasks cancelled")
@@ -763,6 +774,33 @@ func (s *AgentServer) cancelAllStreamTasks() {
 	for _, entry := range entries {
 		entry.cancel()
 	}
+}
+
+// sendPushDelivered 与 SendPush 同构，但透出 sendToGateway 的真实投递结果，
+// 供轨迹提示桥在投递失败时重排队与指数退避。
+// SendPush 对外保持恒 nil（对齐 Python send_push 仅 warn 不上抛）。
+func (s *AgentServer) sendPushDelivered(ctx context.Context, msg map[string]any) bool {
+	_ = ctx
+	if s.transport == nil {
+		logger.Warn(logComponent).Msg("sendPushDelivered failed: no active Gateway connection")
+		return false
+	}
+	// 捕获 panic 防止桥的 drain goroutine 崩溃（同 SendPush）
+	defer func() {
+		if r := recover(); r != nil {
+			logger.Warn(logComponent).
+				Any("error", r).
+				Str("stack", string(debug.Stack())).
+				Msg("sendPushDelivered failed")
+		}
+	}()
+	wire := transport.BuildServerPushWire(msg)
+	data, err := json.Marshal(wire)
+	if err != nil {
+		logger.Warn(logComponent).Err(err).Msg("sendPushDelivered: wire coding failed")
+		return false
+	}
+	return s.sendToGateway(data)
 }
 
 // sendToGateway 通过传输通道发送数据到 Gateway 侧。
