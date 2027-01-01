@@ -82,6 +82,14 @@ type WebChannel struct {
 	kbUploadMu sync.Mutex
 	// kbUploadAC kb 上传 cancel 转发用的 AgentClient（registerKBFileProxies 注入）
 	kbUploadAC *routing.AgentClient
+	// trajectoryMu 保护 trajectoryUpdates
+	trajectoryMu sync.Mutex
+	// trajectoryUpdates 待合并下发的轨迹提示（27.3 回填）
+	trajectoryUpdates map[trajectoryUpdateKey]CommittedTraceUpdate
+	// trajectoryWake 唤醒 drain 立即 flush
+	trajectoryWake chan struct{}
+	// trajectoryStop 停止 drain
+	trajectoryStop chan struct{}
 }
 
 // wsSender 一帧写出的目标。
@@ -217,6 +225,7 @@ func NewWebChannel(cfg WebChannelConfig, channelMgr *cm.ChannelManager, onConfig
 		connSessions:     make(map[*websocket.Conn]map[string]struct{}),
 		kbUploadSessions: make(map[string]map[string]struct{}),
 	}
+	wc.startTrajectoryUpdateDrain()
 
 	return wc
 }
@@ -291,6 +300,10 @@ func (wc *WebChannel) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 
 		// 断连清理：取消该连接各 session 的在途 kb 上传（30.5 ②+①）
 		wc.cleanupKBUploadsOnDisconnect(conn)
+		// 27.3 回填：清理会话→连接反向索引，避免向已断开连接投递定向事件
+		wc.connSessionsMu.Lock()
+		delete(wc.connSessions, conn)
+		wc.connSessionsMu.Unlock()
 	}()
 
 	for {
@@ -448,6 +461,8 @@ func (wc *WebChannel) Start(_ context.Context) error {
 
 // Stop 停止 Web 通道，发送 Close 帧后关闭所有客户端连接。
 func (wc *WebChannel) Stop(ctx context.Context) error {
+	// 27.3 回填：停止轨迹提示合并 drain 并清空待发队列
+	wc.stopTrajectoryUpdates()
 	wc.runningMu.Lock()
 	wc.running = false
 	wc.runningMu.Unlock()
@@ -477,6 +492,9 @@ func (wc *WebChannel) Stop(ctx context.Context) error {
 	}
 	wc.clients = make(map[*websocket.Conn]bool)
 	wc.clientsMu.Unlock()
+	wc.connSessionsMu.Lock()
+	wc.connSessions = make(map[*websocket.Conn]map[string]struct{})
+	wc.connSessionsMu.Unlock()
 
 	logger.Info(logComponent).Msg("WebChannel stopped")
 	return nil
