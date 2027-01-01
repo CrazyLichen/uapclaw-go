@@ -793,6 +793,10 @@ func FindLastRealUserMessageIndex(messages []llm_schema.BaseMessage) int {
 // Python: processor_label 类属性（元类注入 __processor_type，D-24.2-1）。
 func (p *PrefixCompactProcessor) ProcessorType() string { return p.ProcessorLabel }
 
+// UsesContextWindowHook 标记覆写 OnGetContextWindow（对齐 Python
+// context.py:1458 _processor_overrides_get_context_window）：主动压缩走 GET 钩子。
+func (p *PrefixCompactProcessor) UsesContextWindowHook() bool { return true }
+
 // RebindModel 把缓存的压缩执行器迁到当前 agent 模型。
 // Python: base.py:164 (PrefixCompactProcessor.rebind_model)
 func (p *PrefixCompactProcessor) RebindModel(

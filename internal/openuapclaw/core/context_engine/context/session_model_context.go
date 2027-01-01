@@ -1127,8 +1127,88 @@ func (mc *SessionModelContext) runAddProcessors(
 			ContextMax:     mc.resolveContextMax(),
 		}))
 
-		// 执行处理器
-		event, newMessages, err := proc.OnAddMessages(ctx, mc, messages, opts...)
+		// 执行处理器：对齐 Python context.py:1317-1380 _run_active_compression_processors，
+		// 覆写 OnGetContextWindow 的 forked 处理器在主动压缩（force）中走 GET 钩子，
+		// 仅 offload / DialogueCompressor 先做 TriggerGetContextWindow 判定。
+		var event *iface.ContextEvent
+		hook, useWindowHook := proc.(iface.ContextWindowHookProcessor)
+		if force && useWindowHook && hook.UsesContextWindowHook() {
+			window := iface.ContextWindow{ContextMessages: beforeMessages}
+			if IsOffloadProcessor(proc) || proc.ProcessorType() == "DialogueCompressor" {
+				windowTriggered, trigErr := proc.TriggerGetContextWindow(ctx, mc, window, opts...)
+				if trigErr != nil {
+					logger.Error(logComponent).
+						Str("event_type", "CONTEXT_PROCESSOR_TRIGGER_ERROR").
+						Str("processor", proc.ProcessorType()).
+						Str("context_id", mc.contextID).
+						Err(trigErr).
+						Msg("processor get-context-window trigger check failed")
+					continue
+				}
+				if !windowTriggered {
+					continue
+				}
+			}
+			var newWindow iface.ContextWindow
+			var winErr error
+			event, newWindow, winErr = proc.OnGetContextWindow(ctx, mc, window, opts...)
+			if winErr != nil {
+				logger.Error(logComponent).
+					Str("event_type", "CONTEXT_PROCESSOR_ERROR").
+					Str("processor", proc.ProcessorType()).
+					Str("context_id", mc.contextID).
+					Err(winErr).
+					Msg("processor execution failed")
+				mc.stateRecorder.Emit(ctx, mc.stateRecorder.BuildState(ProcessorStateInput{
+					OperationID:    operationID,
+					Status:         ceschema.CompressionFailed,
+					Phase:          phase,
+					Trigger:        trigger,
+					Processor:      proc,
+					Reason:         "processor_error",
+					BeforeMessages: beforeMessages,
+					AfterMessages:  mc.messageBuffer.GetBack(0, true),
+					Force:          force,
+					StartedAt:      startTime,
+					EndedAt:        time.Now(),
+					Error:          winErr.Error(),
+					ContextMax:     mc.resolveContextMax(),
+				}))
+				continue
+			}
+			afterMessages := beforeMessages
+			if event != nil {
+				changed = true
+				mc.SetMessages(newWindow.ContextMessages, true)
+				afterMessages = newWindow.ContextMessages
+			}
+			stateInput := ProcessorStateInput{
+				OperationID:    operationID,
+				Status:         ceschema.CompressionNoop,
+				Phase:          phase,
+				Trigger:        trigger,
+				Processor:      proc,
+				Reason:         "processor_noop",
+				BeforeMessages: beforeMessages,
+				AfterMessages:  afterMessages,
+				Force:          force,
+				StartedAt:      startTime,
+				EndedAt:        time.Now(),
+				ContextMax:     mc.resolveContextMax(opts...),
+			}
+			if event != nil {
+				stateInput.Status = ceschema.CompressionCompleted
+				stateInput.Reason = "processor_completed"
+				stateInput.MessagesToModify = event.MessagesToModify
+				stateInput.CompactSummary = event.CompactSummary
+			}
+			mc.stateRecorder.Emit(ctx, mc.stateRecorder.BuildState(stateInput))
+			continue
+		}
+
+		var newMessages []llm_schema.BaseMessage
+		var err error
+		event, newMessages, err = proc.OnAddMessages(ctx, mc, messages, opts...)
 		if err != nil {
 			logger.Error(logComponent).
 				Str("event_type", "CONTEXT_PROCESSOR_ERROR").

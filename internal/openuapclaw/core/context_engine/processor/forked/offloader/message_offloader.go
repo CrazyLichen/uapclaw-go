@@ -175,6 +175,10 @@ func NewMessageSummaryOffloader(config *MessageSummaryOffloaderConfig) *MessageS
 // ProcessorType 处理器类型标识。
 func (mo *MessageSummaryOffloader) ProcessorType() string { return "MessageSummaryOffloader" }
 
+// UsesContextWindowHook 标记覆写 OnGetContextWindow（对齐 Python
+// context.py:1458 _processor_overrides_get_context_window）：主动压缩走 GET 钩子。
+func (mo *MessageSummaryOffloader) UsesContextWindowHook() bool { return true }
+
 // Config 强类型配置。
 func (mo *MessageSummaryOffloader) Config() *MessageSummaryOffloaderConfig {
 	if cfg, ok := mo.ContextProcessor.Config().(*MessageSummaryOffloaderConfig); ok {

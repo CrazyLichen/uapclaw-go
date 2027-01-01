@@ -63,6 +63,15 @@ type ContextProcessor interface {
 	ProcessorType() string
 }
 
+// ContextWindowHookProcessor 标记覆写 OnGetContextWindow 的处理器。
+// 对齐 Python context.py:1458 _processor_overrides_get_context_window：
+// 主动压缩（compress_context）对这类处理器走 GET 钩子而非 ADD 钩子，
+// 并只对 offload / DialogueCompressor 先做 TriggerGetContextWindow 判定。
+type ContextWindowHookProcessor interface {
+	// UsesContextWindowHook 是否覆写 OnGetContextWindow
+	UsesContextWindowHook() bool
+}
+
 // ContextEvent 上下文处理器执行结果，由各 Processor 的 OnAddMessages / OnGetContextWindow 返回。
 // 当处理器实际执行了操作时返回非 nil 的 ContextEvent，携带修改了哪些消息索引、
 // 压缩摘要和压缩用量信息。Context 实例读取这些字段构建 ContextCompressionState。
