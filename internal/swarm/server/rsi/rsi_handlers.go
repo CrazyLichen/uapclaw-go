@@ -114,16 +114,7 @@ func (h *AgentServerHandlers) Handle(request map[string]any) map[string]any {
 		return map[string]any{"ok": false, "error": fmt.Sprintf("unsupported rsi method: %s", method), "code": "BAD_REQUEST"}
 	}
 	params := paramsOf(request)
-	// 传输会话与公开 method 载荷分离：私有标记供后续 Provider 事件回源 WS。
-	if sessionID := strings.TrimSpace(valueOf(request["session_id"])); sessionID != "" {
-		if _, ok := params["_rsi_session_id"]; !ok {
-			params["_rsi_session_id"] = sessionID
-		}
-		// 对齐 Python gateway 对 rsi.* 注入 params.session_id（下载令牌签名消费）。
-		if strings.TrimSpace(valueOf(params["session_id"])) == "" {
-			params["session_id"] = sessionID
-		}
-	}
+	injectRsiSessionParams(params, method, strings.TrimSpace(valueOf(request["session_id"])))
 	payload, err := h.invoke(handlerName, params)
 	if err != nil {
 		return errorPayload(err, method)
@@ -317,6 +308,23 @@ func valueOf(v any) string {
 		return s.String()
 	default:
 		return fmt.Sprintf("%v", s)
+	}
+}
+
+// injectRsiSessionParams 分离传输会话与公开 method 载荷。
+// _rsi_session_id 供后续 Provider 事件回源 WS 与任务创建留存 rsi_session_id
+// （services.go:252）；params.session_id 仅注入下载令牌消费点（downloadFields
+// 签名需要），避免给所有 rsi.* 方法多塞一个字段，对齐 Python gateway 注入范围。
+func injectRsiSessionParams(params map[string]any, method, sessionID string) {
+	if sessionID == "" {
+		return
+	}
+	if _, ok := params["_rsi_session_id"]; !ok {
+		params["_rsi_session_id"] = sessionID
+	}
+	if (method == "rsi.artifact.download" || method == "rsi.artifact.files.get") &&
+		strings.TrimSpace(valueOf(params["session_id"])) == "" {
+		params["session_id"] = sessionID
 	}
 }
 
