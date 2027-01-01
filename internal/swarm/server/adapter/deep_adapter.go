@@ -1975,6 +1975,10 @@ func (d *DeepAdapter) ProcessMessageStreamImpl(ctx context.Context, req *schema.
 				d.workspaceDir,
 			),
 		)
+		// 团队流有意不经过 sessionOutputStreamGate（相位/抑制/兜底 final）。
+		// Python: interface_deep.py:19115-19245 team 分支直接 async for yield chunk，
+		// 不走 note_chat_payload；team_helpers.py:4751 也只做 parse_stream_chunk。
+		// 团队历史缓冲由上层 runtime streamHistoryRecorder 的成员分桶负责。
 		return d.processTeamMessageStream(ctx, req, inputs)
 	}
 	// 步骤 8: auto_harness 分流
