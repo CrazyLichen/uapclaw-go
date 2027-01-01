@@ -47,10 +47,10 @@ func (s *ReactAgentInterruptSuite) TestConfirm_确认后继续执行() {
 	var writeInvokeCount atomic.Int32
 	writeTool := newTrackedWriteFileTool(&writeInvokeCount)
 
-	rail := interrupt.NewConfirmInterruptRail(interrupt.WithConfirmToolNames("write_file"))
+	rail := interrupt.NewConfirmInterruptRail(interrupt.WithConfirmToolNames("write"))
 
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("write_file", `{"filepath":"/tmp/test.txt","content":"hello"}`),
+		mockllm.CreateToolCallResponse("write", `{"filepath":"/tmp/test.txt","content":"hello"}`),
 		mockllm.CreateTextResponse("文件已写入"),
 	)
 
@@ -96,10 +96,10 @@ func (s *ReactAgentInterruptSuite) TestConfirm_拒绝后工具未执行() {
 	var writeInvokeCount atomic.Int32
 	writeTool := newTrackedWriteFileTool(&writeInvokeCount)
 
-	rail := interrupt.NewConfirmInterruptRail(interrupt.WithConfirmToolNames("write_file"))
+	rail := interrupt.NewConfirmInterruptRail(interrupt.WithConfirmToolNames("write"))
 
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("write_file", `{"filepath":"/tmp/test.txt","content":"hello"}`),
+		mockllm.CreateToolCallResponse("write", `{"filepath":"/tmp/test.txt","content":"hello"}`),
 		mockllm.CreateTextResponse("操作被拒绝"),
 	)
 
@@ -147,11 +147,11 @@ func (s *ReactAgentInterruptSuite) TestConfirm_链式工具中断() {
 	readTool := newTrackedReadFileTool(&readInvokeCount)
 	writeTool := newTrackedWriteFileTool(&writeInvokeCount)
 
-	rail := interrupt.NewConfirmInterruptRail(interrupt.WithConfirmToolNames("write_file"))
+	rail := interrupt.NewConfirmInterruptRail(interrupt.WithConfirmToolNames("write"))
 
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("read_file", `{"filepath":"/tmp/test.txt"}`),
-		mockllm.CreateToolCallResponse("write_file", `{"filepath":"/tmp/output.txt","content":"output"}`),
+		mockllm.CreateToolCallResponse("read", `{"filepath":"/tmp/test.txt"}`),
+		mockllm.CreateToolCallResponse("write", `{"filepath":"/tmp/output.txt","content":"output"}`),
 		mockllm.CreateTextResponse("操作完成"),
 	)
 
@@ -196,12 +196,12 @@ func (s *ReactAgentInterruptSuite) TestConfirm_并发工具全部确认() {
 	var writeInvokeCount atomic.Int32
 	writeTool := newTrackedWriteFileTool(&writeInvokeCount)
 
-	rail := interrupt.NewConfirmInterruptRail(interrupt.WithConfirmToolNames("write_file"))
+	rail := interrupt.NewConfirmInterruptRail(interrupt.WithConfirmToolNames("write"))
 
 	s.MockLLM.SetResponses(
 		mockllm.CreateMultiToolCallResponse([]mockllm.ToolCallSpec{
-			{Name: "write_file", ArgsJSON: `{"filepath":"/tmp/a.txt","content":"aa"}`},
-			{Name: "write_file", ArgsJSON: `{"filepath":"/tmp/b.txt","content":"bb"}`},
+			{Name: "write", ArgsJSON: `{"filepath":"/tmp/a.txt","content":"aa"}`},
+			{Name: "write", ArgsJSON: `{"filepath":"/tmp/b.txt","content":"bb"}`},
 		}),
 		mockllm.CreateTextResponse("文件已写入"),
 	)
@@ -251,12 +251,12 @@ func (s *ReactAgentInterruptSuite) TestConfirm_并发工具部分拒绝() {
 	var writeInvokeCount atomic.Int32
 	writeTool := newTrackedWriteFileTool(&writeInvokeCount)
 
-	rail := interrupt.NewConfirmInterruptRail(interrupt.WithConfirmToolNames("write_file"))
+	rail := interrupt.NewConfirmInterruptRail(interrupt.WithConfirmToolNames("write"))
 
 	s.MockLLM.SetResponses(
 		mockllm.CreateMultiToolCallResponse([]mockllm.ToolCallSpec{
-			{Name: "write_file", ArgsJSON: `{"filepath":"/tmp/a.txt","content":"aa"}`},
-			{Name: "write_file", ArgsJSON: `{"filepath":"/tmp/b.txt","content":"bb"}`},
+			{Name: "write", ArgsJSON: `{"filepath":"/tmp/a.txt","content":"aa"}`},
+			{Name: "write", ArgsJSON: `{"filepath":"/tmp/b.txt","content":"bb"}`},
 		}),
 		mockllm.CreateTextResponse("部分操作完成"),
 	)
@@ -311,12 +311,12 @@ func (s *ReactAgentInterruptSuite) TestConfirm_并发工具两轮部分拒绝() 
 	var writeInvokeCount atomic.Int32
 	writeTool := newTrackedWriteFileTool(&writeInvokeCount)
 
-	rail := interrupt.NewConfirmInterruptRail(interrupt.WithConfirmToolNames("write_file"))
+	rail := interrupt.NewConfirmInterruptRail(interrupt.WithConfirmToolNames("write"))
 
 	s.MockLLM.SetResponses(
 		mockllm.CreateMultiToolCallResponse([]mockllm.ToolCallSpec{
-			{Name: "write_file", ArgsJSON: `{"filepath":"/tmp/a.txt","content":"aa"}`},
-			{Name: "write_file", ArgsJSON: `{"filepath":"/tmp/b.txt","content":"bb"}`},
+			{Name: "write", ArgsJSON: `{"filepath":"/tmp/a.txt","content":"aa"}`},
+			{Name: "write", ArgsJSON: `{"filepath":"/tmp/b.txt","content":"bb"}`},
 		}),
 		mockllm.CreateTextResponse("部分操作完成"),
 	)
@@ -378,12 +378,12 @@ func (s *ReactAgentInterruptSuite) TestConfirm_不同工具选择性拦截() {
 	readTool := newTrackedReadFileTool(&readInvokeCount)
 	writeTool := newTrackedWriteFileTool(&writeInvokeCount)
 
-	rail := interrupt.NewConfirmInterruptRail(interrupt.WithConfirmToolNames("write_file"))
+	rail := interrupt.NewConfirmInterruptRail(interrupt.WithConfirmToolNames("write"))
 
 	s.MockLLM.SetResponses(
 		mockllm.CreateMultiToolCallResponse([]mockllm.ToolCallSpec{
-			{Name: "read_file", ArgsJSON: `{"filepath":"/tmp/input.txt"}`},
-			{Name: "write_file", ArgsJSON: `{"filepath":"/tmp/output.txt","content":"output"}`},
+			{Name: "read", ArgsJSON: `{"filepath":"/tmp/input.txt"}`},
+			{Name: "write", ArgsJSON: `{"filepath":"/tmp/output.txt","content":"output"}`},
 		}),
 		mockllm.CreateTextResponse("操作完成"),
 	)
@@ -429,10 +429,10 @@ func (s *ReactAgentInterruptSuite) TestConfirm_AutoConfirm跳过确认() {
 	var writeInvokeCount atomic.Int32
 	writeTool := newTrackedWriteFileTool(&writeInvokeCount)
 
-	rail := interrupt.NewConfirmInterruptRail(interrupt.WithConfirmToolNames("write_file"))
+	rail := interrupt.NewConfirmInterruptRail(interrupt.WithConfirmToolNames("write"))
 
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("write_file", `{"filepath":"/tmp/test.txt","content":"hello"}`),
+		mockllm.CreateToolCallResponse("write", `{"filepath":"/tmp/test.txt","content":"hello"}`),
 		mockllm.CreateTextResponse("文件已写入"),
 	)
 
@@ -448,7 +448,7 @@ func (s *ReactAgentInterruptSuite) TestConfirm_AutoConfirm跳过确认() {
 
 	// 设置 AutoConfirm（对齐 Python session.state["__interrupt_auto_confirm__"]）
 	sess.UpdateState(map[string]any{
-		saschema.InterruptAutoConfirmKey: map[string]any{"write_file": true},
+		saschema.InterruptAutoConfirmKey: map[string]any{"write": true},
 	})
 
 	// AutoConfirm 下 Invoke 应正常完成，不触发中断
@@ -468,11 +468,11 @@ func (s *ReactAgentInterruptSuite) TestConfirm_AutoConfirm跳过确认() {
 
 // newTrackedWriteFileTool 创建带 invoke_count 追踪的 write_file 工具。
 func newTrackedWriteFileTool(invokeCount *atomic.Int32) tool.Tool {
-	tc := tool.NewToolCardWithID("write_file", "write_file", "写入文件", nil, nil)
+	tc := tool.NewToolCardWithID("write", "write", "写入文件", nil, nil)
 	t, _ := tool.NewMapFunction(tc,
 		func(_ context.Context, _ map[string]any) (map[string]any, error) {
 			invokeCount.Add(1)
-			return map[string]any{"status": "ok", "tool": "write_file"}, nil
+			return map[string]any{"status": "ok", "tool": "write"}, nil
 		}, nil,
 	)
 	return t
@@ -480,11 +480,11 @@ func newTrackedWriteFileTool(invokeCount *atomic.Int32) tool.Tool {
 
 // newTrackedReadFileTool 创建带 invoke_count 追踪的 read_file 工具。
 func newTrackedReadFileTool(invokeCount *atomic.Int32) tool.Tool {
-	tc := tool.NewToolCardWithID("read_file", "read_file", "读取文件", nil, nil)
+	tc := tool.NewToolCardWithID("read", "read", "读取文件", nil, nil)
 	t, _ := tool.NewMapFunction(tc,
 		func(_ context.Context, _ map[string]any) (map[string]any, error) {
 			invokeCount.Add(1)
-			return map[string]any{"status": "ok", "tool": "read_file", "content": "file content"}, nil
+			return map[string]any{"status": "ok", "tool": "read", "content": "file content"}, nil
 		}, nil,
 	)
 	return t

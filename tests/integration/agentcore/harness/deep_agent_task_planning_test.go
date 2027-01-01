@@ -58,7 +58,7 @@ func (s *DeepAgentTaskPlanningE2ESuite) TestDeepAgent_TaskPlanning_联合E2E() {
 
 	// 使用真实 MockLLM 触发 BeforeModelCall 回调
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("read_file", `{"path": "/tmp/plan.txt"}`),
+		mockllm.CreateToolCallResponse("read", `{"path": "/tmp/plan.txt"}`),
 		mockllm.CreateTextResponse("任务规划完成"),
 	)
 
@@ -118,8 +118,8 @@ func (s *DeepAgentTaskPlanningE2ESuite) TestDeepAgent_TaskPlanning_ProgressRemin
 
 	// 多轮工具调用触发 progress reminder
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("read_file", `{"path": "/tmp/a.txt"}`),
-		mockllm.CreateToolCallResponse("write_file", `{"path": "/tmp/b.txt", "content": "data"}`),
+		mockllm.CreateToolCallResponse("read", `{"path": "/tmp/a.txt"}`),
+		mockllm.CreateToolCallResponse("write", `{"path": "/tmp/b.txt", "content": "data"}`),
 		mockllm.CreateTextResponse("任务完成"),
 	)
 

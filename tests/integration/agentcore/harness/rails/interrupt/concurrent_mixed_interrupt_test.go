@@ -46,13 +46,13 @@ func (s *ConcurrentMixedInterruptSuite) TestConcurrent_三个并发工具全部�
 	var writeInvokeCount atomic.Int32
 	writeTool := newConcurrentWriteFileTool(&writeInvokeCount)
 
-	rail := interrupt.NewConfirmInterruptRail(interrupt.WithConfirmToolNames("write_file"))
+	rail := interrupt.NewConfirmInterruptRail(interrupt.WithConfirmToolNames("write"))
 
 	s.MockLLM.SetResponses(
 		mockllm.CreateMultiToolCallResponse([]mockllm.ToolCallSpec{
-			{Name: "write_file", ArgsJSON: `{"filepath":"/tmp/a.txt","content":"aa"}`},
-			{Name: "write_file", ArgsJSON: `{"filepath":"/tmp/b.txt","content":"bb"}`},
-			{Name: "write_file", ArgsJSON: `{"filepath":"/tmp/c.txt","content":"cc"}`},
+			{Name: "write", ArgsJSON: `{"filepath":"/tmp/a.txt","content":"aa"}`},
+			{Name: "write", ArgsJSON: `{"filepath":"/tmp/b.txt","content":"bb"}`},
+			{Name: "write", ArgsJSON: `{"filepath":"/tmp/c.txt","content":"cc"}`},
 		}),
 		mockllm.CreateTextResponse("三个文件已写入"),
 	)
@@ -104,13 +104,13 @@ func (s *ConcurrentMixedInterruptSuite) TestConcurrent_三个并发工具部分�
 	var writeInvokeCount atomic.Int32
 	writeTool := newConcurrentWriteFileTool(&writeInvokeCount)
 
-	rail := interrupt.NewConfirmInterruptRail(interrupt.WithConfirmToolNames("write_file"))
+	rail := interrupt.NewConfirmInterruptRail(interrupt.WithConfirmToolNames("write"))
 
 	s.MockLLM.SetResponses(
 		mockllm.CreateMultiToolCallResponse([]mockllm.ToolCallSpec{
-			{Name: "write_file", ArgsJSON: `{"filepath":"/tmp/a.txt","content":"aa"}`},
-			{Name: "write_file", ArgsJSON: `{"filepath":"/tmp/b.txt","content":"bb"}`},
-			{Name: "write_file", ArgsJSON: `{"filepath":"/tmp/c.txt","content":"cc"}`},
+			{Name: "write", ArgsJSON: `{"filepath":"/tmp/a.txt","content":"aa"}`},
+			{Name: "write", ArgsJSON: `{"filepath":"/tmp/b.txt","content":"bb"}`},
+			{Name: "write", ArgsJSON: `{"filepath":"/tmp/c.txt","content":"cc"}`},
 		}),
 		mockllm.CreateTextResponse("部分操作完成"),
 	)
@@ -162,13 +162,13 @@ func (s *ConcurrentMixedInterruptSuite) TestConcurrent_三并发混合读写() {
 	readTool := newConcurrentReadFileTool(&readInvokeCount)
 	writeTool := newConcurrentWriteFileTool(&writeInvokeCount)
 
-	rail := interrupt.NewConfirmInterruptRail(interrupt.WithConfirmToolNames("write_file"))
+	rail := interrupt.NewConfirmInterruptRail(interrupt.WithConfirmToolNames("write"))
 
 	s.MockLLM.SetResponses(
 		mockllm.CreateMultiToolCallResponse([]mockllm.ToolCallSpec{
-			{Name: "read_file", ArgsJSON: `{"filepath":"/tmp/input.txt"}`},
-			{Name: "write_file", ArgsJSON: `{"filepath":"/tmp/a.txt","content":"aa"}`},
-			{Name: "write_file", ArgsJSON: `{"filepath":"/tmp/b.txt","content":"bb"}`},
+			{Name: "read", ArgsJSON: `{"filepath":"/tmp/input.txt"}`},
+			{Name: "write", ArgsJSON: `{"filepath":"/tmp/a.txt","content":"aa"}`},
+			{Name: "write", ArgsJSON: `{"filepath":"/tmp/b.txt","content":"bb"}`},
 		}),
 		mockllm.CreateTextResponse("操作完成"),
 	)
@@ -219,14 +219,14 @@ func (s *ConcurrentMixedInterruptSuite) TestConcurrent_四并发混合选择性�
 	readTool := newConcurrentReadFileTool(&readInvokeCount)
 	writeTool := newConcurrentWriteFileTool(&writeInvokeCount)
 
-	rail := interrupt.NewConfirmInterruptRail(interrupt.WithConfirmToolNames("write_file"))
+	rail := interrupt.NewConfirmInterruptRail(interrupt.WithConfirmToolNames("write"))
 
 	s.MockLLM.SetResponses(
 		mockllm.CreateMultiToolCallResponse([]mockllm.ToolCallSpec{
-			{Name: "read_file", ArgsJSON: `{"filepath":"/tmp/a.txt"}`},
-			{Name: "read_file", ArgsJSON: `{"filepath":"/tmp/b.txt"}`},
-			{Name: "write_file", ArgsJSON: `{"filepath":"/tmp/out1.txt","content":"out1"}`},
-			{Name: "write_file", ArgsJSON: `{"filepath":"/tmp/out2.txt","content":"out2"}`},
+			{Name: "read", ArgsJSON: `{"filepath":"/tmp/a.txt"}`},
+			{Name: "read", ArgsJSON: `{"filepath":"/tmp/b.txt"}`},
+			{Name: "write", ArgsJSON: `{"filepath":"/tmp/out1.txt","content":"out1"}`},
+			{Name: "write", ArgsJSON: `{"filepath":"/tmp/out2.txt","content":"out2"}`},
 		}),
 		mockllm.CreateTextResponse("操作完成"),
 	)
@@ -274,14 +274,14 @@ func (s *ConcurrentMixedInterruptSuite) TestConcurrent_拒绝后不影响后续I
 	var writeInvokeCount atomic.Int32
 	writeTool := newConcurrentWriteFileTool(&writeInvokeCount)
 
-	rail := interrupt.NewConfirmInterruptRail(interrupt.WithConfirmToolNames("write_file"))
+	rail := interrupt.NewConfirmInterruptRail(interrupt.WithConfirmToolNames("write"))
 
 	// 第一轮：1 个 write_file 被拒绝
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("write_file", `{"filepath":"/tmp/denied.txt","content":"no"}`),
+		mockllm.CreateToolCallResponse("write", `{"filepath":"/tmp/denied.txt","content":"no"}`),
 		mockllm.CreateTextResponse("操作被拒绝"),
 		// 第二轮：1 个 write_file 被确认
-		mockllm.CreateToolCallResponse("write_file", `{"filepath":"/tmp/approved.txt","content":"yes"}`),
+		mockllm.CreateToolCallResponse("write", `{"filepath":"/tmp/approved.txt","content":"yes"}`),
 		mockllm.CreateTextResponse("文件已写入"),
 	)
 
@@ -335,13 +335,13 @@ func (s *ConcurrentMixedInterruptSuite) TestConcurrent_确认带AutoConfirm存�
 	var writeInvokeCount atomic.Int32
 	writeTool := newConcurrentWriteFileTool(&writeInvokeCount)
 
-	rail := interrupt.NewConfirmInterruptRail(interrupt.WithConfirmToolNames("write_file"))
+	rail := interrupt.NewConfirmInterruptRail(interrupt.WithConfirmToolNames("write"))
 
 	// 第一轮和第二轮各一个 write_file
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("write_file", `{"filepath":"/tmp/first.txt","content":"first"}`),
+		mockllm.CreateToolCallResponse("write", `{"filepath":"/tmp/first.txt","content":"first"}`),
 		mockllm.CreateTextResponse("第一次写入完成"),
-		mockllm.CreateToolCallResponse("write_file", `{"filepath":"/tmp/second.txt","content":"second"}`),
+		mockllm.CreateToolCallResponse("write", `{"filepath":"/tmp/second.txt","content":"second"}`),
 		mockllm.CreateTextResponse("第二次写入完成"),
 	)
 
@@ -376,7 +376,7 @@ func (s *ConcurrentMixedInterruptSuite) TestConcurrent_确认带AutoConfirm存�
 	s.Require().NotNil(autoConfirmVal, "auto_confirm 配置不应为 nil")
 	autoConfirmMap, ok := autoConfirmVal.(map[string]any)
 	s.Require().True(ok, "auto_confirm 应为 map[string]any 类型")
-	s.True(autoConfirmMap["write_file"].(bool), "write_file auto_confirm 应为 true")
+	s.True(autoConfirmMap["write"].(bool), "write_file auto_confirm 应为 true")
 
 	// 第二轮：auto_confirm 生效，不再触发中断
 	result, err = agent.Invoke(ctx, map[string]any{"query": "再次写入文件"},
@@ -395,11 +395,11 @@ func (s *ConcurrentMixedInterruptSuite) TestConcurrent_确认带AutoConfirm存�
 
 // newConcurrentWriteFileTool 创建带 invoke_count 追踪的 write_file 工具。
 func newConcurrentWriteFileTool(invokeCount *atomic.Int32) tool.Tool {
-	tc := tool.NewToolCardWithID("write_file", "write_file", "写入文件", nil, nil)
+	tc := tool.NewToolCardWithID("write", "write", "写入文件", nil, nil)
 	t, _ := tool.NewMapFunction(tc,
 		func(_ context.Context, _ map[string]any) (map[string]any, error) {
 			invokeCount.Add(1)
-			return map[string]any{"status": "ok", "tool": "write_file"}, nil
+			return map[string]any{"status": "ok", "tool": "write"}, nil
 		}, nil,
 	)
 	return t
@@ -407,11 +407,11 @@ func newConcurrentWriteFileTool(invokeCount *atomic.Int32) tool.Tool {
 
 // newConcurrentReadFileTool 创建带 invoke_count 追踪的 read_file 工具。
 func newConcurrentReadFileTool(invokeCount *atomic.Int32) tool.Tool {
-	tc := tool.NewToolCardWithID("read_file", "read_file", "读取文件", nil, nil)
+	tc := tool.NewToolCardWithID("read", "read", "读取文件", nil, nil)
 	t, _ := tool.NewMapFunction(tc,
 		func(_ context.Context, _ map[string]any) (map[string]any, error) {
 			invokeCount.Add(1)
-			return map[string]any{"status": "ok", "tool": "read_file", "content": "file content"}, nil
+			return map[string]any{"status": "ok", "tool": "read", "content": "file content"}, nil
 		}, nil,
 	)
 	return t

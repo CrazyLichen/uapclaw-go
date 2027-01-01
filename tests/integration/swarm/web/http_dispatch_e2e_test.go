@@ -27,6 +27,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/workspace"
 	modelclients "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
 	swarmtools "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/tools"
+	team "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/team"
 	verifieddownloadassets "github.com/uapclaw/uapclaw-go/internal/swarm/common/verified_download_assets"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/gateway"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/gateway/routing"
@@ -137,8 +138,12 @@ models:
 	s.waitGatewayReady()
 }
 
-// TearDownSuite 还原 cwd 与环境变量。
+// TearDownSuite 还原 cwd 与环境变量，并释放团队观测 demand。
+// 团队会话会经 SyncTeamObservability 获取 "team" 观测 demand；不释放会让
+// 共享 provider 常驻（activeRuntimes["team"] 残留），后续套件 AcquireObservability
+// 拿到 existed=true → 自己的 exporter 配置不生效（TrajectoryPipeline/OTLP 实证）。
 func (s *HTTPDispatchE2ESuite) TearDownSuite() {
+	team.ShutdownTeamObservability()
 	_ = os.Chdir(s.origWd)
 	s.restoreEnv()
 }

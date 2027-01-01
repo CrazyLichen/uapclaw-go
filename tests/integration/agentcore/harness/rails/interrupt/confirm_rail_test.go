@@ -34,7 +34,7 @@ func TestConfirmInterruptRailSuite(t *testing.T) {
 // TestConfirmInterruptRail_初始化成功 测试 ConfirmInterruptRail 可成功创建和初始化。
 // 对齐 Python: test_hitl_tool_permission_interrupt_read_file_ask（初始化部分）
 func (s *ConfirmInterruptRailSuite) TestConfirmInterruptRail_初始化成功() {
-	rail := interrupt.NewConfirmInterruptRail(interrupt.WithConfirmToolNames("write_file", "delete_file"))
+	rail := interrupt.NewConfirmInterruptRail(interrupt.WithConfirmToolNames("write", "delete_file"))
 	s.Require().NotNil(rail)
 
 	// 创建带 Rail 的 DeepAgent
@@ -53,7 +53,7 @@ func (s *ConfirmInterruptRailSuite) TestConfirmInterruptRail_初始化成功() {
 // 注意：完整的中断/恢复流程依赖 HITL Session.Interact() 机制，
 // 此测试仅验证 Rail 注册和 Agent 创建成功。
 func (s *ConfirmInterruptRailSuite) TestConfirmInterruptRail_拦截未授权工具() {
-	rail := interrupt.NewConfirmInterruptRail(interrupt.WithConfirmToolNames("write_file"))
+	rail := interrupt.NewConfirmInterruptRail(interrupt.WithConfirmToolNames("write"))
 
 	s.MockLLM.SetResponses(
 		mockllm.CreateTextResponse("确认后继续"),
@@ -78,7 +78,7 @@ func (s *ConfirmInterruptRailSuite) TestConfirmInterruptRail_拦截未授权工�
 
 // newConfirmWriteFileTool 创建模拟 write_file 工具（ConfirmInterrupt 测试用）。
 func newConfirmWriteFileTool() tool.Tool {
-	tc := tool.NewToolCardWithID("write_file", "write_file", "写入文件", nil, nil)
+	tc := tool.NewToolCardWithID("write", "write", "写入文件", nil, nil)
 	t, _ := tool.NewMapFunction(tc,
 		func(_ context.Context, _ map[string]any) (map[string]any, error) {
 			return map[string]any{"status": "written"}, nil
@@ -94,10 +94,10 @@ func newConfirmWriteFileTool() tool.Tool {
 // 此测试通过 AutoConfirm 验证：对注册的 write_file 设置 auto_confirm=true
 // 使其放行（证明 write_file 在拦截列表中且决策逻辑正确工作）。
 func (s *ConfirmInterruptRailSuite) TestConfirmInterrupt_多工具选择性拦截() {
-	rail := interrupt.NewConfirmInterruptRail(interrupt.WithConfirmToolNames("write_file", "delete_file"))
+	rail := interrupt.NewConfirmInterruptRail(interrupt.WithConfirmToolNames("write", "delete_file"))
 
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("write_file", `{"path":"/tmp/test.txt","content":"hello"}`),
+		mockllm.CreateToolCallResponse("write", `{"path":"/tmp/test.txt","content":"hello"}`),
 		mockllm.CreateTextResponse("写入完成"),
 	)
 
@@ -114,7 +114,7 @@ func (s *ConfirmInterruptRailSuite) TestConfirmInterrupt_多工具选择性拦�
 	sess := s.NewTestSession("confirm-selective")
 	sess.PreRun(s.Ctx)
 	sess.UpdateState(map[string]any{
-		saschema.InterruptAutoConfirmKey: map[string]any{"write_file": true},
+		saschema.InterruptAutoConfirmKey: map[string]any{"write": true},
 	})
 
 	result, err := agent.Invoke(s.Ctx, map[string]any{"query": "写入文件"},
@@ -129,10 +129,10 @@ func (s *ConfirmInterruptRailSuite) TestConfirmInterrupt_多工具选择性拦�
 // 对齐 Python: test_confirm_interrupt_rail（auto_confirm）——
 // Python 通过 session.state["__interrupt_auto_confirm__"] 设置后工具直接放行。
 func (s *ConfirmInterruptRailSuite) TestConfirmInterrupt_AutoConfirm跳过确认() {
-	rail := interrupt.NewConfirmInterruptRail(interrupt.WithConfirmToolNames("write_file"))
+	rail := interrupt.NewConfirmInterruptRail(interrupt.WithConfirmToolNames("write"))
 
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("write_file", `{"path":"/tmp/test.txt","content":"hello"}`),
+		mockllm.CreateToolCallResponse("write", `{"path":"/tmp/test.txt","content":"hello"}`),
 		mockllm.CreateTextResponse("写入完成"),
 	)
 
@@ -148,7 +148,7 @@ func (s *ConfirmInterruptRailSuite) TestConfirmInterrupt_AutoConfirm跳过确认
 	sess := s.NewTestSession("confirm-auto")
 	sess.PreRun(s.Ctx)
 	sess.UpdateState(map[string]any{
-		saschema.InterruptAutoConfirmKey: map[string]any{"write_file": true},
+		saschema.InterruptAutoConfirmKey: map[string]any{"write": true},
 	})
 
 	// AutoConfirm 下 Invoke 应正常完成，不触发中断
@@ -167,7 +167,7 @@ func (s *ConfirmInterruptRailSuite) TestConfirmInterrupt_未注册工具放行()
 	rail := interrupt.NewConfirmInterruptRail(interrupt.WithConfirmToolNames("delete_file")) // 只拦截 delete_file
 
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("read_file", `{"path":"/tmp/test.txt"}`),
+		mockllm.CreateToolCallResponse("read", `{"path":"/tmp/test.txt"}`),
 		mockllm.CreateTextResponse("读取完成"),
 	)
 
@@ -187,7 +187,7 @@ func (s *ConfirmInterruptRailSuite) TestConfirmInterrupt_未注册工具放行()
 
 // newConfirmReadFileTool 创建模拟 read_file 工具（ConfirmInterrupt 测试用）。
 func newConfirmReadFileTool() tool.Tool {
-	tc := tool.NewToolCardWithID("read_file", "read_file", "读取文件", nil, nil)
+	tc := tool.NewToolCardWithID("read", "read", "读取文件", nil, nil)
 	t, _ := tool.NewMapFunction(tc,
 		func(_ context.Context, _ map[string]any) (map[string]any, error) {
 			return map[string]any{"status": "read", "content": "hello"}, nil

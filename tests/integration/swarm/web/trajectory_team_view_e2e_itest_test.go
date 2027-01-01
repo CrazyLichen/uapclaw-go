@@ -84,6 +84,7 @@ func (s *TrajectoryTeamViewE2ESuite) SetupSuite() {
 func (s *TrajectoryTeamViewE2ESuite) TearDownSuite() {
 	off := config.LoadTrajectoryStoreSettings(nil)
 	harnessobs.SyncTrajectoryRuntime(&off, nil, "agent")
+	harnessobs.ShutdownAgentObservability()
 	harnessobs.ReleaseObservability()
 	s.HTTPDispatchE2ESuite.TearDownSuite()
 }
@@ -256,13 +257,13 @@ func (s *TrajectoryTeamViewE2ESuite) TestD_团队泳道归属契约() {
 	s.MockLLM.ResetCalls()
 	s.MockLLM.SetResponses(
 		// leader 首轮：build_team 注册团队 → spawn 成员 → 指派消息 → 收尾
-		mockllm.CreateToolCallResponse("team.build_team",
+		mockllm.CreateToolCallResponse("build_team",
 			`{"display_name":"泳道契约团队","leader_display_name":"队长","leader_desc":"负责协调","team_desc":"22.9 泳道契约测试"}`),
-		mockllm.CreateToolCallResponse("team.spawn_teammate", `{"member_name":"teammate-lane","display_name":"泳道成员","desc":"泳道契约测试成员"}`),
-		mockllm.CreateToolCallResponse("team.send_message", `{"to":"teammate-lane","content":"请汇报你的工具清单"}`),
+		mockllm.CreateToolCallResponse("spawn_teammate", `{"member_name":"teammate-lane","display_name":"泳道成员","desc":"泳道契约测试成员"}`),
+		mockllm.CreateToolCallResponse("send_message", `{"to":"teammate-lane","content":"请汇报你的工具清单"}`),
 		mockllm.CreateTextResponse("leader 收尾"),
 		// 成员侧轮次：回消息给 leader，再收尾
-		mockllm.CreateToolCallResponse("team.send_message", `{"to":"team_leader","content":"我的工具清单是：spawn_member, send_message"}`),
+		mockllm.CreateToolCallResponse("send_message", `{"to":"team_leader","content":"我的工具清单是：spawn_member, send_message"}`),
 		mockllm.CreateTextResponse("成员回复完成"),
 	)
 

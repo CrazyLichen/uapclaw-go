@@ -91,7 +91,7 @@ func (s *DeepAgentStreamE2ESuite) TestStream_单轮工具调用() {
 	ctx := s.Ctx
 
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("read_file", `{"path": "/tmp/stream_test.txt"}`),
+		mockllm.CreateToolCallResponse("read", `{"path": "/tmp/stream_test.txt"}`),
 		mockllm.CreateTextResponse("流式工具调用完成"),
 	)
 
@@ -344,7 +344,7 @@ func (s *DeepAgentStreamE2ESuite) TestStream_工具结果事件为JSON文本() {
 	ctx := s.Ctx
 
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("read_file", `{"path": "note.txt"}`),
+		mockllm.CreateToolCallResponse("read", `{"path": "note.txt"}`),
 		mockllm.CreateTextResponse("完成"),
 	)
 

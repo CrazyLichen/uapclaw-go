@@ -240,13 +240,16 @@ func hostTestService(t *testing.T) *corediag.DiagnosisService {
 	)
 }
 
-// hostWaitFinish 轮询记录终态
+// hostWaitFinish 轮询记录终态并等运行槽位释放（Python _wait_finished 双条件）：
+// 终态落盘先于槽位释放（finish 里 persist→sendStatus→delete(s.running)），
+// 只等记录非 running 就会在收尾窗口返回，后续 delete 命中 409 DIAGNOSIS_RUNNING。
 func hostWaitFinish(t *testing.T, service *corediag.DiagnosisService, sessionID string, diagnosisID string) {
 	t.Helper()
 	start := time.Now()
 	for time.Since(start) < 3*time.Second {
 		record, err := service.GetRecord(sessionID, diagnosisID)
-		if err == nil && record != nil && record.Status != corediag.DiagnosisStatusRunning {
+		if err == nil && record != nil && record.Status != corediag.DiagnosisStatusRunning &&
+			!service.HasRunningDiagnosis(sessionID) {
 			return
 		}
 		time.Sleep(5 * time.Millisecond)

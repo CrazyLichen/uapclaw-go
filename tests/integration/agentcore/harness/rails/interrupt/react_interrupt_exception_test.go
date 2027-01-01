@@ -50,10 +50,10 @@ func (s *ReactAgentInterruptExceptionSuite) TestInterrupt_工具执行错误后�
 	var writeInvokeCount atomic.Int32
 	writeTool := newTrackedWriteFileTool(&writeInvokeCount)
 
-	rail := interrupt.NewConfirmInterruptRail(interrupt.WithConfirmToolNames("write_file"))
+	rail := interrupt.NewConfirmInterruptRail(interrupt.WithConfirmToolNames("write"))
 
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("write_file", `{"filepath":"/tmp/test.txt","content":"hello"}`),
+		mockllm.CreateToolCallResponse("write", `{"filepath":"/tmp/test.txt","content":"hello"}`),
 		mockllm.CreateTextResponse("文件已写入"),
 	)
 
@@ -105,11 +105,11 @@ func (s *ReactAgentInterruptExceptionSuite) TestInterrupt_连续中断后恢复(
 	var writeInvokeCount atomic.Int32
 	writeTool := newTrackedWriteFileTool(&writeInvokeCount)
 
-	rail := interrupt.NewConfirmInterruptRail(interrupt.WithConfirmToolNames("write_file"))
+	rail := interrupt.NewConfirmInterruptRail(interrupt.WithConfirmToolNames("write"))
 
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("write_file", `{"filepath":"/tmp/a.txt","content":"first"}`),
-		mockllm.CreateToolCallResponse("write_file", `{"filepath":"/tmp/b.txt","content":"second"}`),
+		mockllm.CreateToolCallResponse("write", `{"filepath":"/tmp/a.txt","content":"first"}`),
+		mockllm.CreateToolCallResponse("write", `{"filepath":"/tmp/b.txt","content":"second"}`),
 		mockllm.CreateTextResponse("全部文件已写入"),
 	)
 
@@ -172,10 +172,10 @@ func (s *ReactAgentInterruptExceptionSuite) TestInterrupt_中断后流式恢复(
 	var writeInvokeCount atomic.Int32
 	writeTool := newTrackedWriteFileTool(&writeInvokeCount)
 
-	rail := interrupt.NewConfirmInterruptRail(interrupt.WithConfirmToolNames("write_file"))
+	rail := interrupt.NewConfirmInterruptRail(interrupt.WithConfirmToolNames("write"))
 
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("write_file", `{"filepath":"/tmp/stream.txt","content":"streaming"}`),
+		mockllm.CreateToolCallResponse("write", `{"filepath":"/tmp/stream.txt","content":"streaming"}`),
 		mockllm.CreateTextResponse("文件已写入"),
 	)
 

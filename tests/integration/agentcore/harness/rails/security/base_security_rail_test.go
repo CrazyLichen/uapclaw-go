@@ -44,7 +44,7 @@ func (s *BaseSecurityRailSuite) TestSecurityReject_修改工具结果() {
 	rejectRail := newRejectToolResultRail("secret")
 
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("read_file", `{"filepath":"/tmp/test.txt"}`),
+		mockllm.CreateToolCallResponse("read", `{"filepath":"/tmp/test.txt"}`),
 		mockllm.CreateTextResponse("结果已审查"),
 	)
 
@@ -85,7 +85,7 @@ func (s *BaseSecurityRailSuite) TestSecurityAllow_原样传递工具结果() {
 	rejectRail := newRejectToolResultRail("secret")
 
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("read_file", `{"filepath":"/tmp/test.txt"}`),
+		mockllm.CreateToolCallResponse("read", `{"filepath":"/tmp/test.txt"}`),
 		mockllm.CreateTextResponse("safe content"),
 	)
 
@@ -124,7 +124,7 @@ func (s *BaseSecurityRailSuite) TestMultiEventRail_记录所有订阅事件() {
 	multiRail := newMultiEventRecordingRail()
 
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("read_file", `{"filepath":"/tmp/test.txt"}`),
+		mockllm.CreateToolCallResponse("read", `{"filepath":"/tmp/test.txt"}`),
 		mockllm.CreateTextResponse("完成"),
 	)
 
@@ -163,7 +163,7 @@ func (s *BaseSecurityRailSuite) TestPriorityOrdering_高优先级先执行() {
 	lowRail := newPriorityRecordingRail("low_priority", 10, &orderList, &mu)
 
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("read_file", `{"filepath":"/tmp/test.txt"}`),
+		mockllm.CreateToolCallResponse("read", `{"filepath":"/tmp/test.txt"}`),
 		mockllm.CreateTextResponse("完成"),
 	)
 
@@ -202,7 +202,7 @@ func (s *BaseSecurityRailSuite) TestSecurityInterrupt_BEFORE_TOOL_CALL() {
 	interruptRail := newInterruptBeforeToolCallRail()
 
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("read_file", `{"filepath":"/tmp/test.txt"}`),
+		mockllm.CreateToolCallResponse("read", `{"filepath":"/tmp/test.txt"}`),
 		mockllm.CreateTextResponse("完成"),
 	)
 
@@ -235,7 +235,7 @@ func (s *BaseSecurityRailSuite) TestReject_同时修改ToolResult和ToolMsg() {
 	strictRail := newStrictRejectRail("secret")
 
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("read_file", `{"filepath":"/tmp/test.txt"}`),
+		mockllm.CreateToolCallResponse("read", `{"filepath":"/tmp/test.txt"}`),
 		mockllm.CreateTextResponse("结果已审查"),
 	)
 
@@ -275,7 +275,7 @@ func (s *BaseSecurityRailSuite) TestCustomPattern_不匹配时Allow() {
 	rejectRail := newRejectToolResultRail("blocked_pattern")
 
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("read_file", `{"filepath":"/tmp/test.txt"}`),
+		mockllm.CreateToolCallResponse("read", `{"filepath":"/tmp/test.txt"}`),
 		mockllm.CreateTextResponse("完成"),
 	)
 
@@ -324,7 +324,7 @@ func newSecretReadTool(content string) *secretReadTool {
 	t := &secretReadTool{
 		content: content,
 	}
-	tc := tool.NewToolCardWithID("read_file", "read_file", "读取文件", nil, nil)
+	tc := tool.NewToolCardWithID("read", "read", "读取文件", nil, nil)
 	toolInst, _ := tool.NewMapFunction(tc,
 		func(ctx context.Context, inputs map[string]any) (map[string]any, error) {
 			t.mu.Lock()

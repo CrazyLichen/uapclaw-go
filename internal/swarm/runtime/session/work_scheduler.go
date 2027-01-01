@@ -25,6 +25,9 @@ type queuedWork struct {
 	handle *SessionExecutionHandle
 	// operation 待执行的闭包（接收调度器建的 ctx）
 	operation func(context.Context) (any, error)
+	// parentCtx 提交方 ctx 的值载体（仅继承 Value，不继承取消——对齐 Python
+	// asyncio 任务创建时复制 contextvars 的语义；取消只走显式 CancelExecution）
+	parentCtx context.Context
 	// result 结果通道（等价 asyncio.Future）
 	result chan workResult
 	// resultOnce 保证结果只投递一次
@@ -170,9 +173,14 @@ func (s *SessionWorkScheduler) SubmitAndWait(
 	h *SessionExecutionHandle,
 	operation func(context.Context) (any, error),
 ) (any, error) {
+	// parentCtx 取值：仅继承提交方 ctx 的 Value（span 等），不继承取消。
+	// Python asyncio 任务创建时复制 contextvars（ContextVar 值随任务走，
+	// 任务取消独立），Go 以 WithoutCancel 表达同一语义。
+	parentCtx := context.WithoutCancel(ctx)
 	item := &queuedWork{
 		handle:    h,
 		operation: operation,
+		parentCtx: parentCtx,
 		result:    make(chan workResult, 1),
 	}
 
@@ -447,7 +455,11 @@ func (s *SessionWorkScheduler) process(sessionID string, ln *lane) {
 		}
 		done := make(chan struct{})
 		ln.currentTask = done
-		opCtx, cancel := context.WithCancel(context.Background())
+		baseCtx := item.parentCtx
+		if baseCtx == nil {
+			baseCtx = context.Background()
+		}
+		opCtx, cancel := context.WithCancel(baseCtx)
 		item.handle.Cancel = cancel
 		s.mu.Unlock()
 

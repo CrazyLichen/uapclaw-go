@@ -92,7 +92,7 @@ func (s *SkillEvolutionTriggerSuite) TestAfterInvoke触发异步演化并落盘(
 	answer := ""
 	var runErr error
 	defer func() { obssetup.CloseAgentRunSpan(rootSpan, "skill-evo-trigger", &answer, runErr, "", "") }()
-	_, err := agent.Invoke(runCtx, map[string]any{"query": "用 data-processor 处理数据"})
+	_, err := agent.Invoke(runCtx, map[string]any{"query": "用 data-processor 处理数据", "conversation_id": "evo-trigger-session"})
 	runErr = err
 	s.Require().NoError(err, "Invoke 不应返回错误")
 
@@ -131,7 +131,7 @@ func (s *SkillEvolutionTriggerSuite) TestAutoScan关闭不触发演化() {
 		mockllm.CreateTextResponse("已处理完成"),
 	)
 
-	_, err := agent.Invoke(ctx, map[string]any{"query": "用 data-processor 处理数据"})
+	_, err := agent.Invoke(ctx, map[string]any{"query": "用 data-processor 处理数据", "conversation_id": "evo-trigger-session"})
 	s.Require().NoError(err)
 
 	timeout := 5 * time.Second

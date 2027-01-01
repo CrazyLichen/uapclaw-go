@@ -431,6 +431,37 @@ func TestService_Shutdown_标记Interrupted(t *testing.T) {
 	}
 }
 
+// TestService_Finish_轮询读与finish并发 finishing 标志读写竞态回归（CI -race 实测：
+// load 读 running.finishing 与 finish 置 state.finishing=true 并发，诊断单元测试包红）。
+// 让 GetRecord 轮询与 finish 收尾重叠，-race 下必须零告警。
+func TestService_Finish_轮询读与finish并发(t *testing.T) {
+	release := make(chan struct{})
+	subjects := []map[string]any{{"subject_id": "sub1", "kind": "team_member"}}
+	service, _ := newTestService(t, &manualEngine{onRun: func(ctx context.Context) { <-release }}, subjects, singleRecordPages("sub1", 0, 100))
+	record, err := service.Start(context.Background(), "sess-team", fullRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				_, _ = service.GetRecord("sess-team", record.DiagnosisID)
+			}
+		}
+	}()
+	time.Sleep(2 * time.Millisecond)
+	close(release)
+	waitForFinish(t, service, "sess-team")
+	close(stop)
+	<-done
+}
+
 // TestService_Prepare_快照读失败上抛 读失败转 INTERNAL_ERROR 500（service.py:430-432）
 func TestService_Prepare_快照读失败上抛(t *testing.T) {
 	store := NewDiagnosisStore(fixedDir(t))

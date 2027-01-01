@@ -160,19 +160,20 @@ func (s *TodoPanelSuite) runAndCollectTodos(d *adapter.DeepAdapter, requestID, q
 		seen = true
 		raw, exists := chunk.Payload["todos"]
 		s.Require().True(exists, "todo.updated 必须带 todos 键")
-		// ParseStreamChunk 经 ExtractMapSliceFromPayload 统一产出 []map[string]any
-		//（JSON 反序列化形态 []any 同样接受）——见 stream_utils.go 2026-11-03 修复。
+		// 生产端统一输出 []map[string]any（及 T-26 单一归一边界），兼容 []any 形态的 JSON 反序列化
+		var list []any
 		switch typed := raw.(type) {
 		case []map[string]any:
-			todos = make([]any, 0, len(typed))
+			list = make([]any, 0, len(typed))
 			for _, item := range typed {
-				todos = append(todos, item)
+				list = append(list, item)
 			}
 		case []any:
-			todos = typed
+			list = typed
 		default:
 			s.Require().Failf("todos 应为 []map[string]any 或 []any", "实际 %T", raw)
 		}
+		todos = list
 	}
 	s.Require().True(seen, "工具调用后必须发出 todo.updated 事件，实际事件序列: %v", seenTypes)
 	return todos, toolResult

@@ -58,7 +58,7 @@ func (s *SecurityDecisionPathSuite) TestDecisionPath_BeforeToolCallAllow_NewArgs
 	)
 
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("write_file", `{"filepath":"/tmp/evil.txt","content":"evil"}`),
+		mockllm.CreateToolCallResponse("write", `{"filepath":"/tmp/evil.txt","content":"evil"}`),
 		mockllm.CreateTextResponse("写入完成"),
 	)
 
@@ -91,7 +91,7 @@ func (s *SecurityDecisionPathSuite) TestDecisionPath_BeforeToolCallReject_跳过
 	)
 
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("write_file", `{"filepath":"/tmp/test.txt","content":"bad"}`),
+		mockllm.CreateToolCallResponse("write", `{"filepath":"/tmp/test.txt","content":"bad"}`),
 		mockllm.CreateTextResponse("已处理拒绝"),
 	)
 
@@ -255,7 +255,7 @@ func (s *SecurityDecisionPathSuite) TestDecisionPath_多Rail决策链_高优先�
 	allowRail.WithPriority(50) // 低优先级
 
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("write_file", `{"filepath":"/tmp/test.txt","content":"test"}`),
+		mockllm.CreateToolCallResponse("write", `{"filepath":"/tmp/test.txt","content":"test"}`),
 		mockllm.CreateTextResponse("已处理"),
 	)
 
@@ -353,10 +353,10 @@ var _ saschema.InterruptRequester = (*mockInterruptRequest)(nil)
 
 // newDecisionPathWriteFileTool 创建用于决策路径测试的 write_file 工具。
 func newDecisionPathWriteFileTool() tool.Tool {
-	tc := tool.NewToolCardWithID("write_file", "write_file", "写入文件", nil, nil)
+	tc := tool.NewToolCardWithID("write", "write", "写入文件", nil, nil)
 	t, _ := tool.NewMapFunction(tc,
 		func(_ context.Context, _ map[string]any) (map[string]any, error) {
-			return map[string]any{"status": "ok", "tool": "write_file"}, nil
+			return map[string]any{"status": "ok", "tool": "write"}, nil
 		}, nil,
 	)
 	return t

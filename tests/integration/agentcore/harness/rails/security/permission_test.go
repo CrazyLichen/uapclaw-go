@@ -67,7 +67,7 @@ func (s *PermissionInterruptRailSuite) TestPermissionRail_静态ALLOW_工具通�
 	config := map[string]any{
 		"enabled": true,
 		"tools": map[string]any{
-			"read_file": "allow",
+			"read": "allow",
 		},
 	}
 	permRail := s.newPermRailWithConfig(config)
@@ -125,7 +125,7 @@ func (s *PermissionInterruptRailSuite) TestPermissionRail_ASK_托管确认失败
 	config := map[string]any{
 		"enabled": true,
 		"tools": map[string]any{
-			"write_file": "ask",
+			"write": "ask",
 		},
 	}
 
@@ -139,7 +139,7 @@ func (s *PermissionInterruptRailSuite) TestPermissionRail_ASK_托管确认失败
 	permRail := s.newPermRailWithHost(config, host)
 
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("write_file", `{"path":"/tmp/test.txt","content":"test"}`),
+		mockllm.CreateToolCallResponse("write", `{"path":"/tmp/test.txt","content":"test"}`),
 		mockllm.CreateTextResponse("已处理拒绝"),
 	)
 
@@ -159,7 +159,7 @@ func (s *PermissionInterruptRailSuite) TestPermissionRail_ASK_托管确认通过
 	config := map[string]any{
 		"enabled": true,
 		"tools": map[string]any{
-			"write_file": "ask",
+			"write": "ask",
 		},
 	}
 
@@ -175,7 +175,7 @@ func (s *PermissionInterruptRailSuite) TestPermissionRail_ASK_托管确认通过
 	permRail := s.newPermRailWithHost(config, host)
 
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("write_file", `{"path":"/tmp/test.txt","content":"test"}`),
+		mockllm.CreateToolCallResponse("write", `{"path":"/tmp/test.txt","content":"test"}`),
 		mockllm.CreateTextResponse("写入完成"),
 	)
 
@@ -267,9 +267,9 @@ func (s *PermissionInterruptRailSuite) TestPermissionRail_注册到Agent() {
 	config := map[string]any{
 		"enabled": true,
 		"tools": map[string]any{
-			"read_file":  "allow",
-			"write_file": "ask",
-			"rm_file":    "deny",
+			"read":    "allow",
+			"write":   "ask",
+			"rm_file": "deny",
 		},
 	}
 	permRail := s.newPermRailWithConfig(config)
@@ -306,7 +306,7 @@ func (s *PermissionInterruptRailSuite) TestPermissionRail_ASK_中断恢复后继
 	config := map[string]any{
 		"enabled": true,
 		"tools": map[string]any{
-			"read_file": "ask",
+			"read": "ask",
 		},
 	}
 
@@ -317,7 +317,7 @@ func (s *PermissionInterruptRailSuite) TestPermissionRail_ASK_中断恢复后继
 	permRail := s.newPermRailWithHost(config, host)
 
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("read_file", `{"filepath":"/tmp/test.txt"}`),
+		mockllm.CreateToolCallResponse("read", `{"filepath":"/tmp/test.txt"}`),
 		mockllm.CreateTextResponse("文件内容已读取"),
 	)
 
@@ -370,7 +370,7 @@ func (s *PermissionInterruptRailSuite) TestPermissionRail_ASK_ConfirmPayload对�
 	config := map[string]any{
 		"enabled": true,
 		"tools": map[string]any{
-			"read_file": "ask",
+			"read": "ask",
 		},
 	}
 
@@ -381,7 +381,7 @@ func (s *PermissionInterruptRailSuite) TestPermissionRail_ASK_ConfirmPayload对�
 	permRail := s.newPermRailWithHost(config, host)
 
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("read_file", `{"filepath":"/tmp/test.txt"}`),
+		mockllm.CreateToolCallResponse("read", `{"filepath":"/tmp/test.txt"}`),
 		mockllm.CreateTextResponse("文件内容已读取"),
 	)
 
@@ -434,10 +434,10 @@ func (s *PermissionInterruptRailSuite) TestPermissionRail_ASK_ConfirmPayload对�
 
 // newReadFileToolForPermTest 创建用于权限测试的 read_file 工具。
 func newReadFileToolForPermTest() tool.Tool {
-	tc := tool.NewToolCardWithID("read_file", "read_file", "读取文件", nil, nil)
+	tc := tool.NewToolCardWithID("read", "read", "读取文件", nil, nil)
 	t, _ := tool.NewMapFunction(tc,
 		func(_ context.Context, _ map[string]any) (map[string]any, error) {
-			return map[string]any{"status": "ok", "tool": "read_file", "content": "file content"}, nil
+			return map[string]any{"status": "ok", "tool": "read", "content": "file content"}, nil
 		}, nil,
 	)
 	return t

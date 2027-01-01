@@ -214,16 +214,16 @@ func (s *GuardrailContentFilterSuite) TestTypeName_基类() {
 // TestAddTool_添加工具名 测试 AddTool 添加工具名到 GetTools。
 func (s *GuardrailContentFilterSuite) TestAddTool_添加工具名() {
 	r := securityrail.NewBaseSecurityRail()
-	r.AddTool("write_file")
-	s.Contains(r.GetTools(), "write_file", "GetTools 应包含 write_file")
+	r.AddTool("write")
+	s.Contains(r.GetTools(), "write", "GetTools 应包含 write_file")
 }
 
 // TestAddTools_批量添加 测试 AddTools 批量添加工具名。
 func (s *GuardrailContentFilterSuite) TestAddTools_批量添加() {
 	r := securityrail.NewBaseSecurityRail()
-	r.AddTools([]string{"read_file", "write_file"})
-	s.Contains(r.GetTools(), "read_file", "GetTools 应包含 read_file")
-	s.Contains(r.GetTools(), "write_file", "GetTools 应包含 write_file")
+	r.AddTools([]string{"read", "write"})
+	s.Contains(r.GetTools(), "read", "GetTools 应包含 read_file")
+	s.Contains(r.GetTools(), "write", "GetTools 应包含 write_file")
 }
 
 // TestGetCallbacks_注册BeforeToolCall 测试 WithSupportedEvents 注册 BeforeToolCall 回调。
@@ -280,7 +280,7 @@ func (s *GuardrailContentFilterSuite) TestInterruptResume_端到端确认恢复(
 	interruptRail := newInterruptBeforeToolCallRail()
 
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("read_file", `{"filepath":"/tmp/test.txt"}`),
+		mockllm.CreateToolCallResponse("read", `{"filepath":"/tmp/test.txt"}`),
 		mockllm.CreateTextResponse("操作完成"),
 	)
 
