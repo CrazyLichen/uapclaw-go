@@ -125,7 +125,16 @@ func (h *DiagnosisHost) buildService() *diag.DiagnosisService {
 				},
 			)
 			ok, _ := response["ok"].(bool)
-			return ok, response, nil
+			if ok {
+				// Python host.py: trigger_ttse 在 ok 时返回 dict(result.get("payload") or {})，
+				// 服务层期望顶层携带 results（非嵌套在 payload 下）。
+				payload, _ := response["payload"].(map[string]any)
+				if payload == nil {
+					payload = map[string]any{}
+				}
+				return true, payload, nil
+			}
+			return false, response, nil
 		},
 		nil,
 	)

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/config"
+	hookscfg "github.com/uapclaw/uapclaw-go/internal/common/hooks"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/common/workspace"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/ttse"
@@ -105,34 +106,62 @@ func (s *ttseAdapterCapabilitySource) Skills(context.Context) ([]ttse.Capability
 }
 
 // ResolveTTSERail 解析会话驻留 TTSE rail（必要时按配置 ensure 挂载）。
-// Python: diagnosis/ttse_trigger.py:85-107 _resolve_rail + interface_deep.py:3254 _get_cached_session_adapter
+// Python: diagnosis/ttse_trigger.py:85-107 _resolve_rail + :50-72 _resident_adapter
 func (d *DeepAdapter) ResolveTTSERail(ctx context.Context, sessionID string) *evolution.TTSERail {
 	if d == nil {
 		return nil
 	}
-	target := d
+	// 会话子适配器拥有该会话的运行时；有缓存 child 时以 child 为准（不再回退 root）。
 	if child := d.getCachedSessionAdapter(sessionID); child != nil {
-		if deepChild, ok := child.(*DeepAdapter); ok {
-			target = deepChild
+		if resolver, ok := child.(TTSERailResolver); ok {
+			return resolver.ResolveTTSERail(ctx, sessionID)
 		}
-	}
-	if target.isCodeAgent {
 		return nil
 	}
-	if rail := target.ttseRailSnapshot(); rail != nil {
+	if d.isCodeAgent {
+		return nil
+	}
+	if rail := d.ttseRailSnapshot(); rail != nil {
 		return rail
 	}
-	if target.instance == nil {
+	if d.instance == nil {
 		return nil
 	}
-	if !ttseEnabledFromMerged(target.resolveTTSEConfig(target.configCacheSnapshot())) {
+	if !ttseEnabledInConfig() {
 		return nil
 	}
-	target.ensureTTSERailRegistered(ctx)
-	return target.ttseRailSnapshot()
+	d.ensureTTSERailRegistered(ctx)
+	return d.ttseRailSnapshot()
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+
+// resolveTTSEModelName 解析 TTSE rail 使用的模型名（缺省回落 gpt-4）。
+// Python: interface_deep.py:10301-10409 _build_ttse_rail 的 model_name 取值
+func (d *DeepAdapter) resolveTTSEModelName() string {
+	modelName := d.defaultModelNameSnapshot()
+	if modelName != "" {
+		return modelName
+	}
+	if v, ok := d.configCacheSnapshot()["model_name"].(string); ok && v != "" {
+		return v
+	}
+	return "gpt-4"
+}
+
+// ttseEnabledInConfig 判断全局保存配置是否开启 TTSE 挂载。
+// Python: diagnosis/ttse_trigger.py:74-83 _ttse_enabled_in_config（读 get_config()）
+func ttseEnabledInConfig() bool {
+	global := hookscfg.GetGlobalConfigForScope()
+	if global == nil {
+		return false
+	}
+	data, err := global.Load()
+	if err != nil {
+		return false
+	}
+	return coerceConfigBool(config.TtseConfig(data)["enabled"], false)
+}
 
 // updateTTSERail 热重载时就地更新 TTSE rail 的 LLM 与模型名。
 // Python: interface_deep.py:12335-12345 _get_current_agent_rails 更新 _ttse_rail
@@ -144,15 +173,7 @@ func (d *DeepAdapter) updateTTSERail() {
 	if rail == nil {
 		return
 	}
-	modelName := d.defaultModelNameSnapshot()
-	if modelName == "" {
-		if v, ok := d.configCacheSnapshot()["model_name"].(string); ok && v != "" {
-			modelName = v
-		} else {
-			modelName = "gpt-4"
-		}
-	}
-	rail.UpdateLLM(d.modelSnapshot(), modelName)
+	rail.UpdateLLM(d.modelSnapshot(), d.resolveTTSEModelName())
 }
 
 // resolveTTSEConfig 合并全局 yaml react.ttse 与 runtime 覆盖（runtime 键胜出）。
@@ -169,19 +190,6 @@ func (d *DeepAdapter) resolveTTSEConfig(runtimeConfig map[string]any) map[string
 	runtime := runtimeConfig
 	if runtime == nil {
 		runtime = d.configCacheSnapshot()
-	}
-	for k, v := range config.TtseConfig(runtime) {
-		merged[k] = v
-	}
-	return merged
-}
-
-// mergeTTSEConfig 纯函数合并（base yaml + runtime overlay）。
-// Python: interface_deep.py:291-308 _merge_ttse_config
-func mergeTTSEConfig(base, runtime map[string]any) map[string]any {
-	merged := map[string]any{}
-	for k, v := range config.TtseConfig(base) {
-		merged[k] = v
 	}
 	for k, v := range config.TtseConfig(runtime) {
 		merged[k] = v
@@ -357,14 +365,7 @@ func (d *DeepAdapter) buildTTSERail(configSnapshot map[string]any) *evolution.TT
 	}
 	cfg.InduceLLMPolicy = policy
 
-	modelName := d.defaultModelNameSnapshot()
-	if modelName == "" {
-		if v, ok := d.configCacheSnapshot()["model_name"].(string); ok && v != "" {
-			modelName = v
-		} else {
-			modelName = "gpt-4"
-		}
-	}
+	modelName := d.resolveTTSEModelName()
 	rail := evolution.NewTTSERail(llmModel, modelName, cfg,
 		evolution.WithTTSECapabilitySource(&ttseAdapterCapabilitySource{adapter: d}))
 	logger.Info(logComponent).

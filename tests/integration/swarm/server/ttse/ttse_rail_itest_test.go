@@ -4,6 +4,11 @@ package ttse_itest
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -11,6 +16,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 
+	commonconfig "github.com/uapclaw/uapclaw-go/internal/common/config"
+	"github.com/uapclaw/uapclaw-go/internal/common/hooks"
 	"github.com/uapclaw/uapclaw-go/internal/common/utils/path"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/trajectory"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/ttse"
@@ -19,10 +26,15 @@ import (
 	agentschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/evolution"
+	corediag "github.com/uapclaw/uapclaw-go/internal/swarm/diagnosis"
+	obsstore "github.com/uapclaw/uapclaw-go/internal/swarm/observability/store"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/adapter"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/diagnosis"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
 	isuite "github.com/uapclaw/uapclaw-go/tests/integration/suite"
+	"github.com/uapclaw/uapclaw-go/tests/integration/testhelpers"
 )
 
 type TTSEIntegrationSuite struct {
@@ -129,4 +141,174 @@ func (s *TTSEIntegrationSuite) TestB_诊断触发真Rail与运行时查找() {
 	}}, nil, func(context.Context, *runtime.UapClawSwarm, string) diagnosis.TTSERailHandle { return nil })
 	require.Equal(s.T(), false, unavailable["ok"])
 	require.Equal(s.T(), "TTSE_UNAVAILABLE", unavailable["code"])
+}
+
+// hostTTSEChildAdapter 集成测试用会话子适配器：只提供宿主链路的会话运行时/rail 解析边界。
+type hostTTSEChildAdapter struct {
+	testhelpers.FakeAgentAdapter
+	rail *evolution.TTSERail
+}
+
+// ResolveTTSERail 返回该会话驻留的真实 TTSERail。
+func (a *hostTTSEChildAdapter) ResolveTTSERail(context.Context, string) *evolution.TTSERail {
+	return a.rail
+}
+
+// HasSessionRuntime 声名该会话运行在子适配器上。
+func (a *hostTTSEChildAdapter) HasSessionRuntime(string) bool { return true }
+
+// TestC_Host生产装配触发真Rail 验证 host.buildService 生产接线全链：
+// diagnosis.Handle → DiagnosisService.TriggerTtse → TriggerTtseInduction →
+// AgentManager.GetAgentForSessionNowait → UapClawSwarm.ResolveTTSERail →
+// DeepAdapter.ResolveTTSERail（session child 优先）→ 真实 TTSERail.RunTTSEInduction。
+func (s *TTSEIntegrationSuite) TestC_Host生产装配触发真Rail() {
+	ctx := context.Background()
+	const (
+		sessionID = "itest-session"
+		diagID    = "dg_0000000000000c01"
+		judgeID   = "j1"
+		traceID   = "0123456789abcdef0123456789abcdef"
+		spanID    = "0000000000000002"
+	)
+	sessionIDPtr := sessionID
+	ttse.ResetSharedStoresForTest()
+	s.T().Cleanup(ttse.ResetSharedStoresForTest)
+
+	// 1) 全局配置（启用诊断 + 显式轨迹库目录）并注册 hooks 全局配置。
+	traceRoot := filepath.Join(s.dataDir, "host-wiring-trace")
+	cfgPath := filepath.Join(s.dataDir, "host-wiring-config.yaml")
+	cfgBody := fmt.Sprintf("trajectory_ui:\n  enabled: true\n  diagnosis_enabled: true\n  db_path: %s\n", filepath.ToSlash(traceRoot))
+	require.NoError(s.T(), os.WriteFile(cfgPath, []byte(cfgBody), 0o600))
+	cfg, err := commonconfig.New(cfgPath)
+	require.NoError(s.T(), err)
+	oldCfg := hooks.GetGlobalConfigForScope()
+	hooks.RegisterConfig(cfg)
+	s.T().Cleanup(func() {
+		if oldCfg != nil {
+			hooks.RegisterConfig(oldCfg)
+		} else {
+			hooks.ResetGlobalConfigForTest()
+		}
+	})
+
+	// 2) 会话元数据 + 轨迹库（可投影出 TTSE 对话）。
+	session.InitSessionMetadata(sessionID, "web", "itest-user", "host wiring", "agent.work.normal", "")
+	rawPayload, err := json.Marshal(map[string]any{
+		"resourceSpans": []any{map[string]any{
+			"scopeSpans": []any{map[string]any{"spans": []any{map[string]any{
+				"traceId":           traceID,
+				"spanId":            spanID,
+				"name":              "llm.chat",
+				"startTimeUnixNano": 1000,
+				"endTimeUnixNano":   2000,
+				"attributes": []any{
+					map[string]any{"key": "gen_ai.operation.name", "value": map[string]any{"stringValue": "chat"}},
+					map[string]any{"key": "gen_ai.input.messages", "value": map[string]any{"stringValue": `[{"role":"user","parts":[{"type":"text","content":"fix host wiring"}]}]`}},
+					map[string]any{"key": "gen_ai.output.messages", "value": map[string]any{"stringValue": `[{"role":"assistant","parts":[{"type":"text","content":"done"}]}]`}},
+				},
+			}}}},
+		}},
+	})
+	require.NoError(s.T(), err)
+	sum := sha256.Sum256(rawPayload)
+	trajStore := obsstore.NewTrajectoryStore(obsstore.SessionDatabasePath(traceRoot, sessionID), 7, true)
+	require.NoError(s.T(), trajStore.Initialize())
+	mode := "agent.work.normal"
+	kind := "main"
+	_, err = trajStore.WriteRecords([]obsstore.TraceRecordData{{
+		RawJSON:              rawPayload,
+		RawSha256:            hex.EncodeToString(sum[:]),
+		TraceID:              traceID,
+		SpanID:               spanID,
+		StartTimeUnixNano:    1000,
+		EndTimeUnixNano:      2000,
+		SessionID:            &sessionIDPtr,
+		AgentMode:            &mode,
+		SchemaVersion:        "2",
+		Source:               "processor",
+		CreatedAt:            1,
+		ExecutionSubjectID:   "main",
+		ExecutionSubjectKind: &kind,
+		Lifecycle:            "final",
+		RecordRevision:       1,
+		ObservedTimeUnixNano: 2000,
+		UpdateKind:           "completed",
+		LogicalSizeBytes:     int64(len(rawPayload)),
+	}}, nil)
+	require.NoError(s.T(), err)
+	require.NoError(s.T(), trajStore.Close())
+
+	// 3) 已完结诊断记录（含 experience 演化项）。
+	outcome := "success"
+	record := &corediag.DiagnosisRecord{
+		DiagnosisSummary: corediag.DiagnosisSummary{
+			DiagnosisID: diagID,
+			Ordinal:     1,
+			Status:      corediag.DiagnosisStatusCompleted,
+			CreatedAt:   corediag.UtcNowISO(),
+			ScopeKind:   corediag.ScopeKindFull,
+		},
+		SessionID: sessionID,
+		Input: corediag.DiagnosisInput{
+			ModeProfile:       corediag.ModeProfileAgentWork,
+			Model:             corediag.ModelInfo{Type: "stub"},
+			Scope:             corediag.DiagnosisScope{Kind: corediag.ScopeKindFull},
+			Locale:            corediag.LocaleZh,
+			ResolvedSpanCount: 1,
+			ResolvedRanges: []corediag.SelectionRange{{
+				SubjectID: "main", StartUnixNano: "1000", EndUnixNano: "2000",
+			}},
+		},
+		EvolutionJudge: []corediag.EvolutionJudge{{
+			ID:       judgeID,
+			Category: "experience",
+			Summary:  "host wiring",
+			Outcome:  &outcome,
+			Evidence: []corediag.StepRef{{TraceID: traceID, SpanID: spanID, SubjectID: "main"}},
+			Score:    0.9,
+		}},
+	}
+	require.NoError(s.T(), corediag.NewDiagnosisStore(nil).Save(record))
+
+	// 4) 真实 TTSERail（检测器替身返回 skip，避免真实 LLM 调用）+ 会话子适配器挂在真实
+	//    DeepAdapter 会话缓存上；AgentManager 预注册真实 UapClawSwarm。
+	railCfg := ttse.NewTTSEConfig()
+	railCfg.StorePath = filepath.Join(s.dataDir, ".ttse", "work", "host-wiring-bank.json")
+	skipDetector := &ttseSkipDetector{called: make(chan struct{})}
+	rail := evolution.NewTTSERail(testUsableModel(), "test-model", railCfg, evolution.WithTTSESuccessDetector(skipDetector))
+	rootAdapter := adapter.NewDeepAdapter()
+	rootAdapter.SetSessionChildForTest(&hostTTSEChildAdapter{rail: rail})
+	swarm := runtime.NewUapClaw()
+	swarm.SetAdapterForTest(rootAdapter)
+	am := runtime.NewAgentManager()
+	am.PreSetAgent("web", "itest-ttse-agent", swarm, "agent.work.normal", "", "")
+
+	// 5) host 由生产 buildService 装配（service 传 nil 强制惰性构建）。
+	host := diagnosis.NewDiagnosisHost(
+		func() *runtime.AgentManager { return am },
+		func(context.Context, map[string]any) error { return nil },
+		nil,
+	)
+	params, err := json.Marshal(map[string]any{
+		"session_id":   sessionID,
+		"diagnosis_id": diagID,
+		"request":      map[string]any{"evolution_judge_id": judgeID},
+	})
+	require.NoError(s.T(), err)
+	resp := host.Handle(ctx, &schema.AgentRequest{
+		RequestID: "req-host-ttse-wiring",
+		ChannelID: "web",
+		ReqMethod: schema.ReqMethodDiagnosisTtseTrigger,
+		Params:    params,
+	})
+	require.True(s.T(), resp.OK, "host 触发应成功: %v", resp.Payload)
+	require.NotNil(s.T(), resp.Payload)
+	results, _ := resp.Payload["results"].(map[string]any)
+	entry, _ := results[judgeID].(map[string]any)
+	require.Equal(s.T(), "triggered", entry["result"], "host 全链结果应为 triggered: %v", resp.Payload)
+	select {
+	case <-skipDetector.called:
+	case <-time.After(2 * time.Second):
+		s.T().Fatal("真实 TTSERail.RunTTSEInduction 未被 host 触发链调用")
+	}
 }

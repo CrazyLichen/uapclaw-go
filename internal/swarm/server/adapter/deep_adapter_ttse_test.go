@@ -2,14 +2,20 @@ package adapter
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	commonconfig "github.com/uapclaw/uapclaw-go/internal/common/config"
+	"github.com/uapclaw/uapclaw-go/internal/common/hooks"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/trajectory"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/ttse"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/tool"
 	agentschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness"
@@ -17,19 +23,69 @@ import (
 	skillsruntime "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/skill"
 )
 
-func TestMergeTTSEConfig_全局与runtime覆盖(t *testing.T) {
+type ttseRecordingDetector struct {
+	mu              sync.Mutex
+	models          []string
+	updateCallCount int
+	outcome         ttse.SuccessOutcome
+}
+
+func (d *ttseRecordingDetector) Detect(context.Context, *trajectory.Trajectory, []map[string]any, map[string]any, *ttse.SuccessDetectContext) (ttse.SuccessOutcome, error) {
+	return d.outcome, nil
+}
+
+func (d *ttseRecordingDetector) UpdateLLM(_ *llm.Model, model string) {
+	d.mu.Lock()
+	d.updateCallCount++
+	d.models = append(d.models, model)
+	d.mu.Unlock()
+}
+
+func (d *ttseRecordingDetector) lastModel() string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(d.models) == 0 {
+		return ""
+	}
+	return d.models[len(d.models)-1]
+}
+
+func installGlobalTTSEConfig(t *testing.T, enabled bool) {
+	t.Helper()
+	old := hooks.GetGlobalConfigForScope()
+	cfgPath := filepath.Join(t.TempDir(), "config.yaml")
+	body := fmt.Sprintf("react:\n  ttse:\n    enabled: %t\n", enabled)
+	require.NoError(t, os.WriteFile(cfgPath, []byte(body), 0o600))
+	cfg, err := commonconfig.New(cfgPath)
+	require.NoError(t, err)
+	hooks.RegisterConfig(cfg)
+	t.Cleanup(func() {
+		if old != nil {
+			hooks.RegisterConfig(old)
+		} else {
+			hooks.ResetGlobalConfigForTest()
+		}
+	})
+}
+
+func TestResolveTTSEConfig_全局与runtime覆盖(t *testing.T) {
 	base := map[string]any{"react": map[string]any{"ttse": map[string]any{
 		"enabled": true, "evolve_enabled": true, "consult_top_k": 8,
 	}}}
 	runtime := map[string]any{"ttse": map[string]any{"enabled": false, "inject_enabled": false}}
-	merged := mergeTTSEConfig(base, runtime)
+	d := NewDeepAdapter()
+	d.SetConfigSnapshotsForTest(runtime, base)
+	merged := d.resolveTTSEConfig(runtime)
 	assert.Equal(t, false, merged["enabled"])
 	assert.Equal(t, false, merged["inject_enabled"])
 	assert.Equal(t, true, merged["evolve_enabled"])
 	assert.Equal(t, 8, merged["consult_top_k"])
-	// nil/非 map 安全。
-	merged = mergeTTSEConfig(nil, map[string]any{"ttse": "bad"})
-	assert.Empty(t, merged)
+	// nil/非 map 安全（走真实 resolveTTSEConfig 而非测试副本）。
+	d2 := NewDeepAdapter()
+	assert.Empty(t, d2.resolveTTSEConfig(nil))
+	d3 := NewDeepAdapter()
+	d3.SetConfigSnapshotsForTest(nil, nil)
+	assert.Empty(t, d3.resolveTTSEConfig(map[string]any{"ttse": "bad"}))
 }
 
 func TestTTSEConsultKnobs(t *testing.T) {
@@ -274,6 +330,7 @@ func TestCleanupTTSEBackgroundTasks(t *testing.T) {
 func TestResolveTTSERail(t *testing.T) {
 	ttse.ResetSharedStoresForTest()
 	t.Cleanup(ttse.ResetSharedStoresForTest)
+	installGlobalTTSEConfig(t, true)
 	d := NewDeepAdapter()
 	d.workspaceDir = t.TempDir()
 	d.SetModelForTest(usableTestModel(), "test-model")
@@ -282,14 +339,30 @@ func TestResolveTTSERail(t *testing.T) {
 	})
 	assert.Nil(t, d.ResolveTTSERail(context.Background(), "sid"))
 	d.instance = harness.NewDeepAgent(agentschema.NewAgentCard(agentschema.WithAgentName("ttse-resolve")))
-	// instance 存在且 enabled → ensure 并返回 rail。
+	// instance 存在且全局配置 enabled → ensure 并返回 rail。
 	rail := d.ResolveTTSERail(context.Background(), "sid")
 	require.NotNil(t, rail)
 	// 已有 rail 直接返回。
 	assert.Same(t, rail, d.ResolveTTSERail(context.Background(), "sid"))
-	// Code profile 解析恒 nil。
+	// 缓存 child 为 CodeAdapter 时不回退 root（Python _resident_adapter 语义）。
+	d.SetSessionChildForTest(NewCodeAdapter())
+	assert.Nil(t, d.ResolveTTSERail(context.Background(), "itest-session"))
+	// Code profile 直接解析恒 nil。
 	code := NewCodeAdapter()
 	assert.Nil(t, code.ResolveTTSERail(context.Background(), "sid"))
+
+	// 全局 saved config 关闭时，即使 adapter 快照开启也不 ensure 挂载。
+	disabled := NewDeepAdapter()
+	disabled.workspaceDir = t.TempDir()
+	disabled.SetModelForTest(usableTestModel(), "test-model")
+	disabled.SetConfigSnapshotsForTest(map[string]any{}, map[string]any{
+		"react": map[string]any{"ttse": map[string]any{"enabled": true}},
+	})
+	disabled.instance = harness.NewDeepAgent(agentschema.NewAgentCard(agentschema.WithAgentName("ttse-disabled")))
+	installGlobalTTSEConfig(t, false)
+	assert.False(t, ttseEnabledInConfig())
+	assert.Nil(t, disabled.ResolveTTSERail(context.Background(), "sid"))
+	assert.Nil(t, disabled.ttseRailSnapshot())
 }
 
 func TestUpdateAgentRails_TTSE挂载与卸载(t *testing.T) {
@@ -319,14 +392,14 @@ func TestUpdateTTSERail_热更新(t *testing.T) {
 	d := NewDeepAdapter()
 	d.workspaceDir = t.TempDir()
 	d.SetModelForTest(usableTestModel(), "old-model")
+	det := &ttseRecordingDetector{}
 	cfg := ttse.NewTTSEConfig()
 	cfg.StorePath = d.ttseBankPath()
-	rail := evolution.NewTTSERail(usableTestModel(), "old-model", cfg)
+	rail := evolution.NewTTSERail(usableTestModel(), "old-model", cfg, evolution.WithTTSESuccessDetector(det))
 	d.setTTSERail(rail)
-	assert.Equal(t, "old-model", rail.ModelName())
 	d.SetModelForTest(usableTestModel(), "new-model")
 	d.updateTTSERail()
-	assert.Equal(t, "new-model", rail.ModelName())
+	assert.Equal(t, "new-model", det.lastModel())
 	// 无 rail 安全。
 	d2 := NewDeepAdapter()
 	d2.updateTTSERail()
@@ -423,7 +496,11 @@ func TestTTSERailExtra_BuildDefaultAndSyncMissing(t *testing.T) {
 	assert.Equal(t, d.ttseBankPath(), rail.Config().StorePath)
 	assert.True(t, rail.Config().EvolveEnabled)
 	assert.True(t, rail.Config().InjectEnabled)
-	assert.Equal(t, "cache-model", rail.ModelName())
+	assert.Equal(t, "cache-model", d.resolveTTSEModelName())
+	// 无 default/cache 模型名时回落 gpt-4。
+	d3 := NewDeepAdapter()
+	d3.SetModelForTest(usableTestModel(), "")
+	assert.Equal(t, "gpt-4", d3.resolveTTSEModelName())
 
 	d2 := NewDeepAdapter()
 	d2.syncTTSERailConfig(nil)

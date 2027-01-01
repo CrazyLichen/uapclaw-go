@@ -374,19 +374,36 @@ func (r *TTSERail) Close(ctx context.Context, timeout, grace time.Duration) erro
 }
 
 // DrainBackgroundTasks 等待后台任务，超时后强制停止（不设置 closing）。
-// Python: interface_deep.py _drain_ttse_rail_background_tasks（适配器侧 600s 预算）
+// Python: interface_deep.py:234-276 _drain_ttse_rail_background_tasks
+// 逐任务以完整 timeout 预算等待（asyncio.wait_for 每个任务独立计时），超时后
+// 取消该任务并继续处理其余任务。
 func (r *TTSERail) DrainBackgroundTasks(ctx context.Context, timeout time.Duration) error {
 	if timeout < 0 {
 		timeout = 0
 	}
-	pending := r.waitBackgroundTasks(ctx, timeout)
-	if len(pending) == 0 {
+	tasks := r.backgroundTasksSnapshot()
+	if len(tasks) == 0 {
 		return nil
 	}
-	for _, task := range pending {
+	cancelled := make([]string, 0)
+	for _, task := range tasks {
+		if task == nil {
+			continue
+		}
+		if pending := r.waitBackgroundTasksSpecific(ctx, []*utils.BackgroundTask{task}, timeout); len(pending) == 0 {
+			continue
+		}
+		logger.Warn(logComponent).
+			Str("task", task.Name()).
+			Dur("timeout", timeout).
+			Msg("[TTSERail] background task still running after wait; cancelling")
 		_ = task.Stop(0)
+		cancelled = append(cancelled, task.Name())
 	}
-	return fmt.Errorf("TTSE background task still running after %s", timeout)
+	if len(cancelled) > 0 {
+		return fmt.Errorf("TTSE background task still running after %s: %s", timeout, strings.Join(cancelled, ", "))
+	}
+	return nil
 }
 
 // EvolveEnabled 返回演化开关（诊断触发配置读面）。
@@ -413,13 +430,6 @@ func (r *TTSERail) LastCapabilities() string {
 // Config 返回当前配置快照副本。
 func (r *TTSERail) Config() ttse.TTSEConfig {
 	return r.configSnapshot()
-}
-
-// ModelName 返回当前模型名（热更新可观测读面）。
-func (r *TTSERail) ModelName() string {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.model
 }
 
 // OnBeforeInvoke 每轮 invoke 起始清空当前 scope 窗口。
@@ -638,6 +648,9 @@ func (r *TTSERail) backgroundTasksSnapshot() []*utils.BackgroundTask {
 }
 
 // waitBackgroundTasksSpecific 在超时或 ctx 取消前等待给定后台任务完成，返回仍未完成的任务列表。
+// 对齐 Python TTSERail.aclose 的 asyncio.wait(tasks, timeout=...)：所有任务共享同一
+// 总时间预算，deadline 按剩余时间逐任务递减（避免已触发 timer 的 <-timer.C 再次阻塞或
+// 重复消费已耗尽通道）。
 func (r *TTSERail) waitBackgroundTasksSpecific(ctx context.Context, tasks []*utils.BackgroundTask, timeout time.Duration) []*utils.BackgroundTask {
 	if len(tasks) == 0 {
 		return nil
@@ -645,44 +658,46 @@ func (r *TTSERail) waitBackgroundTasksSpecific(ctx context.Context, tasks []*uti
 	if timeout < 0 {
 		timeout = 0
 	}
-	deadline := time.NewTimer(timeout)
-	defer deadline.Stop()
-	var pending []*utils.BackgroundTask
+	deadline := time.Now().Add(timeout)
+	pending := make([]*utils.BackgroundTask, 0)
 	for _, task := range tasks {
+		if task == nil || backgroundTaskCompleted(task) {
+			continue
+		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 || ctx.Err() != nil {
+			pending = append(pending, task)
+			continue
+		}
+		timer := time.NewTimer(remaining)
 		select {
 		case <-task.Done():
-		case <-deadline.C:
-			pending = append(pending, task)
-		case <-ctx.Done():
-			pending = append(pending, task)
-		}
-	}
-	// 如果 deadline 已触发，余下任务都视为 pending。
-	if len(pending) > 0 {
-		seen := map[*utils.BackgroundTask]bool{}
-		for _, p := range pending {
-			seen[p] = true
-		}
-		for _, task := range tasks {
-			if seen[task] {
-				continue
-			}
-			select {
-			case <-task.Done():
-			default:
+			timer.Stop()
+		case <-timer.C:
+			if !backgroundTaskCompleted(task) {
 				pending = append(pending, task)
 			}
-		}
-	} else {
-		for _, task := range tasks {
-			select {
-			case <-task.Done():
-			default:
+		case <-ctx.Done():
+			timer.Stop()
+			if !backgroundTaskCompleted(task) {
 				pending = append(pending, task)
 			}
 		}
 	}
 	return pending
+}
+
+// backgroundTaskCompleted 非阻塞判断后台任务是否已完成。
+func backgroundTaskCompleted(task *utils.BackgroundTask) bool {
+	if task == nil {
+		return true
+	}
+	select {
+	case <-task.Done():
+		return true
+	default:
+		return false
+	}
 }
 
 // isTTSEBackgroundRun 判断 heartbeat/cron 后台运行。

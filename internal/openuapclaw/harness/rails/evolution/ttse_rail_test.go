@@ -274,3 +274,70 @@ func TestTTSERail_Close与DrainBackgroundTasks(t *testing.T) {
 done:
 	require.NoError(t, rail.Close(context.Background(), time.Second, 0))
 }
+
+// TestTTSERail_多任务超时不死锁 2+ 阻塞任务在共享超时后必须返回，不能因 timer 耗尽而永久阻塞。
+func TestTTSERail_多任务超时不死锁(t *testing.T) {
+	rail, _, _, _ := newTTSETestFixture(t, &ttseFakeDetector{})
+	started := make(chan struct{}, 2)
+	release := make(chan struct{})
+	makeTask := func(name string) *utils.BackgroundTask {
+		task := utils.NewBackgroundTask(name, "evolution", func(context.Context) error {
+			started <- struct{}{}
+			<-release
+			return nil
+		})
+		task.Start(context.Background())
+		return task
+	}
+	taskA := makeTask("ttse-block-a")
+	taskB := makeTask("ttse-block-b")
+	t.Cleanup(func() {
+		close(release)
+	})
+	<-started
+	<-started
+	tasks := []*utils.BackgroundTask{taskA, taskB}
+
+	// 共享总预算：2 个未完成任务在 timeout 后全部返回 pending，且总耗时约等于单份预算。
+	begin := time.Now()
+	pending := rail.waitBackgroundTasksSpecific(context.Background(), tasks, 20*time.Millisecond)
+	elapsed := time.Since(begin)
+	require.Len(t, pending, 2)
+	require.Less(t, elapsed, 500*time.Millisecond)
+
+	// DrainBackgroundTasks 逐任务完整预算等待，2 个任务连续超时也不能挂死。
+	rail.EvolutionRail.bgTasksMu.Lock()
+	rail.EvolutionRail.bgTasks[taskA] = true
+	rail.EvolutionRail.bgTasks[taskB] = true
+	rail.EvolutionRail.bgTasksMu.Unlock()
+	begin = time.Now()
+	err := rail.DrainBackgroundTasks(context.Background(), 20*time.Millisecond)
+	elapsed = time.Since(begin)
+	require.Error(t, err)
+	require.Less(t, elapsed, 500*time.Millisecond)
+
+	// Close 的两段预算（timeout + grace）同样不能因任务未结束而挂死。
+	rail2, _, _, _ := newTTSETestFixture(t, &ttseFakeDetector{})
+	release2 := make(chan struct{})
+	t.Cleanup(func() { close(release2) })
+	blockers := make([]*utils.BackgroundTask, 0, 2)
+	for _, name := range []string{"ttse-close-a", "ttse-close-b"} {
+		task := utils.NewBackgroundTask(name, "evolution", func(context.Context) error {
+			<-release2
+			return nil
+		})
+		task.Start(context.Background())
+		blockers = append(blockers, task)
+	}
+	rail2.EvolutionRail.bgTasksMu.Lock()
+	for _, task := range blockers {
+		rail2.EvolutionRail.bgTasks[task] = true
+	}
+	rail2.EvolutionRail.bgTasksMu.Unlock()
+	begin = time.Now()
+	err = rail2.Close(context.Background(), 20*time.Millisecond, 20*time.Millisecond)
+	elapsed = time.Since(begin)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "closing_timeout")
+	require.Less(t, elapsed, 500*time.Millisecond)
+}
