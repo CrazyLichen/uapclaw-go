@@ -2,6 +2,8 @@ package adapter
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -99,4 +101,46 @@ func assertNotPanicsAdapter(t *testing.T, fn func()) {
 		}
 	}()
 	fn()
+}
+
+// TestProcessTeamMessageStream_AgentGroup选择校验失败 验证 team 入口解析
+// params.agent_group_name 并在非法值上产出 chat.error（对齐 Python
+// _resolve_agent_group_selection 的失败面）。
+func TestProcessTeamMessageStream_AgentGroup选择校验失败(t *testing.T) {
+	d := NewDeepAdapter()
+	sessionID := "sess-agent-group-invalid"
+	req := &agentschema.AgentRequest{
+		RequestID: "req-agent-group-invalid",
+		ChannelID: "web",
+		SessionID: &sessionID,
+		Params:    json.RawMessage(`{"mode":"team","agent_group_name":123}`),
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ch, err := d.processTeamMessageStream(ctx, req, map[string]any{"query": "hi"})
+	if err != nil {
+		t.Fatalf("不应报错: %v", err)
+	}
+	sawError := false
+	timeout := time.After(10 * time.Second)
+	for {
+		select {
+		case chunk, ok := <-ch:
+			if !ok {
+				if !sawError {
+					t.Fatal("应产出 agent_group_name 校验失败的 chat.error")
+				}
+				return
+			}
+			if chunk == nil || chunk.Payload == nil {
+				continue
+			}
+			msg, _ := chunk.Payload["error"].(string)
+			if chunk.Payload["event_type"] == "chat.error" && strings.Contains(msg, "agent_group_name must be a non-empty string") {
+				sawError = true
+			}
+		case <-timeout:
+			t.Fatal("等待流关闭超时")
+		}
+	}
 }

@@ -40,6 +40,12 @@ type SessionMetadataUpdate struct {
 	Mode *string
 	// TeamName 团队名称
 	TeamName *string
+	// AgentGroupName AgentGroup 会话绑定名；nil=不修改，空串=写入空值。
+	// Python: update_session_metadata(agent_group_name=...)
+	AgentGroupName *string
+	// TouchLastMessageAt 是否刷新 last_message_at；nil 视为 true（保持默认语义）。
+	// Python: update_session_metadata(touch_last_message_at=False)
+	TouchLastMessageAt *bool
 	// SessionEquipment 会话装备快照（agent_template_name/plugin_names/mcp）。
 	// Python: update_session_metadata(session_equipment=...)；nil=不修改。
 	SessionEquipment map[string]any
@@ -325,16 +331,17 @@ func UpdateSessionMetadata(update SessionMetadataUpdate) {
 			autoTitle = AutoTitle(userContentStr)
 		}
 		metadata = map[string]any{
-			"session_id":      update.SessionID,
-			"channel_id":      DerefStr(update.ChannelID, ""),
-			"user_id":         DerefStr(update.UserID, ""),
-			"created_at":      CurrentTimestamp(),
-			"last_message_at": CurrentTimestamp(),
-			"title":           DerefStr(update.Title, autoTitle),
-			"message_count":   0,
-			"mode":            DerefStr(update.Mode, "unknown"),
-			"team_name":       DerefStr(update.TeamName, ""),
-			"round_id":        0,
+			"session_id":       update.SessionID,
+			"channel_id":       DerefStr(update.ChannelID, ""),
+			"user_id":          DerefStr(update.UserID, ""),
+			"created_at":       CurrentTimestamp(),
+			"last_message_at":  CurrentTimestamp(),
+			"title":            DerefStr(update.Title, autoTitle),
+			"message_count":    0,
+			"mode":             DerefStr(update.Mode, "unknown"),
+			"team_name":        DerefStr(update.TeamName, ""),
+			"agent_group_name": DerefStr(update.AgentGroupName, ""),
+			"round_id":         0,
 		}
 		if update.IncrementMessageCount {
 			metadata["message_count"] = 1
@@ -358,6 +365,11 @@ func UpdateSessionMetadata(update SessionMetadataUpdate) {
 		}
 		if update.TeamName != nil {
 			metadata["team_name"] = *update.TeamName
+		}
+		// AgentGroup 会话绑定名（对齐 Python update_session_metadata：
+		// agent_group_name is not None 即写入，不区分空串）。
+		if update.AgentGroupName != nil {
+			metadata["agent_group_name"] = *update.AgentGroupName
 		}
 		// 显式清除优先级高于 title 入参
 		if update.ClearTitle {
@@ -399,8 +411,11 @@ func UpdateSessionMetadata(update SessionMetadataUpdate) {
 			}
 		}
 
-		// 总是更新最后消息时间
-		metadata["last_message_at"] = CurrentTimestamp()
+		// 总是更新最后消息时间（可由 touch_last_message_at=False 关闭，对齐
+		// Python update_session_metadata 的非消息操作复用语义）
+		if update.TouchLastMessageAt == nil || *update.TouchLastMessageAt {
+			metadata["last_message_at"] = CurrentTimestamp()
+		}
 	}
 
 	// Python: :1396 —— 更新方不拥有置顶字段；装备字段仅在本次显式提供时拥有

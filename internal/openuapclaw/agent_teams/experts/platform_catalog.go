@@ -24,29 +24,29 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// JiuwenExpertCatalog 定位已安装的 agent_template / agent_group 包。
+// UapclawExpertCatalog 定位已安装的 agent_template / agent_group 包。
 // Python: JiuwenExpertCatalog (catalog.py:41-54)
-type JiuwenExpertCatalog struct{}
+type UapclawExpertCatalog struct{}
 
 // ListExpertPackages 列出专家包。
-func (JiuwenExpertCatalog) ListExpertPackages() []PackageLocation {
+func (UapclawExpertCatalog) ListExpertPackages() []PackageLocation {
 	locations, _ := listInstalled(agentTemplateKind)
 	return locations
 }
 
 // LocateExpert 定位指定专家。
-func (JiuwenExpertCatalog) LocateExpert(name string) (PackageLocation, error) {
+func (UapclawExpertCatalog) LocateExpert(name string) (PackageLocation, error) {
 	return locateInstalled(agentTemplateKind, name)
 }
 
 // ListGroupPackages 列出团队包。
-func (JiuwenExpertCatalog) ListGroupPackages() []PackageLocation {
+func (UapclawExpertCatalog) ListGroupPackages() []PackageLocation {
 	locations, _ := listInstalled(agentGroupKind)
 	return locations
 }
 
 // LocateGroup 定位指定团队。
-func (JiuwenExpertCatalog) LocateGroup(name string) (PackageLocation, error) {
+func (UapclawExpertCatalog) LocateGroup(name string) (PackageLocation, error) {
 	return locateInstalled(agentGroupKind, name)
 }
 
@@ -71,7 +71,7 @@ var expertSources = map[string]bool{"builtin": true, "local": true, "hub": true}
 // TeamRuntimeManager.set_expert_catalog 注入；Go 侧注入点即
 // SetProcessExpertCatalog（工具注册消费见 T5）。
 func InstallExpertCatalog() {
-	SetProcessExpertCatalog(JiuwenExpertCatalog{})
+	SetProcessExpertCatalog(UapclawExpertCatalog{})
 }
 
 // ExpertPackageRoots 返回 (marketplace.json, local/, built_in/)。

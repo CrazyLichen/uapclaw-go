@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/experts"
 	teamrails "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/rails"
 	atschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/schema"
 	agentschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/schema"
@@ -73,4 +74,24 @@ func defaultRuntimeContextForWiring() atschema.TeamRuntimeContext {
 		Role:       atschema.TeamRoleLeader,
 		MemberName: "l1",
 	}
+}
+
+// TestBuildTeamHandles_专家目录仅注入Leader 验证进程级专家目录安装后，
+// 只有 leader 的 TeamHandles 带上 ExpertCatalog（view_experts /
+// view_expert_groups / spawn_expert 门控信号），成员侧保持 nil。
+func TestBuildTeamHandles_专家目录仅注入Leader(t *testing.T) {
+	previous := experts.GetProcessExpertCatalog()
+	t.Cleanup(func() { experts.SetProcessExpertCatalog(previous) })
+	experts.InstallExpertCatalog()
+
+	c := NewAgentConfigurator(agentschema.NewAgentCard())
+	leader := buildTeamHandles(c, atschema.TeamRuntimeContext{
+		Role: atschema.TeamRoleLeader, MemberName: "leader",
+	}, hschema.DeepAgentSpec{}, nil, nil)
+	require.NotNil(t, leader.ExpertCatalog, "leader 应拿到进程专家目录")
+
+	teammate := buildTeamHandles(c, atschema.TeamRuntimeContext{
+		Role: atschema.TeamRoleTeammate, MemberName: "member",
+	}, hschema.DeepAgentSpec{}, nil, nil)
+	assert.Nil(t, teammate.ExpertCatalog, "成员侧不应注入专家目录")
 }

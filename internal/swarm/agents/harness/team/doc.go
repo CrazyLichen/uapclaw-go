@@ -26,6 +26,7 @@
 //
 //	team/
 //	├── doc.go                            # 包文档
+//	├── bootstrap.go                      # Team 运行期引导（安装专家目录，对齐 Python bootstrap.py）
 //	├── config_loader.go                  # Team 配置加载与规格构建
 //	├── distributed_runtime.go            # 分布式运行时纯函数（模式判定/传输标准化/PG 编排）
 //	├── event_types.go                    # TeamEventCategory / TeamEventType 前端事件类型枚举

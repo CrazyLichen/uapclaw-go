@@ -734,26 +734,54 @@ func (d *DeepAdapter) processTeamMessageStream(ctx context.Context, req *agentsc
 		// （mode=="team.plan" 是 ApplyTeamPlanMode 的唯一入口，Metadata 优先级高于 Params）。
 		// req.Params 为 json.RawMessage 延迟解析：数组/字符串 → Unmarshal 失败跳过
 		// （= Python isinstance 非 dict）；null → paramsMap==nil 跳过（= Python params None）。
+		var paramsMap map[string]any
 		if len(req.Params) > 0 {
-			var paramsMap map[string]any
-			if err := json.Unmarshal(req.Params, &paramsMap); err == nil && paramsMap != nil {
-				if _, exists := requestMetadata["mode"]; !exists {
-					if requestMetadata == nil {
-						requestMetadata = make(map[string]any, 1)
-					}
-					requestMetadata["mode"] = paramsMap["mode"]
+			if err := json.Unmarshal(req.Params, &paramsMap); err != nil || paramsMap == nil {
+				paramsMap = nil
+			}
+		}
+		if paramsMap != nil {
+			if _, exists := requestMetadata["mode"]; !exists {
+				if requestMetadata == nil {
+					requestMetadata = make(map[string]any, 1)
 				}
+				requestMetadata["mode"] = paramsMap["mode"]
 			}
 		}
 		resolvedMode := ""
 		if raw, ok := requestMetadata["mode"].(string); ok {
 			resolvedMode = raw
 		}
-		// agent_group_name：请求侧 scoped 提取（Python team_helpers.py:234
-		// metadata 键；params/变更校验语义 ⤴️adapter 章节，D-15.16-e5）。
-		agentGroupName := ""
-		if raw, ok := requestMetadata["agent_group_name"].(string); ok {
-			agentGroupName = raw
+		// AgentGroup 选择解析：对齐 Python team_helpers._resolve_agent_group_selection
+		// （session 元数据继承 + 首次请求选择 + 会话内不可切换）。
+		agentGroupName, persistAgentGroup, agentGroupErr := resolveAgentGroupSelection(sessionID, paramsMap, isFirstRequest)
+		if agentGroupErr != nil {
+			logger.Warn(logComponent).Str("session_id", sessionID).Err(agentGroupErr).
+				Msg("processTeamMessageStream: resolve agent_group_name failed")
+			ch <- &agentschema.AgentResponseChunk{
+				RequestID: req.RequestID, ChannelID: channelID,
+				Payload:    map[string]any{"event_type": "chat.error", "error": agentGroupErr.Error()},
+				IsComplete: false,
+			}
+			ch <- &agentschema.AgentResponseChunk{RequestID: req.RequestID, ChannelID: channelID, IsComplete: true}
+			return
+		}
+		if skillsErr := validateAgentGroupSkillsSelection(paramsMap, agentGroupName); skillsErr != nil {
+			logger.Warn(logComponent).Str("session_id", sessionID).Err(skillsErr).
+				Msg("processTeamMessageStream: skills conflicts with agent_group_name")
+			ch <- &agentschema.AgentResponseChunk{
+				RequestID: req.RequestID, ChannelID: channelID,
+				Payload:    map[string]any{"event_type": "chat.error", "error": skillsErr.Error()},
+				IsComplete: false,
+			}
+			ch <- &agentschema.AgentResponseChunk{RequestID: req.RequestID, ChannelID: channelID, IsComplete: true}
+			return
+		}
+		if agentGroupName != "" {
+			if requestMetadata == nil {
+				requestMetadata = make(map[string]any, 1)
+			}
+			requestMetadata["agent_group_name"] = agentGroupName
 		}
 		teamSpec, teamSpecErr := teamManager.GetSwarmEnrichedTeamSpec(
 			ctx, sessionID, resolvedMode, "", nil,
@@ -770,6 +798,17 @@ func (d *DeepAdapter) processTeamMessageStream(ctx context.Context, req *agentsc
 			return
 		}
 		teamName := teamSpec.TeamName
+		// AgentGroup 首次绑定持久化到会话元数据（Python team_helpers.py:3595-3608）：
+		// 落盘后刷新/重进会话可从 agent_group_name 恢复绑定；不触碰 last_message_at。
+		if persistAgentGroup && agentGroupName != "" {
+			agentGroup := agentGroupName
+			touchLastMessageAt := false
+			sessionmd.UpdateSessionMetadata(sessionmd.SessionMetadataUpdate{
+				SessionID:          sessionID,
+				AgentGroupName:     &agentGroup,
+				TouchLastMessageAt: &touchLastMessageAt,
+			})
+		}
 
 		// 步骤 7: 解析 /evolve_rebuild followup（S-22: 对齐 Python L729-750——
 		// 在 is_first_request 分支之前执行，首次/后续两条路径共用；原先放在首请求块内，

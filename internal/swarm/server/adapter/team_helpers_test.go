@@ -641,3 +641,93 @@ func TestSplitMaxN_对照Python(t *testing.T) {
 		t.Errorf("splitMaxN(\"a b c  d\", 2) = %v, want [a b \"c  d\"]", got)
 	}
 }
+
+// ──────────────────────────── resolveAgentGroupSelection 测试 ────────────────────────────
+
+// TestResolveAgentGroupSelection_首次选择与继承 对齐 Python
+// _resolve_agent_group_selection：无值继承会话绑定；首次请求可绑定并返回 persist；
+// 已绑定后再次请求同值不重复持久化。
+func TestResolveAgentGroupSelection_首次选择与继承(t *testing.T) {
+	sid := fmt.Sprintf("test-agent-group-selection-basic-%d", time.Now().UnixNano())
+	t.Cleanup(func() {
+		sessionmd.RemoveSessionMetadataCache(sid)
+		sessionmd.FlushMetadataQueue(1)
+	})
+	sessionmd.RemoveSessionMetadataCache(sid)
+
+	name, persist, err := resolveAgentGroupSelection(sid, map[string]any{"content": "hi"}, true)
+	if err != nil || name != "" || persist {
+		t.Fatalf("未请求且未绑定: got=(%q,%v,%v), want=(\"\",false,nil)", name, persist, err)
+	}
+
+	name, persist, err = resolveAgentGroupSelection(sid, map[string]any{"agent_group_name": " group-a "}, true)
+	if err != nil || name != "group-a" || !persist {
+		t.Fatalf("首次选择: got=(%q,%v,%v), want=(group-a,true,nil)", name, persist, err)
+	}
+
+	stored := "group-a"
+	sessionmd.UpdateSessionMetadata(sessionmd.SessionMetadataUpdate{
+		SessionID:      sid,
+		AgentGroupName: &stored,
+	})
+
+	name, persist, err = resolveAgentGroupSelection(sid, map[string]any{}, false)
+	if err != nil || name != "group-a" || persist {
+		t.Fatalf("后续继承: got=(%q,%v,%v), want=(group-a,false,nil)", name, persist, err)
+	}
+
+	name, persist, err = resolveAgentGroupSelection(sid, map[string]any{"agent_group_name": "group-a"}, false)
+	if err != nil || name != "group-a" || persist {
+		t.Fatalf("后续同值: got=(%q,%v,%v), want=(group-a,false,nil)", name, persist, err)
+	}
+}
+
+// TestResolveAgentGroupSelection_校验错误 覆盖非字符串/空串/切换/非首次选择。
+func TestResolveAgentGroupSelection_校验错误(t *testing.T) {
+	sid := fmt.Sprintf("test-agent-group-selection-errors-%d", time.Now().UnixNano())
+	t.Cleanup(func() {
+		sessionmd.RemoveSessionMetadataCache(sid)
+		sessionmd.FlushMetadataQueue(1)
+	})
+	sessionmd.RemoveSessionMetadataCache(sid)
+
+	for _, raw := range []any{42, "", "   "} {
+		_, _, err := resolveAgentGroupSelection(sid, map[string]any{"agent_group_name": raw}, true)
+		if err == nil || !strings.Contains(err.Error(), "must be a non-empty string") {
+			t.Fatalf("raw=%v: err=%v, want must be a non-empty string", raw, err)
+		}
+	}
+
+	_, _, err := resolveAgentGroupSelection(sid, map[string]any{"agent_group_name": "group-a"}, false)
+	if err == nil || !strings.Contains(err.Error(), "can only be selected when the Team is first built") {
+		t.Fatalf("非首次选择: err=%v", err)
+	}
+
+	stored := "group-a"
+	sessionmd.UpdateSessionMetadata(sessionmd.SessionMetadataUpdate{
+		SessionID:      sid,
+		AgentGroupName: &stored,
+	})
+	_, _, err = resolveAgentGroupSelection(sid, map[string]any{"agent_group_name": "group-b"}, false)
+	if err == nil || !strings.Contains(err.Error(), "cannot be changed for this Team session") {
+		t.Fatalf("会话内切换: err=%v", err)
+	}
+}
+
+// TestValidateAgentGroupSkillsSelection 校验 skills 与 AgentGroup 绑定互斥。
+func TestValidateAgentGroupSkillsSelection(t *testing.T) {
+	if err := validateAgentGroupSkillsSelection(map[string]any{"skills": []any{"s1"}}, ""); err != nil {
+		t.Fatalf("未绑定 AgentGroup 时不应报错: %v", err)
+	}
+	if err := validateAgentGroupSkillsSelection(map[string]any{"skills": []any{}}, "group-a"); err != nil {
+		t.Fatalf("空 skills 应放行: %v", err)
+	}
+	if err := validateAgentGroupSkillsSelection(map[string]any{"skills": []any{"s1"}}, "group-a"); err == nil ||
+		!strings.Contains(err.Error(), "skills cannot be selected") {
+		t.Fatalf("非空 skills 应拒绝: err=%v", err)
+	}
+	if err := validateAgentGroupSkillsSelection(map[string]any{"skills": "bad"}, "group-a"); err == nil ||
+		!strings.Contains(err.Error(), "skills must be a list") {
+		t.Fatalf("非法 skills 类型应拒绝: err=%v", err)
+	}
+}

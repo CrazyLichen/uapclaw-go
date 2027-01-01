@@ -28,9 +28,9 @@ const (
 	// debugPrefix 调试指令前缀。
 	// Python: _DEBUG_PREFIX = "/debug" (line 68)
 	debugPrefix = "/debug"
-	// streamTraceEnvKey 流追踪环境变量。
+	// streamTraceEnvKey 流追踪环境变量（品牌映射：Python JIUWENSWARM_TEAM_STREAM_TRACE → UAPCLAW_TEAM_STREAM_TRACE）。
 	// Python: _STREAM_TRACE_ENV_KEY = "JIUWENSWARM_TEAM_STREAM_TRACE" (line 67)
-	streamTraceEnvKey = "JIUWENSWARM_TEAM_STREAM_TRACE"
+	streamTraceEnvKey = "UAPCLAW_TEAM_STREAM_TRACE"
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
@@ -354,6 +354,78 @@ func ResolveTeamRebuildFollowup(ctx context.Context, channelID, sessionID, query
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+
+// resolveAgentGroupSelection 解析 Team 会话的 AgentGroup 选择。
+// Python: team_helpers.py:_resolve_agent_group_selection (221-250)
+//
+// 语义：请求未带字段时继承会话元数据中的绑定；显式请求必须是
+// 非空字符串；已绑定后不可切换；未绑定时只允许在 Team 首次构建时选择。
+// 返回 (生效的 AgentGroup 名, 是否需要持久化, error)。
+func resolveAgentGroupSelection(sessionID string, params map[string]any, isFirstRequest bool) (string, bool, error) {
+	metadata := sessionmd.GetSessionMetadata(sessionID)
+	stored := ""
+	if metadata != nil {
+		if raw, ok := metadata["agent_group_name"].(string); ok {
+			stored = strings.TrimSpace(raw)
+		}
+	}
+	if params == nil {
+		return stored, false, nil
+	}
+	raw, hasRequestValue := params["agent_group_name"]
+	if !hasRequestValue {
+		return stored, false, nil
+	}
+	requested, ok := raw.(string)
+	if !ok || strings.TrimSpace(requested) == "" {
+		return "", false, fmt.Errorf("agent_group_name must be a non-empty string")
+	}
+	requested = strings.TrimSpace(requested)
+	if stored != "" && requested != stored {
+		return "", false, fmt.Errorf("agent_group_name cannot be changed for this Team session: %q -> %q", stored, requested)
+	}
+	if stored == "" && !isFirstRequest {
+		return "", false, fmt.Errorf("agent_group_name can only be selected when the Team is first built")
+	}
+	return requested, stored == "", nil
+}
+
+// validateAgentGroupSkillsSelection 校验 skills 与 AgentGroup 绑定互斥。
+// Python: team_helpers.py:_resolve_team_skill_selection (257-309) 的 AgentGroup 分支。
+func validateAgentGroupSkillsSelection(params map[string]any, agentGroupName string) error {
+	if params == nil || agentGroupName == "" {
+		return nil
+	}
+	raw, ok := params["skills"]
+	if !ok {
+		return nil
+	}
+	var items []string
+	switch v := raw.(type) {
+	case []any:
+		items = make([]string, 0, len(v))
+		for _, item := range v {
+			s, ok := item.(string)
+			if !ok || strings.TrimSpace(s) == "" {
+				return fmt.Errorf("skills must be a list of non-empty strings")
+			}
+			items = append(items, s)
+		}
+	case []string:
+		items = v
+		for _, s := range items {
+			if strings.TrimSpace(s) == "" {
+				return fmt.Errorf("skills must be a list of non-empty strings")
+			}
+		}
+	default:
+		return fmt.Errorf("skills must be a list of non-empty strings")
+	}
+	if len(items) > 0 {
+		return fmt.Errorf("skills cannot be selected when an agent_group_name is selected or bound")
+	}
+	return nil
+}
 
 // init 向 team 包注册团队运行时回调的默认实现。
 // 对齐 Python: _broadcast_event 与 configure_code_team_member_agent 均为

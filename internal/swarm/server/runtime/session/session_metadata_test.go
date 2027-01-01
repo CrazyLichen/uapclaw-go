@@ -624,3 +624,38 @@ func TestEnqueueMetadataWrite_陈旧快照异步刷盘不回滚选择(t *testing
 		t.Errorf("message_count = %v, want 2", got["message_count"])
 	}
 }
+
+// TestUpdateSessionMetadata_AgentGroupName与TouchLastMessageAt 验证 AgentGroup
+// 绑定字段写入与 touch_last_message_at=False 不刷新最后消息时间。
+func TestUpdateSessionMetadata_AgentGroupName与TouchLastMessageAt(t *testing.T) {
+	tmpDir := t.TempDir()
+	t.Setenv("UAPCLAW_DATA_DIR", tmpDir)
+	resetWorkspaceCache()
+	ClearAllSessionMetadataCache()
+
+	sessionID := "sess_agent_group_meta"
+	if err := WriteSessionMetadata(GetSessionsDir(), sessionID, map[string]any{
+		"session_id":      sessionID,
+		"title":           "群聊",
+		"last_message_at": float64(111),
+	}); err != nil {
+		t.Fatalf("写入失败: %v", err)
+	}
+
+	group := "story-group"
+	touch := false
+	UpdateSessionMetadata(SessionMetadataUpdate{
+		SessionID:          sessionID,
+		AgentGroupName:     &group,
+		TouchLastMessageAt: &touch,
+	})
+	FlushMetadataQueue(5.0)
+
+	got := ReadSessionMetadata(GetSessionsDir(), sessionID)
+	if got["agent_group_name"] != "story-group" {
+		t.Errorf("agent_group_name = %v, want story-group", got["agent_group_name"])
+	}
+	if got["last_message_at"] != float64(111) {
+		t.Errorf("last_message_at = %v, want 111 (不应刷新)", got["last_message_at"])
+	}
+}
