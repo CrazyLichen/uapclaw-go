@@ -48,7 +48,7 @@ func (s *planStateStore) openPlanSession(ctx context.Context, sessionID string) 
 	// 步骤 1: 该会话正在跑的 instance
 	// Python: :85-100
 	if live := s.d.GetLiveSessionInstance(sessionID); live != nil {
-		if sess := resolveLiveAgentSession(live, sessionID); sess != nil {
+		if sess := harness.ResolveLiveAgentSession(live, sessionID); sess != nil {
 			return live, sess, nil
 		}
 		// 有 instance 但没有绑定到该会话的 Session：用它的 card 开一个
@@ -76,7 +76,7 @@ func (s *planStateStore) openPlanSession(ctx context.Context, sessionID string) 
 	if inst == nil {
 		return nil, nil, fmt.Errorf("DeepAdapter 未初始化")
 	}
-	if sess := resolveLiveAgentSession(inst, sessionID); sess != nil {
+	if sess := harness.ResolveLiveAgentSession(inst, sessionID); sess != nil {
 		return inst, sess, nil
 	}
 	card := inst.Card()
