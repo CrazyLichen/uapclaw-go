@@ -43,6 +43,22 @@ type MockResponse struct {
 	UsageErrMsg string
 	// OutputTokens usage_metadata.output_tokens（输出 token 计数）
 	OutputTokens int
+	// InputTokens usage_metadata.input_tokens（输入 token 计数）
+	InputTokens int
+	// TotalTokens usage_metadata.total_tokens（总 token 计数）
+	TotalTokens int
+	// CacheReadTokens usage_metadata.cache_read_tokens（缓存读 token 计数）
+	CacheReadTokens int
+	// CacheWriteTokens usage_metadata.cache_write_tokens（缓存写 token 计数）
+	CacheWriteTokens int
+	// ReasoningTokens usage_metadata.reasoning_tokens（推理 token 计数）
+	ReasoningTokens int
+	// InputCost usage_metadata.input_cost（输入费用）
+	InputCost float64
+	// OutputCost usage_metadata.output_cost（输出费用）
+	OutputCost float64
+	// TotalCost usage_metadata.total_cost（总费用）
+	TotalCost float64
 }
 
 // InvokeRecord 记录一次 Invoke 调用，用于测试断言。
@@ -295,7 +311,7 @@ func (m *MockModelClient) Stream(ctx context.Context, messages model_clients.Mes
 		// 对齐 Invoke 路径：finish_reason=tool_calls 触发 ReAct 工具执行。
 		chunk.FinishReason = "tool_calls"
 	}
-	chunk.UsageMetadata = &llmschema.UsageMetadata{ModelName: defaultMockModelName}
+	chunk.UsageMetadata = buildUsageMetadata(resp)
 	ch <- chunk
 	close(ch)
 
@@ -491,6 +507,32 @@ func (m *MockModelClient) Factory() model_clients.ClientFactory {
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
+// buildUsageMetadata 从 MockResponse 构造 UsageMetadata（Invoke/Stream 共用，27.3 回填）。
+func buildUsageMetadata(resp MockResponse) *llmschema.UsageMetadata {
+	return &llmschema.UsageMetadata{
+		ModelName:        defaultMockModelName,
+		Code:             resp.UsageCode,
+		ErrMsg:           resp.UsageErrMsg,
+		InputTokens:      resp.InputTokens,
+		OutputTokens:     resp.OutputTokens,
+		TotalTokens:      resp.TotalTokens,
+		CacheReadTokens:  intPtrOrNil(resp.CacheReadTokens),
+		CacheWriteTokens: intPtrOrNil(resp.CacheWriteTokens),
+		ReasoningTokens:  intPtrOrNil(resp.ReasoningTokens),
+		InputCost:        resp.InputCost,
+		OutputCost:       resp.OutputCost,
+		TotalCost:        resp.TotalCost,
+	}
+}
+
+// intPtrOrNil 非零值转指针，零值保持 nil（未上报语义）。
+func intPtrOrNil(v int) *int {
+	if v == 0 {
+		return nil
+	}
+	return &v
+}
+
 // getNextResponseLocked 从队列头部取出下一条响应（需在 mu.Lock 内调用）。
 // 队列耗尽时返回默认文本响应（对齐 Python: _get_next_response 耗尽返回 "Default mock response"）。
 func (m *MockModelClient) getNextResponseLocked() MockResponse {
@@ -506,12 +548,7 @@ func (m *MockModelClient) getNextResponseLocked() MockResponse {
 // 对齐 Python: create_text_response / create_tool_call_response 的构造逻辑。
 func (m *MockModelClient) buildAssistantMessage(resp MockResponse) *llmschema.AssistantMessage {
 	opts := []llmschema.AssistantMessageOption{
-		llmschema.WithAssistantUsageMetadata(&llmschema.UsageMetadata{
-			ModelName:    defaultMockModelName,
-			Code:         resp.UsageCode,
-			ErrMsg:       resp.UsageErrMsg,
-			OutputTokens: resp.OutputTokens,
-		}),
+		llmschema.WithAssistantUsageMetadata(buildUsageMetadata(resp)),
 	}
 	if resp.FinishReason != "" {
 		opts = append(opts, llmschema.WithFinishReason(resp.FinishReason))
