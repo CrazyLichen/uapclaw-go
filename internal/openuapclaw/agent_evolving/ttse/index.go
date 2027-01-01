@@ -1,6 +1,7 @@
 package ttse
 
 import (
+	"context"
 	"crypto/sha1"
 	"encoding/hex"
 	"encoding/json"
@@ -12,9 +13,13 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	recall "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/processor/forked/compressor/recall"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/vector_fields"
+	retrievalcommon "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
+	vectorstore "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/vector_store"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -68,8 +73,22 @@ type TTSEIndex struct {
 	rootDir string
 	// bm25Dir BM25 sidecar 目录
 	bm25Dir string
-	// chromaDir Chroma 持久化目录（24.5c 使用）
+	// chromaDir Chroma 持久化目录
 	chromaDir string
+	// chromaStale 是否需要全量重建语义索引
+	chromaStale bool
+	// chromaMu 保护 Chroma 客户端/指纹/stale 状态
+	chromaMu sync.Mutex
+	// chroma Chroma 向量存储客户端
+	chroma *vectorstore.ChromaVectorStore
+	// chromaFailed 构造级永久不可用
+	chromaFailed bool
+	// chromaRetryAt transient 失败后下次重试时间
+	chromaRetryAt time.Time
+	// chromaFingerprint 已写入/已加载的 provider 指纹
+	chromaFingerprint string
+	// store 绑定经验库（语义写入读取 provider）
+	store *TTSERecordStore
 	// bm25 缓存 key → 索引
 	bm25 map[string]*bm25Index
 	// dirty 待落盘 key 集合
@@ -386,6 +405,7 @@ func BindTTSEIndex(store *TTSERecordStore) *TTSEIndex {
 	root := rootDirOf(path)
 	index := NewTTSEIndex(root)
 	if store != nil {
+		index.store = store
 		store.attachIndex(index)
 		index.Align(store.facts, store.tips, store.RecordCategory)
 	}
@@ -408,16 +428,226 @@ func NewTTSEIndex(rootDir string) *TTSEIndex {
 	}
 }
 
+const (
+	// ttseChromaCollection 语义索引 collection 名
+	ttseChromaCollection = "ttse_rules"
+	// ttseChromaFingerprintFile 语义索引指纹文件
+	ttseChromaFingerprintFile = "fingerprint.json"
+	// ttseChromaRetrySecs transient 失败重试间隔（秒）
+	ttseChromaRetrySecs = 30.0
+)
+
+// embeddingFingerprint 计算 provider 指纹（对齐 Python _fingerprint 回退）。
+func embeddingFingerprint(provider EmbeddingProvider) string {
+	if provider == nil {
+		return ""
+	}
+	model := provider.Model()
+	if model == "" {
+		model = provider.ID()
+	}
+	return fmt.Sprintf("%s:%s", provider.ID(), model)
+}
+
+func (idx *TTSEIndex) readChromaFingerprint() string {
+	raw, err := os.ReadFile(filepath.Join(idx.chromaDir, ttseChromaFingerprintFile))
+	if err != nil {
+		return ""
+	}
+	var payload map[string]any
+	if json.Unmarshal(raw, &payload) != nil {
+		return ""
+	}
+	value, _ := payload["fingerprint"].(string)
+	return value
+}
+
+func (idx *TTSEIndex) writeChromaFingerprint(fp string) {
+	if err := os.MkdirAll(idx.chromaDir, 0o755); err != nil {
+		loggerWarn("chroma fingerprint save failed", err, idx.chromaDir)
+		return
+	}
+	payload, _ := json.Marshal(map[string]string{"fingerprint": fp})
+	if err := writeJSONAtomic(filepath.Join(idx.chromaDir, ttseChromaFingerprintFile), map[string]string{"fingerprint": fp}); err != nil {
+		_ = payload
+		loggerWarn("chroma fingerprint save failed", err, idx.chromaDir)
+		return
+	}
+	idx.chromaFingerprint = fp
+}
+
+// NoteEmbedding 通知索引 provider 指纹变化；不同则标记待重建。
+// Python: index.py:580-589 note_embedding
+func (idx *TTSEIndex) NoteEmbedding(provider EmbeddingProvider) {
+	expected := embeddingFingerprint(provider)
+	idx.chromaMu.Lock()
+	defer idx.chromaMu.Unlock()
+	if expected != "" && expected != idx.chromaFingerprint {
+		loggerInfo("chroma marked stale", idx.chromaDir, expected)
+		idx.chromaStale = true
+	}
+}
+
+// getChromaStoreLocked 获取或懒创建本地 Chroma；失败按 Python 记 unavailable/transient。
+// Python: index.py:729-762 _chroma_store
+func (idx *TTSEIndex) getChromaStoreLocked() *vectorstore.ChromaVectorStore {
+	if idx.chromaFailed {
+		return nil
+	}
+	if !idx.chromaRetryAt.IsZero() && time.Now().Before(idx.chromaRetryAt) {
+		return nil
+	}
+	if idx.chroma != nil {
+		return idx.chroma
+	}
+	if err := os.MkdirAll(idx.chromaDir, 0o755); err != nil {
+		loggerWarn("chroma open failed", err, idx.chromaDir)
+		idx.chromaRetryAt = time.Now().Add(ttseChromaRetrySecs * time.Second)
+		return nil
+	}
+	store, err := vectorstore.NewChromaVectorStore(
+		retrievalcommon.VectorStoreConfig{
+			StoreProvider:  retrievalcommon.StoreTypeChroma,
+			CollectionName: ttseChromaCollection,
+			DistanceMetric: retrievalcommon.DistanceMetricCosine,
+		},
+		idx.chromaDir,
+		"content",
+		vector_fields.NewChromaVectorFieldFromName("embedding"),
+		"sparse_vector",
+		"metadata",
+		"document_id",
+	)
+	if err != nil {
+		loggerWarn("chroma open failed", err, idx.chromaDir)
+		idx.chromaRetryAt = time.Now().Add(ttseChromaRetrySecs * time.Second)
+		return nil
+	}
+	idx.chroma = store
+	return store
+}
+
+func (idx *TTSEIndex) markChromaTransientLocked(err error) {
+	idx.chroma = nil
+	idx.chromaRetryAt = time.Now().Add(ttseChromaRetrySecs * time.Second)
+	loggerWarn("chroma transient failure", err, idx.chromaDir)
+}
+
+// EnsureChroma 在 provider 到达或指纹变化时重建语义索引。
+// Python: index.py:603-619 ensure_chroma
+func (idx *TTSEIndex) EnsureChroma(ctx context.Context, store *TTSERecordStore) error {
+	if store == nil {
+		return nil
+	}
+	provider := store.Config().Embedding
+	if provider == nil || !store.EmbeddingAvailable(ctx) {
+		return nil
+	}
+	expected := embeddingFingerprint(provider)
+	idx.chromaMu.Lock()
+	defer idx.chromaMu.Unlock()
+	if !idx.chromaStale && expected == idx.chromaFingerprint {
+		return nil
+	}
+	return idx.rebuildChromaLocked(ctx, store, expected)
+}
+
+// RebuildChroma 清空 collection 并批量重建当前 bank。
+// Python: index.py:620-714 rebuild_chroma
+func (idx *TTSEIndex) RebuildChroma(ctx context.Context, store *TTSERecordStore) error {
+	expected := ""
+	if store != nil && store.Config() != nil && store.Config().Embedding != nil {
+		expected = embeddingFingerprint(store.Config().Embedding)
+	}
+	idx.chromaMu.Lock()
+	defer idx.chromaMu.Unlock()
+	return idx.rebuildChromaLocked(ctx, store, expected)
+}
+
+func (idx *TTSEIndex) rebuildChromaLocked(ctx context.Context, store *TTSERecordStore, expected string) error {
+	if store == nil || store.Config().Embedding == nil {
+		idx.chromaStale = false
+		return nil
+	}
+	if !store.EmbeddingAvailable(ctx) {
+		return nil
+	}
+	chroma := idx.getChromaStoreLocked()
+	if chroma == nil {
+		return nil
+	}
+	if err := chroma.DeleteTable(ctx, ttseChromaCollection); err != nil {
+		loggerWarn("chroma delete table failed", err, ttseChromaCollection)
+	}
+	if idx.chroma != nil {
+		_ = idx.chroma.Close()
+	}
+	idx.chroma = nil
+	chroma = idx.getChromaStoreLocked()
+	if chroma == nil {
+		return nil
+	}
+	var texts []string
+	for _, rec := range store.FactsRecords() {
+		texts = append(texts, getString(rec, "text"))
+	}
+	for _, rec := range store.TipsRecords() {
+		texts = append(texts, getString(rec, "text"))
+	}
+	store.fillEmbeddingCache(ctx, texts)
+	var payload []map[string]any
+	var tracks []string
+	var categories []string
+	for _, pair := range []struct {
+		track   string
+		records []map[string]any
+	}{{"fact", store.FactsRecords()}, {"tip", store.TipsRecords()}} {
+		for _, record := range pair.records {
+			vec, err := store.EmbeddingOf(ctx, getString(record, "text"))
+			if err != nil || len(vec) == 0 {
+				idx.chromaStale = true
+				loggerWarn("chroma rebuild embed failed", err, getString(record, "text"))
+				return err
+			}
+			id := EnsureID(record, pair.track)
+			payload = append(payload, map[string]any{
+				"id": id, "document_id": id, "content": getString(record, "text"), "embedding": vec,
+				"metadata": map[string]any{"track": pair.track, "category": store.RecordCategory(record)},
+			})
+			tracks = append(tracks, pair.track)
+			categories = append(categories, store.RecordCategory(record))
+		}
+	}
+	if len(payload) > 0 {
+		if err := chroma.Add(ctx, payload); err != nil {
+			idx.chromaStale = true
+			idx.markChromaTransientLocked(err)
+			loggerWarn("chroma rebuild add failed", err, ttseChromaCollection)
+			return err
+		}
+	}
+	idx.chromaStale = false
+	idx.writeChromaFingerprint(expected)
+	loggerInfo("chroma rebuilt", idx.chromaDir, fmt.Sprintf("records=%d complete=true fingerprint=%s", len(payload), expected))
+	_ = tracks
+	_ = categories
+	return nil
+}
+
 // Upsert 记录写入索引（24.5a：仅 BM25；24.5c 追加向量）。
 // Python: index.py:893-897 TTSEIndex.upsert
 func (idx *TTSEIndex) Upsert(record map[string]any, track, category string) {
 	idx.UpsertBM25(record, track, category)
+	if idx.store != nil {
+		_ = idx.UpsertVector(context.Background(), idx.store, record, track, category)
+	}
 }
 
 // DeleteRecord 记录从索引移除（24.5a：仅 BM25；24.5c 追加向量）。
 // Python: index.py:899-902 TTSEIndex.delete
 func (idx *TTSEIndex) DeleteRecord(record map[string]any, track, category string) {
 	idx.DeleteBM25(record, track, category)
+	idx.DeleteVector(context.Background(), record, track)
 }
 
 // UpsertBM25 将记录写入 category/track 与 all/track 两个 BM25 sidecar 并落盘。
@@ -462,6 +692,10 @@ func (idx *TTSEIndex) Move(record map[string]any, track, oldCategory, newCategor
 	idx.loadBM25KeyLocked(idx.key(newCategory, track)).AddDocument(recordID, text)
 	idx.dirty[idx.key(newCategory, track)] = true
 	idx.persistLocked()
+	// move 后刷新向量元数据（对齐 Python move 末尾 upsert_vector）
+	if idx.store != nil {
+		_ = idx.MoveVector(context.Background(), idx.store, record, track, newCategory)
+	}
 }
 
 // ScoreBM25 返回指定 scope 下 BM25 分数表。
@@ -575,6 +809,117 @@ func (idx *TTSEIndex) Align(facts, tips []map[string]any, categoryOf func(map[st
 	idx.purgeStaleSidecars()
 }
 
+type chromaHit struct {
+	ID    string
+	Score float64
+}
+
+// UpsertVector 写入单条语义向量（必要时先重建）。
+// Python: index.py:853-881 _upsert_vector
+func (idx *TTSEIndex) UpsertVector(ctx context.Context, store *TTSERecordStore, record map[string]any, track, category string) error {
+	if store == nil || store.Config().Embedding == nil {
+		return nil
+	}
+	if err := idx.EnsureChroma(ctx, store); err != nil {
+		return err
+	}
+	vec, err := store.EmbeddingOf(ctx, getString(record, "text"))
+	if err != nil || len(vec) == 0 {
+		idx.chromaMu.Lock()
+		idx.chromaStale = true
+		idx.chromaMu.Unlock()
+		return err
+	}
+	idx.chromaMu.Lock()
+	defer idx.chromaMu.Unlock()
+	chroma := idx.getChromaStoreLocked()
+	if chroma == nil {
+		return nil
+	}
+	id := EnsureID(record, track)
+	payload := []map[string]any{{
+		"id": id, "document_id": id, "content": getString(record, "text"), "embedding": vec,
+		"metadata": map[string]any{"track": track, "category": category},
+	}}
+	if err := chroma.Add(ctx, payload); err != nil {
+		idx.chromaStale = true
+		idx.markChromaTransientLocked(err)
+		loggerWarn("chroma upsert failed", err, id)
+		return err
+	}
+	if idx.chromaFingerprint == "" {
+		idx.writeChromaFingerprint(embeddingFingerprint(store.Config().Embedding))
+	}
+	loggerInfo("chroma upsert", id, fmt.Sprintf("track=%s category=%s", track, category))
+	return nil
+}
+
+// MoveVector 类目迁移后更新语义元数据。
+// Python: index.py:886-906 move 的向量半区
+func (idx *TTSEIndex) MoveVector(ctx context.Context, store *TTSERecordStore, record map[string]any, track, category string) error {
+	return idx.UpsertVector(ctx, store, record, track, category)
+}
+
+// DeleteVector 从语义索引删除记录；失败只告警并标记 stale。
+// Python: index.py:812-825 _delete_vector
+func (idx *TTSEIndex) DeleteVector(ctx context.Context, record map[string]any, track string) {
+	idx.chromaMu.Lock()
+	defer idx.chromaMu.Unlock()
+	chroma := idx.getChromaStoreLocked()
+	if chroma == nil {
+		return
+	}
+	id := EnsureID(record, track)
+	if _, err := chroma.Delete(ctx, []string{id}, nil); err != nil {
+		loggerWarn("chroma delete failed", err, id)
+		idx.chromaStale = true
+		idx.markChromaTransientLocked(err)
+	}
+}
+
+// SearchChroma 查询向量并返回按分数降序的 id/score。
+// Python: index.py:827-851 _search_vector
+func (idx *TTSEIndex) SearchChroma(ctx context.Context, store *TTSERecordStore, query, track, category string, topK int) ([]chromaHit, error) {
+	if store == nil || store.Config().Embedding == nil {
+		return nil, nil
+	}
+	if err := idx.EnsureChroma(ctx, store); err != nil {
+		return nil, err
+	}
+	queryVec, err := store.EmbeddingOf(ctx, query)
+	if err != nil || len(queryVec) == 0 {
+		return nil, err
+	}
+	idx.chromaMu.Lock()
+	defer idx.chromaMu.Unlock()
+	chroma := idx.getChromaStoreLocked()
+	if chroma == nil {
+		return nil, nil
+	}
+	results, err := chroma.Search(ctx, queryVec, topK, nil)
+	if err != nil {
+		idx.markChromaTransientLocked(err)
+		loggerWarn("chroma search failed", err, query)
+		return nil, err
+	}
+	out := make([]chromaHit, 0, len(results))
+	for _, result := range results {
+		meta := result.Metadata
+		if meta != nil {
+			if got, _ := meta["track"].(string); got != "" && got != track {
+				continue
+			}
+			if category != "" {
+				if got, _ := meta["category"].(string); got != category {
+					continue
+				}
+			}
+		}
+		out = append(out, chromaHit{ID: result.ID, Score: result.Score})
+	}
+	return out, nil
+}
+
 // RankTrack 对单条轨的候选池打分/裁剪。
 // 24.5a 无 embedding：hybrid/embed 降级 BM25/dump（embedRank 恒空）。
 // Python: index.py:930-1072 rank_track
@@ -608,8 +953,23 @@ func (idx *TTSEIndex) RankTrack(
 		}
 	}
 	bm25Rank := sortedIDsDesc(bm25Scores)
-	// 24.5c 接入 embedding provider 后填充 embedRank/embedScores；24.5a 恒空。
 	var embedRank []string
+	embedScores := map[string]float64{}
+	if idx.store != nil && idx.store.HasEmbeddingProvider() {
+		if hits, err := idx.SearchChroma(context.Background(), idx.store, query, track, category, max(topK, len(pool))); err == nil {
+			for _, hit := range hits {
+				if _, ok := byID[hit.ID]; !ok {
+					continue
+				}
+				if _, seen := embedScores[hit.ID]; seen {
+					continue
+				}
+				embedRank = append(embedRank, hit.ID)
+				embedScores[hit.ID] = hit.Score
+			}
+		}
+	}
+	_ = embedScores
 
 	if prefer == ConsultRetrieveEmbed {
 		if len(embedRank) > 0 {
