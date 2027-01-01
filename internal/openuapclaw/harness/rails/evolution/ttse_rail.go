@@ -285,9 +285,8 @@ func (r *TTSERail) ApplyRuntimeConfig(cfg TTSERuntimeConfig) {
 	if cfg.DreamInterval > 0 {
 		next.DreamInterval = cfg.DreamInterval
 	}
-	if cfg.DreamMinHours > 0 {
-		next.DreamMinHours = cfg.DreamMinHours
-	}
+	// DreamMinHours 允许为 0（测试进程覆盖 dream 口径时无最小间隔）。
+	next.DreamMinHours = cfg.DreamMinHours
 	if cfg.DreamTTLDays > 0 {
 		next.DreamTTLDays = cfg.DreamTTLDays
 	}
@@ -313,6 +312,25 @@ func (r *TTSERail) ApplyRuntimeConfig(cfg TTSERuntimeConfig) {
 	r.SyncInjectMode()
 	if agent != nil {
 		r.applyCatalogGuidance(r.builderForAgent(agent))
+	}
+}
+
+// AttachEmbedding 绑定或热更新 TTSE 库的 embedding provider，并同步配置快照。
+// Python: interface_deep.py:10452-10476 attach_embedding / cfg.embedding
+func (r *TTSERail) AttachEmbedding(provider ttse.EmbeddingProvider) {
+	if provider == nil {
+		return
+	}
+	r.mu.Lock()
+	if r.config != nil {
+		next := *r.config
+		next.Embedding = provider
+		r.config = &next
+	}
+	store := r.store
+	r.mu.Unlock()
+	if store != nil {
+		store.AttachEmbedding(provider)
 	}
 }
 
