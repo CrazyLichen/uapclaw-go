@@ -824,6 +824,7 @@ func extractPureTextPayload(msg *schema.Message, eventName string) map[string]an
 			"member_action", "source_channel", "user_id", "display_name",
 			"request_id", "turn_request_id", "execution_id", "final_mode", "segment_id",
 			"output_phase_id", "output_suppressed", "output_order", "timestamp",
+			"steering_generation_start",
 			"delivery_reconciled",
 			"message_origin", "session_message_id", "cross_session",
 			"team_name", "team_id",

@@ -693,16 +693,17 @@ func TestExtractPureTextPayload_输出相位抑制字段(t *testing.T) {
 		SessionID: "sess-1",
 		OK:        true,
 		Payload: map[string]any{
-			"content":           "旧阶段尾巴",
-			"output_phase_id":   "ph-1",
-			"output_suppressed": true,
-			"output_order":      order,
-			"timestamp":         float64(1700000000000),
-			"turn_request_id":   "req-1",
-			"member_action":     "正在修改文件",
-			"source_channel":    "web",
-			"user_id":           "u-1",
-			"display_name":      "成员甲",
+			"content":                   "旧阶段尾巴",
+			"output_phase_id":           "ph-1",
+			"output_suppressed":         true,
+			"output_order":              order,
+			"timestamp":                 float64(1700000000000),
+			"steering_generation_start": true,
+			"turn_request_id":           "req-1",
+			"member_action":             "正在修改文件",
+			"source_channel":            "web",
+			"user_id":                   "u-1",
+			"display_name":              "成员甲",
 		},
 	}
 	payload := extractPureTextPayload(msg, "chat.delta")
@@ -712,6 +713,7 @@ func TestExtractPureTextPayload_输出相位抑制字段(t *testing.T) {
 	assert.Equal(t, true, payload["output_suppressed"])
 	assert.Equal(t, order, payload["output_order"])
 	assert.Equal(t, float64(1700000000000), payload["timestamp"])
+	assert.Equal(t, true, payload["steering_generation_start"])
 	assert.Equal(t, "req-1", payload["turn_request_id"])
 	// Python 纯文本白名单既有字段补齐
 	assert.Equal(t, "正在修改文件", payload["member_action"])
