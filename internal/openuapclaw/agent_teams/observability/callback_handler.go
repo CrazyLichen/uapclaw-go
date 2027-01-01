@@ -945,22 +945,12 @@ func (h *OtelCallbackHandler) maybeRecordResponseAttrs(state *LlmSpanState, resp
 	if response == nil {
 		return
 	}
-	// Python: usage = getattr(response, "usage_metadata", None)
+	// Python: _maybe_record_response_attrs → self._record_usage_attrs(state, usage, skip_existing=False)。
+	// 对齐 Python 发射 token/cache/reasoning 与费用三键（流式收尾经
+	// LLM_STREAM_COMPLETED → closeLlmSpan → 本函数，故费用属性必须在此落位）。
 	usage := extractUsageMetadata(response)
 	if usage != nil {
-		// Python: input_tokens → GEN_AI_USAGE_INPUT_TOKENS
-		if usage.InputTokens > 0 {
-			state.Span.SetAttributes(attribute.Int(GenAIUsageInputTokens, usage.InputTokens))
-		}
-		// Python: output_tokens → GEN_AI_USAGE_OUTPUT_TOKENS
-		if usage.OutputTokens > 0 {
-			state.Span.SetAttributes(attribute.Int(GenAIUsageOutputTokens, usage.OutputTokens))
-		}
-		// Python 不发射 total_tokens（usage total 键无标准载体，OpenLLMetry 残留已删）
-		// Python: model_name → GEN_AI_RESPONSE_MODEL
-		if usage.ModelName != "" {
-			state.Span.SetAttributes(attribute.String(GenAIResponseModel, usage.ModelName))
-		}
+		h.recordUsageAttrs(state, usage)
 	}
 	// Python: finish_reason = getattr(response, "finish_reason", None)
 	// v2 标准键为 finish_reasons 列表（JSON）——Task 5 对齐 _record_usage_attrs 全量；
