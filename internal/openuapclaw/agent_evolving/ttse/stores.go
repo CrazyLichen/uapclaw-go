@@ -1350,7 +1350,7 @@ func (s *TTSERecordStore) addByTrack(track, text string) (string, map[string]any
 }
 
 // findDuplicateLocked 库内去重：精确归一 → 子串包含（无 embedding 路径）。
-// Python: stores.py:772-812 _find_duplicate（24.5a 无余弦分支，24.5c 补）
+// Python: stores.py:772-812 _find_duplicate
 func (s *TTSERecordStore) findDuplicateLocked(ctx context.Context, text string, store []map[string]any) map[string]any {
 	n := normText(text)
 	if n == "" {

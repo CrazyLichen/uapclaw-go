@@ -33,7 +33,7 @@
 //	├── trajectory_rail.go               # TrajectoryRail 同步执行轨迹归档轨道（Priority=10，accumulator+身份去重+AfterInvoke 至多一次落盘）
 //	├── skill_evolution_rail.go          # SkillEvolutionRail 单 Agent 技能演进护栏（Priority=80）+ Sharing 集成
 //	├── team_skill_evolution_rail.go     # TeamSkillEvolutionRail 团队技能演进护栏（Priority=80）+ Slash 命令集成
-//	├── ttse_rail.go                     # TTSERail FACT/TIP 双轨自演进 rail（ttse_rail.py 1:1，非 dream 面；24.5b）
+//	├── ttse_rail.go                     # TTSERail FACT/TIP 双轨自演进 rail（ttse_rail.py 1:1，含 Auto-dream 调度）
 //	├── evolution_interrupt_rail.go      # EvolutionInterruptRail 演进工具审批中断（priority 89，evolve/simplify 映射）
 //	├── external_evolution.go            # 外部生产者驱动演进入口（F_62 评审半区）+ ExternalProposalOwner 外部提案归属面
 //	├── member_skill_workspace.go        # 成员 Skill copy-on-write 助手（member_skill_workspace.py 1:1）

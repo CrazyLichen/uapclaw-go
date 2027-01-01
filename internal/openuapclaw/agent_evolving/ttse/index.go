@@ -67,7 +67,7 @@ type bm25Index struct {
 	tokenizer string
 }
 
-// TTSEIndex 经验库检索索引（BM25 sidecar；Chroma 在 24.5c 追加）。
+// TTSEIndex 经验库检索索引（BM25 sidecar + 本地 Chroma 语义索引）。
 // Python: index.py TTSEIndex
 type TTSEIndex struct {
 	// rootDir 索引根目录（bank 所在目录）
@@ -113,9 +113,9 @@ const (
 	retrieveModeDump = "dump"
 	// retrieveModeBM25 仅 BM25
 	retrieveModeBM25 = "bm25"
-	// retrieveModeEmbed 仅向量（24.5c）
+	// retrieveModeEmbed 仅向量
 	retrieveModeEmbed = "embed"
-	// retrieveModeHybrid 混合融合（24.5c）
+	// retrieveModeHybrid 混合融合
 	retrieveModeHybrid = "hybrid"
 )
 
@@ -662,7 +662,7 @@ func (idx *TTSEIndex) rebuildChromaLocked(ctx context.Context, store *TTSERecord
 	return nil
 }
 
-// Upsert 记录写入索引（24.5a：仅 BM25；24.5c 追加向量）。
+// Upsert 记录写入索引（BM25 与向量）。
 // Python: index.py:893-897 TTSEIndex.upsert
 func (idx *TTSEIndex) Upsert(record map[string]any, track, category string) {
 	idx.UpsertBM25(record, track, category)
@@ -671,7 +671,7 @@ func (idx *TTSEIndex) Upsert(record map[string]any, track, category string) {
 	}
 }
 
-// DeleteRecord 记录从索引移除（24.5a：仅 BM25；24.5c 追加向量）。
+// DeleteRecord 记录从索引移除（BM25 与向量）。
 // Python: index.py:899-902 TTSEIndex.delete
 func (idx *TTSEIndex) DeleteRecord(record map[string]any, track, category string) {
 	idx.DeleteBM25(record, track, category)
