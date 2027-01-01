@@ -20,7 +20,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	pathutil "github.com/uapclaw/uapclaw-go/internal/common/utils/path"
 	"github.com/uapclaw/uapclaw-go/internal/common/workspace"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness"
 	commmem "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/memory"
 	swarmtools "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/tools"
@@ -1089,30 +1088,6 @@ func (d *DeepAdapter) EnsureInstance(ctx context.Context) (*harness.DeepAgent, e
 		return nil, err
 	}
 	return d.instance, nil
-}
-
-// resolveLiveAgentSession 取 DeepAgent 上绑定到该会话的长生命周期 Session。
-// Python: session_ops_service.py resolve_live_agent_session（:1721-1747）
-//
-// chat 轮复用 _interaction_session（pre_run 一次）。拿新造的 Session 去写
-// 只会更新 checkpointer，下一轮仍读绑定 Session 上的旧内存快照。
-//
-// 返回 *session.Session（与 InteractionSession/LoopSession 同一类型），
-// 调用方需要 SessionFacade 时直接赋值即可（*Session 已实现该接口，
-// 见 session/agent.go:68 的编译期断言）。
-func resolveLiveAgentSession(inst *harness.DeepAgent, sessionID string) *session.Session {
-	if inst == nil {
-		return nil
-	}
-	for _, sess := range []*session.Session{inst.InteractionSession(), inst.LoopSession()} {
-		if sess == nil {
-			continue
-		}
-		if sess.GetSessionID() == sessionID {
-			return sess
-		}
-	}
-	return nil
 }
 
 // applyReloadConfigSnapshot 推进本适配器缓存的 config 快照。

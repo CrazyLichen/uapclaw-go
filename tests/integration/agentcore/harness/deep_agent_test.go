@@ -35,7 +35,7 @@ func TestDeepAgentE2ESuite(t *testing.T) {
 // newReadFileTool 创建模拟 read_file 工具。
 // 对齐 Python: ReadFileTool
 func newReadFileTool() tool.Tool {
-	tc := tool.NewToolCardWithID("read_file", "read_file", "读取文件内容", nil, nil)
+	tc := tool.NewToolCardWithID("read", "read", "读取文件内容", nil, nil)
 	t, _ := tool.NewMapFunction(tc,
 		func(_ context.Context, inputs map[string]any) (map[string]any, error) {
 			path, _ := inputs["path"].(string)
@@ -48,7 +48,7 @@ func newReadFileTool() tool.Tool {
 // newWriteFileTool 创建模拟 write_file 工具。
 // 对齐 Python: WriteFileTool
 func newWriteFileTool() tool.Tool {
-	tc := tool.NewToolCardWithID("write_file", "write_file", "写入文件", nil, nil)
+	tc := tool.NewToolCardWithID("write", "write", "写入文件", nil, nil)
 	t, _ := tool.NewMapFunction(tc,
 		func(_ context.Context, _ map[string]any) (map[string]any, error) {
 			return map[string]any{"status": "ok"}, nil
@@ -89,7 +89,7 @@ func (s *DeepAgentE2ESuite) TestInvoke_单轮纯文本() {
 // 对齐 Python: test_deep_agent_invoke_e2e（工具调用场景）
 func (s *DeepAgentE2ESuite) TestInvoke_单轮工具调用() {
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("read_file", `{"path": "/tmp/test.txt"}`),
+		mockllm.CreateToolCallResponse("read", `{"path": "/tmp/test.txt"}`),
 		mockllm.CreateTextResponse("文件内容是 hello world"),
 	)
 
@@ -111,8 +111,8 @@ func (s *DeepAgentE2ESuite) TestInvoke_单轮工具调用() {
 // 对齐 Python: test_deep_agent_complex_task_multi_tool_chain
 func (s *DeepAgentE2ESuite) TestInvoke_多轮工具链() {
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("read_file", `{"path": "/tmp/input.txt"}`),
-		mockllm.CreateToolCallResponse("write_file", `{"path": "/tmp/output.txt", "content": "processed"}`),
+		mockllm.CreateToolCallResponse("read", `{"path": "/tmp/input.txt"}`),
+		mockllm.CreateToolCallResponse("write", `{"path": "/tmp/output.txt", "content": "processed"}`),
 		mockllm.CreateTextResponse("任务完成"),
 	)
 

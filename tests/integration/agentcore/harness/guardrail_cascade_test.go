@@ -49,7 +49,7 @@ func (s *GuardrailCascadeE2ESuite) TestGuardrailCascade_多Rail同时注册() {
 	permissionRail := securityrail.NewPermissionInterruptRail(
 		map[string]any{"default_mode": "allow"},
 		nil,
-		[]string{"write_file"},
+		[]string{"write"},
 		nil, "", nil,
 	)
 
@@ -131,7 +131,7 @@ func (s *GuardrailCascadeE2ESuite) TestGuardrailCascade_Allow路径正常执行(
 // 对齐 Python: SecurityInterrupt → 用户确认 → Allow/Reject
 func (s *GuardrailCascadeE2ESuite) TestGuardrailCascade_Interrupt路径E2E() {
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("write_file", `{"filepath": "/tmp/test.txt", "content": "data"}`),
+		mockllm.CreateToolCallResponse("write", `{"filepath": "/tmp/test.txt", "content": "data"}`),
 		mockllm.CreateTextResponse("写入完成"),
 	)
 
@@ -139,7 +139,7 @@ func (s *GuardrailCascadeE2ESuite) TestGuardrailCascade_Interrupt路径E2E() {
 	permissionRail := securityrail.NewPermissionInterruptRail(
 		map[string]any{"default_mode": "allow"},
 		nil,
-		[]string{"write_file"},
+		[]string{"write"},
 		nil, "", nil,
 	)
 

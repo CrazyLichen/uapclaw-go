@@ -13,8 +13,8 @@ import (
 	agentschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness"
 	hconfig "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/harness_config"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/modalityprobe"
 	hschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/schema"
+	"github.com/uapclaw/uapclaw-go/tests/integration/testhelpers"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -51,12 +51,8 @@ func (s *AgentSuite) SetupSuite() {
 	// Invoke，消费 MockLLM 的排队响应，破坏用例的响应队列设计；除非用例专门
 	// 测试模态探测（自建缓存），套件统一按已声明「不支持」隔离。
 	// Python: 探测同样消费 mock 队列，测试侧以显式配置/预填缓存隔离。
-	modalityprobe.ResetImageSupportCache()
 	if s.ClientConfig != nil && s.ModelConfig != nil {
-		modalityprobe.SetCachedImageSupport(modalityprobe.ProbeCacheKey{
-			APIBase:   s.ClientConfig.APIBase,
-			ModelName: s.ModelConfig.ModelName,
-		}, false)
+		testhelpers.SetupMockModalityProbeIsolation(s.ClientConfig.APIBase, s.ModelConfig.ModelName)
 	}
 }
 

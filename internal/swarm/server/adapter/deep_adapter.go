@@ -2906,13 +2906,13 @@ func (d *DeepAdapter) SwitchMode(ctx context.Context, sessionID, subMode string)
 	// 绑定 live 会话，若这里仍 EnsureInstance + 新建 Session，就会写出两个
 	// Session 对象（写一个读另一个），rail / CheckPostProcessExit 都读不到。
 	if live := d.GetLiveSessionInstance(sessionID); live != nil {
-		if bound := resolveLiveAgentSession(live, sessionID); bound != nil {
+		if bound := harness.ResolveLiveAgentSession(live, sessionID); bound != nil {
 			live.SwitchMode(bound, subMode)
 			return nil
 		}
 	}
 	if d.instance != nil {
-		if bound := resolveLiveAgentSession(d.instance, sessionID); bound != nil {
+		if bound := harness.ResolveLiveAgentSession(d.instance, sessionID); bound != nil {
 			d.instance.SwitchMode(bound, subMode)
 			return nil
 		}

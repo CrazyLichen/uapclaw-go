@@ -47,7 +47,7 @@ func newLoopTool() tool.Tool {
 
 // newTcrReadFileTool 创建模拟 read_file 工具。
 func newTcrReadFileTool() tool.Tool {
-	tc := tool.NewToolCardWithID("read_file", "read_file", "读取文件内容", nil, nil)
+	tc := tool.NewToolCardWithID("read", "read", "读取文件内容", nil, nil)
 	t, _ := tool.NewMapFunction(tc,
 		func(_ context.Context, inputs map[string]any) (map[string]any, error) {
 			path, _ := inputs["path"].(string)
@@ -96,7 +96,7 @@ func (s *TaskCompletionRailSuite) TestMaxRounds_超限自动停止() {
 // 对齐 Python: test_task_completion_rail.py UC-2
 func (s *TaskCompletionRailSuite) TestCompletionPromise_标签触发() {
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("read_file", `{"path": "/tmp/test.txt"}`),
+		mockllm.CreateToolCallResponse("read", `{"path": "/tmp/test.txt"}`),
 		mockllm.CreateTextResponse("<promise>任务完成</promise>"),
 	)
 

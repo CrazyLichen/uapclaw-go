@@ -15,7 +15,7 @@
 //	├── react_usage_attribution.go  # 用量归属解析（owner/血缘字段，对齐 ReActAgent._context_usage_attribution）
 //	├── react_kv_cache_adapter.go   # kvCacheSessionAdapter：SessionFacade → kv_cache 窄接口适配器
 //	├── react_helpers.go            # 内部辅助函数（initContext/getLLM/getTools/saveContexts 等）
-//	├── react_agent_usage_emit.go   # ──────────────────────────── 常量 ────────────────────────────
+//	├── react_agent_usage_emit.go   # cbc 上挂起的用量请求身份 extra 键（Python 的 ctx 动态属性）
 //	└── react_workflow_interrupt.go # 8.26 层 2 ReAct 工具级中断桥——判定/提取/收集/存取方法族
 //
 // 对应 Python 代码：openjiuwen/core/single_agent/agents/

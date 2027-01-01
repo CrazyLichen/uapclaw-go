@@ -53,17 +53,17 @@ func (s *ToolPermissionRailSuite) TestNewPermissionInterruptRail_构造测试() 
 	config := map[string]any{
 		"enabled": true,
 		"tools": map[string]any{
-			"read_file": "ask",
+			"read": "ask",
 		},
 	}
 
 	// 使用完整参数构造
 	rail := securityrail.NewPermissionInterruptRail(
 		config,
-		nil,                   // engine 从 config 自动创建
-		[]string{"read_file"}, // toolNames（可选展示用）
-		nil,                   // llmModel
-		"",                    // modelName
+		nil,              // engine 从 config 自动创建
+		[]string{"read"}, // toolNames（可选展示用）
+		nil,              // llmModel
+		"",               // modelName
 		&secpatterns.ToolPermissionHost{
 			ResolveWorkspaceDir: func() string { return "/workspace" },
 		},
@@ -99,13 +99,13 @@ func (s *ToolPermissionRailSuite) TestPermissionInterruptRail_AutoConfirm选项_
 		"enabled":  true,
 		"defaults": map[string]any{"*": "allow"},
 		"tools": map[string]any{
-			"write_file": "ask",
+			"write": "ask",
 		},
 	}
 	rail := s.newPermRail(config)
 
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("write_file", `{"path":"/tmp/test.txt","content":"hello"}`),
+		mockllm.CreateToolCallResponse("write", `{"path":"/tmp/test.txt","content":"hello"}`),
 		mockllm.CreateTextResponse("写入完成"),
 	)
 
@@ -119,7 +119,7 @@ func (s *ToolPermissionRailSuite) TestPermissionInterruptRail_AutoConfirm选项_
 	sess := s.NewTestSession("tool-perm-auto-confirm")
 	sess.PreRun(s.Ctx)
 	sess.UpdateState(map[string]any{
-		saschema.InterruptAutoConfirmKey: map[string]any{"write_file": true},
+		saschema.InterruptAutoConfirmKey: map[string]any{"write": true},
 	})
 
 	result, err := agent.Invoke(s.Ctx, map[string]any{"query": "写入文件"},
@@ -137,9 +137,9 @@ func (s *ToolPermissionRailSuite) TestPermissionInterruptRail_自定义Config选
 		"enabled":  true,
 		"defaults": map[string]any{"*": "allow"},
 		"tools": map[string]any{
-			"read_file":  "allow",
-			"write_file": "ask",
-			"rm_file":    "deny",
+			"read":    "allow",
+			"write":   "ask",
+			"rm_file": "deny",
 		},
 	}
 	rail := s.newPermRail(config)
@@ -149,12 +149,12 @@ func (s *ToolPermissionRailSuite) TestPermissionInterruptRail_自定义Config选
 	s.Require().NotNil(engine)
 
 	// ALLOW 级别
-	result := engine.CheckPermission(s.Ctx, "read_file", nil)
+	result := engine.CheckPermission(s.Ctx, "read", nil)
 	s.Equal(secpatterns.PermissionLevelAllow, result.Permission,
 		"read_file 应为 ALLOW")
 
 	// ASK 级别
-	result = engine.CheckPermission(s.Ctx, "write_file", nil)
+	result = engine.CheckPermission(s.Ctx, "write", nil)
 	s.Equal(secpatterns.PermissionLevelAsk, result.Permission,
 		"write_file 应为 ASK")
 
@@ -171,8 +171,8 @@ func (s *ToolPermissionRailSuite) TestPermissionInterruptRail_PermissionConfig�
 		"enabled":  true,
 		"defaults": map[string]any{"*": "ask"},
 		"tools": map[string]any{
-			"read_file": "allow",
-			"rm_file":   "deny",
+			"read":    "allow",
+			"rm_file": "deny",
 		},
 	}
 	rail := s.newPermRail(config)
@@ -185,7 +185,7 @@ func (s *ToolPermissionRailSuite) TestPermissionInterruptRail_PermissionConfig�
 		"默认 *: ask → 未知工具应为 ASK")
 
 	// 显式配置覆盖默认
-	result = engine.CheckPermission(s.Ctx, "read_file", nil)
+	result = engine.CheckPermission(s.Ctx, "read", nil)
 	s.Equal(secpatterns.PermissionLevelAllow, result.Permission,
 		"read_file 显式 allow 应覆盖默认 ask")
 
@@ -201,7 +201,7 @@ func (s *ToolPermissionRailSuite) TestPermissionInterruptRail_默认Deny模式()
 		"enabled":  true,
 		"defaults": map[string]any{"*": "deny"},
 		"tools": map[string]any{
-			"read_file": "allow",
+			"read": "allow",
 		},
 	}
 	rail := s.newPermRail(config)
@@ -214,7 +214,7 @@ func (s *ToolPermissionRailSuite) TestPermissionInterruptRail_默认Deny模式()
 		"默认 deny → 未知工具应为 DENY")
 
 	// 显式 allow 仍有效
-	result = engine.CheckPermission(s.Ctx, "read_file", nil)
+	result = engine.CheckPermission(s.Ctx, "read", nil)
 	s.Equal(secpatterns.PermissionLevelAllow, result.Permission,
 		"read_file 显式 allow 应在默认 deny 下生效")
 }

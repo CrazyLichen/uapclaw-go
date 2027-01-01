@@ -90,8 +90,8 @@ func (s *CodeAgentDeepSuite) TestCodeAgentDeep_多工具调用E2E() {
 
 	s.MockLLM.SetResponses(
 		mockllm.CreateToolCallResponse("todo_create", `{"goal":"开发功能","tasks":["读取需求","实现代码","测试验证"]}`),
-		mockllm.CreateToolCallResponse("read_file", `{"path": "/tmp/requirements.txt"}`),
-		mockllm.CreateToolCallResponse("write_file", `{"path": "/tmp/impl.go", "content": "package main"}`),
+		mockllm.CreateToolCallResponse("read", `{"path": "/tmp/requirements.txt"}`),
+		mockllm.CreateToolCallResponse("write", `{"path": "/tmp/impl.go", "content": "package main"}`),
 		mockllm.CreateToolCallResponse("todo_modify", `{"task_id":"1","status":"completed"}`),
 		mockllm.CreateTextResponse("功能开发完成"),
 	)
@@ -222,7 +222,7 @@ func (s *CodeAgentDeepSuite) TestCodeAgentDeep_多次Invoke不崩溃() {
 
 // newCAReadFileTool 创建 read_file 模拟工具。
 func newCAReadFileTool() tool.Tool {
-	tc := tool.NewToolCardWithID("read_file", "read_file", "读取文件", nil, nil)
+	tc := tool.NewToolCardWithID("read", "read", "读取文件", nil, nil)
 	t, _ := tool.NewMapFunction(tc,
 		func(_ context.Context, inputs map[string]any) (map[string]any, error) {
 			path, _ := inputs["path"].(string)
@@ -234,7 +234,7 @@ func newCAReadFileTool() tool.Tool {
 
 // newCAWriteFileTool 创建 write_file 模拟工具。
 func newCAWriteFileTool() tool.Tool {
-	tc := tool.NewToolCardWithID("write_file", "write_file", "写入文件", nil, nil)
+	tc := tool.NewToolCardWithID("write", "write", "写入文件", nil, nil)
 	t, _ := tool.NewMapFunction(tc,
 		func(_ context.Context, _ map[string]any) (map[string]any, error) {
 			return map[string]any{"status": "ok"}, nil

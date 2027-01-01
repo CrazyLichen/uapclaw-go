@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"gopkg.in/yaml.v3"
 
@@ -24,9 +25,18 @@ import (
 //go:embed harness_config.yaml
 var nativeHarnessBaselineConfig []byte
 
+// baselineCacheMu 保护物化路径缓存；按 target 路径键控，避免每次调用重复读盘与整文件比较。
+// 之所以按 target 键控而非裸 sync.Once：HOME 可随环境或测试变化，裸 Once 会让后续调用拿到旧路径。
+var (
+	baselineCacheMu    sync.Mutex
+	baselineCachedPath = make(map[string]string)
+)
+
 // ──────────────────────────── 导出函数 ────────────────────────────
 // ResolveNativeHarnessBaseline 返回内置基线 Harness 配置文件路径；不可用返回空串。
 // 路径形如 <workspace>/rsi/harness/native_baseline/harness_config.yaml。
+// 首次物化后缓存路径；仅当目标不存在时写入，目标已存在但与嵌入内容不一致时按
+// Python resolve_native_harness_baseline 语义视为不可用返回空串，不静默覆盖用户改动。
 func ResolveNativeHarnessBaseline() string {
 	base := strings.TrimSpace(string(nativeHarnessBaselineConfig))
 	if base == "" {
@@ -44,12 +54,29 @@ func ResolveNativeHarnessBaseline() string {
 		return ""
 	}
 	target := filepath.Join(workspaceRoot(), "rsi", "harness", "native_baseline", "harness_config.yaml")
-	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-		logger.Warn(logComponent).Err(err).Str("path", target).Msg("RSI native harness baseline dir failed")
-		return ""
+	baselineCacheMu.Lock()
+	defer baselineCacheMu.Unlock()
+	if cached := baselineCachedPath[target]; cached != "" {
+		return cached
 	}
 	existing, err := os.ReadFile(target)
-	if err != nil || string(existing) != string(nativeHarnessBaselineConfig) {
+	if err == nil {
+		// 目标已存在：与嵌入内容不一致视为被用户改坏，按 Python「校验不过返回 None」
+		// 语义不可用返回空串，不静默覆盖。
+		if string(existing) != string(nativeHarnessBaselineConfig) {
+			logger.Warn(logComponent).Str("path", target).Msg("RSI native harness baseline drifted from embedded config")
+			return ""
+		}
+	} else {
+		if !os.IsNotExist(err) {
+			logger.Warn(logComponent).Err(err).Str("path", target).Msg("RSI native harness baseline read failed")
+			return ""
+		}
+		// 仅目标不存在时物化（临时文件 + rename 原子落盘）。
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			logger.Warn(logComponent).Err(err).Str("path", target).Msg("RSI native harness baseline dir failed")
+			return ""
+		}
 		tmpFile, tmpErr := os.CreateTemp(filepath.Dir(target), ".harness_config.yaml.tmp-*")
 		if tmpErr != nil {
 			logger.Warn(logComponent).Err(tmpErr).Str("path", target).Msg("RSI native harness baseline temp failed")
@@ -71,7 +98,8 @@ func ResolveNativeHarnessBaseline() string {
 	}
 	abs, err := filepath.Abs(target)
 	if err != nil {
-		return target
+		abs = target
 	}
+	baselineCachedPath[target] = abs
 	return abs
 }

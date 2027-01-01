@@ -10,9 +10,9 @@
 //
 // 覆盖：⑤ organization model/availability（真 rail）· ④ team_skill 两件
 // （真 rail）· ⑥ team_permission_policy（真 rail）· ⑧ RuntimePromptRail
-// 六参 runtime paths 回填 · ⑫ heartbeat tool_context 形状 · 桩语义四件
-// （owner_inbox / team_permission / skill_retrieval_prompt / plugin_rails
-// 返回 nil 且不挂载；personal_context 已于 24.1 回填为真 rail，不做 Skip）。
+// 六参 runtime paths 回填 · ⑫ heartbeat tool_context 形状 · 桩语义五件
+// （owner_inbox / team_permission / personal_context / skill_retrieval_prompt /
+// plugin_rails 返回 nil 且不挂载，不做 Skip）。
 //
 // 跨子系统：swarm/agents/swarm（enrich+注册段）→ agentcore/harness（解析+物化）
 // → agent_teams/schema（TeamAgentSpec）→ swarm/agents/harness/team/rails（基座）
@@ -178,9 +178,8 @@ func (s *ProviderRailsSuite) TestStubRails_不挂载() {
 	parts := s.memberParts("leader", "team")
 	names := railTypeNames(parts)
 	assert.False(s.T(), names["OrganizationOwnerInboxRail"], "⤴️25.9")
-	// PersonalContextRail 已随 24.1 回填（91756af60 桩切换 + 48deb7dc4 挂载对齐），
-	// 「禁用态也挂载」语义：开关关闭时仍挂载，运行期由 rail 动态同步 pcs_search。
-	assert.True(s.T(), names["PersonalContextRail"], "rails=%v", names)
+	// PersonalContextRail 已随 24.1/24.3c 回填并挂入 DeepAdapter，不再是桩
+	assert.True(s.T(), names["PersonalContextRail"], "24.1 已回填：PersonalContextRail 应挂载")
 	assert.False(s.T(), names["RailManager"], "⤴️15.23")
 }
 

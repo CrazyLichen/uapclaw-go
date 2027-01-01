@@ -13,7 +13,7 @@
 //	├── context_utils.go                      # 补充工具方法 + 模型映射表
 //	├── session_memory_manager.go             # SessionMemoryManager + UpdateAgent
 //	├── compression_recall_provider.go        # Python 侧 SessionMemoryCompressor/归档逻辑通过
-//	└── session_model_context_usage_report.go # ──────────────────────────── 结构体 ────────────────────────────
+//	└── session_model_context_usage_report.go # 落在 usage 包由 context 包引用会反向，故落本包；engine 侧经能力接口透传
 //
 // 对应 Python 代码：openjiuwen/core/context_engine/context/
 package context

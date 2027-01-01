@@ -14,7 +14,7 @@
 //	├── lifecycle.go       # TeammateWorktreeLifecycle 管家（ensure/finalize/清扫）
 //	├── session_cleanup.go # 会话 worktree 目录清理
 //	├── worktree_remote.go # 远端节点分布式 worktree 后端（RemoteWorktreeBackend）
-//	└── validation.go      # ──────────────────────────── 导出函数 ────────────────────────────
+//	└── validation.go      # project_dir 不在 git 仓库中时报错（文案一比一，Python RuntimeError 语义）
 //
 // 对应 Python 代码：openjiuwen/agent_teams/worktree/ 与 worktree_remote.py
 package worktree

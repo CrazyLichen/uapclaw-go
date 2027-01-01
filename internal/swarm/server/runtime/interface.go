@@ -300,17 +300,25 @@ func (uc *UapClawSwarm) runMessageDirect(ctx context.Context, request *schema.Ag
 	_, _ = coordinator.RegisterSession(sessionID, request.ChannelID,
 		swsession.SessionPersistencePolicyPersistent)
 	workKind := swsession.SessionWorkKindChatStream
+	var runtimeHandle agentRuntimeHandle
 	if runtime := uc.currentAgentRuntime(); runtime != nil {
+		runtimeHandle = runtime
 		if kind := runtime.EffectiveSessionWorkKindOf(request); kind != nil {
 			workKind = *kind
 		}
+	}
+	// 团队种类的新执行必须带 TeamExecutionDetails（coordinator 的
+	// newExecution 校验种类与详情配对；对齐 Python run_unary(..., team=...)）。
+	unaryOpts := swsession.UnaryOptions{}
+	if runtimeHandle != nil && isTeamWorkKind(workKind) {
+		unaryOpts.Team = runtimeHandle.TeamDetailsOf(request, workKind)
 	}
 	result, err := coordinator.RunUnary(ctx, sessionID, request.RequestID,
 		workKind,
 		func(taskCtx context.Context) (any, error) {
 			return a.ProcessMessageImpl(taskCtx, request, inputs)
 		},
-		swsession.UnaryOptions{})
+		unaryOpts)
 	if err != nil {
 		return nil, err
 	}
@@ -1816,8 +1824,9 @@ func (uc *UapClawSwarm) runViaSessionInputCoordinator(ctx context.Context,
 		return nil, err
 	}
 	out := make(chan *schema.AgentResponseChunk, 64)
+	emit, closeOut := newChunkEmitter(out)
 	go func() {
-		defer close(out)
+		defer closeOut()
 		operation := func(opCtx context.Context, channelID string) (<-chan *schema.AgentResponseChunk, error) {
 			// Python: _stream_session_input_started（service.py:2765-2790）：
 			// ① 借宿主查活跃 agent（nowait）→ 无则 REJECTED
@@ -1912,7 +1921,7 @@ func (uc *UapClawSwarm) runViaSessionInputCoordinator(ctx context.Context,
 			InteractionIDs:      interactionIDs,
 			ExpectedExecutionID: expected,
 		}
-		runErr := runtime.StreamSessionInput(ctx, opts, emitTo(out))
+		runErr := runtime.StreamSessionInput(ctx, opts, emit)
 		if runErr != nil {
 			logger.Warn(logComponent).Str("session_id", sessionID).
 				Str("request_id", request.RequestID).Err(runErr).
@@ -1953,17 +1962,16 @@ func (uc *UapClawSwarm) runViaExecutionCoordinator(ctx context.Context,
 		return nil, err
 	}
 
-	isTeam := kind == swsession.SessionWorkKindTeamRequest ||
-		kind == swsession.SessionWorkKindTeamControl ||
-		kind == swsession.SessionWorkKindTeamBackground
+	isTeam := isTeamWorkKind(kind)
 	var details *swsession.TeamExecutionDetails
 	if isTeam {
 		details = runtime.TeamDetailsOf(request, kind)
 	}
 
 	out := make(chan *schema.AgentResponseChunk, 64)
+	emit, closeOut := newChunkEmitter(out)
 	go func() {
-		defer close(out)
+		defer closeOut()
 		// operation 精简后形态：SubmitTaskStream 排队即返回流（fn 由会话
 		// processor 执行时直写流）——无桥 goroutine、无类型转换层。
 		operation := func(opCtx context.Context) (<-chan *schema.AgentResponseChunk, error) {
@@ -1988,12 +1996,12 @@ func (uc *UapClawSwarm) runViaExecutionCoordinator(ctx context.Context,
 					return operation(opCtx)
 				},
 				swsession.StreamOptions{Details: details, ChannelID: request.ChannelID},
-				emitTo(out))
+				emit)
 		} else {
 			runErr = runtime.RunStream(ctx, sessionID, request.RequestID, kind,
 				operation,
 				swsession.StreamOptions{ChannelID: request.ChannelID},
-				emitTo(out))
+				emit)
 		}
 		if runErr != nil {
 			logger.Warn(logComponent).Str("session_id", sessionID).
@@ -2004,10 +2012,48 @@ func (uc *UapClawSwarm) runViaExecutionCoordinator(ctx context.Context,
 	return out, nil
 }
 
-// emitTo emit 转发（out 通道直写——窄化后无类型断言）。
-func emitTo(out chan<- *schema.AgentResponseChunk) func(*schema.AgentResponseChunk) bool {
-	return func(chunk *schema.AgentResponseChunk) bool {
-		out <- chunk
+// isTeamWorkKind 工作种类是否为团队系（team_request/team_control/team_background）。
+// Python: coordinator.py _TEAM_WORK_KINDS 成员判定。
+func isTeamWorkKind(kind swsession.SessionWorkKind) bool {
+	switch kind {
+	case swsession.SessionWorkKindTeamRequest,
+		swsession.SessionWorkKindTeamControl,
+		swsession.SessionWorkKindTeamBackground:
 		return true
 	}
+	return false
+}
+
+// newChunkEmitter 创建带关闭守卫的 emit 回调及其通道关闭函数。
+//
+// 调度器里的排队任务在调用方 ctx 取消后仍可能继续 emit（Python 任务一经提交
+// 必须执行，取消只走显式 CancelExecution）；若外层 out 立即关闭，迟到的一次
+// 发送会 panic「send on closed channel」。emit 在 done 关闭后立即返回 false
+// （coordinator 置 stopEmit 并 drain），closeOut 先关 done 再等所有在飞 emit
+// 退出（RWMutex）后才关 out，保证不会向已关闭通道发送、也不会阻塞在满缓冲上。
+func newChunkEmitter(out chan *schema.AgentResponseChunk) (emit func(*schema.AgentResponseChunk) bool, closeOut func()) {
+	done := make(chan struct{})
+	var mu sync.RWMutex
+	closed := false
+	emit = func(chunk *schema.AgentResponseChunk) bool {
+		mu.RLock()
+		defer mu.RUnlock()
+		if closed {
+			return false
+		}
+		select {
+		case out <- chunk:
+			return true
+		case <-done:
+			return false
+		}
+	}
+	closeOut = func() {
+		mu.Lock()
+		closed = true
+		close(done)
+		mu.Unlock()
+		close(out)
+	}
+	return emit, closeOut
 }

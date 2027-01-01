@@ -9,12 +9,12 @@
 //	locales/
 //	├── doc.go            # 包文档
 //	├── translator.go     # Translator 类型 + MakeTranslator + loadToolDesc
-//	└── descs/
-//	    ├── cn/
-//	    │   └── workspace_meta.md # workspace_meta 工具中文描述
-//	    └── en/
-//	        ├── workspace_meta.md # workspace_meta 工具英文描述
-//	        └── desc_render.go    # desc 渲染机制（15.16e-e15 审查补齐）：Python locales/__init__.py 的
+//	├── descs/
+//	│   ├── cn/
+//	│   │   └── workspace_meta.md # workspace_meta 工具中文描述
+//	│   └── en/
+//	│       └── workspace_meta.md # workspace_meta 工具英文描述
+//	└── desc_render.go    # desc 渲染机制（15.16e-e15 审查补齐）：Python locales/__init__.py 的
 //
 // 对应 Python 代码：openjiuwen/agent_teams/tools/locales/
 package locales

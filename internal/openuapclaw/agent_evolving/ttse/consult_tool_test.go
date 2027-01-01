@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 	"testing"
+
+	foundationtool "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/tool"
 )
 
 func TestCreateTTSEConsultTools_工具卡契约(t *testing.T) {
@@ -129,4 +131,5 @@ func TestCreateTTSEConsultTools_选项与默认值(t *testing.T) {
 	if len(CreateTTSEConsultTools(store, ConsultToolOptions{})) != 1 {
 		t.Fatal("默认选项构造失败")
 	}
+	var _ foundationtool.Tool = tools[0]
 }

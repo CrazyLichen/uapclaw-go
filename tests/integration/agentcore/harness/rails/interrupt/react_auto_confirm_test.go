@@ -49,10 +49,10 @@ func (s *ReactAgentAutoConfirmSuite) TestAutoConfirm_单工具自动确认() {
 	var writeInvokeCount atomic.Int32
 	writeTool := newTrackedWriteFileTool(&writeInvokeCount)
 
-	rail := interrupt.NewConfirmInterruptRail(interrupt.WithConfirmToolNames("write_file"))
+	rail := interrupt.NewConfirmInterruptRail(interrupt.WithConfirmToolNames("write"))
 
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("write_file", `{"filepath":"/tmp/test.txt","content":"hello"}`),
+		mockllm.CreateToolCallResponse("write", `{"filepath":"/tmp/test.txt","content":"hello"}`),
 		mockllm.CreateTextResponse("文件已写入"),
 	)
 
@@ -68,7 +68,7 @@ func (s *ReactAgentAutoConfirmSuite) TestAutoConfirm_单工具自动确认() {
 
 	// 预设 auto_confirm：write_file 自动确认
 	sess.UpdateState(map[string]any{
-		saschema.InterruptAutoConfirmKey: map[string]any{"write_file": true},
+		saschema.InterruptAutoConfirmKey: map[string]any{"write": true},
 	})
 
 	// AutoConfirm 下 Invoke 应正常完成，不触发中断
@@ -94,12 +94,12 @@ func (s *ReactAgentAutoConfirmSuite) TestAutoConfirm_多工具部分自动确认
 	readTool := newTrackedReadFileTool(&readInvokeCount)
 	writeTool := newTrackedWriteFileTool(&writeInvokeCount)
 
-	rail := interrupt.NewConfirmInterruptRail(interrupt.WithConfirmToolNames("read_file", "write_file"))
+	rail := interrupt.NewConfirmInterruptRail(interrupt.WithConfirmToolNames("read", "write"))
 
 	s.MockLLM.SetResponses(
 		mockllm.CreateMultiToolCallResponse([]mockllm.ToolCallSpec{
-			{Name: "read_file", ArgsJSON: `{"filepath":"/tmp/input.txt"}`},
-			{Name: "write_file", ArgsJSON: `{"filepath":"/tmp/output.txt","content":"output"}`},
+			{Name: "read", ArgsJSON: `{"filepath":"/tmp/input.txt"}`},
+			{Name: "write", ArgsJSON: `{"filepath":"/tmp/output.txt","content":"output"}`},
 		}),
 		mockllm.CreateTextResponse("操作完成"),
 	)
@@ -116,7 +116,7 @@ func (s *ReactAgentAutoConfirmSuite) TestAutoConfirm_多工具部分自动确认
 
 	// 只对 read_file 自动确认，write_file 仍需手动确认
 	sess.UpdateState(map[string]any{
-		saschema.InterruptAutoConfirmKey: map[string]any{"read_file": true},
+		saschema.InterruptAutoConfirmKey: map[string]any{"read": true},
 	})
 
 	// 第 1 步：Invoke 触发 write_file 中断（read_file 自动放行）
@@ -156,14 +156,14 @@ func (s *ReactAgentAutoConfirmSuite) TestAutoConfirm_带auto_confirm标志的确
 	var writeInvokeCount atomic.Int32
 	writeTool := newTrackedWriteFileTool(&writeInvokeCount)
 
-	rail := interrupt.NewConfirmInterruptRail(interrupt.WithConfirmToolNames("write_file"))
+	rail := interrupt.NewConfirmInterruptRail(interrupt.WithConfirmToolNames("write"))
 
 	// 第一次：触发中断 → 确认带 auto_confirm
 	// 第二次：同一工具应自动放行
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("write_file", `{"filepath":"/tmp/first.txt","content":"first"}`),
+		mockllm.CreateToolCallResponse("write", `{"filepath":"/tmp/first.txt","content":"first"}`),
 		mockllm.CreateTextResponse("第一次写入完成"),
-		mockllm.CreateToolCallResponse("write_file", `{"filepath":"/tmp/second.txt","content":"second"}`),
+		mockllm.CreateToolCallResponse("write", `{"filepath":"/tmp/second.txt","content":"second"}`),
 		mockllm.CreateTextResponse("第二次写入完成"),
 	)
 
@@ -222,14 +222,14 @@ func (s *ReactAgentAutoConfirmSuite) TestAutoConfirm_回调函数验证() {
 
 	// 使用自定义 AutoConfirmKeyFn，返回工具名作为 key
 	rail := interrupt.NewConfirmInterruptRail(
-		interrupt.WithConfirmToolNames("write_file"),
+		interrupt.WithConfirmToolNames("write"),
 		interrupt.WithAutoConfirmKeyFn(func(toolCall *llmschema.ToolCall) string {
 			return toolCall.Name
 		}),
 	)
 
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("write_file", `{"filepath":"/tmp/custom_fn.txt","content":"hello"}`),
+		mockllm.CreateToolCallResponse("write", `{"filepath":"/tmp/custom_fn.txt","content":"hello"}`),
 		mockllm.CreateTextResponse("文件已写入"),
 	)
 
@@ -245,7 +245,7 @@ func (s *ReactAgentAutoConfirmSuite) TestAutoConfirm_回调函数验证() {
 
 	// 预设 auto_confirm：通过自定义键函数返回的 key 匹配
 	sess.UpdateState(map[string]any{
-		saschema.InterruptAutoConfirmKey: map[string]any{"write_file": true},
+		saschema.InterruptAutoConfirmKey: map[string]any{"write": true},
 	})
 
 	// 自定义键函数下 Invoke 应正常完成

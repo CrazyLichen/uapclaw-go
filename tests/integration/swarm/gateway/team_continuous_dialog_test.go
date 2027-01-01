@@ -205,13 +205,13 @@ func (s *TeamDialogSuite) TestTeamContinuousDialog() {
 	s.MockLLM.SetResponses(
 		// 团队首次请求要先 build_team：leader 的 team_member 记录由 build_team 注册
 		// （Python 同样如此），否则成员 send_message(to=leader) 会过不了 roster 校验。
-		mockllm.CreateToolCallResponse("team.build_team",
+		mockllm.CreateToolCallResponse("build_team",
 			`{"display_name":"测试团队","leader_display_name":"队长","leader_desc":"负责协调","team_desc":"集成测试团队"}`),
-		mockllm.CreateToolCallResponse("team.spawn_teammate", `{"member_name":"teammate-itest","display_name":"成员","desc":"测试成员"}`),
-		mockllm.CreateToolCallResponse("team.send_message", `{"to":"teammate-itest","content":"请汇报你的工具清单"}`),
+		mockllm.CreateToolCallResponse("spawn_teammate", `{"member_name":"teammate-itest","display_name":"成员","desc":"测试成员"}`),
+		mockllm.CreateToolCallResponse("send_message", `{"to":"teammate-itest","content":"请汇报你的工具清单"}`),
 		mockllm.CreateTextResponse("第一条消息的响应"),
 		// 成员侧轮次：先回消息给 leader，再收尾
-		mockllm.CreateToolCallResponse("team.send_message", `{"to":"team_leader","content":"我的工具清单是：spawn_member, send_message"}`),
+		mockllm.CreateToolCallResponse("send_message", `{"to":"team_leader","content":"我的工具清单是：spawn_member, send_message"}`),
 		mockllm.CreateTextResponse("成员回复完成"),
 		mockllm.CreateTextResponse("第二条消息的响应"),
 	)

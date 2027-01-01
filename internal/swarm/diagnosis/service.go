@@ -87,7 +87,33 @@ type runState struct {
 	cancel       context.CancelFunc
 	done         chan struct{}
 	stageStarted map[string]time.Time
-	finishing    bool
+	// finishing 收尾标志：finish 置位，load 读侧轮询读。跨 goroutine 访问，
+	// 由 finishingMu 保护（不能借 s.mu——finish 里的 persist/sendStatus 耗时
+	// 且会回调外部，持 s.mu 会阻塞所有服务操作）。
+	finishing   bool
+	finishingMu sync.RWMutex
+}
+
+// isFinishing 读 finishing 标志（RLock）。
+func (r *runState) isFinishing() bool {
+	r.finishingMu.RLock()
+	defer r.finishingMu.RUnlock()
+	return r.finishing
+}
+
+// markFinishing 置 finishing 标志（Lock）。
+func (r *runState) markFinishing() {
+	r.finishingMu.Lock()
+	r.finishing = true
+	r.finishingMu.Unlock()
+}
+
+// recordID 读运行记录的 DiagnosisID（RLock：record 变更在引擎任务 goroutine，
+// Cancel/Delete 等外部读侧必须持锁，与 load/ListSummaries 同约定）。
+func (r *runState) recordID() string {
+	r.recordMu.RLock()
+	defer r.recordMu.RUnlock()
+	return r.record.DiagnosisID
 }
 
 // deepCopyRecord 深拷贝记录（Python model_copy(deep=True)；序列化直出保持 json tag 事实源）
@@ -326,6 +352,17 @@ func (s *DiagnosisService) CheckAccess(sessionID string) (SessionContext, error)
 	return DeriveModeProfile(metadata)
 }
 
+// HasRunningDiagnosis 返回该会话是否有诊断任务占着运行槽位（s.running）。
+// 槽位在 finish 落盘终态并推送状态之后才释放；等待诊断完全收尾的调用方
+// （如测试轮询）必须同时检查终态记录与本槽位，等价 Python 测试
+// _wait_finished 的 `_running.get(session_id) is None` 条件。
+func (s *DiagnosisService) HasRunningDiagnosis(sessionID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, running := s.running[sessionID]
+	return running
+}
+
 // ListSummaries 返回摘要，最新在前；运行中的那条用活体状态（Python service.py:350 list_summaries）
 func (s *DiagnosisService) ListSummaries(sessionID string) ([]DiagnosisSummary, error) {
 	if _, err := s.CheckAccess(sessionID); err != nil {
@@ -373,7 +410,7 @@ func (s *DiagnosisService) load(sessionID string, diagnosisID string) (*Diagnosi
 	s.mu.Lock()
 	running := s.running[sessionID]
 	s.mu.Unlock()
-	if running != nil && !running.finishing {
+	if running != nil && !running.isFinishing() {
 		running.recordMu.RLock()
 		liveRecord := running.record
 		if liveRecord.DiagnosisID == diagnosisID {
@@ -628,9 +665,7 @@ func (s *DiagnosisService) finish(sessionID string, state *runState, status Diag
 	record.Seq++
 	state.recordMu.Unlock()
 	// 读者从此处开始装载落盘快照，并发的 TTSE 写不会被本次最终保存覆盖。
-	s.mu.Lock()
-	state.finishing = true
-	s.mu.Unlock()
+	state.markFinishing()
 	if err := s.persist(sessionID, record); err != nil {
 		logger.Error(logComponent).
 			Err(err).
@@ -884,7 +919,7 @@ func (s *DiagnosisService) Cancel(sessionID string, diagnosisID string) (*Diagno
 	s.mu.Lock()
 	state := s.running[sessionID]
 	s.mu.Unlock()
-	if state != nil && state.record.DiagnosisID == diagnosisID {
+	if state != nil && state.recordID() == diagnosisID {
 		if state.cancel != nil {
 			state.cancel()
 		}
@@ -918,7 +953,7 @@ func (s *DiagnosisService) Delete(sessionID string, diagnosisID string) error {
 	s.mu.Lock()
 	state := s.running[sessionID]
 	s.mu.Unlock()
-	if state != nil && state.record.DiagnosisID == diagnosisID {
+	if state != nil && state.recordID() == diagnosisID {
 		return NewDiagnosisHostError("DIAGNOSIS_RUNNING", "cancel the running diagnosis first", 409)
 	}
 	if !IsValidDiagnosisID(diagnosisID) {

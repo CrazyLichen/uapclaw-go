@@ -35,7 +35,7 @@ func TestHITLRailChainSuite(t *testing.T) {
 // 对齐 Python: test_hitl_rail_chain_tools（多 Rail 链式协作）
 func (s *HITLRailChainSuite) TestHITL_多中断Rail共存() {
 	confirmRail := interrupt.NewConfirmInterruptRail(
-		interrupt.WithConfirmToolNames("write_file", "delete_file"),
+		interrupt.WithConfirmToolNames("write", "delete_file"),
 	)
 	askUserRail := interrupt.NewAskUserRail("ask_user")
 
@@ -59,7 +59,7 @@ func (s *HITLRailChainSuite) TestHITL_多中断Rail共存() {
 // 对齐 Python: ConfirmInterruptRail.priority = 90, AskUserRail.priority = 90（均继承 BaseInterruptRail）
 func (s *HITLRailChainSuite) TestHITL_ConfirmInterruptRail与AskUserRail不同优先级() {
 	confirmRail := interrupt.NewConfirmInterruptRail(
-		interrupt.WithConfirmToolNames("write_file"),
+		interrupt.WithConfirmToolNames("write"),
 	)
 	askUserRail := interrupt.NewAskUserRail("ask_user")
 
@@ -79,7 +79,7 @@ func (s *HITLRailChainSuite) TestHITL_ConfirmInterruptRail与AskUserRail不同�
 func (s *HITLRailChainSuite) TestHITL_Rail链回调排序() {
 	// 高优先级 ConfirmInterruptRail（95）
 	confirmRail := interrupt.NewConfirmInterruptRail(
-		interrupt.WithConfirmToolNames("write_file"),
+		interrupt.WithConfirmToolNames("write"),
 	)
 	confirmRail.WithPriority(95)
 
@@ -107,7 +107,7 @@ func (s *HITLRailChainSuite) TestHITL_Rail链回调排序() {
 // 对齐 Python: BaseInterruptRail.get_callbacks() → before_tool_call
 func (s *HITLRailChainSuite) TestHITL_每个Rail注册自己的回调() {
 	confirmRail := interrupt.NewConfirmInterruptRail(
-		interrupt.WithConfirmToolNames("write_file"),
+		interrupt.WithConfirmToolNames("write"),
 	)
 	askUserRail := interrupt.NewAskUserRail("ask_user")
 
@@ -126,7 +126,7 @@ func (s *HITLRailChainSuite) TestHITL_每个Rail注册自己的回调() {
 // 对齐 Python: 多 Rail 的 get_callbacks() 返回的 map key 不冲突
 func (s *HITLRailChainSuite) TestHITL_回调事件名不冲突() {
 	confirmRail := interrupt.NewConfirmInterruptRail(
-		interrupt.WithConfirmToolNames("write_file"),
+		interrupt.WithConfirmToolNames("write"),
 	)
 	askUserRail := interrupt.NewAskUserRail("ask_user")
 

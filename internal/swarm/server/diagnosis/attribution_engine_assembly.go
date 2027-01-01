@@ -30,14 +30,22 @@ import (
 // 的 ToolCard/Tool 等价载体）。
 type attributionToolAdapter struct {
 	tool *attribution.AttributionTool
+	card *tool.ToolCard
 }
 
 // Card 返回工具卡片（input_params 扁平化：嵌套结构以描述承载，偏差 D-22.10-14）。
+// 卡片只建一次并缓存：AbilityManager.AddAbility 会原地改写 card.ID（owner 限定），
+// 资源管理器的注册键取自 Card()——每次新建会让限定后的 id 与注册键错位（工具实例
+// 未找到，22.10 真链回归）。
 func (a *attributionToolAdapter) Card() *tool.ToolCard {
+	if a.card != nil {
+		return a.card
+	}
 	params := paramsFromSchema(a.tool.InputSchema)
 	card := tool.NewToolCard(a.tool.ToolName, a.tool.Description, params, nil)
 	card.ID = a.tool.ToolID
 	card.Stateless = false
+	a.card = card
 	return card
 }
 
@@ -367,14 +375,20 @@ func buildModelFromRoute(route any) (*llm.Model, error) {
 // evidenceToolAdapter 取证工具适配（attributionToolAdapter 同款形态）。
 type evidenceToolAdapter struct {
 	spec reward.EvidenceToolSpec
+	card *tool.ToolCard
 }
 
 // Card 工具卡片（input_params 扁平化，偏差 D-22.10-14）。
+// 卡片缓存语义同 attributionToolAdapter（AddAbility 原地限定 ID 后再注册资源）。
 func (a *evidenceToolAdapter) Card() *tool.ToolCard {
+	if a.card != nil {
+		return a.card
+	}
 	params := paramsFromSchema(a.spec.InputParams)
 	card := tool.NewToolCard(a.spec.Name, a.spec.Description, params, nil)
 	card.ID = "reward." + a.spec.Name
 	card.Stateless = false
+	a.card = card
 	return card
 }
 
@@ -444,14 +458,19 @@ func (r *rewardAgentDeepRunner) RunTask(ctx context.Context, task string) error 
 // rewardSubmitToolAdapter submit_reward 工具适配。
 type rewardSubmitToolAdapter struct {
 	tool *attribution.SubmitRewardTool
+	card *tool.ToolCard
 }
 
-// Card 工具卡片。
+// Card 工具卡片。缓存语义同 attributionToolAdapter（AddAbility 原地限定 ID 后再注册资源）。
 func (a *rewardSubmitToolAdapter) Card() *tool.ToolCard {
+	if a.card != nil {
+		return a.card
+	}
 	params := paramsFromSchema(a.tool.InputSchema)
 	card := tool.NewToolCard(a.tool.ToolName, a.tool.Description, params, nil)
 	card.ID = "reward.submit_reward"
 	card.Stateless = false
+	a.card = card
 	return card
 }
 

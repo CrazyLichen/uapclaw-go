@@ -56,7 +56,7 @@ func (s *FineGrainedAutoConfirmSuite) TestFineGrained_自定义KeyFn被调用() 
 	keyFn := func(toolCall *llmschema.ToolCall) string {
 		keyFnCalls.Add(1)
 		// 验证 toolCall 非空且包含参数
-		if toolCall.Name != "write_file" {
+		if toolCall.Name != "write" {
 			return toolCall.Name
 		}
 		// 解析 Arguments JSON，提取 filepath 生成细粒度 key
@@ -76,12 +76,12 @@ func (s *FineGrainedAutoConfirmSuite) TestFineGrained_自定义KeyFn被调用() 
 	}
 
 	rail := interrupt.NewConfirmInterruptRail(
-		interrupt.WithConfirmToolNames("write_file"),
+		interrupt.WithConfirmToolNames("write"),
 		interrupt.WithAutoConfirmKeyFn(keyFn),
 	)
 
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("write_file", `{"filepath":"/tmp/test.txt","content":"hello"}`),
+		mockllm.CreateToolCallResponse("write", `{"filepath":"/tmp/test.txt","content":"hello"}`),
 		mockllm.CreateTextResponse("写入完成"),
 	)
 
@@ -120,18 +120,18 @@ func (s *FineGrainedAutoConfirmSuite) TestFineGrained_粗粒度匹配自定义Ke
 	var writeInvokeCount atomic.Int32
 	writeTool := newTrackedWriteFileTool(&writeInvokeCount)
 
-	// 自定义 key 函数：返回 "write_file"（与默认行为一致）
+	// 自定义 key 函数：返回 "write"（与默认行为一致）
 	keyFn := func(toolCall *llmschema.ToolCall) string {
 		return toolCall.Name
 	}
 
 	rail := interrupt.NewConfirmInterruptRail(
-		interrupt.WithConfirmToolNames("write_file"),
+		interrupt.WithConfirmToolNames("write"),
 		interrupt.WithAutoConfirmKeyFn(keyFn),
 	)
 
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("write_file", `{"filepath":"/tmp/test.txt","content":"hello"}`),
+		mockllm.CreateToolCallResponse("write", `{"filepath":"/tmp/test.txt","content":"hello"}`),
 		mockllm.CreateTextResponse("写入完成"),
 	)
 
@@ -147,7 +147,7 @@ func (s *FineGrainedAutoConfirmSuite) TestFineGrained_粗粒度匹配自定义Ke
 
 	// 设置粗粒度 auto_confirm
 	sess.UpdateState(map[string]any{
-		saschema.InterruptAutoConfirmKey: map[string]any{"write_file": true},
+		saschema.InterruptAutoConfirmKey: map[string]any{"write": true},
 	})
 
 	result, err := agent.Invoke(ctx, map[string]any{"query": "写入文件"},
@@ -171,16 +171,16 @@ func (s *FineGrainedAutoConfirmSuite) TestFineGrained_确认带auto_confirm存�
 	writeTool := newTrackedWriteFileTool(&writeInvokeCount)
 
 	rail := interrupt.NewConfirmInterruptRail(
-		interrupt.WithConfirmToolNames("write_file"),
+		interrupt.WithConfirmToolNames("write"),
 		interrupt.WithAutoConfirmKeyFn(func(tc *llmschema.ToolCall) string {
 			return tc.Name
 		}),
 	)
 
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("write_file", `{"filepath":"/tmp/approved.txt","content":"first"}`),
+		mockllm.CreateToolCallResponse("write", `{"filepath":"/tmp/approved.txt","content":"first"}`),
 		mockllm.CreateTextResponse("第一次写入完成"),
-		mockllm.CreateToolCallResponse("write_file", `{"filepath":"/tmp/approved.txt","content":"second"}`),
+		mockllm.CreateToolCallResponse("write", `{"filepath":"/tmp/approved.txt","content":"second"}`),
 		mockllm.CreateTextResponse("第二次写入完成"),
 	)
 
@@ -236,16 +236,16 @@ func (s *FineGrainedAutoConfirmSuite) TestFineGrained_拒绝不影响后续() {
 	writeTool := newTrackedWriteFileTool(&writeInvokeCount)
 
 	rail := interrupt.NewConfirmInterruptRail(
-		interrupt.WithConfirmToolNames("write_file"),
+		interrupt.WithConfirmToolNames("write"),
 		interrupt.WithAutoConfirmKeyFn(func(tc *llmschema.ToolCall) string {
 			return tc.Name
 		}),
 	)
 
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("write_file", `{"filepath":"/tmp/denied.txt","content":"hello"}`),
+		mockllm.CreateToolCallResponse("write", `{"filepath":"/tmp/denied.txt","content":"hello"}`),
 		mockllm.CreateTextResponse("操作被拒绝"),
-		mockllm.CreateToolCallResponse("write_file", `{"filepath":"/tmp/denied.txt","content":"hello"}`),
+		mockllm.CreateToolCallResponse("write", `{"filepath":"/tmp/denied.txt","content":"hello"}`),
 		mockllm.CreateTextResponse("再次被拒绝"),
 	)
 

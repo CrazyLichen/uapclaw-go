@@ -29,16 +29,16 @@
 //	├── skillpack/                  # SkillPack 解析/校验/容器成员/投影叶子子包
 //	│	├── doc.go                      # 子包文档
 //	│	└── skillpack.go                # 标准包与容器型 SkillPack 全部实现
-//	└── skilldev/                   # 技能开发子包（SkillDev 服务、Schema、Store、Workspace 等）
-//	    ├── doc.go                      # 子包文档
-//	    ├── schema.go                   # 技能开发 Schema 定义
-//	    ├── deps.go                     # 依赖管理
-//	    ├── store.go                    # 技能开发 Store
-//	    ├── workspace.go                # 工作区管理
-//	    ├── context.go                  # 上下文管理
-//	    ├── pipeline.go                 # 技能开发 Pipeline
-//	    ├── service.go                  # 技能开发 Service
-//	    └── skill_retrieval_handlers.go # 对齐 skill_manager.py:1874-2244 的检索五 handler
+//	├── skilldev/                   # 技能开发子包（SkillDev 服务、Schema、Store、Workspace 等）
+//	│   ├── doc.go                      # 子包文档
+//	│   ├── schema.go                   # 技能开发 Schema 定义
+//	│   ├── deps.go                     # 依赖管理
+//	│   ├── store.go                    # 技能开发 Store
+//	│   ├── workspace.go                # 工作区管理
+//	│   ├── context.go                  # 上下文管理
+//	│   ├── pipeline.go                 # 技能开发 Pipeline
+//	│   └── service.go                  # 技能开发 Service
+//	└── skill_retrieval_handlers.go # 对齐 skill_manager.py:1874-2244 的检索五 handler
 //
 // 对应 Python 代码：
 //   - jiuwenswarm/server/runtime/skill/skilldev/state_utils.py → state_utils.go

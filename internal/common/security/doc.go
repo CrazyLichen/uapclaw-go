@@ -9,8 +9,8 @@
 //	├── ssl_utils_unix.go    # Unix 平台安全文件打开（O_NOFOLLOW）
 //	├── ssl_utils_windows.go # Windows 平台安全文件打开
 //	├── url_utils.go         # 全局代理 URL 与 NO_PROXY 匹配
-//	├── path_checker.go      # ──────────────────────────── 结构体 ────────────────────────────
-//	└── user_config.go       # ──────────────────────────── 常量 ────────────────────────────
+//	├── path_checker.go      # Go 无 __new__ 单例惯用法，用 sync.Once + 包级实例复刻惰性初始化语义
+//	└── user_config.go       # 偏差 D-18-2：Python threading.Lock 双检 → Go sync.Once + 包级实例
 //
 // 对应 Python 代码：openjiuwen/core/common/security/ssl_utils.py + url_utils.py
 package security

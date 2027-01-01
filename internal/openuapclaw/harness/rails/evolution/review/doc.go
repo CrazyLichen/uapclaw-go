@@ -14,7 +14,7 @@
 //	├── runtime.go         # EvolutionReviewRuntime scope 生命周期
 //	├── result_schema.go   # 审查结果 schema 归一化
 //	├── subagent.go        # 审查子 agent 配置构建/清理
-//	└── subagent_prompt.go # ──────────────────────────── 常量 ────────────────────────────
+//	└── subagent_prompt.go # build/ensure/remove config 装配段 ⤴️15.24c（subagent.py:87-209）
 //
 // 对应 Python 代码：openjiuwen/harness/rails/evolution/review/
 package review

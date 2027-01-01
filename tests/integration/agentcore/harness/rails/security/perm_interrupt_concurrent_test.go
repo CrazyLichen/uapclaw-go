@@ -52,7 +52,7 @@ func (s *PermInterruptConcurrentSuite) TestPermInterrupt_两个并发ASK全部�
 	config := map[string]any{
 		"enabled": true,
 		"tools": map[string]any{
-			"write_file": "ask",
+			"write": "ask",
 		},
 	}
 
@@ -68,8 +68,8 @@ func (s *PermInterruptConcurrentSuite) TestPermInterrupt_两个并发ASK全部�
 
 	s.MockLLM.SetResponses(
 		mockllm.CreateMultiToolCallResponse([]mockllm.ToolCallSpec{
-			{Name: "write_file", ArgsJSON: `{"filepath":"/tmp/a.txt","content":"aa"}`},
-			{Name: "write_file", ArgsJSON: `{"filepath":"/tmp/b.txt","content":"bb"}`},
+			{Name: "write", ArgsJSON: `{"filepath":"/tmp/a.txt","content":"aa"}`},
+			{Name: "write", ArgsJSON: `{"filepath":"/tmp/b.txt","content":"bb"}`},
 		}),
 		mockllm.CreateTextResponse("文件已写入"),
 	)
@@ -126,7 +126,7 @@ func (s *PermInterruptConcurrentSuite) TestPermInterrupt_两个并发ASK两轮�
 	config := map[string]any{
 		"enabled": true,
 		"tools": map[string]any{
-			"write_file": "ask",
+			"write": "ask",
 		},
 	}
 
@@ -142,8 +142,8 @@ func (s *PermInterruptConcurrentSuite) TestPermInterrupt_两个并发ASK两轮�
 
 	s.MockLLM.SetResponses(
 		mockllm.CreateMultiToolCallResponse([]mockllm.ToolCallSpec{
-			{Name: "write_file", ArgsJSON: `{"filepath":"/tmp/a.txt","content":"aa"}`},
-			{Name: "write_file", ArgsJSON: `{"filepath":"/tmp/b.txt","content":"bb"}`},
+			{Name: "write", ArgsJSON: `{"filepath":"/tmp/a.txt","content":"aa"}`},
+			{Name: "write", ArgsJSON: `{"filepath":"/tmp/b.txt","content":"bb"}`},
 		}),
 		mockllm.CreateTextResponse("部分操作完成"),
 	)
@@ -202,7 +202,7 @@ func (s *PermInterruptConcurrentSuite) TestPermInterrupt_三个并发ASK部分�
 	config := map[string]any{
 		"enabled": true,
 		"tools": map[string]any{
-			"write_file": "ask",
+			"write": "ask",
 		},
 	}
 
@@ -218,9 +218,9 @@ func (s *PermInterruptConcurrentSuite) TestPermInterrupt_三个并发ASK部分�
 
 	s.MockLLM.SetResponses(
 		mockllm.CreateMultiToolCallResponse([]mockllm.ToolCallSpec{
-			{Name: "write_file", ArgsJSON: `{"filepath":"/tmp/a.txt","content":"aa"}`},
-			{Name: "write_file", ArgsJSON: `{"filepath":"/tmp/b.txt","content":"bb"}`},
-			{Name: "write_file", ArgsJSON: `{"filepath":"/tmp/c.txt","content":"cc"}`},
+			{Name: "write", ArgsJSON: `{"filepath":"/tmp/a.txt","content":"aa"}`},
+			{Name: "write", ArgsJSON: `{"filepath":"/tmp/b.txt","content":"bb"}`},
+			{Name: "write", ArgsJSON: `{"filepath":"/tmp/c.txt","content":"cc"}`},
 		}),
 		mockllm.CreateTextResponse("部分操作完成"),
 	)
@@ -273,8 +273,8 @@ func (s *PermInterruptConcurrentSuite) TestPermInterrupt_混合DENY和ASK选择�
 	config := map[string]any{
 		"enabled": true,
 		"tools": map[string]any{
-			"rm_file":    "deny",
-			"write_file": "ask",
+			"rm_file": "deny",
+			"write":   "ask",
 		},
 	}
 
@@ -293,7 +293,7 @@ func (s *PermInterruptConcurrentSuite) TestPermInterrupt_混合DENY和ASK选择�
 	s.MockLLM.SetResponses(
 		mockllm.CreateMultiToolCallResponse([]mockllm.ToolCallSpec{
 			{Name: "rm_file", ArgsJSON: `{"filepath":"/tmp/hosts"}`},
-			{Name: "write_file", ArgsJSON: `{"filepath":"/tmp/output.txt","content":"output"}`},
+			{Name: "write", ArgsJSON: `{"filepath":"/tmp/output.txt","content":"output"}`},
 		}),
 		mockllm.CreateTextResponse("操作完成"),
 	)
@@ -341,7 +341,7 @@ func (s *PermInterruptConcurrentSuite) TestPermInterrupt_ConfirmPayload并发恢
 	config := map[string]any{
 		"enabled": true,
 		"tools": map[string]any{
-			"write_file": "ask",
+			"write": "ask",
 		},
 	}
 
@@ -357,8 +357,8 @@ func (s *PermInterruptConcurrentSuite) TestPermInterrupt_ConfirmPayload并发恢
 
 	s.MockLLM.SetResponses(
 		mockllm.CreateMultiToolCallResponse([]mockllm.ToolCallSpec{
-			{Name: "write_file", ArgsJSON: `{"filepath":"/tmp/a.txt","content":"aa"}`},
-			{Name: "write_file", ArgsJSON: `{"filepath":"/tmp/b.txt","content":"bb"}`},
+			{Name: "write", ArgsJSON: `{"filepath":"/tmp/a.txt","content":"aa"}`},
+			{Name: "write", ArgsJSON: `{"filepath":"/tmp/b.txt","content":"bb"}`},
 		}),
 		mockllm.CreateTextResponse("文件已写入"),
 	)
@@ -419,7 +419,7 @@ func (s *PermInterruptConcurrentSuite) TestPermInterrupt_拒绝后ConfirmPayload
 	config := map[string]any{
 		"enabled": true,
 		"tools": map[string]any{
-			"write_file": "ask",
+			"write": "ask",
 		},
 	}
 
@@ -434,7 +434,7 @@ func (s *PermInterruptConcurrentSuite) TestPermInterrupt_拒绝后ConfirmPayload
 	writeTool := newPermTrackedWriteFileTool(&writeInvokeCount)
 
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("write_file", `{"filepath":"/tmp/denied.txt","content":"no"}`),
+		mockllm.CreateToolCallResponse("write", `{"filepath":"/tmp/denied.txt","content":"no"}`),
 		mockllm.CreateTextResponse("操作被拒绝"),
 	)
 
@@ -482,11 +482,11 @@ func (s *PermInterruptConcurrentSuite) TestPermInterrupt_拒绝后ConfirmPayload
 
 // newPermTrackedWriteFileTool 创建带 invoke_count 追踪的 write_file 工具。
 func newPermTrackedWriteFileTool(invokeCount *atomic.Int32) tool.Tool {
-	tc := tool.NewToolCardWithID("write_file", "write_file", "写入文件", nil, nil)
+	tc := tool.NewToolCardWithID("write", "write", "写入文件", nil, nil)
 	t, _ := tool.NewMapFunction(tc,
 		func(_ context.Context, _ map[string]any) (map[string]any, error) {
 			invokeCount.Add(1)
-			return map[string]any{"status": "ok", "tool": "write_file"}, nil
+			return map[string]any{"status": "ok", "tool": "write"}, nil
 		}, nil,
 	)
 	return t
@@ -494,11 +494,11 @@ func newPermTrackedWriteFileTool(invokeCount *atomic.Int32) tool.Tool {
 
 // newPermTrackedReadFileTool 创建带 invoke_count 追踪的 read_file 工具。
 func newPermTrackedReadFileTool(invokeCount *atomic.Int32) tool.Tool {
-	tc := tool.NewToolCardWithID("read_file", "read_file", "读取文件", nil, nil)
+	tc := tool.NewToolCardWithID("read", "read", "读取文件", nil, nil)
 	t, _ := tool.NewMapFunction(tc,
 		func(_ context.Context, _ map[string]any) (map[string]any, error) {
 			invokeCount.Add(1)
-			return map[string]any{"status": "ok", "tool": "read_file", "content": "file content"}, nil
+			return map[string]any{"status": "ok", "tool": "read", "content": "file content"}, nil
 		}, nil,
 	)
 	return t

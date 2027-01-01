@@ -81,6 +81,33 @@ func TestHandle_session标记(t *testing.T) {
 	}
 }
 
+// TestInjectRsiSessionParams_下载类才注入公开session_id 对齐 Python gateway 注入范围。
+func TestInjectRsiSessionParams_下载类才注入公开session_id(t *testing.T) {
+	// 非下载方法：只注入私有 _rsi_session_id，不污染 params.session_id。
+	params := map[string]any{}
+	injectRsiSessionParams(params, "rsi.task.create", "sess-1")
+	if params["_rsi_session_id"] != "sess-1" {
+		t.Fatalf("私有会话标记缺失: %v", params)
+	}
+	if _, ok := params["session_id"]; ok {
+		t.Fatalf("非下载方法不应注入 params.session_id: %v", params)
+	}
+	// 下载类方法：注入 params.session_id 供 downloadFields 签名。
+	for _, method := range []string{"rsi.artifact.download", "rsi.artifact.files.get"} {
+		params := map[string]any{}
+		injectRsiSessionParams(params, method, "sess-2")
+		if params["session_id"] != "sess-2" {
+			t.Fatalf("%s 应注入 params.session_id: %v", method, params)
+		}
+	}
+	// 入参已显式带 session_id 时不被覆盖。
+	params = map[string]any{"session_id": "explicit"}
+	injectRsiSessionParams(params, "rsi.artifact.download", "sess-3")
+	if params["session_id"] != "explicit" {
+		t.Fatalf("显式 session_id 不应被覆盖: %v", params)
+	}
+}
+
 // TestP1状态钩子 FAILED 推送带 failure_reason。
 func TestP1状态钩子(t *testing.T) {
 	h, pushed := newFixture(t)

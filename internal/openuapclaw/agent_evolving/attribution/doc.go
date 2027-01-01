@@ -25,7 +25,7 @@
 //	├── run.go             # 三阶段编排（Task 11）
 //	├── reward_stage/      # Fast Reward 子包（Task 10）
 //	├── prompts.go         # promptFS 内嵌双语 prompt 资源（D-22.10-4：Python 按路径读 → //go:embed）
-//	├── reward_adapter.go  # ──────────────────────────── 常量 ────────────────────────────
+//	├── reward_adapter.go  # requirementTier/challengeTier 判定状态 → 档位映射（reward_adapter.py:29-30）
 //	├── reward_agent.go    # LoadRewardPrompt 读取 Reward agent prompt（reward_agent.py:40）
 //	└── reward_schema.go   # SchemaVersion Reward 提交的线协议版本（reward_schema.py:20）
 //

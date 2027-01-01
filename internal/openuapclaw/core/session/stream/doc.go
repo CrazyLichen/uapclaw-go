@@ -19,7 +19,7 @@
 //	├── emitter.go     # StreamEmitter（持有 StreamQueue，Emit/Close）
 //	├── writer.go      # StreamWriter 接口 + outputWriter/traceWriter/customWriter
 //	├── manager.go     # StreamWriterManager（核心管理器）
-//	└── async_queue.go # ──────────────────────────── 常量 ────────────────────────────
+//	└── async_queue.go # maxsize>0 时为有界队列（put 满时阻塞等待，send 按 attempt_timeout×max_retries 重试）
 //
 // 对应 Python 代码：openjiuwen/core/session/stream/
 package stream

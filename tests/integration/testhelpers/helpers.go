@@ -6,9 +6,33 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	sessioninteraction "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/interaction"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/modalityprobe"
+)
+
+// ──────────────────────────── 常量 ────────────────────────────
+
+const (
+	// MockModelAPIBase MockLLM 配置模板使用的占位端点（模态探测缓存键同源）
+	MockModelAPIBase = "http://127.0.0.1:1"
+	// MockModelName MockLLM 配置模板使用的占位模型名（模态探测缓存键同源）
+	MockModelName = "mock-model"
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
+
+// SetupMockModalityProbeIsolation 预填图像模态探测缓存（不支持），隔离后台探测对 MockLLM 队列的干扰。
+//
+// 建 DeepAgent 时后台模态探测会真实发起 Invoke，消费 MockLLM 的排队响应，
+// 打乱用例的响应队列设计（TodoPanel 实证：首个 todo_create 剧本被探测吃掉）。
+// apiBase/modelName 应与写入 config.yaml 的模型键一致，可由 MockModelAPIBase /
+// MockModelName 传入；用例专门测试模态探测时另行清空缓存。
+func SetupMockModalityProbeIsolation(apiBase, modelName string) {
+	modalityprobe.ResetImageSupportCache()
+	modalityprobe.SetCachedImageSupport(modalityprobe.ProbeCacheKey{
+		APIBase:   apiBase,
+		ModelName: modelName,
+	}, false)
+}
 
 // AssertInterruptResult 验证 result_type=="interrupt" 并提取中断信息。
 // 对齐 Python assert_interrupt_result(result, expected_count)。

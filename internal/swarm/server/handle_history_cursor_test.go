@@ -90,12 +90,81 @@ func TestHistoryGetStreamCursor_全字段帧(t *testing.T) {
 	if chunks2[0].Payload["cursor"] != nextCursor {
 		t.Errorf("翻页帧 cursor 应回填请求游标，实际 %v", chunks2[0].Payload["cursor"])
 	}
+	for _, chunk := range chunks2 {
+		if chunk.Payload["event_type"] == "todo.updated" {
+			t.Error("cursor 翻页不应重复推送 todo.updated 快照")
+		}
+	}
 	done2 := chunks2[len(chunks2)-1].Payload
 	if hasMore, _ := done2["has_more"].(bool); hasMore {
 		t.Error("末页 has_more 应为 false")
 	}
 	if nc, exists := done2["next_cursor"]; exists && nc != nil {
 		t.Errorf("无更多页 next_cursor 应为 null，实际 %v", nc)
+	}
+}
+
+// TestHistoryGetStreamCursor_仅limit按cursor协议 仅带 limit、无 cursor/page_idx → cursor 首页。
+func TestHistoryGetStreamCursor_仅limit按cursor协议(t *testing.T) {
+	tmpDir := t.TempDir()
+	t.Setenv("UAPCLAW_DATA_DIR", tmpDir)
+	pathutil.ResetCache()
+	t.Cleanup(pathutil.ResetCache)
+	writeHistoryJSONL(t, tmpDir, "limit_only", []map[string]any{
+		{"role": "user", "content": "m1"},
+		{"role": "user", "content": "m2"},
+	})
+	s, _ := newTestServer(t)
+
+	req := schema.NewAgentRequest("req-1", "web", schema.ReqMethodHistoryGet,
+		json.RawMessage(`{"session_id":"limit_only","limit":1}`))
+	req.IsStream = true
+	chunks, err := s.handleHistoryGetStream(t.Context(), req)
+	if err != nil {
+		t.Fatalf("不应返回 error: %v", err)
+	}
+	if len(chunks) != 3 {
+		t.Fatalf("应 3 个 chunk（1 消息 + todo.updated + done），实际 %d", len(chunks))
+	}
+	msg := chunks[0].Payload
+	if msg["cursor"] != nil || msg["page_idx"] != nil || msg["total_pages"] != nil {
+		t.Fatalf("limit-only 应走 cursor 协议并返回 null 分页元数据，实际 %v", msg)
+	}
+	if hasMore, _ := msg["has_more"].(bool); !hasMore {
+		t.Error("limit=1 且共 2 条消息时 has_more 应为 true")
+	}
+	if chunks[1].Payload["event_type"] != "todo.updated" {
+		t.Fatalf("cursor 首页第二帧应为 todo.updated，实际 %v", chunks[1].Payload)
+	}
+}
+
+// TestHistoryGetStreamCursor_PageIdx与Limit共存仍走page协议 page_idx 存在时优先旧分页协议。
+func TestHistoryGetStreamCursor_PageIdx与Limit共存仍走page协议(t *testing.T) {
+	tmpDir := t.TempDir()
+	t.Setenv("UAPCLAW_DATA_DIR", tmpDir)
+	pathutil.ResetCache()
+	t.Cleanup(pathutil.ResetCache)
+	writeHistoryJSONL(t, tmpDir, "page_and_limit", []map[string]any{
+		{"role": "user", "content": "m1"},
+	})
+	s, _ := newTestServer(t)
+
+	req := schema.NewAgentRequest("req-1", "web", schema.ReqMethodHistoryGet,
+		json.RawMessage(`{"session_id":"page_and_limit","page_idx":1,"limit":1}`))
+	req.IsStream = true
+	chunks, err := s.handleHistoryGetStream(t.Context(), req)
+	if err != nil {
+		t.Fatalf("不应返回 error: %v", err)
+	}
+	if len(chunks) != 3 {
+		t.Fatalf("应 3 个 chunk（1 消息 + todo.updated + done），实际 %d", len(chunks))
+	}
+	msg := chunks[0].Payload
+	if msg["page_idx"] != 1 || msg["total_pages"] != 1 {
+		t.Fatalf("page_idx 存在时应走 page 协议，实际 %v", msg)
+	}
+	if msg["has_more"] != false {
+		t.Fatalf("page 协议 has_more 应为 false，实际 %v", msg["has_more"])
 	}
 }
 

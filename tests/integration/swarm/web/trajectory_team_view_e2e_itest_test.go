@@ -84,6 +84,7 @@ func (s *TrajectoryTeamViewE2ESuite) SetupSuite() {
 func (s *TrajectoryTeamViewE2ESuite) TearDownSuite() {
 	off := config.LoadTrajectoryStoreSettings(nil)
 	harnessobs.SyncTrajectoryRuntime(&off, nil, "agent")
+	harnessobs.ShutdownAgentObservability()
 	harnessobs.ReleaseObservability()
 	s.HTTPDispatchE2ESuite.TearDownSuite()
 }

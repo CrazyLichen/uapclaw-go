@@ -24,7 +24,6 @@
 //	├── team_rail.go                  # TeamObservabilityRail 团队身份轨（22.3 W4）
 //	├── team_span_registry.go         # team span 包级注册表（22.3 W4）
 //	├── root_span.go                  # 运行根 span 注册表三元组（22.2/22.3a）
-//	├── demand.go                     # 全局 trajectory span processor 单例面（15.16c）
 //	├── otlp_codec.go                 # 单 span OTLP JSON 编码（枚举整数化 + hex id，22.2）
 //	├── file_exporter.go              # 按天 JSONL 文件导出器与惰性保留清理（22.2）
 //	├── exporters/                    # exporter 侧投影适配器（transforming/langfuse，22.2）
@@ -36,7 +35,10 @@
 //	├── safe_processor.go             # safeProcessor OTel SpanProcessor 的 panic 兜底包装
 //	├── span_record_processor.go      # Python: openjiuwen/extensions/observability/span_record_processor.py:4
 //	├── span_record_singleton.go      # （Go 侧 demand 子包引父包会成环，单例落在本包，语义不变）
-//	└── tool_outcome.go               # 工具调用真实结局的统一读取
+//	├── tool_outcome.go               # 工具调用真实结局的统一读取
+//	└── demand/                       # 全局 trajectory span processor 单例面（15.16c）
+//	    ├── doc.go                        # 包文档
+//	    └── demand.go                     # 全局 trajectory span processor 单例实现
 //
 // 对应 Python 代码：openjiuwen/agent_teams/observability/
 package observability

@@ -72,3 +72,31 @@ func TestResolveNativeHarnessBaseline_包内基线可物化(t *testing.T) {
 		t.Fatalf("物化包缺少 harness_config.yaml: %v", err)
 	}
 }
+
+// TestResolveNativeHarnessBaseline_目标被改坏返回空串 目标文件与嵌入内容不一致时
+// 按 Python「校验不过返回 None」语义视为不可用，不静默覆盖用户改动。
+func TestResolveNativeHarnessBaseline_目标被改坏返回空串(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	target := filepath.Join(home, ".uapclawswarm", "rsi", "harness", "native_baseline", "harness_config.yaml")
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	drifted := "id: rsi-native-agent-baseline\ntools: [drifted]\n"
+	if err := os.WriteFile(target, []byte(drifted), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// 缓存按 target 键控，本用例 target 独立，不污染其它用例。
+	if got := ResolveNativeHarnessBaseline(); got != "" {
+		t.Fatalf("改坏的目标应返回空串，got %s", got)
+	}
+	// 确认未被静默覆盖。
+	data, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != drifted {
+		t.Fatal("改坏的目标不应被静默覆盖")
+	}
+}

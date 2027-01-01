@@ -10,7 +10,7 @@
 //	repositories/
 //	├── doc.go                # 包文档
 //	├── project_repository.go # 项目请求统一入口（对齐 handle_project_request）
-//	└── session_repository.go # ──────────────────────────── 常量 ────────────────────────────
+//	└── session_repository.go # 既有链路），此处仅承载 pin；color_set/preview ⤴️ 挂账
 //
 // 对应 Python 代码：jiuwenswarm/server/control/repositories/project_repository.py。
 package repositories

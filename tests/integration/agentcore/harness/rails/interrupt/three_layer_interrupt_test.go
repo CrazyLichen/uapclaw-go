@@ -96,11 +96,11 @@ func (s *ThreeLayerInterruptSuite) TestThreeLayer_混合中断() {
 	var taskToolInvokeCount atomic.Int32
 	taskTool := newSubAgentInterruptTool(&taskToolInvokeCount, "sub_task_002", "子 Agent 需确认")
 
-	rail := interrupt.NewConfirmInterruptRail(interrupt.WithConfirmToolNames("write_file", "task_tool"))
+	rail := interrupt.NewConfirmInterruptRail(interrupt.WithConfirmToolNames("write", "task_tool"))
 
 	s.MockLLM.SetResponses(
 		mockllm.CreateMultiToolCallResponse([]mockllm.ToolCallSpec{
-			{Name: "write_file", ArgsJSON: `{"filepath":"/tmp/test.txt","content":"hello"}`},
+			{Name: "write", ArgsJSON: `{"filepath":"/tmp/test.txt","content":"hello"}`},
 			{Name: "task_tool", ArgsJSON: `{"task":"执行子任务"}`},
 		}),
 		mockllm.CreateTextResponse("所有任务完成"),
@@ -188,10 +188,10 @@ func (s *ThreeLayerInterruptSuite) TestThreeLayer_直接工具中断非子Agent(
 	var writeInvokeCount atomic.Int32
 	writeTool := newTrackedWriteFileTool(&writeInvokeCount)
 
-	rail := interrupt.NewConfirmInterruptRail(interrupt.WithConfirmToolNames("write_file"))
+	rail := interrupt.NewConfirmInterruptRail(interrupt.WithConfirmToolNames("write"))
 
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("write_file", `{"filepath":"/tmp/test.txt","content":"hello"}`),
+		mockllm.CreateToolCallResponse("write", `{"filepath":"/tmp/test.txt","content":"hello"}`),
 		mockllm.CreateTextResponse("文件已写入"),
 	)
 

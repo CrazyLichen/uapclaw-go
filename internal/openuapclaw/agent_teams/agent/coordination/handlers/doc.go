@@ -13,7 +13,7 @@
 //	├── task_board.go           # TaskBoardHandler（TASK_CLAIMED / TASK_* 5 种）
 //	├── stale_task.go           # StaleTaskHandler（POLL_TASK）
 //	├── team_completion.go      # TeamCompletionHandler（POLL_TASK / TASK_LIST_DRAINED / TEAM_COMPLETED）
-//	├── checkpoint.go           # ──────────────────────────── 结构体 ────────────────────────────
+//	├── checkpoint.go           # 往返得到的整值 float64 均接受，非整数/其余类型拒绝
 //	├── external_handler.go     # 对应 Python：agent_teams/reliability/external_handler.py
 //	├── reliability.go          # 对应 Python：agent_teams/reliability/handler.py
 //	├── scheduled_stale_task.go # 本文件提供 scheduled-dispatch 团队实例的过期任务清扫（F_62）

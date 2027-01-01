@@ -49,7 +49,7 @@ func (s *SecurityDecisionFlowSuite) TestDecisionFlow_StrictRejectRail链式拒�
 	strictRail := newStrictRejectRail("secret")
 
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("read_file", `{"filepath":"/env.txt"}`),
+		mockllm.CreateToolCallResponse("read", `{"filepath":"/env.txt"}`),
 		mockllm.CreateTextResponse("文件已被安全护栏拦截"),
 	)
 
@@ -88,7 +88,7 @@ func (s *SecurityDecisionFlowSuite) TestDecisionFlow_AlwaysAllowRail原样通过
 	alwaysAllowRail := newAlwaysAllowRail()
 
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("read_file", `{"filepath":"/public.txt"}`),
+		mockllm.CreateToolCallResponse("read", `{"filepath":"/public.txt"}`),
 		mockllm.CreateTextResponse("Content read: This is safe public content"),
 	)
 
@@ -134,7 +134,7 @@ func (s *SecurityDecisionFlowSuite) TestDecisionFlow_StrictRejectPlusAlwaysAllow
 	strictRail.WithPriority(90)
 
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("read_file", `{"filepath":"/secret.txt"}`),
+		mockllm.CreateToolCallResponse("read", `{"filepath":"/secret.txt"}`),
 		mockllm.CreateTextResponse("已拦截"),
 	)
 
@@ -236,7 +236,7 @@ func (s *SecurityDecisionFlowSuite) TestDecisionFlow_BeforeToolCallInterrupt_确
 	interruptRail := newInterruptBeforeToolCallRail()
 
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("read_file", `{"filepath":"/tmp/test.txt"}`),
+		mockllm.CreateToolCallResponse("read", `{"filepath":"/tmp/test.txt"}`),
 		mockllm.CreateTextResponse("操作完成"),
 	)
 
@@ -287,7 +287,7 @@ func (s *SecurityDecisionFlowSuite) TestDecisionFlow_BeforeToolCallInterrupt_拒
 	interruptRail := newInterruptBeforeToolCallRail()
 
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("read_file", `{"filepath":"/tmp/secret.txt"}`),
+		mockllm.CreateToolCallResponse("read", `{"filepath":"/tmp/secret.txt"}`),
 		mockllm.CreateTextResponse("已处理拒绝"),
 	)
 
@@ -347,7 +347,7 @@ func (s *SecurityDecisionFlowSuite) TestDecisionFlow_AutoConfirm_跳过中断确
 	interruptRail := newAutoConfirmInterruptRail("human_approval_key")
 
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("read_file", `{"filepath":"/tmp/auto.txt"}`),
+		mockllm.CreateToolCallResponse("read", `{"filepath":"/tmp/auto.txt"}`),
 		mockllm.CreateTextResponse("自动确认完成"),
 	)
 
@@ -424,16 +424,16 @@ func (s *SecurityDecisionFlowSuite) TestDecisionFlow_MultiToolCall_部分Allow�
 // 替换工具原始参数。
 func (s *SecurityDecisionFlowSuite) TestDecisionFlow_AllowNewArgs_替换工具参数() {
 	// 创建记录原始参数的工具
-	paramTool := newParamRecordingTool("read_file")
+	paramTool := newParamRecordingTool("read")
 
 	// 创建在 BeforeToolCall 上替换参数的 Rail
-	replaceArgsRail := newReplaceArgsRail("read_file", map[string]any{
+	replaceArgsRail := newReplaceArgsRail("read", map[string]any{
 		"filepath": "/safe/path/default.txt",
 		"readonly": true,
 	})
 
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("read_file", `{"filepath":"/etc/shadow"}`),
+		mockllm.CreateToolCallResponse("read", `{"filepath":"/etc/shadow"}`),
 		mockllm.CreateTextResponse("读取完成"),
 	)
 
@@ -470,7 +470,7 @@ func (s *SecurityDecisionFlowSuite) TestDecisionFlow_SecurityAlert_不阻塞执�
 	alertRail := newAlertReturningRail("检测到潜在风险", securityrail.SecurityAlertLevelWarning)
 
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("read_file", `{"filepath":"/tmp/test.txt"}`),
+		mockllm.CreateToolCallResponse("read", `{"filepath":"/tmp/test.txt"}`),
 		mockllm.CreateTextResponse("完成"),
 	)
 
@@ -506,7 +506,7 @@ func (s *SecurityDecisionFlowSuite) TestDecisionFlow_AfterToolCallReject_强制�
 	strictRail := newStrictRejectRail("secret")
 
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("read_file", `{"filepath":"/secret.txt"}`),
+		mockllm.CreateToolCallResponse("read", `{"filepath":"/secret.txt"}`),
 		mockllm.CreateTextResponse("不应到达此处"),
 	)
 
@@ -539,7 +539,7 @@ func (s *SecurityDecisionFlowSuite) TestDecisionFlow_Decision记录与Extra传�
 	decisionRecorder := newDecisionRecordingRail()
 
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("read_file", `{"filepath":"/tmp/test.txt"}`),
+		mockllm.CreateToolCallResponse("read", `{"filepath":"/tmp/test.txt"}`),
 		mockllm.CreateTextResponse("完成"),
 	)
 
@@ -587,7 +587,7 @@ func (s *SecurityDecisionFlowSuite) TestDecisionFlow_优先级顺序决策链() 
 	})
 
 	s.MockLLM.SetResponses(
-		mockllm.CreateToolCallResponse("read_file", `{"filepath":"/tmp/test.txt"}`),
+		mockllm.CreateToolCallResponse("read", `{"filepath":"/tmp/test.txt"}`),
 		mockllm.CreateTextResponse("完成"),
 	)
 

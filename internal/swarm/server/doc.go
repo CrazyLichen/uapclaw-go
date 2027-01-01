@@ -44,7 +44,7 @@
 //	├── runtime/                        # Agent 运行时（AgentManager/UapClawSwarm）
 //	├── session/                        # 会话管理子包（history/metadata/manager/rename/startup）
 //	├── agent_turn.go                   # 轨迹轮次身份与 root span 的宿主接线辅助
-//	├── handle_equipment_catalog.go     # ──────────────────────────── 导出函数 ────────────────────────────
+//	├── handle_equipment_catalog.go     # catalogValueError 分派层 ValueError 语义（BAD_REQUEST）
 //	├── handle_kb.go                    # AgentServer kb 分发接线：kb.* 前缀统一走 kbadmin 域（领域三十 30.1；
 //	├── handle_mcp.go                   # 本文件对齐 Python handlers/mcp_hub.py 的自定义 MCP 子集（8 个 mcp.* RPC）
 //	├── handle_models.go                # 模型目录 web RPC 的十个入口（23.4d，27.4 回填闭环）
@@ -54,7 +54,7 @@
 //	├── handle_workflow.go              # diagnosisEventSink runtime.EventSink 的 server 侧适配（writeChunk + 历史
 //	├── handle_workspace_files.go       # handleWorkspaceFiles 文件域请求短路分发：先于 agentRuntime.Invoke 承接
 //	├── session_messaging_port.go       # 把 *SessionMessageService 适配为 tools.SessionMessagingServicePort
-//	└── wire_truncate.go                # ──────────────────────────── 常量 ────────────────────────────
+//	└── wire_truncate.go                # historyCollapseEventKeepKeys event 子对象折叠时保留的键
 //
 // 对应 Python 代码：jiuwenswarm/server/agent_server.py
 package server

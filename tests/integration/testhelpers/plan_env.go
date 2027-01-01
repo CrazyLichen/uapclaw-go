@@ -565,11 +565,22 @@ func (e *PlanEnv) planState(sessionID string) (string, string) {
 }
 
 // sessionFacade 预置/复用会话门面（LoadState 需要）。
+//
+// 对齐 Python runtime/plan.py:95-139 open_state_session 的三步顺序：
+//  1. 优先取 live Session（chat 轮绑定的那个，会话状态内存快照就在它上面）；
+//  2. instForState() 已按 get_live → ensure_live → EnsureInstance 惰建出 DeepAgent；
+//  3. 仍拿不到绑定 Session 时才新建临时 Session 兜底（只连持久化状态）。
+//
+// 若每次都新建 Session，首轮尚未落盘、状态只存在于 live Session 内存快照时
+// 会读到空/旧值，与 chat 正在用的那份 plan_mode 快照脱节。
 func (e *PlanEnv) sessionFacade(sessionID string) *session.Session {
 	e.T.Helper()
 	inst := e.instForState()
 	if inst == nil {
 		e.T.Fatal("实例未就绪")
+	}
+	if live := harness.ResolveLiveAgentSession(inst, sessionID); live != nil {
+		return live
 	}
 	card := inst.Card()
 	if card == nil {
