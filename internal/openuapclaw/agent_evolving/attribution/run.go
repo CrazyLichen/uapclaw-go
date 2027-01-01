@@ -1011,6 +1011,7 @@ func RewardOptionsFromMap(options map[string]any) *reward.RewardOptions {
 	return out
 }
 
+// RewardEngine 奖励评分引擎接口：对任务交付物执行一次评分并返回引擎原始结果。
 type RewardEngine interface {
 	// Run 执行一次 Reward 评分，返回引擎原生结果（ToRewardPayload 消费）。
 	Run(task string, artifacts []string, config map[string]any, options map[string]any) (map[string]any, error)

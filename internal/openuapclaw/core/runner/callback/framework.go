@@ -87,6 +87,7 @@ type CallbackFramework struct {
 	enableMetrics bool
 }
 
+// llmTransformIOEntry 一组 LLM 输入/输出变换回调的注册条目。
 type llmTransformIOEntry struct {
 	// inputFn 输入变换函数
 	inputFn TransformLLMIOInputFunc
@@ -94,6 +95,7 @@ type llmTransformIOEntry struct {
 	outputFn TransformLLMIOOutputFunc
 }
 
+// agentTransformIOEntry 一组 Agent 输入/输出变换回调的注册条目。
 type agentTransformIOEntry struct {
 	// inputFn 输入变换函数
 	inputFn TransformAgentIOInputFunc
@@ -101,6 +103,7 @@ type agentTransformIOEntry struct {
 	outputFn TransformAgentIOOutputFunc
 }
 
+// toolTransformIOEntry 一组工具输入/输出变换回调的注册条目。
 type toolTransformIOEntry struct {
 	// inputFn 输入变换函数
 	inputFn TransformToolIOInputFunc
@@ -108,6 +111,7 @@ type toolTransformIOEntry struct {
 	outputFn TransformToolIOOutputFunc
 }
 
+// workflowTransformIOEntry 一组工作流输入/输出变换回调的注册条目。
 type workflowTransformIOEntry struct {
 	// inputFn 输入变换函数
 	inputFn TransformWorkflowIOInputFunc

@@ -106,6 +106,7 @@ type DeepAgentHarness struct {
 	agentSession *session.Session
 }
 
+// harnessOptions harness 构造选项：模板、会话标识、语言与事件缓冲容量。
 type harnessOptions struct {
 	agentTemplate       *hschema.AgentTemplateSpec
 	sessionIDOverride   string

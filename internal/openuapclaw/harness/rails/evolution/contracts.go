@@ -81,6 +81,7 @@ type ContextEvolveFacts struct {
 	invokeState *contextEvolveInvokeState
 }
 
+// EvolutionSnapshot 一次演进任务所需的输入快照：对话轨迹、消息与技能/会话上下文。
 type EvolutionSnapshot struct {
 	// Trajectory 对话轨迹
 	Trajectory *trajectory.Trajectory

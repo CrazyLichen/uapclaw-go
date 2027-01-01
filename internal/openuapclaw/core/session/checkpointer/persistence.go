@@ -109,6 +109,7 @@ type GraphStore struct {
 	serde store.Serializer
 }
 
+// persistenceProvider 检查点持久化模型的提供者标记（无状态空结构）。
 type persistenceProvider struct{}
 
 // ──────────────────────────── 常量 ────────────────────────────

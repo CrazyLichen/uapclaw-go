@@ -57,6 +57,7 @@ type RailOptions struct {
 	ConfigBase map[string]any
 }
 
+// errInvalidNoticeMaxChars 通知上限配置非法时的错误类型（仅用于区分错误种类）。
 type errInvalidNoticeMaxChars struct{}
 
 // Error 返回通知最大字符数配置非法的错误消息（实现 error 接口）。

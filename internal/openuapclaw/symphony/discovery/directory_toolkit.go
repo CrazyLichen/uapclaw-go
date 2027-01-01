@@ -753,6 +753,7 @@ func (t *InstalledSkillsDirectoryToolkit) list(view *SkillDirectoryView, paths [
 
 // search search 操作（对齐 _search :481-576）。
 func (t *InstalledSkillsDirectoryToolkit) search(view *SkillDirectoryView, paths []string, arguments map[string]any) (execution, error) {
+	// 解析通用检索参数（匹配模式、结果形态、深度上限）。
 	match, err := enumOf(strOf(arguments["match"]), searchMatches, "match")
 	if err != nil {
 		return execution{}, err
@@ -770,6 +771,7 @@ func (t *InstalledSkillsDirectoryToolkit) search(view *SkillDirectoryView, paths
 	if maxDepth == 0 {
 		maxDepth = -1 // Python None = 无限制
 	}
+	// 按范围与检索类型取出待匹配记录。
 	var scopedRecords []SkillRecord
 	var scopedEntries []DirectoryEntry
 	if match == "content" {
@@ -1981,6 +1983,7 @@ func categoryPathsOf(directory *SkillDirectoryView, category, legacyPaths any) (
 
 // validateRequest 请求合法性（对齐 _validate_request :1123-1284）。
 func validateRequest(operation string, arguments map[string]any) ([]map[string]any, error) {
+	// 先按操作类型校验参数归属，拒绝跨操作混用的字段。
 	listFields := arguments["view"] != "names" ||
 		arguments["recursive"] != false ||
 		arguments["directory_entry"] != false ||

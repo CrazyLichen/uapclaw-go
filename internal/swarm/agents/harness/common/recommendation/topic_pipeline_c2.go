@@ -9,7 +9,6 @@ package recommendation
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -117,7 +116,6 @@ type OptionalLanes struct {
 const V6OptionalLaneGraceSeconds = 60.0
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-var _ = fmt.Sprintf
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 // LocalDay 本地日期串（topic_pipeline.py:2523-2525）。

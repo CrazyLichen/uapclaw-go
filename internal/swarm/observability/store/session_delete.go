@@ -334,4 +334,3 @@ func SessionDatabasePath(databaseRoot, sessionID string) string {
 }
 
 // _ 消除未使用导入。
-var _ = errors.New

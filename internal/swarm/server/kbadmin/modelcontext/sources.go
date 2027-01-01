@@ -13,6 +13,7 @@ import (
 	"sync"
 )
 
+// ChunkReference 知识库块的引用信息（工具结果引用块时携带的标识与来源字段）。
 type ChunkReference struct {
 	ChunkID         string
 	KnowledgeID     string

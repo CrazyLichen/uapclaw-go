@@ -190,6 +190,7 @@ type Service struct {
 	ResolveSkillDir func(string) string
 }
 
+// containerPackRoot 容器技能包根目录的解析结果（根元数据 + 目录）。
 type containerPackRoot struct {
 	frontmatter map[string]any
 	dir         string

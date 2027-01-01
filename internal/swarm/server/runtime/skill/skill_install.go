@@ -481,6 +481,7 @@ func (sm *SkillManager) assertSkillPackageSafe(skillDir string, sourceTrusted bo
 	return meta, nil
 }
 
+// SkillPackKindName 技能包类型的业务字面值（转发技能包常量，供安装流程识别包类型）。
 const SkillPackKindName = skillpack.SkillPackKind
 
 // installImportedSkillDir 将导入的技能目录安装到当前技能目录。

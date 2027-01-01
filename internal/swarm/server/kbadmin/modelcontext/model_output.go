@@ -189,6 +189,7 @@ func (r *sourceRegistry) modelDocumentInfoOutput(data map[string]interface{}, fa
 	return b.String()
 }
 
+// modelChunk 模型视图中的一块内容（句柄、来源标识与渲染片段）。
 type modelChunk struct {
 	handle     string
 	docHandle  string

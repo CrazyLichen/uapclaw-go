@@ -299,6 +299,7 @@ func RunRewardPackCLI(ctx context.Context, args map[string]string, write func(st
 	if err != nil {
 		return err
 	}
+	// 读取已完成的评分结果，避免重复评分。
 	resultsPath := filepath.Join(out, "results.jsonl")
 	rows := []map[string]any{}
 	seen := map[string]bool{}
@@ -339,6 +340,7 @@ func RunRewardPackCLI(ctx context.Context, args map[string]string, write func(st
 		arm  string
 		refs map[string]string
 	}
+	// 展开用例与轮次，生成待评分的任务清单（跳过已完成项）。
 	jobs := []job{}
 	for _, c := range casesDoc.Cases {
 		refs := RewardPackReferences(packRoot, c.Benchmark, c.Task)
@@ -408,6 +410,7 @@ func RunRewardPackCLI(ctx context.Context, args map[string]string, write func(st
 			_, _ = f.Write(append(payload, '\n'))
 		}
 	}
+	// 对每个候选交付物进行评分，并逐条追加结果。
 	started := time.Now()
 	for _, job := range jobs {
 		arm, _ := job.rnd["arms"].(map[string]any)[job.arm].(map[string]any)
@@ -439,6 +442,7 @@ func RunRewardPackCLI(ctx context.Context, args map[string]string, write func(st
 			write(line)
 		}
 	}
+	// 汇总所有评分结果并写入 summary.json。
 	summary := RewardPackSummary(rows)
 	payload, _ := json.MarshalIndent(summary, "", "  ")
 	if err := os.WriteFile(filepath.Join(out, "summary.json"), payload, 0o644); err != nil {

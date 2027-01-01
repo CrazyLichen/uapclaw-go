@@ -46,6 +46,7 @@ type HarnessProvider struct {
 	snapshotLock  sync.Mutex
 }
 
+// snapshotEntry 一份 YAML 快照缓存条目（文件戳 + 解析结果）。
 type snapshotEntry struct {
 	stamp [4]int64
 	data  map[string]any

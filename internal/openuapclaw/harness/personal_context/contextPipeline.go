@@ -433,10 +433,11 @@ type PipelineProfileCallback func(serviceID string, runID string, profile string
 // Python: context_pipeline.py:7591 result_callback
 type PipelineResultCallback func(serviceID string, runID string, result map[string]any)
 
-// AgentReclusterPlanFn / AgentReclusterApplyFn agent 重组钩子函数类型。
+// AgentReclusterPlanFn agent 重组钩子的规划面：按范围路径与分组名产出重组计划。
 // Python: context_pipeline.py:8678 _agent_recluster_hooks 返回的 plan/apply 闭包。
 type AgentReclusterPlanFn func(ctx context.Context, scopePaths []string, groupNames []string) (map[string]any, error)
 
+// AgentReclusterApplyFn agent 重组钩子的落地入口：按旧新路径映射执行页面搬移，返回发生变化的相对路径集合。
 type AgentReclusterApplyFn func(ctx context.Context, mapping map[string]string, scopePaths []string) (map[string]struct{}, error)
 
 // ──────────────────────────── 常量 ────────────────────────────
@@ -3836,6 +3837,7 @@ func RenameBalancedDirectories(contextRoot string, sourceRoot string, titles map
 		}
 	}
 	sort.Strings(pageFiles)
+	// 构建旧页面到新页面的迁移映射（按排序后的路径逐个分配目标位置）。
 	mapping := map[string]string{}
 	for _, page := range pageFiles {
 		mappedParent, mapped := directoryMapping[path.Dir(page)]
@@ -9025,6 +9027,7 @@ func renderContextNavigation(contextRoot string, fallbackReferences []string, af
 			return nil, pruneErr
 		}
 	}
+	// 为所有 Markdown 页面收集其所在目录及父目录，确定需要渲染导航的目录集合。
 	var markdownPaths []string
 	for _, path := range walkTreePaths(contextRoot) {
 		if strings.EqualFold(filepath.Ext(path), ".md") && pipelinePathIsFile(path) {
@@ -9124,6 +9127,7 @@ func renderContextNavigation(contextRoot string, fallbackReferences []string, af
 		}
 		return filepath.ToSlash(ri) < filepath.ToSlash(rj)
 	})
+	// 按变更集合重写各目录的导航文件。
 	changed := map[string]struct{}{}
 	for _, directory := range renderDirectories {
 		description := filepath.Join(directory, "description.md")
@@ -11299,6 +11303,7 @@ func applyRulesIncrement(ctx context.Context, contextRoot string, sourceRoot str
 			}
 		}
 	}
+	// 清理规则页：移除已删除来源对应的规则页面。
 	if err := removeRulesPagesForDeletedSourceIDs(contextRoot, deletedSourceIDs); err != nil {
 		return nil, err
 	}
@@ -11473,12 +11478,14 @@ func applyRulesIncrement(ctx context.Context, contextRoot string, sourceRoot str
 			return nil, changeErr
 		}
 	}
+	// 汇总各来源的语义标签，用于后续页面重组。
 	semanticsBySource := map[string]map[string]any{}
 	for _, entry := range documents {
 		if enrichment, ok := entry.document["_balanced_semantics"].(map[string]any); ok {
 			semanticsBySource[entry.sourceID] = enrichment
 		}
 	}
+	// 执行上下文重组并汇总产生变更的路径。
 	reclusterChanged, reclusterErr := reclusterContextCandidate(ctx, contextRoot, effectiveSourceRoot,
 		changedPaths, effectiveBaselinePathByIdentity, maxPages, maxSubdirectories, embedFunc,
 		preserveExistingPaths, nil, semanticsBySource,
@@ -12068,6 +12075,7 @@ func planContextLayoutNormalization(contextRoot string, sourceRoot string, runTi
 	if _, err := managedPagesBySource(contextRoot); err != nil {
 		return nil, err
 	}
+	// 加载旧版上下文来源页面，确定需要迁移的页面清单。
 	legacySources, err := legacyManagedSourcePages(contextRoot, sourceRoot)
 	if err != nil {
 		return nil, err
@@ -12079,6 +12087,7 @@ func planContextLayoutNormalization(contextRoot string, sourceRoot string, runTi
 	if _, wrapperErr := strictLegacyWrapperDescriptions(contextRoot, sourceRoot, legacySources, topicRemovable); wrapperErr != nil {
 		return nil, wrapperErr
 	}
+	// 收集根目录下的普通页面（跳过 description.md 与非文件项）。
 	ordinaryRootPages := map[string]string{}
 	rootEntries, listErr := os.ReadDir(extendedPath(contextRoot))
 	if listErr != nil {
@@ -12360,6 +12369,7 @@ func applyContextLayoutNormalization(ctx context.Context, contextRoot string, so
 	if err != nil {
 		return nil, err
 	}
+	// 加载旧版上下文来源页面，确定需要迁移的页面清单。
 	legacySources, err := legacyManagedSourcePages(contextRoot, sourceRoot)
 	if err != nil {
 		return nil, err
@@ -15304,6 +15314,7 @@ func (s *ContextPipelineService) writeRunBriefing(sandbox string, state map[stri
 		"Read complete files only when this preview is insufficient.",
 		"",
 	}
+	// 汇总各批次的处理路径记录。
 	processedPaths := map[string]map[string]string{}
 	for _, batchValue := range batchIDs {
 		batchID, safeErr := safeSegment(batchValue, "batch_id")
@@ -15489,6 +15500,7 @@ func (s *ContextPipelineService) writeRunBriefing(sandbox string, state map[stri
 			)
 		}
 	}
+	// 拼装简报内容并原子写入 briefing.json 与 briefing.md。
 	briefing := map[string]any{
 		"schema_version": 1,
 		"source_count":   len(entries),

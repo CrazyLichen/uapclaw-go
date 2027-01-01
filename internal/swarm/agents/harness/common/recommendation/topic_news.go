@@ -47,14 +47,17 @@ type feedEnvelope struct {
 	Channel feedChannel `xml:"channel"`
 }
 
+// feedChannel RSS channel 节点（承载条目列表）。
 type feedChannel struct {
 	Items []feedItem `xml:"item"`
 }
 
+// feedItem 一条 RSS 条目（承载其子元素）。
 type feedItem struct {
 	Children []feedChild `xml:",any"`
 }
 
+// feedChild 一个条目子元素（标签名与文本）。
 type feedChild struct {
 	XMLName xml.Name
 	Text    string `xml:",chardata"`

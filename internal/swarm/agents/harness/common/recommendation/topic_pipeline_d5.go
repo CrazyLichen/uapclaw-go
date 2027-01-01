@@ -72,10 +72,6 @@ const TokenSafetyFactor = 1.25
 const logComponentD5 = logger.ComponentAgentCore
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-var _ = context.Background
-
-var _ = utils.MarshalNoEscape
-
 // ──────────────────────────── 导出函数 ────────────────────────────
 // GetAllSessionsMetadataForPipeline 会话元数据读取（topic_pipeline.py 多处
 // get_all_sessions_metadata(limit=1_000_000, offset=0)）。

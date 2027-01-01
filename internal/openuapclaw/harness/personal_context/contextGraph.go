@@ -426,6 +426,7 @@ func validateSliceRequest(rootID string, depth int) error {
 // buildContextSlice 构建 BFS 稳定切片。
 // Python: context_graph.py:141 build_context_slice
 func buildContextSlice(contextRoot string, rootID string, depth int, includeReferences bool) (*GraphSlice, error) {
+	// 读取上下文目录下的页面，空目录直接返回未就绪的图。
 	if err := validateSliceRequest(rootID, depth); err != nil {
 		return nil, err
 	}
@@ -437,6 +438,7 @@ func buildContextSlice(contextRoot string, rootID string, depth int, includeRefe
 		return &GraphSlice{ContextReady: false, Nodes: []GraphNode{}, Edges: []GraphEdge{}}, nil
 	}
 
+	// 按路径排序生成页面节点（description.md 视作目录节点）。
 	pageIDs := map[string]string{}
 	nodes := map[string]GraphNode{}
 	var sortedRelatives []string

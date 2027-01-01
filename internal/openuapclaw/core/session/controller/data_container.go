@@ -50,6 +50,7 @@ type AgentSessionContainer struct {
 	session StateAccessor
 }
 
+// factoryEntry 数据容器工厂中的一个注册条目（构造器与加载器）。
 type factoryEntry struct {
 	// constructor 创建新 DataContainer 的函数
 	constructor func(opts ...ContainerOption) DataContainer

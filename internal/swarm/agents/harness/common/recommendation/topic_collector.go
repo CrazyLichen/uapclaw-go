@@ -1302,6 +1302,7 @@ func (c *TopicStarterOutcomeCollector) Collect(exposureWindow *[2]float64) (*Out
 	if math.IsInf(now, 0) || math.IsNaN(now) || now < 0 {
 		return nil, fmt.Errorf("collector clock must be a finite timestamp")
 	}
+	// 按给定曝光窗口过滤已绑定事件（只保留窗口内曝光产生的记录）。
 	boundEvents := eventPages(c.store, "session_bound", c.maxBoundEvents)
 	if exposureWindow != nil {
 		start, end := exposureWindow[0], exposureWindow[1]
@@ -1331,6 +1332,7 @@ func (c *TopicStarterOutcomeCollector) Collect(exposureWindow *[2]float64) (*Out
 		}
 		boundEvents = filtered
 	}
+	// 收集会话元数据与历史会话加载缓存，供后续信号和摘要计算复用。
 	sessionMetadata := map[string]map[string]any{}
 	for _, item := range c.sessionsLoader() {
 		if sessionID := strings.TrimSpace(pyStr(item["session_id"])); sessionID != "" {
@@ -1408,6 +1410,7 @@ func (c *TopicStarterOutcomeCollector) Collect(exposureWindow *[2]float64) (*Out
 		}
 		return values
 	}
+	// 汇总已服务的会话摘要（同 ID 内容冲突时标记为歧义并剔除）。
 	servingSummaries := map[string]*SessionSummaryArtifact{}
 	ambiguousSummaryIDs := map[string]bool{}
 	pageSize := maxInt2(1, c.maxExposures)
@@ -1757,6 +1760,7 @@ func (c *TopicStarterOutcomeCollector) Collect(exposureWindow *[2]float64) (*Out
 // materializeTrainingPlane 训练面物化（topic_collector.py:1733-2151）。
 func (c *TopicStarterOutcomeCollector) materializeTrainingPlane(now float64, exposureWindow *[2]float64) (*trainingPlaneMaterialization, error) {
 	result := &trainingPlaneMaterialization{}
+	// 遍历曝光记录：跳过窗口外与未到回收时点的曝光，计算已产生的起步结果。
 	exposures := eventPages(c.store, "dynamic_exposure", c.maxExposures)
 	for _, exposure := range exposures {
 		if err := c.checkCancelled(); err != nil {
@@ -1793,6 +1797,7 @@ func (c *TopicStarterOutcomeCollector) materializeTrainingPlane(now float64, exp
 		var utilities []*UtilityTrainingExample
 		var inputArtifactIDs []string
 		excludedArtifacts := map[string]string{}
+		// 持久化起步结果并构建效用训练样本（附特征快照）。
 		for _, outcome := range joined {
 			if PersistOutcomeArtifact(c.store, outcome, labelHorizon) {
 				result.starterOutcomesRecorded++
@@ -1817,6 +1822,7 @@ func (c *TopicStarterOutcomeCollector) materializeTrainingPlane(now float64, exp
 		}
 		contextScope := joined[0].ContextScope
 		userStateSnapshotID := joined[0].UserStateSnapshotID
+		// 读取本曝光批次中已记录的排除项，过滤出有效的排除样本。
 		exclusionRows, _ := c.store.QueryEvents(QueryEventsOptions{
 			EventType: "training_exclusion", SlateID: &exposureID,
 			PolicyID: &productPolicyIDPtr, Limit: c.maxBoundEvents,
@@ -1915,6 +1921,7 @@ func (c *TopicStarterOutcomeCollector) materializeTrainingPlane(now float64, exp
 		}
 		batchID := strings.TrimSpace(pyStr(payload["generation_batch_id"]))
 		projectID := payload["project_id"]
+		// 按结果回查终端卡片，生成用户偏好样本。
 		for _, outcome := range joined {
 			var card map[string]any
 			if manifest != nil && batchID != "" {
@@ -2008,6 +2015,7 @@ func (c *TopicStarterOutcomeCollector) materializeTrainingPlane(now float64, exp
 			}
 			inputArtifactIDs = append(inputArtifactIDs, passive.ArtifactID(), passiveTraining.ArtifactID())
 		}
+		// 汇总正负样本 ID 以构建偏好对比对。
 		var positiveIDs []string
 		for _, outcome := range joined {
 			if outcome.NotInterested {

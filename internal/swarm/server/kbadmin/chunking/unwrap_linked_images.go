@@ -23,6 +23,7 @@ type inlineRewrite struct {
 	value string
 }
 
+// markdownCodeLiteralRange Markdown 代码字面量区间（起止偏移）。
 type markdownCodeLiteralRange struct {
 	start int
 	end   int

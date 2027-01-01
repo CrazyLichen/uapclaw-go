@@ -5,12 +5,9 @@ package recommendation
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"sync"
 )
-
-var _ = json.Marshal
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 // InvokeV6ArkEvidenceSelector 把 Ark 目录条目选择映射到宿主的精确偏移契约

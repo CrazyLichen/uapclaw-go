@@ -11,11 +11,6 @@ package recommendation
 import (
 	"fmt"
 	"sort"
-	"strings"
-
-	"github.com/uapclaw/uapclaw-go/internal/common/logger"
-
-	swarmsession "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
 )
 
 // ──────────────────────────── 常量 ────────────────────────────
@@ -68,13 +63,6 @@ var beamTraceStatuses = map[string]bool{
 	"partial_retained": true, "partial_pruned": true,
 	"search_budget_exhausted": true, "preferred": true,
 }
-
-// loggerWarnAlias 复用 d5 的 loggerWarn。
-var _ = logger.Warn
-
-var _ = swarmsession.GetSessionMetadata
-
-var _ = strings.TrimSpace
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 // DiversityInvocationCovers 池的多样性判定恰被问到这些候选
