@@ -39,10 +39,10 @@ func (f *fakeWebEventSink) SendSessionEvent(sessionID, event string, payload map
 // traceUpdatePushWire 构造与 AgentServer sendPushDelivered 完全同形的 server_push wire。
 func traceUpdatePushWire(sessionID string, payload map[string]any) map[string]any {
 	return transport.BuildServerPushWire(map[string]any{
-		"request_id": "trajectory:" + sessionID,
-		"channel_id": "web",
-		"session_id": sessionID,
-		"payload":    payload,
+		"request_id":  "trajectory:" + sessionID,
+		"channel_id":  "web",
+		"session_id":  sessionID,
+		"payload":     payload,
 		"is_complete": false,
 	})
 }
@@ -83,11 +83,11 @@ func TestHandleAgentServerPush_TraceUpdated(t *testing.T) {
 // TestHandleAgentServerPush_TraceUpdatedValidation 校验矩阵：非法 revision 丢弃，frame_seq 非法容错按 0。
 func TestHandleAgentServerPush_TraceUpdatedValidation(t *testing.T) {
 	cases := []struct {
-		name       string
-		payload    map[string]any
-		wantRev    int64
-		wantFrame  int64
-		wantDrop   bool
+		name      string
+		payload   map[string]any
+		wantRev   int64
+		wantFrame int64
+		wantDrop  bool
 	}{
 		{"缺 session_id 回退 wire", map[string]any{"event_type": "trace.updated", "trace_id": "t1", "revision": 2}, 2, 0, false},
 		{"缺 trace_id 丢弃", map[string]any{"event_type": "trace.updated", "session_id": "sess-A", "revision": 2}, 0, 0, true},

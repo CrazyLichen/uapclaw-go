@@ -45,13 +45,13 @@ type fakeAdapter struct {
 	// cleanupCalled 是否被调用过 CleanupSessionAdapter
 	cleanupCalled bool
 	// ContextCompressor mock 返回值
-	compressResult      map[string]any
-	compressErr         error
-	lastProcessorTypes  []string
-	contextUsage    map[string]any
-	contextUsageErr error
-	recapResult     map[string]any
-	recapErr        error
+	compressResult     map[string]any
+	compressErr        error
+	lastProcessorTypes []string
+	contextUsage       map[string]any
+	contextUsageErr    error
+	recapResult        map[string]any
+	recapErr           error
 }
 
 // UnloadEquipmentIfLoaded 测试桩 no-op（AgentAdapter 接口收敛）。

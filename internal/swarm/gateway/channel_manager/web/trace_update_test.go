@@ -68,17 +68,27 @@ func TestScheduleTrajectoryUpdate_MergeWatermarks(t *testing.T) {
 	wc := NewWebChannel(WebChannelConfig{Enabled: true}, nil, nil)
 	wc.ScheduleTrajectoryUpdate("sess-A", "trace-1", 5, 10, nil, "final")
 	wc.ScheduleTrajectoryUpdate("sess-A", "trace-1", 3, 20, nil, "final")
-	got := wc.trajectoryUpdates[trajectoryUpdateKey{"sess-A", "trace-1"}]
+	got := lookupTrajectoryUpdate(t, wc, trajectoryUpdateKey{"sess-A", "trace-1"})
 	require.Equal(t, int64(5), got.Revision)
 	require.Equal(t, int64(10), got.FrameSeq, "低 revision 不得覆盖高水位，即便其 frame_seq 更高")
 	// 同 revision 但更高 frame_seq 应覆盖
 	wc.ScheduleTrajectoryUpdate("sess-A", "trace-1", 5, 25, nil, "final")
-	got = wc.trajectoryUpdates[trajectoryUpdateKey{"sess-A", "trace-1"}]
+	got = lookupTrajectoryUpdate(t, wc, trajectoryUpdateKey{"sess-A", "trace-1"})
 	require.Equal(t, int64(5), got.Revision)
 	require.Equal(t, int64(25), got.FrameSeq)
 	// 不同 trace 独立
 	wc.ScheduleTrajectoryUpdate("sess-A", "trace-2", 1, 1, nil, "final")
+	wc.trajectoryMu.Lock()
+	defer wc.trajectoryMu.Unlock()
 	require.Len(t, wc.trajectoryUpdates, 2)
+}
+
+// lookupTrajectoryUpdate 加锁读取合并表中的轨迹提示，避免与 drain goroutine 并发读写。
+func lookupTrajectoryUpdate(t *testing.T, wc *WebChannel, key trajectoryUpdateKey) CommittedTraceUpdate {
+	t.Helper()
+	wc.trajectoryMu.Lock()
+	defer wc.trajectoryMu.Unlock()
+	return wc.trajectoryUpdates[key]
 }
 
 // TestSendSessionEvent_Isolation 验证会话定向：仅目标 session 的连接收到，其他连接不收到。
