@@ -163,6 +163,8 @@ func syncAgentObservabilityLocked() {
 	if !wantEnabled {
 		SyncTrajectoryRuntime(&trajectorySettings, nil, "agent")
 		if syncActive {
+			tracingEnabled = false
+			ResetRunRootSpans()
 			extdemand.ReleaseObservabilityDemand(runtimeKey)
 			syncActive = false
 			logger.Info(logComponent).Msg("[AgentObservability] disabled: released observability demand")
@@ -187,6 +189,7 @@ func syncAgentObservabilityLocked() {
 	SyncTrajectoryRuntime(&trajectorySettings, nil, "agent")
 	wasActive := syncActive
 	syncActive = true
+	tracingEnabled = true
 	obs.SetRootSpanFallback(ResolveRunRootSpan)
 	if !wasActive {
 		if existed {

@@ -638,7 +638,7 @@ func (mc *SessionModelContext) GetContextWindow(
 
 		// ① 发射 started 状态
 		// Python: status="started", phase="get_context_window", trigger="passive"
-		mc.stateRecorder.Emit(ctx, mc.stateRecorder.BuildState(ProcessorStateInput{
+		mc.stateRecorder.Emit(ctx, mc, mc.stateRecorder.BuildState(ProcessorStateInput{
 			OperationID:    operationID,
 			Status:         ceschema.CompressionStarted,
 			Phase:          ceschema.PhaseGetContextWindow,
@@ -661,7 +661,7 @@ func (mc *SessionModelContext) GetContextWindow(
 				Msg("processor execution failed")
 
 			// ② 发射 failed 状态
-			mc.stateRecorder.Emit(ctx, mc.stateRecorder.BuildState(ProcessorStateInput{
+			mc.stateRecorder.Emit(ctx, mc, mc.stateRecorder.BuildState(ProcessorStateInput{
 				OperationID:    operationID,
 				Status:         ceschema.CompressionFailed,
 				Phase:          ceschema.PhaseGetContextWindow,
@@ -683,7 +683,7 @@ func (mc *SessionModelContext) GetContextWindow(
 		// ③ 发射 completed 或 noop 状态
 		// Python: status = "completed" if event is not None else "noop"
 		if event != nil {
-			mc.stateRecorder.Emit(ctx, mc.stateRecorder.BuildState(ProcessorStateInput{
+			mc.stateRecorder.Emit(ctx, mc, mc.stateRecorder.BuildState(ProcessorStateInput{
 				OperationID:      operationID,
 				Status:           ceschema.CompressionCompleted,
 				Phase:            ceschema.PhaseGetContextWindow,
@@ -700,7 +700,7 @@ func (mc *SessionModelContext) GetContextWindow(
 				ContextMax:       contextMax,
 			}))
 		} else {
-			mc.stateRecorder.Emit(ctx, mc.stateRecorder.BuildState(ProcessorStateInput{
+			mc.stateRecorder.Emit(ctx, mc, mc.stateRecorder.BuildState(ProcessorStateInput{
 				OperationID:    operationID,
 				Status:         ceschema.CompressionNoop,
 				Phase:          ceschema.PhaseGetContextWindow,
@@ -961,7 +961,7 @@ func (mc *SessionModelContext) CompressContext(ctx context.Context, opts ...ifac
 			Msg("context compression busy, skipped")
 
 		// 发射 skipped 状态，对齐 Python: status="skipped", reason="busy"
-		mc.stateRecorder.Emit(ctx, mc.stateRecorder.BuildState(ProcessorStateInput{
+		mc.stateRecorder.Emit(ctx, mc, mc.stateRecorder.BuildState(ProcessorStateInput{
 			OperationID:    uuid.New().String(),
 			Status:         ceschema.CompressionSkipped,
 			Phase:          ceschema.PhaseActiveCompress,
@@ -988,7 +988,7 @@ func (mc *SessionModelContext) CompressContext(ctx context.Context, opts ...ifac
 	selectedProcessors := append(offloadProcessors, compressionProcessors...)
 	if len(selectedProcessors) == 0 {
 		// 发射 skipped 状态，对齐 Python: status="skipped", reason="no_matching_processor"
-		mc.stateRecorder.Emit(ctx, mc.stateRecorder.BuildState(ProcessorStateInput{
+		mc.stateRecorder.Emit(ctx, mc, mc.stateRecorder.BuildState(ProcessorStateInput{
 			OperationID:    uuid.New().String(),
 			Status:         ceschema.CompressionSkipped,
 			Phase:          ceschema.PhaseActiveCompress,
@@ -1114,7 +1114,7 @@ func (mc *SessionModelContext) runAddProcessors(
 
 		// ① 发射 started 状态
 		// Python: status="started", 在处理器执行前发射
-		mc.stateRecorder.Emit(ctx, mc.stateRecorder.BuildState(ProcessorStateInput{
+		mc.stateRecorder.Emit(ctx, mc, mc.stateRecorder.BuildState(ProcessorStateInput{
 			OperationID:    operationID,
 			Status:         ceschema.CompressionStarted,
 			Phase:          phase,
@@ -1159,7 +1159,7 @@ func (mc *SessionModelContext) runAddProcessors(
 					Str("context_id", mc.contextID).
 					Err(winErr).
 					Msg("processor execution failed")
-				mc.stateRecorder.Emit(ctx, mc.stateRecorder.BuildState(ProcessorStateInput{
+				mc.stateRecorder.Emit(ctx, mc, mc.stateRecorder.BuildState(ProcessorStateInput{
 					OperationID:    operationID,
 					Status:         ceschema.CompressionFailed,
 					Phase:          phase,
@@ -1202,7 +1202,7 @@ func (mc *SessionModelContext) runAddProcessors(
 				stateInput.MessagesToModify = event.MessagesToModify
 				stateInput.CompactSummary = event.CompactSummary
 			}
-			mc.stateRecorder.Emit(ctx, mc.stateRecorder.BuildState(stateInput))
+			mc.stateRecorder.Emit(ctx, mc, mc.stateRecorder.BuildState(stateInput))
 			continue
 		}
 
@@ -1218,7 +1218,7 @@ func (mc *SessionModelContext) runAddProcessors(
 				Msg("processor execution failed")
 
 			// 构建失败状态
-			mc.stateRecorder.Emit(ctx, mc.stateRecorder.BuildState(ProcessorStateInput{
+			mc.stateRecorder.Emit(ctx, mc, mc.stateRecorder.BuildState(ProcessorStateInput{
 				OperationID:    operationID,
 				Status:         ceschema.CompressionFailed,
 				Phase:          phase,
@@ -1249,7 +1249,7 @@ func (mc *SessionModelContext) runAddProcessors(
 		if event != nil {
 			// ② 发射 completed 状态
 			changed = true
-			mc.stateRecorder.Emit(ctx, mc.stateRecorder.BuildState(ProcessorStateInput{
+			mc.stateRecorder.Emit(ctx, mc, mc.stateRecorder.BuildState(ProcessorStateInput{
 				OperationID:      operationID,
 				Status:           ceschema.CompressionCompleted,
 				Phase:            phase,
@@ -1267,7 +1267,7 @@ func (mc *SessionModelContext) runAddProcessors(
 			}))
 		} else {
 			// ③ 发射 noop 状态（处理器触发但未返回事件）
-			mc.stateRecorder.Emit(ctx, mc.stateRecorder.BuildState(ProcessorStateInput{
+			mc.stateRecorder.Emit(ctx, mc, mc.stateRecorder.BuildState(ProcessorStateInput{
 				OperationID:    operationID,
 				Status:         ceschema.CompressionNoop,
 				Phase:          phase,

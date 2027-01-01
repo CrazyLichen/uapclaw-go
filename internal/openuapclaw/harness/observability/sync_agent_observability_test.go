@@ -66,10 +66,12 @@ func (s *SyncAgentObservabilitySuite) Test开启态拉起与热加载关闭() {
 	SyncAgentObservability()
 	s.True(syncActive, "enabled 应持有 demand")
 	s.True(extdemand.IsInitialized(), "provider 应已初始化")
+	s.True(IsTracingEnabled(), "enabled 同步必须开启 run root span（Python acquire_observability 语义）")
 
 	s.write([]byte("agent_observability:\n  enabled: false\n"))
 	SyncAgentObservability()
 	s.False(syncActive, "热加载关闭后应释放 demand")
+	s.False(IsTracingEnabled(), "热加载关闭后必须关闭 run root span")
 }
 
 // Test演进开关兜底拉起 主开关关但演进开：want_enabled 仍真（agent_observability.py:163-172）。

@@ -122,8 +122,8 @@ func (r *ProcessorStateRecorder) LoadHistory(history []map[string]any) {
 // Emit 记录状态、触发回调和流式推送。
 // 流程：record(state) → logger.Info → callback.TriggerContext → sessionRef.WriteStream
 //
-// Python: ContextProcessorStateRecorder.emit()
-func (r *ProcessorStateRecorder) Emit(ctx context.Context, state *schema.ContextCompressionState) {
+// Python: ContextProcessorStateRecorder.emit(context, state)
+func (r *ProcessorStateRecorder) Emit(ctx context.Context, modelContext iface.ModelContext, state *schema.ContextCompressionState) {
 	// 1. 追加到历史记录
 	r.record(state)
 
@@ -142,6 +142,7 @@ func (r *ProcessorStateRecorder) Emit(ctx context.Context, state *schema.Context
 		SessionID: r.sessionID,
 		ContextID: r.contextID,
 		State:     state,
+		Context:   modelContext,
 	})
 
 	// 4. 推送流式数据

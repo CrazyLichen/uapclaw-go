@@ -5,11 +5,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	common_schema "github.com/uapclaw/uapclaw-go/internal/common/schema"
 	iface "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/interface"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/token"
 	llm_schema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner/callback"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session"
 	sessioninterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/interfaces"
 )
@@ -426,7 +429,7 @@ func TestEmit_记录历史(t *testing.T) {
 		},
 	}
 
-	recorder.Emit(context.Background(), state)
+	recorder.Emit(context.Background(), nil, state)
 
 	history := recorder.History()
 	if len(history) != 1 {
@@ -449,7 +452,7 @@ func TestEmit_历史截取(t *testing.T) {
 			Phase:       schema.PhaseActiveCompress,
 			Before:      schema.ContextCompressionMetric{},
 		}
-		recorder.Emit(context.Background(), state)
+		recorder.Emit(context.Background(), nil, state)
 	}
 
 	history := recorder.History()
@@ -941,7 +944,7 @@ func TestEmit_带sessionRef推送流式数据(t *testing.T) {
 	}
 
 	// 不应 panic
-	recorder.Emit(context.Background(), state)
+	recorder.Emit(context.Background(), nil, state)
 
 	history := recorder.History()
 	if len(history) != 1 {
@@ -964,7 +967,7 @@ func TestEmit_无sessionRef不推送(t *testing.T) {
 	}
 
 	// 不应 panic
-	recorder.Emit(context.Background(), state)
+	recorder.Emit(context.Background(), nil, state)
 
 	history := recorder.History()
 	if len(history) != 1 {
@@ -1116,4 +1119,25 @@ func TestStateToMap_无After和Saved(t *testing.T) {
 	if _, exists := m["compression_usage"]; exists {
 		t.Error("CompressionUsage 为 nil 时 map 不应包含 compression_usage 键")
 	}
+}
+
+// TestProcessorStateRecorder_EmitCarriesModelContext 压缩完成回调必须携带 ModelContext，
+// 否则观测桥无法发出 context.window.commit（Python emit(context, state) 语义）。
+func TestProcessorStateRecorder_EmitCarriesModelContext(t *testing.T) {
+	mc := &SessionModelContext{}
+	rec := NewProcessorStateRecorder("session-ctx", "ctx-1", func() sessioninterfaces.SessionFacade { return nil }, nil, 10)
+	var got any
+	fn := func(_ context.Context, data *callback.ContextCallEventData) any {
+		got = data.Context
+		return nil
+	}
+	fw := callback.GetCallbackFramework()
+	fw.OnContext(callback.ContextCompressionStateEvent, fn)
+	defer fw.OffContext(callback.ContextCompressionStateEvent, fn)
+	rec.Emit(context.Background(), mc, &schema.ContextCompressionState{
+		Type:   schema.ContextCompressionStateType,
+		Status: schema.CompressionCompleted,
+		Phase:  schema.PhaseActiveCompress,
+	})
+	require.Same(t, mc, got, "压缩状态回调必须携带 ModelContext 以产出 context.window.commit")
 }

@@ -123,10 +123,24 @@ models:
         timeout: 180
         max_retries: 2
         verify_ssl: false
+      model_config_obj:
+        context_window: 100000
       is_default: true
 trajectory_ui:
   enabled: true
   diagnosis_enabled: true
+react:
+  context_engine_config:
+    enabled: true
+    context_window_tokens: 100000
+    dialogue_compressor_config:
+      trigger_context_ratio: 0.999
+    current_round_compressor_config:
+      trigger_context_ratio: 0.999
+    round_level_compressor_config:
+      trigger_context_ratio: 0.999
+      min_target_context_ratio: 0.01
+      keep_recent_messages: 0
 `, filepath.ToSlash(s.dataDir))
 	cfgDir := filepath.Join(s.dataDir, "config")
 	s.Require().NoError(os.MkdirAll(cfgDir, 0o755))
@@ -311,8 +325,9 @@ func (s *TrajectoryPanelRealServiceRealE2ESuite) waitSubjectsReady(sid string) [
 	s.Require().Eventually(func() bool {
 		conn := s.dialWS()
 		defer conn.Close()
+		reqID := fmt.Sprintf("subj-%d", time.Now().UnixNano())
 		payload, _ := json.Marshal(map[string]any{
-			"type": "req", "id": "subj", "method": "trajectory.subjects.list",
+			"type": "req", "id": reqID, "method": "trajectory.subjects.list",
 			"params": map[string]any{"session_id": sid, "after_revision": 0},
 		})
 		_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
@@ -327,7 +342,7 @@ func (s *TrajectoryPanelRealServiceRealE2ESuite) waitSubjectsReady(sid string) [
 			}
 			var env map[string]any
 			_ = json.Unmarshal(raw, &env)
-			if env["id"] != "subj" {
+			if env["id"] != reqID {
 				continue
 			}
 			result, _ := env["result"].(map[string]any)
@@ -352,7 +367,8 @@ func (s *TrajectoryPanelRealServiceRealE2ESuite) waitSubjectsReady(sid string) [
 // 读面六类轨迹 RPC 200、usage 行 token 时间线与累计一致（偏差 D-27.3-5）。
 func (s *TrajectoryPanelRealServiceRealE2ESuite) TestRealTrajectoryReadAndCostTimeline() {
 	sid := s.createSession()
-	for i, q := range []string{"用一句话介绍你自己", "1+1 等于几？", "再说一个简短的冷知识"} {
+	history := strings.Repeat("项目背景：这是一个轨迹面板验证会话，需要记录成本、成员、错误与压缩标记。决策：保持只读观测，不改变 Agent 行为。待办：完成真实模型验证并核对水位。", 30)
+	for i, q := range []string{"不要调用工具，用一句话介绍你自己。" + history, "不要调用工具，1+1 等于几？" + history, "不要调用工具，再说一个简短的冷知识。" + history} {
 		s.T().Logf("真链聊天轮次 %d: %s", i+1, q)
 		s.chatInSession(sid, q)
 	}
@@ -429,12 +445,12 @@ func (s *TrajectoryPanelRealServiceRealE2ESuite) TestRealTraceUpdatedLive() {
 	got := make(chan []map[string]any, 1)
 	go func() {
 		var events []map[string]any
-		deadline := time.Now().Add(45 * time.Second)
-		for time.Now().Before(deadline) {
-			_ = conn.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+		// 单次长 deadline：读失败后 gorilla 禁止重读，直接退出并交回已收事件。
+		_ = conn.SetReadDeadline(time.Now().Add(45 * time.Second))
+		for {
 			_, raw, err := conn.ReadMessage()
 			if err != nil {
-				continue
+				break
 			}
 			var frame map[string]any
 			if json.Unmarshal(raw, &frame) != nil {
@@ -446,7 +462,7 @@ func (s *TrajectoryPanelRealServiceRealE2ESuite) TestRealTraceUpdatedLive() {
 		}
 		got <- events
 	}()
-	s.chatInSession(sid, "触发真实服务 trace.updated 实时推送")
+	s.chatInSession(sid, "不要调用任何工具，直接回复：trace updated")
 	events := <-got
 	s.Require().NotEmpty(events, "真实服务会话期间应收到 trace.updated")
 	var prevRev, prevFrame float64
@@ -468,9 +484,10 @@ func (s *TrajectoryPanelRealServiceRealE2ESuite) TestRealTraceUpdatedLive() {
 // 压缩双事件与 post_compact 用量快照落链（偏差 D-27.3-6）。
 func (s *TrajectoryPanelRealServiceRealE2ESuite) TestRealCompactionMarker() {
 	sid := s.createSession()
-	s.chatInSession(sid, "第一段：请简短回答 1+1 等于几")
-	s.chatInSession(sid, "第二段：请简短回答 2+2 等于几")
-	s.chatInSession(sid, "第三段：请简短回答 3+3 等于几")
+	history := strings.Repeat("项目背景：这是一个轨迹面板验证会话，需要记录成本、成员、错误与压缩标记。决策：保持只读观测，不改变 Agent 行为。待办：完成真实模型验证并核对水位。", 30)
+	s.chatInSession(sid, "第一段：不要调用工具，请简短回答 1+1 等于几。"+history)
+	s.chatInSession(sid, "第二段：不要调用工具，请简短回答 2+2 等于几。"+history)
+	s.chatInSession(sid, "第三段：不要调用工具，请简短回答 3+3 等于几。"+history)
 	s.waitSubjectsReady(sid)
 
 	// 轮数不足则增加轮次，不 Skip。
@@ -484,7 +501,7 @@ func (s *TrajectoryPanelRealServiceRealE2ESuite) TestRealCompactionMarker() {
 		if compactResult == "compressed" {
 			break
 		}
-		s.chatInSession(sid, fmt.Sprintf("补充轮次 %d：请简短回答一个问题", attempt+1))
+		s.chatInSession(sid, fmt.Sprintf("补充轮次 %d：不要调用工具，请简短回答一个问题。%s", attempt+1, history))
 		time.Sleep(2 * time.Second)
 	}
 	s.Require().Equal("compressed", compactResult, "真实会话应触发压缩（非 noop）")
