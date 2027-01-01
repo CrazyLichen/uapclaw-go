@@ -3,6 +3,7 @@ package message_handler
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -116,6 +117,25 @@ func (mh *MessageHandler) handleAgentServerPush(wire map[string]any) {
 			// enable_streaming=false：kb 事件不开启流式，避免被发送到群聊
 			out.EnableStreaming = false
 			mh.PublishRobotMessages(out)
+			return
+		}
+	}
+
+	// 27.3 回填：轨迹实时水位拦截（对齐 Python message_handler.py:3428-3430
+	// _handle_trajectory_update_push；不进机器人消息时间线）。
+	if chunk.Payload != nil {
+		if eventType, ok := chunk.Payload["event_type"].(string); ok && eventType == "trace.updated" {
+			mh.handleTraceUpdatedPush(chunk.Payload, sessionID)
+			return
+		}
+	}
+
+	// 27.3 回填：诊断进度/状态推送拦截（对齐 Python _handle_diagnosis_push；
+	// 剥离 event_type 后按会话定向发送，不进机器人消息时间线）。
+	if chunk.Payload != nil {
+		if eventType, ok := chunk.Payload["event_type"].(string); ok &&
+			(eventType == "trajectory.diagnosis.progress" || eventType == "trajectory.diagnosis.status") {
+			mh.handleDiagnosisPush(chunk.Payload, sessionID, eventType)
 			return
 		}
 	}
@@ -269,4 +289,93 @@ func strVal(v any) string {
 // "123"；strVal 只认 string，会让数字形态静默变空串。
 func strScalar(v any) string {
 	return e2aacp.NormalizeJSONRPCID(v)
+}
+
+// parsePushInt 解析推送水位整数，对齐 Python int(payload.get(key, 0)) 的类型收敛与失败判定。
+func parsePushInt(v any) (int64, bool) {
+	switch n := v.(type) {
+	case float64:
+		if n != float64(int64(n)) {
+			return 0, false
+		}
+		return int64(n), true
+	case int:
+		return int64(n), true
+	case int64:
+		return n, true
+	case string:
+		parsed, err := strconv.ParseInt(strings.TrimSpace(n), 10, 64)
+		return parsed, err == nil
+	default:
+		return 0, false
+	}
+}
+
+// handleTraceUpdatedPush 校验 trace.updated 六字段并转 WebChannel 合并调度。
+// Python: message_handler.py _handle_trajectory_update_push。
+func (mh *MessageHandler) handleTraceUpdatedPush(payload map[string]any, wireSessionID string) {
+	if mh.webEventSink == nil {
+		logger.Debug(logComponent).Str("event_type", "trace_updated_skipped").Msg("trajectory update skipped because web channel is unavailable")
+		return
+	}
+	sid := strings.TrimSpace(strScalar(payload["session_id"]))
+	if sid == "" {
+		sid = strings.TrimSpace(wireSessionID)
+	}
+	traceID := strings.TrimSpace(strVal(payload["trace_id"]))
+	if sid == "" || traceID == "" {
+		logger.Warn(logComponent).Str("event_type", "trace_updated_invalid").Msg("invalid trajectory update push ignored")
+		return
+	}
+	revision, ok := parsePushInt(payload["revision"])
+	if !ok {
+		logger.Warn(logComponent).Str("event_type", "trace_updated_invalid").Any("revision", payload["revision"]).Msg("invalid trajectory update revision ignored")
+		return
+	}
+	if revision < 1 {
+		logger.Warn(logComponent).Str("event_type", "trace_updated_invalid").Int64("revision", revision).Msg("non-positive trajectory update revision ignored")
+		return
+	}
+	frameSeq, ok := parsePushInt(payload["frame_seq"])
+	if !ok {
+		// 帧水位损坏不牵连记录水位（对齐 Python 注释）。
+		logger.Warn(logComponent).Str("event_type", "trace_updated_invalid").Any("frame_seq", payload["frame_seq"]).Msg("invalid trajectory frame_seq ignored")
+		frameSeq = 0
+	}
+	if frameSeq < 0 {
+		frameSeq = 0
+	}
+	var storeEpoch *string
+	if ep := strVal(payload["store_epoch"]); ep != "" {
+		storeEpoch = &ep
+	}
+	lifecycle := strScalar(payload["lifecycle"])
+	if lifecycle == "" {
+		lifecycle = "final"
+	}
+	mh.webEventSink.ScheduleTrajectoryUpdate(sid, traceID, revision, frameSeq, storeEpoch, lifecycle)
+}
+
+// handleDiagnosisPush 剥离 event_type 后按会话定向发送诊断进度/状态事件。
+// Python: message_handler.py _handle_diagnosis_push。
+func (mh *MessageHandler) handleDiagnosisPush(payload map[string]any, wireSessionID, event string) {
+	if mh.webEventSink == nil {
+		logger.Debug(logComponent).Str("event_type", "diagnosis_push_skipped").Msg("diagnosis push skipped because web channel is unavailable")
+		return
+	}
+	sid := strings.TrimSpace(strScalar(payload["session_id"]))
+	if sid == "" {
+		sid = strings.TrimSpace(wireSessionID)
+	}
+	if sid == "" {
+		logger.Warn(logComponent).Str("event_type", "diagnosis_push_invalid").Msg("diagnosis push without session_id ignored")
+		return
+	}
+	body := make(map[string]any, len(payload))
+	for k, v := range payload {
+		if k != "event_type" {
+			body[k] = v
+		}
+	}
+	mh.webEventSink.SendSessionEvent(sid, event, body)
 }

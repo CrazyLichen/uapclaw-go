@@ -156,6 +156,10 @@ type MessageHandler struct {
 	// acpSessionAliasInflight 在途 session.create 占位：external → 完成信号。
 	// 等价 singleflight：并发同 key 只发起一次 RPC，其余等待后重查缓存。
 	acpSessionAliasInflight map[string]chan struct{}
+
+	// webEventSink 会话定向事件下发面（27.3 回填；由 NewAppGatewayServer 注入 *web.WebChannel）。
+	// 对齐 Python message_handler.py _resolve_web_channel()。
+	webEventSink WebEventSink
 }
 
 // CronControllerAPI handleCronPushPayload 所需的 CronController 接口。
