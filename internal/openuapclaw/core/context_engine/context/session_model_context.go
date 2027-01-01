@@ -523,7 +523,8 @@ func (mc *SessionModelContext) AddMessages(ctx context.Context, messages []llm_s
 		}
 		// 执行处理器，对齐 Python: trigger="passive"
 		retained := mc.messageBuffer.GetBack(0, true)
-		_, messages, _ = mc.runAddProcessors(ctx, messages, false, nil, false, ceschema.PhaseAddMessages, "passive", opts...)
+		// 被动 add_messages：不选类别，挂载的全部处理器均参与 trigger 判断
+		_, messages, _ = mc.runAddProcessors(ctx, messages, false, mc.selectProcessors(nil, false, false), ceschema.PhaseAddMessages, "passive", opts...)
 		// 入队
 		mc.messageBuffer.AddBack(messages)
 		if len(messages) > 0 {
@@ -980,9 +981,12 @@ func (mc *SessionModelContext) CompressContext(ctx context.Context, opts ...ifac
 
 	mc.activeCompressionInProgress.Store(true)
 
-	// 按 compressionOnly 过滤处理器
-	filteredProcessors := mc.selectProcessors(compOpts.ProcessorTypes, true)
-	if len(filteredProcessors) == 0 {
+	// 两趟选择：offload_only + compression_only 合并，offload 先执行。
+	// 对齐 Python context.py:449-458 / 1530-1545。
+	offloadProcessors := mc.selectProcessors(compOpts.ProcessorTypes, false, true)
+	compressionProcessors := mc.selectProcessors(compOpts.ProcessorTypes, true, false)
+	selectedProcessors := append(offloadProcessors, compressionProcessors...)
+	if len(selectedProcessors) == 0 {
 		// 发射 skipped 状态，对齐 Python: status="skipped", reason="no_matching_processor"
 		mc.stateRecorder.Emit(ctx, mc.stateRecorder.BuildState(ProcessorStateInput{
 			OperationID:    uuid.New().String(),
@@ -1021,7 +1025,7 @@ func (mc *SessionModelContext) CompressContext(ctx context.Context, opts ...ifac
 	}
 
 	// 执行处理器（force=true, phase=active_compress, trigger=compressionTrigger）
-	changed, _, err := mc.runAddProcessors(ctx, nil, true, compOpts.ProcessorTypes, true, ceschema.PhaseActiveCompress, compressionTrigger, processorOpts...)
+	changed, _, err := mc.runAddProcessors(ctx, nil, true, selectedProcessors, ceschema.PhaseActiveCompress, compressionTrigger, processorOpts...)
 	if err != nil {
 		mc.activeCompressionInProgress.Store(false)
 		mc.processorLock.Unlock()
@@ -1069,20 +1073,20 @@ func (mc *SessionModelContext) CompressContext(ctx context.Context, opts ...ifac
 //   - opts: 处理器选项
 //
 // 返回 (changed, messages)：changed 表示是否有处理器实际修改了消息，对齐 Python 返回 bool。
+// runAddProcessors 按已选处理器列表依次执行 force/trigger 判断与 OnAddMessages。
+// 对齐 Python _run_active_compression_processors(processors, ...)：接收已选列表，不做二次类别过滤。
 func (mc *SessionModelContext) runAddProcessors(
 	ctx context.Context,
 	messages []llm_schema.BaseMessage,
 	force bool,
-	processorTypes []string,
-	compressionOnly bool,
+	processors []iface.ContextProcessor,
 	phase ceschema.CompressionPhase,
 	trigger string,
 	opts ...iface.Option,
 ) (bool, []llm_schema.BaseMessage, error) {
-	filteredProcessors := mc.selectProcessors(processorTypes, compressionOnly)
 	changed := false
 
-	for _, proc := range filteredProcessors {
+	for _, proc := range processors {
 		// 触发判断
 		triggered := true
 		if !force {
@@ -1203,21 +1207,18 @@ func (mc *SessionModelContext) runAddProcessors(
 	return changed, messages, nil
 }
 
-// selectProcessors 按 processorTypes 和 compressionOnly 过滤处理器列表。
-func (mc *SessionModelContext) selectProcessors(processorTypes []string, compressionOnly bool) []iface.ContextProcessor {
+// selectProcessors 按 processorTypes 白名单、compressionOnly、offloadOnly 过滤处理器列表。
+// 对齐 Python Context._select_processors(*, processor_types, compression_only, offload_only)。
+// 白名单判定为 processorTypes != nil（对齐 Python is not None）：nil 不筛，显式空列表返回空集合。
+func (mc *SessionModelContext) selectProcessors(processorTypes []string, compressionOnly, offloadOnly bool) []iface.ContextProcessor {
 	if len(mc.processors) == 0 {
 		return nil
 	}
 
 	var result []iface.ContextProcessor
 	for _, proc := range mc.processors {
-		// compressionOnly 过滤
-		if compressionOnly && !IsCompressionProcessor(proc) {
-			continue
-		}
-
-		// processorTypes 过滤
-		if len(processorTypes) > 0 {
+		// processorTypes 白名单过滤（nil 表示不筛，对齐 Python is not None）
+		if processorTypes != nil {
 			matched := false
 			for _, pt := range processorTypes {
 				if proc.ProcessorType() == pt {
@@ -1228,6 +1229,13 @@ func (mc *SessionModelContext) selectProcessors(processorTypes []string, compres
 			if !matched {
 				continue
 			}
+		}
+
+		if compressionOnly && !IsCompressionProcessor(proc) {
+			continue
+		}
+		if offloadOnly && !IsOffloadProcessor(proc) {
+			continue
 		}
 
 		result = append(result, proc)

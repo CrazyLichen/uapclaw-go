@@ -277,6 +277,12 @@ func IsCompressionProcessor(p iface.ContextProcessor) bool {
 	return strings.Contains(processorType, "compressor") || strings.Contains(processorType, "compact")
 }
 
+// IsOffloadProcessor 判断处理器是否为 offload 类（类型名含 offload）。
+// Python: context_utils.py is_offload_processor（Go 无 __module__，仅类型名判定）。
+func IsOffloadProcessor(p iface.ContextProcessor) bool {
+	return strings.Contains(strings.ToLower(p.ProcessorType()), "offload")
+}
+
 // FormatReloadedMessages 将重新加载的消息格式化为可读字符串，用于日志输出。
 func FormatReloadedMessages(offloadHandle string, messages []llm_schema.BaseMessage) string {
 	var sb strings.Builder

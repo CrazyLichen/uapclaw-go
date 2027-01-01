@@ -1037,7 +1037,7 @@ func TestRunAddProcessors_处理器触发判断失败(t *testing.T) {
 		o.processors = []iface.ContextProcessor{proc}
 	})
 	messages := []llm_schema.BaseMessage{llm_schema.NewUserMessage("hello")}
-	_, result, err := mc.runAddProcessors(context.Background(), messages, false, nil, false, ceschema.PhaseAddMessages, "passive")
+	_, result, err := mc.runAddProcessors(context.Background(), messages, false, mc.processors, ceschema.PhaseAddMessages, "passive")
 	if err != nil {
 		t.Errorf("触发判断失败不应返回错误，实际: %v", err)
 	}
@@ -1059,7 +1059,7 @@ func TestRunAddProcessors_处理器执行失败(t *testing.T) {
 		o.historyMessages = []llm_schema.BaseMessage{llm_schema.NewUserMessage("history")}
 	})
 	messages := []llm_schema.BaseMessage{llm_schema.NewUserMessage("hello")}
-	_, result, err := mc.runAddProcessors(context.Background(), messages, false, nil, false, ceschema.PhaseAddMessages, "passive")
+	_, result, err := mc.runAddProcessors(context.Background(), messages, false, mc.processors, ceschema.PhaseAddMessages, "passive")
 	if err != nil {
 		t.Errorf("处理器执行失败不应返回错误，实际: %v", err)
 	}
@@ -1083,7 +1083,7 @@ func TestRunAddProcessors_处理器返回新消息(t *testing.T) {
 		o.historyMessages = []llm_schema.BaseMessage{llm_schema.NewUserMessage("history")}
 	})
 	messages := []llm_schema.BaseMessage{llm_schema.NewUserMessage("original")}
-	_, result, _ := mc.runAddProcessors(context.Background(), messages, false, nil, false, ceschema.PhaseAddMessages, "passive")
+	_, result, _ := mc.runAddProcessors(context.Background(), messages, false, mc.processors, ceschema.PhaseAddMessages, "passive")
 	if len(result) != 1 {
 		t.Fatalf("期望返回 1 条消息，实际 %d", len(result))
 	}
@@ -1102,7 +1102,7 @@ func TestRunAddProcessors_处理器触发判断未触发(t *testing.T) {
 		o.processors = []iface.ContextProcessor{proc}
 	})
 	messages := []llm_schema.BaseMessage{llm_schema.NewUserMessage("hello")}
-	_, result, _ := mc.runAddProcessors(context.Background(), messages, false, nil, false, ceschema.PhaseAddMessages, "passive")
+	_, result, _ := mc.runAddProcessors(context.Background(), messages, false, mc.processors, ceschema.PhaseAddMessages, "passive")
 	if len(result) != 1 {
 		t.Errorf("未触发时返回原始消息，期望 1 条，实际 %d", len(result))
 	}
@@ -1120,7 +1120,7 @@ func TestRunAddProcessors_force为true跳过触发判断(t *testing.T) {
 		o.historyMessages = []llm_schema.BaseMessage{llm_schema.NewUserMessage("history")}
 	})
 	messages := []llm_schema.BaseMessage{llm_schema.NewUserMessage("hello")}
-	_, result, _ := mc.runAddProcessors(context.Background(), messages, true, nil, false, ceschema.PhaseActiveCompress, "manual")
+	_, result, _ := mc.runAddProcessors(context.Background(), messages, true, mc.processors, ceschema.PhaseActiveCompress, "manual")
 	if len(result) != 1 {
 		t.Fatalf("force 模式应执行处理器，期望 1 条消息，实际 %d", len(result))
 	}
@@ -1146,7 +1146,7 @@ func TestRunAddProcessors_带事件记录(t *testing.T) {
 		o.historyMessages = []llm_schema.BaseMessage{llm_schema.NewUserMessage("history")}
 	})
 	messages := []llm_schema.BaseMessage{llm_schema.NewUserMessage("hello")}
-	_, result, _ := mc.runAddProcessors(context.Background(), messages, false, nil, false, ceschema.PhaseAddMessages, "passive")
+	_, result, _ := mc.runAddProcessors(context.Background(), messages, false, mc.processors, ceschema.PhaseAddMessages, "passive")
 	if len(result) != 1 {
 		t.Errorf("期望返回 1 条消息，实际 %d", len(result))
 	}
@@ -1162,7 +1162,7 @@ func TestRunAddProcessors_带事件记录(t *testing.T) {
 // TestSelectProcessors_无处理器 测试空处理器列表
 func TestSelectProcessors_无处理器(t *testing.T) {
 	mc := newTestSessionModelContext()
-	result := mc.selectProcessors(nil, false)
+	result := mc.selectProcessors(nil, false, false)
 	if result != nil {
 		t.Errorf("空处理器列表应返回 nil，实际 %v", result)
 	}
@@ -1175,7 +1175,7 @@ func TestSelectProcessors_按类型过滤(t *testing.T) {
 	mc := newTestSessionModelContext(func(o *testContextOpts) {
 		o.processors = []iface.ContextProcessor{proc1, proc2}
 	})
-	result := mc.selectProcessors([]string{"TypeA"}, false)
+	result := mc.selectProcessors([]string{"TypeA"}, false, false)
 	if len(result) != 1 {
 		t.Fatalf("期望过滤后 1 个处理器，实际 %d", len(result))
 	}
@@ -1191,7 +1191,7 @@ func TestSelectProcessors_compressionOnly过滤(t *testing.T) {
 	mc := newTestSessionModelContext(func(o *testContextOpts) {
 		o.processors = []iface.ContextProcessor{proc1, proc2}
 	})
-	result := mc.selectProcessors(nil, true)
+	result := mc.selectProcessors(nil, true, false)
 	if len(result) != 1 {
 		t.Fatalf("compressionOnly 应只返回 1 个压缩处理器，实际 %d", len(result))
 	}
@@ -1206,7 +1206,7 @@ func TestSelectProcessors_无匹配类型(t *testing.T) {
 	mc := newTestSessionModelContext(func(o *testContextOpts) {
 		o.processors = []iface.ContextProcessor{proc}
 	})
-	result := mc.selectProcessors([]string{"TypeB"}, false)
+	result := mc.selectProcessors([]string{"TypeB"}, false, false)
 	if len(result) != 0 {
 		t.Errorf("无匹配类型应返回空列表，实际 %d", len(result))
 	}
