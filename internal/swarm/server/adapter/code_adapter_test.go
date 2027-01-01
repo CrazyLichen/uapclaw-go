@@ -188,7 +188,7 @@ func TestCodeAdapter_ReloadAgentConfig_child无instance报错(t *testing.T) {
 func TestCodeAdapter_CompressContext_委托(t *testing.T) {
 	c := NewCodeAdapter()
 	ctx := t.Context()
-	result, err := c.CompressContext(ctx, "s1", nil, false)
+	result, err := c.CompressContext(ctx, "s1", nil, false, nil)
 	if err != nil {
 		t.Errorf("CompressContext 无实例应返回 nil error, got %v", err)
 	}

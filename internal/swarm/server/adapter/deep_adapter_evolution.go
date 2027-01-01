@@ -32,7 +32,7 @@ const recentMessageWindow = 30
 // Python: compress_context() (line 5380-5570)
 // 编排薄层：获取 context_engine → 调 CompressContext → 统计 token → 返回结果。
 // 不依赖 SessionHistory JSONL，数据来自内存中的 ContextEngine。
-func (d *DeepAdapter) CompressContext(ctx context.Context, sessionID string, session sessioninterfaces.SessionFacade, returnState bool) (map[string]any, error) {
+func (d *DeepAdapter) CompressContext(ctx context.Context, sessionID string, session sessioninterfaces.SessionFacade, returnState bool, processorTypes []string) (map[string]any, error) {
 	// 根分流
 	// Python: compress_context :21834 → _get_or_create_session_adapter
 	//
@@ -46,7 +46,7 @@ func (d *DeepAdapter) CompressContext(ctx context.Context, sessionID string, ses
 		}
 		defer d.evictIdleSessionAdapters(ctx)
 		if compressor, ok := child.(ContextCompressor); ok {
-			return compressor.CompressContext(ctx, sessionID, session, returnState)
+			return compressor.CompressContext(ctx, sessionID, session, returnState, processorTypes)
 		}
 		return map[string]any{"result": "noop"}, nil
 	}
@@ -76,6 +76,7 @@ func (d *DeepAdapter) CompressContext(ctx context.Context, sessionID string, ses
 	compactResult, err := contextEngine.CompressContext(ctx, "default_context_id", session,
 		ceinterface.WithCompressSessionID(sessionID),
 		ceinterface.WithReturnState(returnState),
+		ceinterface.WithProcessorTypes(processorTypes),
 	)
 	if err != nil {
 		logger.Warn(logComponent).Err(err).Str("session_id", sessionID).Msg("CompressContext compression failed")

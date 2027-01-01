@@ -141,7 +141,7 @@ func TestDeepAdapter_TryStopDreaming_已启动(t *testing.T) {
 func TestDeepAdapter_CompressContext_无实例(t *testing.T) {
 	d := NewDeepAdapter()
 	ctx := t.Context()
-	result, err := d.CompressContext(ctx, "s1", nil, false)
+	result, err := d.CompressContext(ctx, "s1", nil, false, nil)
 	if err != nil {
 		t.Errorf("CompressContext 无实例应返回 nil error, got %v", err)
 	}

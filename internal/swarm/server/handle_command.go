@@ -17,6 +17,17 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/utils"
 )
 
+// ──────────────────────────── 常量 ────────────────────────────
+
+// 手动 /compact 的处理器白名单，对齐 Python agent_ws_server.py:294
+// _MANUAL_COMPACT_PROCESSOR_TYPES = ["MessageSummaryOffloader", "RoundLevelCompressor"]。
+const (
+	// manualCompactProcessorOffloader offload 类处理器
+	manualCompactProcessorOffloader = "MessageSummaryOffloader"
+	// manualCompactProcessorCompressor compression 类处理器
+	manualCompactProcessorCompressor = "RoundLevelCompressor"
+)
+
 // ──────────────────────────── 结构体 ────────────────────────────
 
 // modelCommandParams command.model 请求参数
@@ -198,7 +209,8 @@ func (s *AgentServer) handleCommandCompact(ctx context.Context, request *schema.
 	// _handle_command_compact 的 open/close_agent_run_span 同位；output= summary）。
 	runSpanCtx, obsCtx := s.openRunSpanForRequest(ctx, request)
 
-	resultData, err := agent.CompressContext(obsCtx, sessionID)
+	resultData, err := agent.CompressContext(obsCtx, sessionID,
+		[]string{manualCompactProcessorOffloader, manualCompactProcessorCompressor})
 	summary := compactSummaryOf(resultData)
 	runSpanCtx.finalOutput, runSpanCtx.hasFinal = summary, true
 	runSpanCtx.close(nil, err)

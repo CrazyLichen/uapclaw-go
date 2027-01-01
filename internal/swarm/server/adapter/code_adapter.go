@@ -686,8 +686,8 @@ func (c *CodeAdapter) PendingInteractions(sessionID string) ([]map[string]any, e
 }
 
 // CompressContext 委托 DeepAdapter 的 ContextCompressor 接口。
-func (c *CodeAdapter) CompressContext(ctx context.Context, sessionID string, session sessioninterfaces.SessionFacade, returnState bool) (map[string]any, error) {
-	return c.deep.CompressContext(ctx, sessionID, session, returnState)
+func (c *CodeAdapter) CompressContext(ctx context.Context, sessionID string, session sessioninterfaces.SessionFacade, returnState bool, processorTypes []string) (map[string]any, error) {
+	return c.deep.CompressContext(ctx, sessionID, session, returnState, processorTypes)
 }
 
 // GetContextUsage 委托 DeepAdapter 的 ContextCompressor 接口。

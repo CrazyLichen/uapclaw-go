@@ -511,7 +511,7 @@ func TestProcessMessageStreamImpl_child不再分流(t *testing.T) {
 // TestCompressContext_根分流到child 压缩请求转到 child。
 func TestCompressContext_根分流到child(t *testing.T) {
 	root := NewDeepAdapter()
-	_, _ = root.CompressContext(context.Background(), "s1", nil, false)
+	_, _ = root.CompressContext(context.Background(), "s1", nil, false, nil)
 	if !root.sessionAdapters.has("s1") {
 		t.Error("压缩应经根分流并创建 child")
 	}

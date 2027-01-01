@@ -45,8 +45,9 @@ type fakeAdapter struct {
 	// cleanupCalled 是否被调用过 CleanupSessionAdapter
 	cleanupCalled bool
 	// ContextCompressor mock 返回值
-	compressResult  map[string]any
-	compressErr     error
+	compressResult      map[string]any
+	compressErr         error
+	lastProcessorTypes  []string
 	contextUsage    map[string]any
 	contextUsageErr error
 	recapResult     map[string]any
@@ -158,7 +159,8 @@ func (f *fakeAdapter) EnsureLiveSessionInstance(context.Context, string) (*harne
 func (f *fakeAdapter) PlanStateAccessor() schema.PlanStateAccessor { return nil }
 
 // ContextCompressor 接口实现
-func (f *fakeAdapter) CompressContext(_ context.Context, _ string, _ sessioninterfaces.SessionFacade, _ bool) (map[string]any, error) {
+func (f *fakeAdapter) CompressContext(_ context.Context, _ string, _ sessioninterfaces.SessionFacade, _ bool, processorTypes []string) (map[string]any, error) {
+	f.lastProcessorTypes = processorTypes
 	return f.compressResult, f.compressErr
 }
 func (f *fakeAdapter) GetContextUsage(_ context.Context, _ string) (map[string]any, error) {
@@ -328,9 +330,10 @@ func TestUapClaw_CompressContext(t *testing.T) {
 	uc := NewUapClaw()
 	fa := newFakeAdapter()
 	uc.adapter = fa
-	result, err := uc.CompressContext(context.Background(), "sess-1")
+	result, err := uc.CompressContext(context.Background(), "sess-1", []string{"MessageSummaryOffloader", "RoundLevelCompressor"})
 	require.NoError(t, err)
 	assert.True(t, result["ok"].(bool))
+	assert.Equal(t, []string{"MessageSummaryOffloader", "RoundLevelCompressor"}, fa.lastProcessorTypes, "processorTypes 应透传到 adapter")
 }
 
 func TestUapClaw_GenerateRecap(t *testing.T) {

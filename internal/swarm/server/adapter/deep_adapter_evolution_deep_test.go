@@ -40,7 +40,7 @@ func newCEAdapter(t *testing.T, sessionID string) (*DeepAdapter, context.Context
 // TestCompressContext_上下文已创建 验证有上下文时压缩返回 noop 而非提前退出。
 func TestCompressContext_上下文已创建(t *testing.T) {
 	d, ctx := newCEAdapter(t, "compress-ctx")
-	res, err := d.CompressContext(ctx, "compress-ctx", newEvolveTestSession(t, "compress-ctx"), false)
+	res, err := d.CompressContext(ctx, "compress-ctx", newEvolveTestSession(t, "compress-ctx"), false, nil)
 	if err != nil {
 		t.Fatalf("压缩不应报错: %v", err)
 	}
@@ -52,7 +52,7 @@ func TestCompressContext_上下文已创建(t *testing.T) {
 // TestCompressContext_returnState 验证 returnState 为 true 时的分支。
 func TestCompressContext_returnState(t *testing.T) {
 	d, ctx := newCEAdapter(t, "compress-state")
-	res, err := d.CompressContext(ctx, "compress-state", newEvolveTestSession(t, "compress-state"), true)
+	res, err := d.CompressContext(ctx, "compress-state", newEvolveTestSession(t, "compress-state"), true, nil)
 	if err != nil {
 		t.Fatalf("压缩不应报错: %v", err)
 	}

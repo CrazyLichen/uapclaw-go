@@ -687,8 +687,8 @@ func (uc *UapClawSwarm) GetContextUsage(ctx context.Context, sessionID string) (
 }
 
 // CompressContext 压缩上下文。
-// Python: JiuWenClaw.compress_context(session_id, return_state=True) → adapter.CompressContext
-func (uc *UapClawSwarm) CompressContext(ctx context.Context, sessionID string) (map[string]any, error) {
+// Python: JiuWenClaw.compress_context(session_id, return_state=True, processor_types=...) → adapter.CompressContext
+func (uc *UapClawSwarm) CompressContext(ctx context.Context, sessionID string, processorTypes []string) (map[string]any, error) {
 	a, err := uc.ensureAdapter("agent")
 	if err != nil {
 		return map[string]any{"ok": false, "compressed": false}, err
@@ -699,7 +699,7 @@ func (uc *UapClawSwarm) CompressContext(ctx context.Context, sessionID string) (
 	}
 	// session=nil 安全：DeepAdapter.CompressContext 内部通过 WithCompressSessionID 传递 sessionID，
 	// contextEngine 做 sess → opt.SessionID → defaultSessionID 三层 fallback。
-	return cc.CompressContext(ctx, sessionID, nil, true)
+	return cc.CompressContext(ctx, sessionID, nil, true, processorTypes)
 }
 
 // GenerateRecap 生成会话回顾。

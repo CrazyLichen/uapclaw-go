@@ -30,7 +30,7 @@ func TestCompressContext_无实例返回noop(t *testing.T) {
 
 	t.Run("instance 为 nil", func(t *testing.T) {
 		d := NewDeepAdapter()
-		res, err := d.CompressContext(ctx, "s1", nil, false)
+		res, err := d.CompressContext(ctx, "s1", nil, false, nil)
 		if err != nil {
 			t.Fatalf("不应返回错误: %v", err)
 		}
@@ -41,7 +41,7 @@ func TestCompressContext_无实例返回noop(t *testing.T) {
 
 	t.Run("有 instance 但无 ReActAgent", func(t *testing.T) {
 		d := newEvolutionTestAdapter(t)
-		res, err := d.CompressContext(ctx, "s1", nil, false)
+		res, err := d.CompressContext(ctx, "s1", nil, false, nil)
 		if err != nil {
 			t.Fatalf("不应返回错误: %v", err)
 		}
