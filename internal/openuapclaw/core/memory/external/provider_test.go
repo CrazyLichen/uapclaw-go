@@ -163,3 +163,34 @@ func TestWithTopK(t *testing.T) {
 		t.Errorf("TopK = %d, want 10", opts.TopK)
 	}
 }
+
+
+func TestApplyOptions_Jiuwen与LakeBase扩展选项(t *testing.T) {
+	infer := true
+	save := false
+	imp := 0.8
+	opts := applyOptions(
+		WithTenantID("org1"),
+		WithIdentityOrg("local"),
+		WithIdentityUser("developer"),
+		WithBaseURL("http://mem2"),
+		WithConfigDict(map[string]any{"globals": map[string]any{}}),
+		WithInferTurns(infer),
+		WithSaveAssistantTurns(save),
+		WithMemoryTypes([]string{"fact", "episode"}),
+		WithImportance(imp),
+		WithMetadata(map[string]any{"k": "v"}),
+	)
+	if opts.TenantID != "org1" || opts.IdentityOrg != "local" || opts.IdentityUser != "developer" || opts.BaseURL != "http://mem2" {
+		t.Errorf("字符串选项错误: %+v", opts)
+	}
+	if opts.InferTurns == nil || !*opts.InferTurns || opts.SaveAssistantTurns == nil || *opts.SaveAssistantTurns {
+		t.Errorf("bool 指针选项错误: %+v", opts)
+	}
+	if len(opts.MemoryTypes) != 2 || opts.MemoryTypes[0] != "fact" || opts.Importance == nil || *opts.Importance != 0.8 {
+		t.Errorf("LakeBase 选项错误: %+v", opts)
+	}
+	if opts.Metadata["k"] != "v" || opts.ConfigDict == nil {
+		t.Errorf("map 选项错误: %+v", opts)
+	}
+}

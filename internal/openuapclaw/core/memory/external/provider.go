@@ -34,6 +34,26 @@ type ProviderOptions struct {
 	// TopK 预取结果数量覆盖（0 表示不覆盖，使用默认值）
 	// 对齐 Python: kwargs.get("top_k", 5)
 	TopK int
+	// TenantID 租户标识（JiuwenMemory scope 的 org 轴）
+	TenantID string
+	// IdentityOrg 服务端认证身份 org（JiuwenMemory server）
+	IdentityOrg string
+	// IdentityUser 服务端认证身份 user（JiuwenMemory server）
+	IdentityUser string
+	// BaseURL 服务地址覆盖（JiuwenMemory initialize）
+	BaseURL string
+	// ConfigDict JiuwenMemory SDK 内核配置字典
+	ConfigDict map[string]any
+	// InferTurns 是否提炼用户轮（JiuwenMemory initialize/sync_turn）
+	InferTurns *bool
+	// SaveAssistantTurns 是否保存助手轮（JiuwenMemory initialize/sync_turn）
+	SaveAssistantTurns *bool
+	// MemoryTypes 记忆类型过滤（LakeBase recall/prefetch）
+	MemoryTypes []string
+	// Importance 重要度覆盖（LakeBase sync_turn）
+	Importance *float64
+	// Metadata 元数据（LakeBase sync_turn）
+	Metadata map[string]any
 }
 
 // MemoryProvider 外部记忆提供者接口。
@@ -133,6 +153,56 @@ func WithRerank(enable bool) ProviderOption {
 // 对齐 Python: prefetch(top_k=N)
 func WithTopK(k int) ProviderOption {
 	return func(opts *ProviderOptions) { opts.TopK = k }
+}
+
+// WithTenantID 设置租户标识。
+func WithTenantID(id string) ProviderOption {
+	return func(opts *ProviderOptions) { opts.TenantID = id }
+}
+
+// WithIdentityOrg 设置服务端认证身份 org。
+func WithIdentityOrg(org string) ProviderOption {
+	return func(opts *ProviderOptions) { opts.IdentityOrg = org }
+}
+
+// WithIdentityUser 设置服务端认证身份 user。
+func WithIdentityUser(user string) ProviderOption {
+	return func(opts *ProviderOptions) { opts.IdentityUser = user }
+}
+
+// WithBaseURL 设置服务地址覆盖。
+func WithBaseURL(baseURL string) ProviderOption {
+	return func(opts *ProviderOptions) { opts.BaseURL = baseURL }
+}
+
+// WithConfigDict 设置 JiuwenMemory SDK 内核配置字典。
+func WithConfigDict(cfg map[string]any) ProviderOption {
+	return func(opts *ProviderOptions) { opts.ConfigDict = cfg }
+}
+
+// WithInferTurns 设置是否提炼用户轮。
+func WithInferTurns(enable bool) ProviderOption {
+	return func(opts *ProviderOptions) { opts.InferTurns = &enable }
+}
+
+// WithSaveAssistantTurns 设置是否保存助手轮。
+func WithSaveAssistantTurns(enable bool) ProviderOption {
+	return func(opts *ProviderOptions) { opts.SaveAssistantTurns = &enable }
+}
+
+// WithMemoryTypes 设置记忆类型过滤。
+func WithMemoryTypes(types []string) ProviderOption {
+	return func(opts *ProviderOptions) { opts.MemoryTypes = types }
+}
+
+// WithImportance 设置 LakeBase sync_turn 重要度覆盖。
+func WithImportance(importance float64) ProviderOption {
+	return func(opts *ProviderOptions) { opts.Importance = &importance }
+}
+
+// WithMetadata 设置 LakeBase sync_turn 元数据。
+func WithMetadata(metadata map[string]any) ProviderOption {
+	return func(opts *ProviderOptions) { opts.Metadata = metadata }
 }
 
 // SystemPromptBlock 默认返回空字符串。
