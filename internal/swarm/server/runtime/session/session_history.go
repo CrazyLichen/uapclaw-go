@@ -217,9 +217,10 @@ func AppendHistoryRecord(sessionID, requestID, channelID, role, content string,
 // AppendSubagentHistoryRecord 向父会话下的子代理历史分桶追加一条记录。
 // Python: append_history_record(..., subagent_id=subagent_id)
 func AppendSubagentHistoryRecord(sessionID, subagentID, requestID, channelID, role, content string,
-	timestamp float64, eventType string, extra map[string]any, mode string) {
+	timestamp float64, eventType string, extra map[string]any,
+	channelMetadata map[string]any, mode string) {
 	appendHistoryRecordInternal(sessionID, subagentID, requestID, channelID, role, content,
-		timestamp, eventType, extra, nil, mode)
+		timestamp, eventType, extra, channelMetadata, mode)
 }
 
 // ListSessionSubagentIDs 返回父会话目录下可发现的子代理标识列表。

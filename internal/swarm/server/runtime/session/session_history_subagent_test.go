@@ -60,7 +60,7 @@ func TestSubagentHistory_JSONL分桶写入与元数据联动(t *testing.T) {
 
 	extra := map[string]any{"parent_session_id": parentID, "nested": map[string]any{"k": "v"}}
 	AppendSubagentHistoryRecord(parentID, subID, "req-sub-1", "subagent", "assistant",
-		"子代理输出", 100.5, "chat.final", extra, "subagent")
+		"子代理输出", 100.5, "chat.final", extra, nil, "subagent")
 	require.True(t, FlushHistoryQueue(5.0))
 	require.True(t, FlushMetadataQueue(5.0))
 
@@ -105,7 +105,7 @@ func TestSubagentHistory_legacyJSON存在时兼容写入(t *testing.T) {
 	require.NoError(t, os.WriteFile(legacyPath, data, 0o644))
 
 	AppendSubagentHistoryRecord(parentID, subID, "req-legacy-2", "subagent", "assistant",
-		"新记录", 200.0, "chat.subtask_update", map[string]any{"description": "desc"}, "subagent")
+		"新记录", 200.0, "chat.subtask_update", map[string]any{"description": "desc"}, nil, "subagent")
 	require.True(t, FlushHistoryQueue(5.0))
 
 	records, err := readHistoryFileCompat(legacyPath)
@@ -126,9 +126,9 @@ func TestSubagentHistory_eventType与role规则(t *testing.T) {
 	subID := "role_sub"
 
 	AppendSubagentHistoryRecord(parentID, subID, "r1", "subagent", "user",
-		"用户问题", 1.0, "chat.final", nil, "subagent")
+		"用户问题", 1.0, "chat.final", nil, nil, "subagent")
 	AppendSubagentHistoryRecord(parentID, subID, "r2", "subagent", "assistant",
-		"设计事件", 2.0, "design.preview", nil, "subagent")
+		"设计事件", 2.0, "design.preview", nil, nil, "subagent")
 	require.True(t, FlushHistoryQueue(5.0))
 
 	path := filepath.Join(tmpDir, "agent", "sessions", parentID, "subagents",
@@ -146,11 +146,11 @@ func TestSubagentHistory_空壳与ephemeral跳过(t *testing.T) {
 	tmpDir := setupSubagentHistoryEnv(t)
 	parentID := "sess-sub-skip"
 	AppendSubagentHistoryRecord(parentID, "sub_skip", "r1", "subagent", "assistant",
-		"", 1.0, "chat.final", nil, "subagent")
+		"", 1.0, "chat.final", nil, nil, "subagent")
 	AppendSubagentHistoryRecord("health_check_1", "sub_hc", "r2", "subagent", "assistant",
-		"探活", 1.0, "chat.final", nil, "subagent")
+		"探活", 1.0, "chat.final", nil, nil, "subagent")
 	AppendSubagentHistoryRecord("heartbeat_2", "sub_hb", "r3", "subagent", "assistant",
-		"心跳", 1.0, "chat.final", nil, "subagent")
+		"心跳", 1.0, "chat.final", nil, nil, "subagent")
 	require.True(t, FlushHistoryQueue(5.0))
 
 	_, err := os.Stat(filepath.Join(tmpDir, "agent", "sessions", parentID))
