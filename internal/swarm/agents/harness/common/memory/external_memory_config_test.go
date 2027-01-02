@@ -345,3 +345,22 @@ func TestBuildOpenJiuwenProviderConfig_显式cfg无embed段回落env(t *testing.
 		t.Errorf("embedding = %v, want 全空串（触发 warn 分支）", embedding)
 	}
 }
+
+func TestGetExternalMemoryConfig_Lakebase与Jiuwen子段(t *testing.T) {
+	cfg := map[string]any{"memory": map[string]any{"external": map[string]any{
+		"provider": "jiuwenmemory",
+		"lakebase": map[string]any{"api_key": "lb"},
+		"jiuwen":   map[string]any{"mode": "server"},
+	}}}
+	got := GetExternalMemoryConfig(cfg)
+	if got.Lakebase["api_key"] != "lb" || got.Jiuwen["mode"] != "server" {
+		t.Errorf("子段解析错误: lakebase=%v jiuwen=%v", got.Lakebase, got.Jiuwen)
+	}
+	// 缺失或非 map 回落空 map
+	got2 := GetExternalMemoryConfig(map[string]any{"memory": map[string]any{"external": map[string]any{
+		"lakebase": "bad", "jiuwen": nil,
+	}}})
+	if got2.Lakebase == nil || len(got2.Lakebase) != 0 || got2.Jiuwen == nil || len(got2.Jiuwen) != 0 {
+		t.Errorf("应回落空 map: lakebase=%v jiuwen=%v", got2.Lakebase, got2.Jiuwen)
+	}
+}

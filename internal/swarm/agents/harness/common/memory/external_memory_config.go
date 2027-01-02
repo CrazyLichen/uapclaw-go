@@ -28,6 +28,10 @@ type ExternalMemoryConfig struct {
 	Mem0 map[string]any
 	// OpenViking openviking provider 子段配置
 	OpenViking map[string]any
+	// Lakebase lakebase provider 子段配置
+	Lakebase map[string]any
+	// Jiuwen jiuwenmemory provider 子段配置
+	Jiuwen map[string]any
 }
 
 // ──────────────────────────── 常量 ────────────────────────────
@@ -137,6 +141,8 @@ func GetExternalMemoryConfig(cfg map[string]any) ExternalMemoryConfig {
 		OpenJiuwen:     sub("openjiuwen"),
 		Mem0:           sub("mem0"),
 		OpenViking:     sub("openviking"),
+		Lakebase:       sub("lakebase"),
+		Jiuwen:         sub("jiuwen"),
 	}
 }
 
