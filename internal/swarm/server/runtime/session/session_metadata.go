@@ -2,6 +2,7 @@ package session
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -495,6 +496,38 @@ func RebindSessionProject(sessionID, projectID, projectDir, workMode string) boo
 	// sync_write=True 语义：返回前必须落盘
 	FlushMetadataQueue(10)
 	return true
+}
+
+// PatchSessionMetadata 仅更新指定字段（merge_fields），返回写盘后的完整 metadata。
+// Python: session_metadata.py:132-141 patch_session_metadata。
+// 会话不存在时返回 FileNotFound 语义错误 "session not found: <id>"。
+func PatchSessionMetadata(sessionID string, fields map[string]any) (map[string]any, error) {
+	sessionsDir := GetSessionsDir()
+	metadata := ReadSessionMetadata(sessionsDir, sessionID)
+	if len(metadata) == 0 {
+		return nil, fmt.Errorf("session not found: %s", sessionID)
+	}
+	for k, v := range utils.DeepCopyMap(fields) {
+		metadata[k] = v
+	}
+	mergeFields := make([]string, 0, len(fields))
+	for k := range fields {
+		mergeFields = append(mergeFields, k)
+	}
+	if err := WriteSessionMetadata(sessionsDir, sessionID, metadata, MetadataWriteOptions{
+		MergeFields: mergeFields,
+	}); err != nil {
+		return nil, err
+	}
+	written := ReadSessionMetadata(sessionsDir, sessionID)
+	if written == nil {
+		written = metadata
+	}
+	// Python: _refresh_written_cache —— 写盘后刷新内存缓存
+	deliveryContextMu.Lock()
+	deliveryContextCache[sessionID] = DeepCopyMap(written)
+	deliveryContextMu.Unlock()
+	return written, nil
 }
 
 // RemoveSessionMetadataCache 清除指定会话的内存缓存。

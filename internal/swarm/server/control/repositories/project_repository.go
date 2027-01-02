@@ -79,6 +79,7 @@ func buildErrorResponse(request *schema.AgentRequest, message, code string) *sch
 	return schema.NewAgentResponse(request.RequestID, request.ChannelID,
 		schema.WithResponseOK(false),
 		schema.WithPayload(map[string]any{"error": message, "message": message, "code": code}),
+		schema.WithResponseMetadata(request.Metadata),
 	)
 }
 

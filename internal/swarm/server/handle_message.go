@@ -214,8 +214,10 @@ func (s *AgentServer) handleMessage(ctx context.Context, envelope *e2a.E2AEnvelo
 		schema.ReqMethodProjectGetCronSessions,
 		schema.ReqMethodProjectCronResolveBinding:
 		resp = repositories.HandleProjectRequest(request)
-	// 会话控制面（session_repository.py handle_pin）
-	case schema.ReqMethodSessionPin:
+	// 会话控制面（session_repository.py pin/color_set/preview）
+	case schema.ReqMethodSessionPin,
+		schema.ReqMethodSessionColorSet,
+		schema.ReqMethodSessionPreview:
 		resp = repositories.HandleSessionRequest(request)
 	// 扩展设备管理（extension_package_manager.py 分派，interface.py:2980）
 	case schema.ReqMethodAgentTemplatesList,

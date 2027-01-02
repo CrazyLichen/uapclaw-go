@@ -146,3 +146,36 @@ func TestWriteSessionMetadata_陈旧快照保留重绑字段(t *testing.T) {
 			disk["project_id"], disk["project_dir"], disk["work_mode"])
 	}
 }
+
+// TestPatchSessionMetadata_更新字段与不存在错误 验证 patch 仅合并指定字段并刷新缓存。
+func TestPatchSessionMetadata_更新字段与不存在错误(t *testing.T) {
+	sessionsDir := setupRebindMetadataEnv(t)
+	sid := "sess_patch_meta"
+	if err := WriteSessionMetadata(sessionsDir, sid, map[string]any{
+		"session_id": sid,
+		"title":      "keep-title",
+		"pinned":     true,
+	}); err != nil {
+		t.Fatalf("写入 metadata 失败: %v", err)
+	}
+	defer RemoveSessionMetadataCache(sid)
+
+	written, err := PatchSessionMetadata(sid, map[string]any{"accent_color": "purple"})
+	if err != nil {
+		t.Fatalf("PatchSessionMetadata 失败: %v", err)
+	}
+	if written["accent_color"] != "purple" || written["title"] != "keep-title" || written["pinned"] != true {
+		t.Errorf("patch 结果不符: %v", written)
+	}
+	disk := ReadSessionMetadata(sessionsDir, sid)
+	if disk["accent_color"] != "purple" || disk["title"] != "keep-title" {
+		t.Errorf("落盘结果不符: %v", disk)
+	}
+	if cached := GetSessionMetadata(sid); cached["accent_color"] != "purple" {
+		t.Errorf("缓存未刷新: %v", cached["accent_color"])
+	}
+
+	if _, err := PatchSessionMetadata("sess_patch_missing", map[string]any{"accent_color": "blue"}); err == nil {
+		t.Error("不存在会话应返回错误")
+	}
+}
