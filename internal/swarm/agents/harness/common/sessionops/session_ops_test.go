@@ -1353,3 +1353,84 @@ func TestForkSession_无cutoff元数据与默认装备(t *testing.T) {
 		t.Errorf("mode/channel_id 不符: got mode=%v channel=%v, want mode=%v", meta["mode"], meta["channel_id"], sourceMeta["mode"])
 	}
 }
+
+// ──────────────────────────── 轮次变更锁与文件重做测试 ────────────────────────────
+
+// TestTurnMutationLock_按会话复用 验证同一会话返回同一把锁，不同会话互不共享。
+func TestTurnMutationLock_按会话复用(t *testing.T) {
+	a1 := TurnMutationLock("sess_a")
+	a2 := TurnMutationLock("sess_a")
+	b := TurnMutationLock("sess_b")
+	if a1 != a2 {
+		t.Fatal("同一 session_id 应复用同一把锁")
+	}
+	if a1 == b {
+		t.Fatal("不同 session_id 不应共享锁")
+	}
+}
+
+// TestGetLastModifiedTurnInfo_无历史 验证无 history 时返回零值且不报错。
+func TestGetLastModifiedTurnInfo_无历史(t *testing.T) {
+	_, cleanup := setupTestSessionsDir(t)
+	defer cleanup()
+
+	info, err := GetLastModifiedTurnInfo("nonexistent_sess", t.TempDir(), nil)
+	if err != nil {
+		t.Fatalf("GetLastModifiedTurnInfo 返回错误: %v", err)
+	}
+	if info == nil || info.TurnIndex != 0 || info.Timestamp != 0 {
+		t.Fatalf("无历史应返回零值: %+v", info)
+	}
+}
+
+// TestRestoreAndRedoSessionFiles_空操作 验证无文件可恢复/重做时返回非 nil 空切片。
+func TestRestoreAndRedoSessionFiles_空操作(t *testing.T) {
+	_, cleanup := setupTestSessionsDir(t)
+	defer cleanup()
+
+	restored := RestoreSessionFilesWithOptions("nonexistent_sess", 1, t.TempDir(), nil)
+	if restored == nil || restored.SessionID != "nonexistent_sess" || restored.TurnIndex != 1 {
+		t.Fatalf("RestoreSessionFilesWithOptions 顶层字段异常: %+v", restored)
+	}
+	if restored.RestoredFiles == nil || len(restored.RestoredFiles) != 0 ||
+		restored.DeletedFiles == nil || len(restored.DeletedFiles) != 0 ||
+		restored.Errors == nil || len(restored.Errors) != 0 {
+		t.Fatalf("RestoreSessionFilesWithOptions 空切片语义异常: %+v", restored)
+	}
+
+	redone := RedoSessionFiles("nonexistent_sess", 2, t.TempDir(), nil)
+	if redone == nil || redone.SessionID != "nonexistent_sess" || redone.TurnIndex != 2 {
+		t.Fatalf("RedoSessionFiles 顶层字段异常: %+v", redone)
+	}
+	if redone.RedoneFiles == nil || len(redone.RedoneFiles) != 0 ||
+		redone.DeletedFiles == nil || len(redone.DeletedFiles) != 0 ||
+		redone.Errors == nil || len(redone.Errors) != 0 {
+		t.Fatalf("RedoSessionFiles 空切片语义异常: %+v", redone)
+	}
+}
+
+// TestPythonNumericTimestamp 验证数值与布尔时间戳解析对齐 Python float() 语义。
+func TestPythonNumericTimestamp(t *testing.T) {
+	cases := []struct {
+		name string
+		val  any
+		want float64
+		ok   bool
+	}{
+		{"float64", float64(12.5), 12.5, true},
+		{"float32", float32(1.5), 1.5, true},
+		{"int", 7, 7, true},
+		{"int64", int64(8), 8, true},
+		{"int32", int32(9), 9, true},
+		{"bool true", true, 1, true},
+		{"bool false", false, 0, true},
+		{"string 非法", "12", 0, false},
+		{"nil", nil, 0, false},
+	}
+	for _, tc := range cases {
+		got, ok := pythonNumericTimestamp(tc.val)
+		if ok != tc.ok || got != tc.want {
+			t.Fatalf("%s: got=(%v,%v) want=(%v,%v)", tc.name, got, ok, tc.want, tc.ok)
+		}
+	}
+}

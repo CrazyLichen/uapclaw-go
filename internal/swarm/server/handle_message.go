@@ -242,6 +242,16 @@ func (s *AgentServer) handleMessage(ctx context.Context, envelope *e2a.E2AEnvelo
 		resp, err = s.handleProjectGitCommit(ctx, request)
 	case schema.ReqMethodProjectGitPush:
 		resp, err = s.handleProjectGitPush(ctx, request)
+	case schema.ReqMethodProjectGitDiffStatus:
+		resp, err = s.handleProjectGitDiffStatus(ctx, request)
+	case schema.ReqMethodProjectGitTurnDiffList:
+		resp, err = s.handleProjectGitTurnDiffList(ctx, request)
+	case schema.ReqMethodProjectGitTurnDiff:
+		resp, err = s.handleProjectGitTurnDiff(ctx, request)
+	case schema.ReqMethodProjectGitDiscardTurnChanges:
+		resp, err = s.handleProjectGitDiscardTurnChanges(ctx, request)
+	case schema.ReqMethodProjectGitRedoTurnChanges:
+		resp, err = s.handleProjectGitRedoTurnChanges(ctx, request)
 	// 会话控制面（session_repository.py pin/color_set/preview）
 	case schema.ReqMethodSessionPin,
 		schema.ReqMethodSessionColorSet,

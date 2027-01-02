@@ -7,14 +7,19 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/common/pythonsem"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/sessionops"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 	swarmsession "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/server/utils"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -458,4 +463,569 @@ func projectGitNullableString(value *string) any {
 		return nil
 	}
 	return *value
+}
+
+// handleProjectGitDiffStatus 处理 project.git.diff_status。
+// Python: project_adapter.py _run_git_diff_status（:740-775）。
+func (s *AgentServer) handleProjectGitDiffStatus(_ context.Context, request *schema.AgentRequest) (*schema.AgentResponse, error) {
+	params := projectParams(request)
+	if lcErr := guardProjectLifecycle(params); lcErr != nil {
+		return projectErrorResponse(request, lcErr.Error(), lcErr.Code), nil
+	}
+	projectID := projectStringParam(params, "project_id")
+	project, errMsg, code := swarmsession.ResolveGitProject(projectID, false)
+	if project == nil {
+		if code == "NOT_FOUND" {
+			code = "PROJECT_NOT_FOUND"
+		}
+		if errMsg == "" {
+			errMsg = "project not found"
+		}
+		if code == "" {
+			code = "BAD_REQUEST"
+		}
+		return projectErrorResponse(request, errMsg, code), nil
+	}
+	var sessionID *string
+	if raw, exists := params["session_id"]; exists && raw != nil {
+		trimmed := strings.TrimSpace(pyAnyString(raw))
+		if trimmed != "" {
+			sessionID = &trimmed
+		}
+	}
+	includeHunks := pyTruthyValue(params["include_hunks"])
+	includeFiles := pyTruthyValue(params["include_files"]) || includeHunks
+	var hunkPaths []string
+	if rawHunkPaths, ok := params["hunk_paths"].([]any); ok {
+		paths := make([]string, 0, len(rawHunkPaths))
+		for _, item := range rawHunkPaths {
+			text, isString := item.(string)
+			if isString && strings.TrimSpace(text) != "" {
+				paths = append(paths, text)
+			}
+		}
+		if len(paths) > 0 {
+			hunkPaths = paths
+		}
+	}
+	status, err := utils.GetDiffStatusService().GetProjectDiffStatus(
+		project, sessionID, includeFiles, includeHunks, hunkPaths,
+	)
+	if err != nil {
+		logger.Warn(logComponent).Err(err).Msg("project.git.diff_status failed")
+		return projectGitFailureResponse(request, projectGitDiffErrorPayload(err)), nil
+	}
+	return projectOKResponse(request, status.ToDict(includeHunks)), nil
+}
+
+// handleProjectGitTurnDiffList 处理 project.git.turn_diff_list。
+// Python: project_adapter.py _run_turn_diff_list（:812-845）。
+func (s *AgentServer) handleProjectGitTurnDiffList(_ context.Context, request *schema.AgentRequest) (*schema.AgentResponse, error) {
+	params := projectParams(request)
+	if lcErr := guardProjectLifecycle(params); lcErr != nil {
+		return projectErrorResponse(request, lcErr.Error(), lcErr.Code), nil
+	}
+	project, failure := projectGitResolveDiffProject(params)
+	if failure != nil {
+		return projectGitFailureResponse(request, failure), nil
+	}
+	sessionID := projectStringParam(params, "session_id")
+	if sessionID == "" {
+		return projectErrorResponse(request, "session_id is required", "BAD_REQUEST"), nil
+	}
+	if bindingErr, bindingCode := projectGitValidateDiffSessionBinding(project.ProjectID, sessionID); bindingErr != "" {
+		return projectErrorResponse(request, bindingErr, bindingCode), nil
+	}
+	limit := projectGitIntParamOrDefault(params, "limit", 50)
+	cursor := projectGitIntParamOrDefault(params, "cursor", 0)
+	if limit < 0 {
+		limit = 50
+	}
+	if cursor < 0 {
+		cursor = 0
+	}
+	payload, err := utils.GetDiffStatusService().GetTurnDiffList(project, sessionID, limit, cursor)
+	if err != nil {
+		logger.Warn(logComponent).Err(err).Msg("project.git.turn_diff_list failed")
+		return projectGitFailureResponse(request, projectGitDiffErrorPayload(err)), nil
+	}
+	return projectOKResponse(request, payload), nil
+}
+
+// handleProjectGitTurnDiff 处理 project.git.turn_diff。
+// Python: project_adapter.py _run_turn_diff（:858-906）。
+func (s *AgentServer) handleProjectGitTurnDiff(_ context.Context, request *schema.AgentRequest) (*schema.AgentResponse, error) {
+	params := projectParams(request)
+	if lcErr := guardProjectLifecycle(params); lcErr != nil {
+		return projectErrorResponse(request, lcErr.Error(), lcErr.Code), nil
+	}
+	project, failure := projectGitResolveDiffProject(params)
+	if failure != nil {
+		return projectGitFailureResponse(request, failure), nil
+	}
+	sessionID := projectStringParam(params, "session_id")
+	if sessionID == "" {
+		return projectErrorResponse(request, "session_id is required", "BAD_REQUEST"), nil
+	}
+	changeSetID := projectStringParam(params, "change_set_id")
+	var turnIndex *int
+	if changeSetID == "" {
+		parsed, ok := projectGitRequiredIntParam(params, "turn_index")
+		if !ok {
+			return projectErrorResponse(request, "either change_set_id or turn_index (integer) is required", "BAD_REQUEST"), nil
+		}
+		turnIndex = &parsed
+	}
+	includeHunks := projectGitPermissiveBool(params, "include_hunks", true)
+	includeFiles := projectGitPermissiveBool(params, "include_files", true) || includeHunks
+	if bindingErr, bindingCode := projectGitValidateDiffSessionBinding(project.ProjectID, sessionID); bindingErr != "" {
+		return projectErrorResponse(request, bindingErr, bindingCode), nil
+	}
+	payload, err := utils.GetDiffStatusService().GetTurnDiffDetail(
+		project, sessionID, turnIndex, changeSetID, includeFiles, includeHunks,
+	)
+	if err != nil {
+		var expired *utils.DiffHistoryExpiredError
+		if errors.As(err, &expired) {
+			message := expired.Error()
+			if message == "" {
+				message = "diff history expired"
+			}
+			return projectErrorResponse(request, message, "DIFF_HISTORY_EXPIRED"), nil
+		}
+		logger.Warn(logComponent).Err(err).Msg("project.git.turn_diff failed")
+		return projectGitFailureResponse(request, projectGitDiffErrorPayload(err)), nil
+	}
+	if payload == nil {
+		identifier := changeSetID
+		code := "CHANGE_SET_NOT_FOUND"
+		if changeSetID == "" {
+			identifier = fmt.Sprintf("turn_index=%d", *turnIndex)
+			code = "TURN_DIFF_NOT_FOUND"
+		}
+		return projectErrorResponse(request, fmt.Sprintf("turn diff not found for %s", identifier), code), nil
+	}
+	return projectOKResponse(request, payload), nil
+}
+
+// handleProjectGitDiscardTurnChanges 处理 project.git.discard_turn_changes。
+// Python: project_adapter.py _run_discard_turn_changes（:927-1049）。
+func (s *AgentServer) handleProjectGitDiscardTurnChanges(_ context.Context, request *schema.AgentRequest) (*schema.AgentResponse, error) {
+	params := projectParams(request)
+	if lcErr := guardProjectLifecycle(params); lcErr != nil {
+		return projectErrorResponse(request, lcErr.Error(), lcErr.Code), nil
+	}
+	project, sessionID, failure := projectGitResolveTurnOperation(params)
+	if failure != nil {
+		return projectGitDualMergeResponse(request, nil, failure), nil
+	}
+	lock := sessionops.TurnMutationLock(sessionID)
+	lock.Lock()
+	defer lock.Unlock()
+
+	roots := utils.GetSessionExtraHistoryRoots(sessionID)
+	lastTurn, err := sessionops.GetLastModifiedTurnInfo(sessionID, project.ProjectDir, roots)
+	if err != nil {
+		logger.Warn(logComponent).Err(err).Msg("project.git.discard_turn_changes failed to locate target")
+		return projectGitDualMergeResponse(request, nil, map[string]any{
+			"error": fmt.Sprintf("failed to locate last modified turn: %v", err),
+			"code":  "INTERNAL_ERROR",
+		}), nil
+	}
+	turnIndex := lastTurn.TurnIndex
+	cutTimestamp := lastTurn.Timestamp
+	if turnIndex <= 0 {
+		return projectGitDualMergeResponse(request, nil, map[string]any{
+			"error": "no turn to discard: session has no modified turns",
+			"code":  "NO_TURN_TO_DISCARD",
+		}), nil
+	}
+	if cutTimestamp <= 0 {
+		return projectGitDualMergeResponse(request, nil, map[string]any{
+			"error": fmt.Sprintf("diff history for last modified turn (index=%d) has no usable timestamp", turnIndex),
+			"code":  "DIFF_HISTORY_EXPIRED",
+		}), nil
+	}
+	service := utils.GetDiffService()
+	target, err := service.GetTurnDiff(sessionID, &turnIndex, "", project.ProjectDir, nil, roots)
+	if err != nil {
+		var expired *utils.DiffHistoryExpiredError
+		if errors.As(err, &expired) {
+			message := expired.Error()
+			if message == "" {
+				message = fmt.Sprintf("diff history for last modified turn (index=%d) expired", turnIndex)
+			}
+			return projectGitDualMergeResponse(request, nil, map[string]any{
+				"error": message,
+				"code":  "DIFF_HISTORY_EXPIRED",
+			}), nil
+		}
+		logger.Warn(logComponent).Err(err).Msg("project.git.discard_turn_changes failed")
+		return projectErrorResponse(request, err.Error(), "INTERNAL_ERROR"), nil
+	}
+	if raw, exists := params["change_set_id"]; exists && raw != nil {
+		expected, isString := raw.(string)
+		targetChangeSetID := ""
+		if target != nil {
+			targetChangeSetID = target.ChangeSetID
+		}
+		if !isString || expected == "" || expected != targetChangeSetID {
+			return projectGitDualMergeResponse(request, nil, map[string]any{
+				"error": "the requested change set is no longer the last modified turn; refresh history",
+				"code":  "TURN_TARGET_CHANGED",
+			}), nil
+		}
+	}
+	status := ""
+	if target != nil {
+		status = target.Status
+	}
+	if status == "discarded" {
+		return projectGitDualMergeResponse(request, nil, map[string]any{
+			"error": fmt.Sprintf("last modified turn (index=%d) is already discarded; nothing to discard", turnIndex),
+			"code":  "NOTHING_TO_DISCARD",
+		}), nil
+	}
+	restored := sessionops.RestoreSessionFilesWithOptions(sessionID, turnIndex, project.ProjectDir, roots)
+	restoreErrors := restored.Errors
+	var changeSetID any
+	truncated := false
+	if len(restoreErrors) == 0 {
+		marked := service.MarkTurnDiscarded(sessionID, turnIndex, project.ProjectDir, roots, target)
+		if marked != "" {
+			changeSetID = marked
+		}
+		service.TruncateFileOpsByTimestamp(sessionID, cutTimestamp, project.ProjectDir, true, roots, true)
+		truncated = true
+	}
+	partial := len(restoreErrors) > 0
+	payload := map[string]any{
+		"session_id":                sessionID,
+		"turn_index":                turnIndex,
+		"change_set_id":             changeSetID,
+		"restored_files":            restored.RestoredFiles,
+		"deleted_files":             restored.DeletedFiles,
+		"errors":                    projectGitFileRestoreErrorsPayload(restoreErrors),
+		"file_ops_truncated":        truncated,
+		"global_file_ops_truncated": false,
+		"partial":                   partial,
+	}
+	if partial {
+		return projectGitDualMergeResponse(request, payload, map[string]any{
+			"error":  fmt.Sprintf("partial failure: %d file(s) failed to restore; file_ops not truncated, retryable", len(restoreErrors)),
+			"code":   "PARTIAL_RESTORE_FAILED",
+			"result": "partial",
+		}), nil
+	}
+	return projectGitDualMergeResponse(request, payload, nil), nil
+}
+
+// handleProjectGitRedoTurnChanges 处理 project.git.redo_turn_changes。
+// Python: project_adapter.py _run_redo_turn_changes（:1052-1176）。
+func (s *AgentServer) handleProjectGitRedoTurnChanges(_ context.Context, request *schema.AgentRequest) (*schema.AgentResponse, error) {
+	params := projectParams(request)
+	if lcErr := guardProjectLifecycle(params); lcErr != nil {
+		return projectErrorResponse(request, lcErr.Error(), lcErr.Code), nil
+	}
+	project, sessionID, failure := projectGitResolveTurnOperation(params)
+	if failure != nil {
+		return projectGitDualMergeResponse(request, nil, failure), nil
+	}
+	lock := sessionops.TurnMutationLock(sessionID)
+	lock.Lock()
+	defer lock.Unlock()
+
+	roots := utils.GetSessionExtraHistoryRoots(sessionID)
+	lastTurn, err := sessionops.GetLastModifiedTurnInfo(sessionID, project.ProjectDir, roots)
+	if err != nil {
+		logger.Warn(logComponent).Err(err).Msg("project.git.redo_turn_changes failed to locate target")
+		return projectGitDualMergeResponse(request, nil, map[string]any{
+			"error": fmt.Sprintf("failed to locate last modified turn: %v", err),
+			"code":  "INTERNAL_ERROR",
+		}), nil
+	}
+	turnIndex := lastTurn.TurnIndex
+	if turnIndex <= 0 {
+		return projectGitDualMergeResponse(request, nil, map[string]any{
+			"error": "no turn to redo: session has no modified turns",
+			"code":  "NO_TURN_TO_REDO",
+		}), nil
+	}
+	service := utils.GetDiffService()
+	target, err := service.GetTurnDiff(sessionID, &turnIndex, "", project.ProjectDir, nil, roots)
+	if err != nil {
+		var expired *utils.DiffHistoryExpiredError
+		if errors.As(err, &expired) {
+			message := expired.Error()
+			if message == "" {
+				message = fmt.Sprintf("diff history for last modified turn (index=%d) expired", turnIndex)
+			}
+			return projectGitDualMergeResponse(request, nil, map[string]any{
+				"error": message,
+				"code":  "DIFF_HISTORY_EXPIRED",
+			}), nil
+		}
+		logger.Warn(logComponent).Err(err).Msg("project.git.redo_turn_changes failed")
+		return projectErrorResponse(request, err.Error(), "INTERNAL_ERROR"), nil
+	}
+	if raw, exists := params["change_set_id"]; exists && raw != nil {
+		expected, isString := raw.(string)
+		targetChangeSetID := ""
+		if target != nil {
+			targetChangeSetID = target.ChangeSetID
+		}
+		if !isString || expected == "" || expected != targetChangeSetID {
+			return projectGitDualMergeResponse(request, nil, map[string]any{
+				"error": "the requested change set is no longer the last modified turn; refresh history",
+				"code":  "TURN_TARGET_CHANGED",
+			}), nil
+		}
+	}
+	status := ""
+	if target != nil {
+		status = target.Status
+	}
+	if status != "discarded" {
+		display := status
+		if display == "" {
+			display = "unknown"
+		}
+		return projectGitDualMergeResponse(request, nil, map[string]any{
+			"error": fmt.Sprintf("last turn (index=%d) is not discarded (status=%s); nothing to redo", turnIndex, display),
+			"code":  "NOTHING_TO_REDO",
+		}), nil
+	}
+	redone := sessionops.RedoSessionFiles(sessionID, turnIndex, project.ProjectDir, roots)
+	redoErrors := redone.Errors
+	redoneFiles := redone.RedoneFiles
+	deletedFiles := redone.DeletedFiles
+	base := map[string]any{
+		"session_id":    sessionID,
+		"turn_index":    turnIndex,
+		"redone_files":  redoneFiles,
+		"deleted_files": deletedFiles,
+		"errors":        projectGitFileRestoreErrorsPayload(redoErrors),
+	}
+	if len(redoErrors) == 0 && len(redoneFiles) == 0 && len(deletedFiles) == 0 {
+		return projectGitDualMergeResponse(request, base, map[string]any{
+			"error": "no redoable files found: file_ops for this discarded turn is missing or has no discarded_out entries; discarded status preserved",
+			"code":  "REDO_HISTORY_MISSING",
+		}), nil
+	}
+	var changeSetID any
+	if len(redoErrors) == 0 {
+		marked := service.UnmarkTurnDiscarded(sessionID, turnIndex, project.ProjectDir, roots, target)
+		if marked != "" {
+			changeSetID = marked
+		}
+	}
+	partial := len(redoErrors) > 0
+	payload := map[string]any{}
+	for key, value := range base {
+		payload[key] = value
+	}
+	payload["change_set_id"] = changeSetID
+	payload["partial"] = partial
+	if partial {
+		return projectGitDualMergeResponse(request, payload, map[string]any{
+			"error":  fmt.Sprintf("partial failure: %d file(s) failed to redo; discarded status not cleared, retryable", len(redoErrors)),
+			"code":   "PARTIAL_REDO_FAILED",
+			"result": "partial",
+		}), nil
+	}
+	return projectGitDualMergeResponse(request, payload, nil), nil
+}
+
+// projectGitResolveDiffProject 解析 diff 读接口项目参数（不转换 NOT_FOUND）。
+// Python: project_adapter.py _resolve_diff_project（:804-810）。
+func projectGitResolveDiffProject(params map[string]any) (*swarmsession.Project, map[string]any) {
+	projectID := projectStringParam(params, "project_id")
+	project, errMsg, code := swarmsession.ResolveGitProject(projectID, false)
+	if project == nil {
+		if errMsg == "" {
+			errMsg = "project not found"
+		}
+		if code == "" {
+			code = "BAD_REQUEST"
+		}
+		return nil, map[string]any{"error": errMsg, "code": code}
+	}
+	return project, nil
+}
+
+// projectGitResolveTurnOperation 解析 discard/redo 的项目与会话参数并校验绑定。
+// Python: project_adapter.py _resolve_turn_operation（:908-925）。
+func projectGitResolveTurnOperation(params map[string]any) (*swarmsession.Project, string, map[string]any) {
+	projectID := projectStringParam(params, "project_id")
+	project, errMsg, code := swarmsession.ResolveGitProject(projectID, true)
+	if project == nil {
+		if errMsg == "" {
+			errMsg = "project not found"
+		}
+		if code == "" {
+			code = "BAD_REQUEST"
+		}
+		return nil, "", map[string]any{"error": errMsg, "code": code}
+	}
+	sessionID := projectStringParam(params, "session_id")
+	if sessionID == "" {
+		return nil, "", map[string]any{"error": "session_id is required", "code": "BAD_REQUEST"}
+	}
+	if bindingErr, bindingCode := projectGitValidateDiffSessionBinding(projectID, sessionID); bindingErr != "" {
+		return nil, "", map[string]any{"error": bindingErr, "code": bindingCode}
+	}
+	return project, sessionID, nil
+}
+
+// projectGitValidateDiffSessionBinding 校验会话历史归属请求项目。
+// Python: project_adapter.py _validate_diff_session_binding（:777-802）。
+func projectGitValidateDiffSessionBinding(projectID, sessionID string) (string, string) {
+	metadata := swarmsession.ReadSessionMetadata(swarmsession.GetSessionsDir(), sessionID)
+	if len(metadata) == 0 {
+		return fmt.Sprintf("session not found: %s", sessionID), "SESSION_NOT_FOUND"
+	}
+	sessionProjectID := ""
+	if value, exists := metadata["project_id"]; exists && pyTruthyValue(value) {
+		sessionProjectID = strings.TrimSpace(pyAnyString(value))
+	}
+	if sessionProjectID == "" {
+		return "session has no project_id binding; cannot verify project ownership", "SESSION_NOT_BOUND"
+	}
+	if sessionProjectID != projectID {
+		return fmt.Sprintf("session_id does not belong to project_id: expected %s, got %s", projectID, sessionProjectID), "PROJECT_SESSION_MISMATCH"
+	}
+	return "", ""
+}
+
+// projectGitDiffErrorPayload 将错误编码为 Git 域失败 payload（非 GitError 走 handler error）。
+// Python: project_adapter.py _git_error_payload（:467-477）。
+func projectGitDiffErrorPayload(err error) map[string]any {
+	if err == nil {
+		return map[string]any{"error": "handler error: <nil>", "code": "INTERNAL_ERROR"}
+	}
+	var opErr *swarmsession.GitOperationError
+	if errors.As(err, &opErr) && opErr.GitError != nil {
+		return projectGitErrorPayload(opErr.GitError)
+	}
+	return map[string]any{"error": "handler error: " + err.Error(), "code": "INTERNAL_ERROR"}
+}
+
+// projectGitDualMergeResponse 构造 dual_merge 响应：失败时把错误字段合并进成功 payload。
+// Python: project_adapter.py _run_threaded dual_merge 分支（:1260-1264）。
+func projectGitDualMergeResponse(request *schema.AgentRequest, payload, errorPayload map[string]any) *schema.AgentResponse {
+	if errorPayload == nil {
+		if payload == nil {
+			payload = map[string]any{}
+		}
+		return projectOKResponse(request, payload)
+	}
+	merged := map[string]any{}
+	for key, value := range payload {
+		merged[key] = value
+	}
+	for key, value := range errorPayload {
+		if key == "result" {
+			continue
+		}
+		merged[key] = value
+	}
+	return schema.NewAgentResponse(request.RequestID, request.ChannelID,
+		schema.WithResponseOK(false),
+		schema.WithResponseMetadata(request.Metadata),
+		schema.WithPayload(merged),
+	)
+}
+
+// projectGitFileRestoreErrorsPayload 将文件恢复错误列表转为 payload 形态。
+func projectGitFileRestoreErrorsPayload(errs []sessionops.FileRestoreError) []map[string]any {
+	result := make([]map[string]any, 0, len(errs))
+	for _, item := range errs {
+		result = append(result, map[string]any{"file": item.File, "error": item.Error})
+	}
+	return result
+}
+
+// projectGitPermissiveBool 宽松布尔参数解析。
+// Python: project_adapter.py _permissive_bool（:847-856）。
+func projectGitPermissiveBool(params map[string]any, key string, defaultValue bool) bool {
+	value, exists := params[key]
+	if !exists {
+		return defaultValue
+	}
+	if b, ok := value.(bool); ok {
+		return b
+	}
+	if value == nil {
+		return defaultValue
+	}
+	switch v := value.(type) {
+	case float64:
+		return v != 0
+	case int:
+		return v != 0
+	case int64:
+		return v != 0
+	}
+	text := strings.ToLower(strings.TrimSpace(pyAnyString(value)))
+	switch text {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
+}
+
+// projectGitIntValue 按 Python int(value) 语义转换 JSON 值。
+func projectGitIntValue(value any) (int, bool) {
+	switch v := value.(type) {
+	case bool:
+		if v {
+			return 1, true
+		}
+		return 0, true
+	case float64:
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return 0, false
+		}
+		return int(v), true
+	case int:
+		return v, true
+	case int64:
+		return int(v), true
+	case string:
+		trimmed := strings.TrimSpace(v)
+		if trimmed == "" {
+			return 0, false
+		}
+		parsed, err := strconv.Atoi(trimmed)
+		if err != nil {
+			return 0, false
+		}
+		return parsed, true
+	default:
+		return 0, false
+	}
+}
+
+// projectGitIntParamOrDefault 解析整数参数，缺省/非法时回退默认值。
+// Python: try: int(params.get(key, default)) except: default。
+func projectGitIntParamOrDefault(params map[string]any, key string, defaultValue int) int {
+	value, exists := params[key]
+	if !exists || value == nil {
+		return defaultValue
+	}
+	parsed, ok := projectGitIntValue(value)
+	if !ok {
+		return defaultValue
+	}
+	return parsed
+}
+
+// projectGitRequiredIntParam 解析必填整数参数（缺失/非法返回 false）。
+// Python: turn_index = int(params.get("turn_index"))，异常映射 BAD_REQUEST。
+func projectGitRequiredIntParam(params map[string]any, key string) (int, bool) {
+	value, exists := params[key]
+	if !exists || value == nil {
+		return 0, false
+	}
+	return projectGitIntValue(value)
 }

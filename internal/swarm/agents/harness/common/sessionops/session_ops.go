@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -193,6 +194,28 @@ type FileRestoreError struct {
 	Error string
 }
 
+// RedoSessionFilesResult redo_session_files 返回值
+type RedoSessionFilesResult struct {
+	// SessionID 会话标识
+	SessionID string
+	// TurnIndex 目标 turn 索引
+	TurnIndex int
+	// RedoneFiles 重新应用的文件列表
+	RedoneFiles []string
+	// DeletedFiles 重新删除的文件列表
+	DeletedFiles []string
+	// Errors 重新应用错误列表
+	Errors []FileRestoreError
+}
+
+// LastModifiedTurnInfo get_last_modified_turn_info 返回值
+type LastModifiedTurnInfo struct {
+	// TurnIndex 最后有文件修改的轮次序号（0 表示无）
+	TurnIndex int
+	// Timestamp 该轮起始时间戳（秒；0 表示无可用时间戳）
+	Timestamp float64
+}
+
 // ──────────────────────────── 常量 ────────────────────────────
 const (
 	// logComponent 日志组件标识
@@ -218,6 +241,12 @@ var (
 
 	// fileContentRe 剥离 <file-content> 块的正则
 	fileContentRe = regexp.MustCompile(`(?s)<file-content[^>]*>.*?</file-content>`)
+	// turnMutationLocksMu 保护 turnMutationLocks 的并发读写
+	turnMutationLocksMu sync.Mutex
+	// turnMutationLocks 按 session 惰性创建的轮次变更互斥锁。
+	// Python: session_ops_service.py _TURN_MUTATION_LOCKS
+	turnMutationLocks = map[string]*sync.Mutex{}
+
 	// forkHistorySessionKeys 分叉复制历史时按目标会话重绑的会话标识键。
 	// Python: session_ops_service.py _FORK_HISTORY_SESSION_KEYS
 	forkHistorySessionKeys = map[string]bool{
@@ -800,13 +829,104 @@ func ListSessionTurns(sessionID string) *ListSessionTurnsResult {
 	return &ListSessionTurnsResult{Turns: turns, Total: userCount}
 }
 
+// TurnMutationLock 返回按 session 串行化 discard/redo 等轮次状态变更的互斥锁。
+// Python: turn_mutation_lock（session_ops_service.py:924-947）
+//
+// 状态校验（turn diff 的 status 检查）与状态变更（restore/mark/unmark/truncate）
+// 之间不是原子的：并发请求可同时通过校验各自执行。本锁在变更全程按 session
+// 互斥，按 session_id 惰性创建、进程生命周期内复用。
+func TurnMutationLock(sessionID string) *sync.Mutex {
+	turnMutationLocksMu.Lock()
+	defer turnMutationLocksMu.Unlock()
+	lock, exists := turnMutationLocks[sessionID]
+	if !exists {
+		lock = &sync.Mutex{}
+		turnMutationLocks[sessionID] = lock
+	}
+	return lock
+}
+
+// GetLastModifiedTurnInfo 返回最后一个有文件修改的轮次的 turn_index 和 timestamp。
+// Python: get_last_modified_turn_info（session_ops_service.py:958-1028）
+//
+// 纯对话轮（无文件修改）不构成撤销目标；已从会话回退（rewind）或被替换的轮次
+// 按当前 history 的 user 消息身份校验排除。目标轮详情缺失（change_sets 有记录
+// 但快照丢失）时返回该轮序号与零时间戳，由调用方按 DIFF_HISTORY_EXPIRED 拒绝。
+func GetLastModifiedTurnInfo(
+	sessionID string,
+	projectDir string,
+	extraHistoryRoots []string,
+) (*LastModifiedTurnInfo, error) {
+	userRecords := []map[string]any{}
+	if session.HistoryExists(sessionID, "") {
+		history, err := session.ReadHistoryRecordsFor(sessionID, "")
+		if err != nil {
+			return nil, err
+		}
+		if history != nil {
+			for _, record := range history {
+				if record == nil {
+					continue
+				}
+				if role, _ := record["role"].(string); role == "user" {
+					userRecords = append(userRecords, record)
+				}
+			}
+		}
+	}
+
+	ds := utils.GetDiffService()
+	turns := ds.GetTurnDiffSummaries(sessionID, projectDir, nil, extraHistoryRoots)
+	for i := range turns {
+		turn := &turns[i]
+		turnIndex := turn.TurnIndex
+		if turnIndex <= 0 {
+			continue
+		}
+		var record map[string]any
+		if turnIndex > 0 && turnIndex <= len(userRecords) {
+			record = userRecords[turnIndex-1]
+		}
+		if !ds.TurnMatchesHistoryRecord(turn, record) {
+			continue
+		}
+		if len(turn.Files) == 0 {
+			logger.Warn(logComponent).Int("turn_index", turnIndex).
+				Msg("get_last_modified_turn_info: turn has change_set records but no snapshot details")
+			return &LastModifiedTurnInfo{TurnIndex: turnIndex, Timestamp: 0}, nil
+		}
+		timestamp := 0.0
+		if turn.StartTimestamp != nil {
+			timestamp = *turn.StartTimestamp
+		} else if record != nil {
+			if ts, ok := pythonNumericTimestamp(record["timestamp"]); ok {
+				timestamp = ts
+			}
+		}
+		return &LastModifiedTurnInfo{TurnIndex: turnIndex, Timestamp: timestamp}, nil
+	}
+	return &LastModifiedTurnInfo{TurnIndex: 0, Timestamp: 0}, nil
+}
+
 // RestoreSessionFiles 恢复文件到指定 turn 的状态。
-// Python: restore_session_files(*, session_id, turn_index)
+// Python: restore_session_files(*, session_id, turn_index, project_dir=None, extra_history_roots=None)
 func RestoreSessionFiles(sessionID string, turnIndex int) *RestoreSessionFilesResult {
 	ds := utils.GetDiffService()
 	// 勘误 E2: 使用 DiffService.GetProjectDirFromMetadata
 	projectDir := ds.GetProjectDirFromMetadata(sessionID)
-	filesToRestore := ds.GetFilesToRestore(sessionID, turnIndex, projectDir, nil)
+	return RestoreSessionFilesWithOptions(sessionID, turnIndex, projectDir, nil)
+}
+
+// RestoreSessionFilesWithOptions 恢复文件到指定 turn 的状态（支持显式项目目录与额外历史根）。
+// Python: restore_session_files（session_ops_service.py:1043-1125）
+func RestoreSessionFilesWithOptions(
+	sessionID string,
+	turnIndex int,
+	projectDir string,
+	extraHistoryRoots []string,
+) *RestoreSessionFilesResult {
+	ds := utils.GetDiffService()
+	filesToRestore := ds.GetFilesToRestore(sessionID, turnIndex, projectDir, extraHistoryRoots)
 
 	result := &RestoreSessionFilesResult{
 		SessionID:     sessionID,
@@ -828,8 +948,8 @@ func RestoreSessionFiles(sessionID string, turnIndex int) *RestoreSessionFilesRe
 			if info.RestoreContent != nil {
 				dir := filepath.Dir(filePath)
 				if mkdirErr := os.MkdirAll(dir, 0o755); mkdirErr != nil {
-					result.Errors = append(result.Errors, FileRestoreError{File: dir, Error: mkdirErr.Error()})
-					logger.Warn(logComponent).Str("dir", dir).Err(mkdirErr).Msg("restore_session_files: failed to create directory")
+					result.Errors = append(result.Errors, FileRestoreError{File: filePath, Error: mkdirErr.Error()})
+					logger.Warn(logComponent).Str("dir", dir).Str("file", filePath).Err(mkdirErr).Msg("restore_session_files: failed to create directory")
 					// M-32: 对齐 Python write 分支整体 try 语义——mkdir 失败
 					// 直接进 except，不再执行 write（原实现缺 continue 会再触发
 					// WriteFile 失败，同一文件产生双错误条目）。
@@ -867,6 +987,76 @@ func RestoreSessionFiles(sessionID string, turnIndex int) *RestoreSessionFilesRe
 		Int("deleted", len(result.DeletedFiles)).
 		Int("errors", len(result.Errors)).
 		Msg("restore_session_files completed")
+
+	return result
+}
+
+// RedoSessionFiles 重新应用指定 turn 被 discard(soft) 撤销的文件修改。
+// Python: redo_session_files（session_ops_service.py:1128-1224）
+//
+// 与 RestoreSessionFiles 对称：后者写回 old_content（撤销），本方法写回 new_content（重新应用）。
+// delete 动作无论文件是否存在都记为已处理（目标状态已满足）。
+func RedoSessionFiles(
+	sessionID string,
+	turnIndex int,
+	projectDir string,
+	extraHistoryRoots []string,
+) *RedoSessionFilesResult {
+	ds := utils.GetDiffService()
+	filesToRedo := ds.GetFilesToRedo(sessionID, turnIndex, projectDir, extraHistoryRoots)
+
+	result := &RedoSessionFilesResult{
+		SessionID:    sessionID,
+		TurnIndex:    turnIndex,
+		RedoneFiles:  []string{},
+		DeletedFiles: []string{},
+		Errors:       []FileRestoreError{},
+	}
+	if len(filesToRedo) == 0 {
+		return result
+	}
+
+	for filePath, info := range filesToRedo {
+		switch info.Action {
+		case "write":
+			if info.Content != nil {
+				dir := filepath.Dir(filePath)
+				if mkdirErr := os.MkdirAll(dir, 0o755); mkdirErr != nil {
+					result.Errors = append(result.Errors, FileRestoreError{File: filePath, Error: mkdirErr.Error()})
+					logger.Warn(logComponent).Str("dir", dir).Str("file", filePath).Err(mkdirErr).
+						Msg("redo_session_files: failed to create directory")
+					continue
+				}
+				if err := os.WriteFile(filePath, []byte(*info.Content), 0o644); err != nil {
+					result.Errors = append(result.Errors, FileRestoreError{File: filePath, Error: err.Error()})
+					logger.Warn(logComponent).Str("file", filePath).Err(err).Msg("redo_session_files: failed to write file")
+				} else {
+					result.RedoneFiles = append(result.RedoneFiles, filePath)
+				}
+			} else {
+				logger.Warn(logComponent).Str("file", filePath).Int("turn_index", turnIndex).
+					Msg("redo_session_files: write action with nil Content, skipped")
+			}
+		case "delete":
+			// 文件不存在属于"目标状态已满足"，仍记为已处理
+			if _, err := os.Stat(filePath); err == nil {
+				if rmErr := os.Remove(filePath); rmErr != nil {
+					result.Errors = append(result.Errors, FileRestoreError{File: filePath, Error: rmErr.Error()})
+					logger.Warn(logComponent).Str("file", filePath).Err(rmErr).Msg("redo_session_files: failed to delete file")
+					continue
+				}
+			}
+			result.DeletedFiles = append(result.DeletedFiles, filePath)
+		}
+	}
+
+	logger.Info(logComponent).
+		Str("session_id", sessionID).
+		Int("turn_index", turnIndex).
+		Int("redone", len(result.RedoneFiles)).
+		Int("deleted", len(result.DeletedFiles)).
+		Int("errors", len(result.Errors)).
+		Msg("redo_session_files completed")
 
 	return result
 }
@@ -1228,6 +1418,29 @@ func CopySessionContextForceHistory(
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+// pythonNumericTimestamp 按 Python isinstance(value, (int, float)) 语义读取时间戳。
+func pythonNumericTimestamp(value any) (float64, bool) {
+	switch v := value.(type) {
+	case float64:
+		return v, true
+	case float32:
+		return float64(v), true
+	case int:
+		return float64(v), true
+	case int64:
+		return float64(v), true
+	case int32:
+		return float64(v), true
+	case bool:
+		if v {
+			return 1, true
+		}
+		return 0, true
+	default:
+		return 0, false
+	}
+}
+
 // truncRunes 按 rune 数截断字符串。
 // S-19: Python 切片 s[:80] 是字符语义；Go 切片是字节语义，CJK 内容直接
 // 字节截断会产出非法 UTF-8 乱码且预览量级缩小 3 倍，须按 rune 截断。

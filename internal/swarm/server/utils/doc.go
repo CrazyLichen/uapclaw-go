@@ -11,6 +11,7 @@
 //	├── payload_bridge.go # PayloadToMap/PayloadToMapChecked/PayloadsToMaps + 递归摊平 helper
 //	├── utils.go          # GetChatID + IsTeamParams
 //	├── diff_service.go   # DiffService + GetTurnDiffs/GetFilesToRestore + 12 helper
+//	├── diff_status_service.go # DiffStatusService：工作区/turn diff 聚合 + 额外历史根 + 事件 payload helper
 //
 // 对应 Python 代码：jiuwenswarm/server/utils/
 package utils

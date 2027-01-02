@@ -539,6 +539,22 @@ func (ds *DiffService) GetTurnDiff(
 	return nil, nil
 }
 
+// TurnMatchesHistoryRecord 将 turn 快照与当前 history 中的 user 消息记录进行匹配。
+// Python: DiffService.turn_matches_history_record
+func (ds *DiffService) TurnMatchesHistoryRecord(turn *TurnDiff, record map[string]any) bool {
+	if turn == nil || record == nil {
+		return false
+	}
+	requestID, _ := record["request_id"].(string)
+	id, _ := record["id"].(string)
+	rec := historyRecord{
+		RequestID: requestID,
+		ID:        id,
+		Timestamp: anyToFloat(record["timestamp"]),
+	}
+	return turnMatchesHistoryRecord(turn, &rec)
+}
+
 // GetFilesToRestore 返回需要恢复的文件及其目标内容。
 // Python: DiffService.get_files_to_restore
 //
