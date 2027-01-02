@@ -18,6 +18,8 @@ import (
 	"strings"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	atschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/schema"
+	harnessprotocol "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness_protocol"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -342,6 +344,45 @@ func (m *TeamManager) IsGenerationRunning(sessionID string, generation int) bool
 		return false
 	}
 	return m.activeSessionID == sessionID
+}
+
+// IsTeamSessionRunning 会话是否有正在执行的团队成员或工作流 agent。
+// Python: team_manager.py is_team_session_running（:4060-4093）。
+//
+// 只读取执行状态，不把请求/轮次/流/运行时登记当作忙碌证据。
+// 偏差：Python 还检查 find_background_task_controller / get_workflow_handler
+// 的活跃 run，Go 侧团队管理器尚无这两个等价面（spec 已知偏差），
+// 当前仅覆盖 TeamAgent 执行态与 peer 成员 busy 状态。
+func IsTeamSessionRunning(sessionID string) bool {
+	for _, manager := range GetAllTeamManagers() {
+		if manager == nil {
+			continue
+		}
+		teamAgent := manager.GetTeamAgent(sessionID)
+		if teamAgent == nil {
+			continue
+		}
+		// 协作式暂停等待工具到达边界：PAUSING 仍在执行，仅 PAUSED 已停。
+		if teamAgent.IsAgentRunning() {
+			return true
+		}
+		if harness := teamAgent.Harness(); harness != nil &&
+			harness.State() == harnessprotocol.HarnessStatePausing {
+			return true
+		}
+		// leader 自身执行态看上方的 harness；此处只读其他成员（peers）状态。
+		state := teamAgent.State()
+		if state == nil || state.MemberRegistry == nil {
+			continue
+		}
+		selfName := state.MemberRegistry.SelfMemberName()
+		for name, status := range state.MemberRegistry.Snapshot() {
+			if status == string(atschema.MemberStatusBusy) && name != selfName {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────

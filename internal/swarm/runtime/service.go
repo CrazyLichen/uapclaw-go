@@ -1577,6 +1577,27 @@ func (r *AgentRuntime) CancelExecution(
 	return r.coordinator.CancelExecution(sessionID, options)
 }
 
+// IsSessionRunning 读取会话当前是否有执行在跑（不取消工作、不放行准入）。
+// Python: service.py:3085-3112 is_session_running。
+//
+// 只统计 RUNNING 执行；ignoreHeartbeats 为真时排除后台心跳执行。
+func (r *AgentRuntime) IsSessionRunning(sessionID string, ignoreHeartbeats bool) bool {
+	if r.coordinator != nil {
+		if snapshot := r.coordinator.SnapshotSession(sessionID); snapshot != nil {
+			for _, execution := range snapshot.Executions {
+				if execution.State != sessionpkg.SessionExecutionStateRunning {
+					continue
+				}
+				if ignoreHeartbeats && execution.WorkKind == sessionpkg.SessionWorkKindHeartbeat {
+					continue
+				}
+				return true
+			}
+		}
+	}
+	return teamharness.IsTeamSessionRunning(sessionID)
+}
+
 // ActiveExecutions 返回协调器中仍有未终态执行的会话数（dreaming 探针用）。
 // Python: service.py:845/:1216 snapshot_session(...).executions 判定
 func (r *AgentRuntime) ActiveExecutions() bool {

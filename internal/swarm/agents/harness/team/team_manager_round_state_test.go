@@ -3,6 +3,10 @@ package team
 import (
 	"context"
 	"testing"
+
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/agent"
+	atschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/schema"
+	agentschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/schema"
 )
 
 // team_manager_round_state_test.go R-7 四行为测试。
@@ -389,5 +393,44 @@ func TestWorkflowTerminalRounds(t *testing.T) {
 		if !c {
 			t.Fatal("tool_call after flow must mark continued")
 		}
+	}
+}
+
+// TestIsTeamSessionRunning_成员活动判定 验证 TeamAgent 缺省/peer busy/自身 busy
+// 与非会话场景的判定。
+// Python: team_manager.py:4060-4093 is_team_session_running。
+func TestIsTeamSessionRunning_成员活动判定(t *testing.T) {
+	channel := "is-team-running-test"
+	mgr := GetTeamManager(channel)
+	t.Cleanup(func() { ResetTeamManager(channel) })
+	if IsTeamSessionRunning("s-missing") {
+		t.Fatal("无团队会话应为 false")
+	}
+
+	teamAgent := agent.NewTeamAgent(context.Background(), agentschema.NewAgentCard())
+	registry := agent.NewMemberActivityRegistry("leader")
+	if registry.SelfMemberName() != "leader" {
+		t.Fatalf("SelfMemberName = %q", registry.SelfMemberName())
+	}
+	teamAgent.State().MemberRegistry = registry
+	mgr.mu.Lock()
+	mgr.teamAgents["s-peer"] = teamAgent
+	mgr.mu.Unlock()
+
+	if IsTeamSessionRunning("s-peer") {
+		t.Fatal("仅 idle 成员应为 false")
+	}
+	registry.Record("worker", atschema.MemberStatusBusy)
+	if !IsTeamSessionRunning("s-peer") {
+		t.Fatal("peer 成员 busy 应判 running")
+	}
+	registry.Record("worker", atschema.MemberStatusReady)
+	if IsTeamSessionRunning("s-peer") {
+		t.Fatal("peer 成员恢复 ready 应为 false")
+	}
+	// 自身成员 busy 不计入（leader 自身执行态看 harness）。
+	registry.Record("leader", atschema.MemberStatusBusy)
+	if IsTeamSessionRunning("s-peer") {
+		t.Fatal("leader 自身 busy 不应由名册判 running")
 	}
 }

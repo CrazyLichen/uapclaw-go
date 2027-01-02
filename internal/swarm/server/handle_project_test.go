@@ -3,14 +3,18 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
+	swruntime "github.com/uapclaw/uapclaw-go/internal/swarm/runtime"
+	sessionpkg "github.com/uapclaw/uapclaw-go/internal/swarm/runtime/session"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 	swarmsession "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
 )
@@ -479,4 +483,351 @@ func TestHandleProjectCreate_git缺失不阻断(t *testing.T) {
 	gitInfo, _ := resp.Payload["git"].(map[string]any)
 	require.Equal(t, "git_missing", gitInfo["status"])
 	require.Equal(t, "GIT_NOT_FOUND", gitInfo["error_code"])
+}
+
+// projectStubCoordinator 项目移除测试用协调器替身（只覆盖被测路径调用到的
+// SnapshotSession / QuiesceSession / CloseSession，其余方法不参与）。
+type projectStubCoordinator struct {
+	swruntime.SessionCoordinatorPort
+	// snapshot SnapshotSession 固定返回的快照
+	snapshot *sessionpkg.RuntimeSessionSnapshot
+	// quiesceCalls QuiesceSession 调用计数（原子）
+	quiesceCalls int32
+	// quiesceErr QuiesceSession 固定返回的错误
+	quiesceErr error
+}
+
+// SnapshotSession 返回预设快照。
+func (c *projectStubCoordinator) SnapshotSession(string) *sessionpkg.RuntimeSessionSnapshot {
+	return c.snapshot
+}
+
+// QuiesceSession 记录调用次数并返回预设结果。
+func (c *projectStubCoordinator) QuiesceSession(sessionID string, generation *int) (*sessionpkg.SessionLifecycleContext, error) {
+	atomic.AddInt32(&c.quiesceCalls, 1)
+	if c.quiesceErr != nil {
+		return nil, c.quiesceErr
+	}
+	gen := 1
+	if generation != nil {
+		gen = *generation
+	}
+	return &sessionpkg.SessionLifecycleContext{SessionID: sessionID, Generation: gen}, nil
+}
+
+// CloseSession 返回已存在且无超时的关闭结果。
+func (c *projectStubCoordinator) CloseSession(sessionID string, generation *int, _ *time.Duration) (sessionpkg.CloseSessionResult, error) {
+	gen := 1
+	if generation != nil {
+		gen = *generation
+	}
+	return sessionpkg.CloseSessionResult{SessionID: sessionID, Generation: &gen, Existed: true}, nil
+}
+
+// TestHandleProjectRemove_参数与错误分支 验证 project.remove 的参数校验、默认项目
+// 拒绝、不存在与已隐藏幂等返回。
+func TestHandleProjectRemove_参数与错误分支(t *testing.T) {
+	_, s := setupRebindTestEnv(t)
+
+	t.Run("缺 project_id", func(t *testing.T) {
+		resp, err := s.handleProjectRemove(context.Background(), projectReq(schema.ReqMethodProjectRemove, map[string]any{}))
+		require.NoError(t, err)
+		require.False(t, resp.OK)
+		require.Equal(t, "BAD_REQUEST", resp.Payload["code"])
+		require.Equal(t, "project_id is required", resp.Payload["error"])
+	})
+	for _, defaultID := range []string{"default", "default_code"} {
+		t.Run("默认项目-"+defaultID, func(t *testing.T) {
+			resp, err := s.handleProjectRemove(context.Background(), projectReq(schema.ReqMethodProjectRemove, map[string]any{"project_id": defaultID}))
+			require.NoError(t, err)
+			require.False(t, resp.OK)
+			require.Equal(t, "FORBIDDEN", resp.Payload["code"])
+			require.Equal(t, "default project cannot be removed", resp.Payload["error"])
+		})
+	}
+	t.Run("不存在", func(t *testing.T) {
+		resp, err := s.handleProjectRemove(context.Background(), projectReq(schema.ReqMethodProjectRemove, map[string]any{"project_id": "proj_missing"}))
+		require.NoError(t, err)
+		require.False(t, resp.OK)
+		require.Equal(t, "NOT_FOUND", resp.Payload["code"])
+		require.Equal(t, "project not found", resp.Payload["error"])
+	})
+	t.Run("已隐藏幂等", func(t *testing.T) {
+		p, _, err := swarmsession.CreateProjectChecked("已隐藏项目", "/tmp/remove-hidden", swarmsession.WorkModeWeb)
+		require.NoError(t, err)
+		_, err = swarmsession.HideProject(p.ProjectID)
+		require.NoError(t, err)
+		resp, err := s.handleProjectRemove(context.Background(), projectReq(schema.ReqMethodProjectRemove, map[string]any{"project_id": p.ProjectID}))
+		require.NoError(t, err)
+		require.True(t, resp.OK, "payload=%v", resp.Payload)
+		require.Equal(t, p.ProjectID, resp.Payload["project_id"])
+		require.Equal(t, true, resp.Payload["hidden"])
+		require.Equal(t, 0, resp.Payload["affected_sessions"])
+		stopped, _ := resp.Payload["stopped_sessions"].([]string)
+		require.Empty(t, stopped)
+		got := swarmsession.GetProjectByID(p.ProjectID, true)
+		require.NotNil(t, got)
+		require.True(t, got.Hidden)
+	})
+}
+
+// TestHandleProjectRemove_成功计数隐藏与重排 验证 affected_sessions 口径
+// （非 cron、channel=web、同 project_id，置顶会话也计数）、隐藏落盘与
+// 取消置顶后 pin_order 重排。
+func TestHandleProjectRemove_成功计数隐藏与重排(t *testing.T) {
+	sessionsDir, s := setupRebindTestEnv(t)
+	p1, _, err := swarmsession.CreateProjectChecked("待删项目", "/tmp/remove-target", swarmsession.WorkModeWeb)
+	require.NoError(t, err)
+	p2, _, err := swarmsession.CreateProjectChecked("保留置顶", "/tmp/remove-keep", swarmsession.WorkModeWeb)
+	require.NoError(t, err)
+
+	pin := func(id string, pinned bool) {
+		resp, pinErr := s.handleProjectPin(context.Background(), projectReq(schema.ReqMethodProjectPin, map[string]any{"project_id": id, "pinned": pinned}))
+		require.NoError(t, pinErr)
+		require.True(t, resp.OK, "payload=%v", resp.Payload)
+	}
+	pin(p2.ProjectID, true)
+	pin(p1.ProjectID, true)
+	require.Equal(t, 1, swarmsession.GetProjectByID(p1.ProjectID, true).PinOrder)
+	require.Equal(t, 2, swarmsession.GetProjectByID(p2.ProjectID, true).PinOrder)
+
+	// 计入：web 普通会话、web 置顶会话
+	writeTestMetadata(t, sessionsDir, "sess-web-1", map[string]any{
+		"session_id": "sess-web-1", "channel_id": "web", "project_id": p1.ProjectID, "pinned": true, "pin_order": 1,
+	})
+	writeTestMetadata(t, sessionsDir, "sess-web-2", map[string]any{
+		"session_id": "sess-web-2", "channel_id": "web", "project_id": p1.ProjectID,
+	})
+	// 不计入：cron_id 非空、cron_ 前缀、其它渠道、其它项目
+	writeTestMetadata(t, sessionsDir, "sess-cron-meta", map[string]any{
+		"session_id": "sess-cron-meta", "channel_id": "web", "project_id": p1.ProjectID, "cron_id": "cron-1",
+	})
+	writeTestMetadata(t, sessionsDir, "cron_task_1", map[string]any{
+		"session_id": "cron_task_1", "channel_id": "web", "project_id": p1.ProjectID,
+	})
+	writeTestMetadata(t, sessionsDir, "sess-tui-1", map[string]any{
+		"session_id": "sess-tui-1", "channel_id": "tui", "project_id": p1.ProjectID,
+	})
+	writeTestMetadata(t, sessionsDir, "sess-other", map[string]any{
+		"session_id": "sess-other", "channel_id": "web", "project_id": p2.ProjectID,
+	})
+
+	resp, err := s.handleProjectRemove(context.Background(), projectReq(schema.ReqMethodProjectRemove, map[string]any{"project_id": p1.ProjectID}))
+	require.NoError(t, err)
+	require.True(t, resp.OK, "payload=%v", resp.Payload)
+	require.Equal(t, p1.ProjectID, resp.Payload["project_id"])
+	require.Equal(t, true, resp.Payload["hidden"])
+	require.Equal(t, 2, resp.Payload["affected_sessions"])
+	stopped, _ := resp.Payload["stopped_sessions"].([]string)
+	require.Empty(t, stopped)
+
+	got := swarmsession.GetProjectByID(p1.ProjectID, true)
+	require.NotNil(t, got)
+	require.True(t, got.Hidden)
+	require.False(t, got.Pinned)
+	require.Equal(t, 0, got.PinOrder)
+	kept := swarmsession.GetProjectByID(p2.ProjectID, true)
+	require.NotNil(t, kept)
+	require.Equal(t, 1, kept.PinOrder)
+}
+
+// TestHandleProjectRemove_运行会话后台停止 用真实 runtime 协调器构造运行中会话，
+// 验证响应立即返回且 stopped_sessions 列出运行会话，后台停止最终取消该执行。
+func TestHandleProjectRemove_运行会话后台停止(t *testing.T) {
+	sessionsDir, s := setupRebindTestEnv(t)
+	p, _, err := swarmsession.CreateProjectChecked("运行中项目", "/tmp/remove-running", swarmsession.WorkModeWeb)
+	require.NoError(t, err)
+	writeTestMetadata(t, sessionsDir, "sess-run", map[string]any{
+		"session_id": "sess-run", "channel_id": "web", "project_id": p.ProjectID,
+	})
+	writeTestMetadata(t, sessionsDir, "sess-idle", map[string]any{
+		"session_id": "sess-idle", "channel_id": "web", "project_id": p.ProjectID,
+	})
+
+	_, err = s.agentRuntime.RegisterSession("sess-run", "web", sessionpkg.SessionPersistencePolicyPersistent)
+	require.NoError(t, err)
+	started := make(chan struct{})
+	stopped := make(chan struct{})
+	runCtx, cancelRun := context.WithCancel(context.Background())
+	defer cancelRun()
+	go func() {
+		_, _ = s.agentRuntime.RunUnary(runCtx, "sess-run", "req-run-1",
+			sessionpkg.SessionWorkKindGoalStream,
+			func(opCtx context.Context) (any, error) {
+				close(started)
+				<-opCtx.Done()
+				close(stopped)
+				return nil, opCtx.Err()
+			}, sessionpkg.UnaryOptions{})
+	}()
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("运行中会话未启动")
+	}
+	require.Eventually(t, func() bool {
+		return s.agentRuntime.IsSessionRunning("sess-run", false)
+	}, 2*time.Second, 5*time.Millisecond, "运行中会话应被 IsSessionRunning 识别")
+
+	begin := time.Now()
+	resp, err := s.handleProjectRemove(context.Background(), projectReq(schema.ReqMethodProjectRemove, map[string]any{"project_id": p.ProjectID}))
+	elapsed := time.Since(begin)
+	require.NoError(t, err)
+	require.True(t, resp.OK, "payload=%v", resp.Payload)
+	require.Less(t, elapsed, 2*time.Second, "响应不得等待后台停止")
+	require.Equal(t, 2, resp.Payload["affected_sessions"])
+	stoppedList, _ := resp.Payload["stopped_sessions"].([]string)
+	require.Equal(t, []string{"sess-run"}, stoppedList)
+
+	select {
+	case <-stopped:
+	case <-time.After(6 * time.Second):
+		t.Fatal("后台停止未取消运行中会话")
+	}
+	require.False(t, s.agentRuntime.IsSessionRunning("sess-run", false))
+}
+
+// TestHandleProjectRemove_停止失败重试两次 验证后台停止失败时重试最多 2 次
+// 且不阻塞/不影响响应成功。
+func TestHandleProjectRemove_停止失败重试两次(t *testing.T) {
+	sessionsDir, s := setupRebindTestEnv(t)
+	oldBackoff := projectStopBackoff
+	projectStopBackoff = []time.Duration{time.Millisecond, time.Millisecond}
+	t.Cleanup(func() { projectStopBackoff = oldBackoff })
+
+	p, _, err := swarmsession.CreateProjectChecked("停止失败项目", "/tmp/remove-fail-stop", swarmsession.WorkModeWeb)
+	require.NoError(t, err)
+	writeTestMetadata(t, sessionsDir, "sess-retry", map[string]any{
+		"session_id": "sess-retry", "channel_id": "web", "project_id": p.ProjectID,
+	})
+
+	stub := &projectStubCoordinator{
+		snapshot: &sessionpkg.RuntimeSessionSnapshot{
+			SessionID:  "sess-retry",
+			Generation: 1,
+			Executions: []sessionpkg.SessionExecutionSnapshot{{
+				ExecutionID: "exec-1",
+				SessionID:   "sess-retry",
+				Generation:  1,
+				WorkKind:    sessionpkg.SessionWorkKindGoalStream,
+				State:       sessionpkg.SessionExecutionStateRunning,
+			}},
+		},
+		quiesceErr: errors.New("quiesce failed"),
+	}
+	s.agentRuntime = swruntime.NewAgentRuntime(swruntime.AgentRuntimeDeps{Coordinator: stub})
+
+	resp, err := s.handleProjectRemove(context.Background(), projectReq(schema.ReqMethodProjectRemove, map[string]any{"project_id": p.ProjectID}))
+	require.NoError(t, err)
+	require.True(t, resp.OK, "payload=%v", resp.Payload)
+	stoppedList, _ := resp.Payload["stopped_sessions"].([]string)
+	require.Equal(t, []string{"sess-retry"}, stoppedList)
+	require.Equal(t, true, resp.Payload["hidden"])
+
+	require.Eventually(t, func() bool {
+		return atomic.LoadInt32(&stub.quiesceCalls) == 2
+	}, 2*time.Second, 5*time.Millisecond, "停止失败应重试到 2 次")
+	time.Sleep(50 * time.Millisecond)
+	require.Equal(t, int32(2), atomic.LoadInt32(&stub.quiesceCalls), "重试次数不得超过 2 次")
+	require.True(t, swarmsession.GetProjectByID(p.ProjectID, true).Hidden)
+}
+
+// TestHandleProjectRestore_参数与错误分支 验证 project.restore 的参数校验、
+// 默认项目拒绝、不存在、未隐藏与重名冲突。
+func TestHandleProjectRestore_参数与错误分支(t *testing.T) {
+	_, s := setupRebindTestEnv(t)
+
+	t.Run("缺 project_id", func(t *testing.T) {
+		resp, err := s.handleProjectRestore(context.Background(), projectReq(schema.ReqMethodProjectRestore, map[string]any{}))
+		require.NoError(t, err)
+		require.False(t, resp.OK)
+		require.Equal(t, "BAD_REQUEST", resp.Payload["code"])
+		require.Equal(t, "project_id is required", resp.Payload["error"])
+	})
+	for _, defaultID := range []string{"default", "default_code"} {
+		t.Run("默认项目-"+defaultID, func(t *testing.T) {
+			resp, err := s.handleProjectRestore(context.Background(), projectReq(schema.ReqMethodProjectRestore, map[string]any{"project_id": defaultID}))
+			require.NoError(t, err)
+			require.False(t, resp.OK)
+			require.Equal(t, "FORBIDDEN", resp.Payload["code"])
+			require.Equal(t, "default project cannot be restored", resp.Payload["error"])
+		})
+	}
+	t.Run("不存在", func(t *testing.T) {
+		resp, err := s.handleProjectRestore(context.Background(), projectReq(schema.ReqMethodProjectRestore, map[string]any{"project_id": "proj_missing"}))
+		require.NoError(t, err)
+		require.False(t, resp.OK)
+		require.Equal(t, "NOT_FOUND", resp.Payload["code"])
+		require.Equal(t, "project not found", resp.Payload["error"])
+	})
+	t.Run("未隐藏", func(t *testing.T) {
+		p, _, err := swarmsession.CreateProjectChecked("未隐藏项目", "/tmp/restore-visible", swarmsession.WorkModeWeb)
+		require.NoError(t, err)
+		resp, err := s.handleProjectRestore(context.Background(), projectReq(schema.ReqMethodProjectRestore, map[string]any{"project_id": p.ProjectID}))
+		require.NoError(t, err)
+		require.False(t, resp.OK)
+		require.Equal(t, "CONFLICT", resp.Payload["code"])
+		require.Equal(t, "project is not hidden", resp.Payload["error"])
+	})
+	t.Run("重名冲突", func(t *testing.T) {
+		pHidden, _, err := swarmsession.CreateProjectChecked("恢复冲突名", "/tmp/restore-conflict-a", swarmsession.WorkModeWeb)
+		require.NoError(t, err)
+		_, err = swarmsession.HideProject(pHidden.ProjectID)
+		require.NoError(t, err)
+		pOther, _, err := swarmsession.CreateProjectChecked("占用者初始名", "/tmp/restore-conflict-b", swarmsession.WorkModeWeb)
+		require.NoError(t, err)
+		// 直接改存储绕过重命名校验，构造同名占用方。
+		pOther.Name = "恢复冲突名"
+		_, err = swarmsession.SaveProject(pOther)
+		require.NoError(t, err)
+		resp, err := s.handleProjectRestore(context.Background(), projectReq(schema.ReqMethodProjectRestore, map[string]any{"project_id": pHidden.ProjectID}))
+		require.NoError(t, err)
+		require.False(t, resp.OK)
+		require.Equal(t, "PROJECT_NAME_CONFLICT", resp.Payload["code"])
+		require.Equal(t, "a project with this name exists; rename it before restoring", resp.Payload["error"])
+		still := swarmsession.GetProjectByID(pHidden.ProjectID, true)
+		require.NotNil(t, still)
+		require.True(t, still.Hidden)
+	})
+}
+
+// TestHandleProjectRestore_成功 验证恢复隐藏项目返回字段、affected_sessions
+// 计数口径与隐藏标志落盘。
+func TestHandleProjectRestore_成功(t *testing.T) {
+	sessionsDir, s := setupRebindTestEnv(t)
+	p, _, err := swarmsession.CreateProjectChecked("待恢复项目", "/tmp/restore-ok", swarmsession.WorkModeWeb)
+	require.NoError(t, err)
+	_, err = swarmsession.HideProject(p.ProjectID)
+	require.NoError(t, err)
+
+	writeTestMetadata(t, sessionsDir, "sess-restore-1", map[string]any{
+		"session_id": "sess-restore-1", "channel_id": "web", "project_id": p.ProjectID,
+	})
+	writeTestMetadata(t, sessionsDir, "sess-restore-pinned", map[string]any{
+		"session_id": "sess-restore-pinned", "channel_id": "web", "project_id": p.ProjectID,
+		"pinned": true, "pin_order": 1,
+	})
+	writeTestMetadata(t, sessionsDir, "sess-restore-cron", map[string]any{
+		"session_id": "sess-restore-cron", "channel_id": "web", "project_id": p.ProjectID, "cron_id": "cron-2",
+	})
+	writeTestMetadata(t, sessionsDir, "cron_restore_task", map[string]any{
+		"session_id": "cron_restore_task", "channel_id": "web", "project_id": p.ProjectID,
+	})
+	writeTestMetadata(t, sessionsDir, "sess-restore-tui", map[string]any{
+		"session_id": "sess-restore-tui", "channel_id": "tui", "project_id": p.ProjectID,
+	})
+	writeTestMetadata(t, sessionsDir, "sess-restore-other", map[string]any{
+		"session_id": "sess-restore-other", "channel_id": "web", "project_id": "proj_other",
+	})
+
+	resp, err := s.handleProjectRestore(context.Background(), projectReq(schema.ReqMethodProjectRestore, map[string]any{"project_id": p.ProjectID}))
+	require.NoError(t, err)
+	require.True(t, resp.OK, "payload=%v", resp.Payload)
+	require.Equal(t, p.ProjectID, resp.Payload["project_id"])
+	require.Equal(t, true, resp.Payload["restored"])
+	require.Equal(t, swarmsession.WorkModeWeb, resp.Payload["work_mode"])
+	require.Equal(t, 2, resp.Payload["affected_sessions"])
+	got := swarmsession.GetProjectByID(p.ProjectID, true)
+	require.NotNil(t, got)
+	require.False(t, got.Hidden)
 }

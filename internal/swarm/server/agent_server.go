@@ -121,6 +121,9 @@ type AgentServer struct {
 	// personalContext 主动上下文宿主 API（24.3）
 	// Python: self._personal_context_host（agent_ws_server.py:1381-1385）
 	personalContext *personalcontext.PersonalContextHostAPI
+	// projectStopWG 项目移除后台停会话任务等待组（27.6；Stop 时等待清理）。
+	// Python: project_adapter.py _PROJECT_STOP_TASKS 集合生命周期挂服务退出。
+	projectStopWG sync.WaitGroup
 }
 
 // ──────────────────────────── 常量 ────────────────────────────
@@ -441,6 +444,9 @@ func (s *AgentServer) Stop() error {
 
 	// 4. 取消所有 team 流式任务（对齐 Python agent_ws_server.py L737）
 	s.cancelAllTeamStreamTasks()
+
+	// 4b. 等待项目移除后台停会话任务收尾（27.6；task 生命周期挂服务退出清理）
+	s.projectStopWG.Wait()
 
 	// 5. 清理 AgentManager
 	if s.agentManager != nil {

@@ -12,12 +12,45 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/common/pythonsem"
+	swruntime "github.com/uapclaw/uapclaw-go/internal/swarm/runtime"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/runtime/session/lifecycle"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 	controlstore "github.com/uapclaw/uapclaw-go/internal/swarm/server/control/store"
 	swarmsession "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
+)
+
+// ──────────────────────────── 结构体 ────────────────────────────
+
+// projectStopTarget 项目移除后台停止目标（会话/渠道/代次）。
+// Python: project_adapter.py _project_stop_snapshot 的 (session_id, channel_id, generation)。
+type projectStopTarget struct {
+	// SessionID 会话标识
+	SessionID string
+	// ChannelID 渠道标识（原始元数据缺失时为空串）
+	ChannelID string
+	// Generation 隐藏前捕获的运行时代次（快照不存在时为 nil）
+	Generation *int
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
+
+const (
+	// projectStopMaxAttempts 项目移除后台停止会话的最大尝试次数。
+	// Python: project_adapter.py _PROJECT_STOP_MAX_ATTEMPTS
+	projectStopMaxAttempts = 2
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+
+var (
+	// projectStopBackoff 后台停止会话失败后的重试退避（对齐 Python 5s/30s）。
+	// 测试可缩短以观察重试次数。
+	projectStopBackoff = []time.Duration{5 * time.Second, 30 * time.Second}
 )
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
@@ -26,6 +59,9 @@ import (
 // Python: project_adapter.py _create_project（:95-157）。
 func (s *AgentServer) handleProjectCreate(_ context.Context, request *schema.AgentRequest) (*schema.AgentResponse, error) {
 	params := projectParams(request)
+	if lcErr := guardProjectLifecycle(params); lcErr != nil {
+		return projectErrorResponse(request, lcErr.Error(), lcErr.Code), nil
+	}
 	name := projectStringParam(params, "name")
 	if name == "" {
 		return projectErrorResponse(request, "name is required", "BAD_REQUEST"), nil
@@ -116,6 +152,9 @@ func (s *AgentServer) handleProjectCreate(_ context.Context, request *schema.Age
 // Python: project_adapter.py _rename_project（:41-72）。
 func (s *AgentServer) handleProjectRename(_ context.Context, request *schema.AgentRequest) (*schema.AgentResponse, error) {
 	params := projectParams(request)
+	if lcErr := guardProjectLifecycle(params); lcErr != nil {
+		return projectErrorResponse(request, lcErr.Error(), lcErr.Code), nil
+	}
 	projectID := projectStringParam(params, "project_id")
 	if projectID == "" {
 		return projectErrorResponse(request, "project_id is required", "BAD_REQUEST"), nil
@@ -157,6 +196,9 @@ func (s *AgentServer) handleProjectRename(_ context.Context, request *schema.Age
 // Python: project_adapter.py _pin_project（:75-110）。
 func (s *AgentServer) handleProjectPin(_ context.Context, request *schema.AgentRequest) (*schema.AgentResponse, error) {
 	params := projectParams(request)
+	if lcErr := guardProjectLifecycle(params); lcErr != nil {
+		return projectErrorResponse(request, lcErr.Error(), lcErr.Code), nil
+	}
 	projectID := projectStringParam(params, "project_id")
 	if projectID == "" {
 		return projectErrorResponse(request, "project_id is required", "BAD_REQUEST"), nil
@@ -194,17 +236,352 @@ func (s *AgentServer) handleProjectPin(_ context.Context, request *schema.AgentR
 }
 
 // handleProjectRemove 处理 project.remove。
-// Python: project_adapter.py（:1362-1394 分派 + _remove_project）。
+// Python: project_adapter.py（:1362-1394 分派 + _remove_project :366-396）。
 func (s *AgentServer) handleProjectRemove(_ context.Context, request *schema.AgentRequest) (*schema.AgentResponse, error) {
-	_ = projectParams(request)
-	return projectErrorResponse(request, errMsgNotImplemented, errCodeNotImplemented), nil
+	params := projectParams(request)
+	if lcErr := guardProjectLifecycle(params); lcErr != nil {
+		return projectErrorResponse(request, lcErr.Error(), lcErr.Code), nil
+	}
+	projectID := projectStringParam(params, "project_id")
+	runtime := s.agentRuntime
+	// 隐藏前捕获运行中会话快照：移除响应不得等待这些会话，隐藏后的新工作也
+	// 不得加入停止集合。扫描在所有会话元数据上执行，异常降级为空快照。
+	var stopSnapshot []projectStopTarget
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				logger.Warn(logComponent).
+					Str("project_id", projectID).
+					Interface("panic", r).
+					Msg("project stop snapshot failed; removal proceeds")
+				stopSnapshot = []projectStopTarget{}
+			}
+		}()
+		stopSnapshot = projectStopSnapshot(projectID, runtime)
+	}()
+	payload, errMsg, code := removeProject(params, runtime)
+	var response *schema.AgentResponse
+	if errMsg != "" {
+		response = projectErrorResponse(request, errMsg, code)
+	} else {
+		response = projectOKResponse(request, payload)
+	}
+	if response.OK {
+		s.scheduleProjectStop(runtime, stopSnapshot, projectID)
+		stopped := make([]string, 0, len(stopSnapshot))
+		for _, target := range stopSnapshot {
+			stopped = append(stopped, target.SessionID)
+		}
+		response.Payload["stopped_sessions"] = stopped
+	}
+	return response, nil
 }
 
 // handleProjectRestore 处理 project.restore。
 // Python: project_adapter.py _restore_project（:399-432）。
 func (s *AgentServer) handleProjectRestore(_ context.Context, request *schema.AgentRequest) (*schema.AgentResponse, error) {
-	_ = projectParams(request)
-	return projectErrorResponse(request, errMsgNotImplemented, errCodeNotImplemented), nil
+	params := projectParams(request)
+	if lcErr := guardProjectLifecycle(params); lcErr != nil {
+		return projectErrorResponse(request, lcErr.Error(), lcErr.Code), nil
+	}
+	payload, errMsg, code := restoreProject(params)
+	if errMsg != "" {
+		return projectErrorResponse(request, errMsg, code), nil
+	}
+	return projectOKResponse(request, payload), nil
+}
+
+// guardProjectLifecycle 项目写方法 lifecycle 准入判定。
+// Python: project_adapter.py ProjectAdapter.handle（:1296-1303）。
+func guardProjectLifecycle(params map[string]any) *lifecycle.LifecycleError {
+	projectID := ""
+	if value := params["project_id"]; pyTruthyValue(value) {
+		projectID = pyAnyString(value)
+	}
+	err := lifecycle.Guard("", projectID)
+	if err == nil {
+		return nil
+	}
+	var lcErr *lifecycle.LifecycleError
+	if errors.As(err, &lcErr) {
+		return lcErr
+	}
+	return &lifecycle.LifecycleError{Code: "INTERNAL_ERROR", Message: err.Error()}
+}
+
+// projectConversationState 统计项目影响的 Web 会话数并收集运行中会话。
+// Python: project_adapter.py _project_conversation_state（:174-201）。
+//
+// count 仅 channel_id == "web" 的非 cron 会话；busy 检查所有渠道的
+// runtime.IsSessionRunning（受 ignoreHeartbeats 控制）。
+func projectConversationState(
+	projectID string, runtime *swruntime.AgentRuntime, ignoreHeartbeats bool,
+) (int, []string) {
+	count := 0
+	busy := make([]string, 0)
+	for _, meta := range controlstore.CollectAllSessionsMetadata() {
+		sessionID := projectMetaString(meta, "session_id")
+		if projectMetaTruthy(meta, "cron_id") || strings.HasPrefix(sessionID, "cron_") {
+			continue
+		}
+		if projectMetaString(meta, "project_id") != projectID {
+			continue
+		}
+		if channelID, ok := meta["channel_id"].(string); ok && channelID == "web" {
+			count++
+		}
+		if runtime == nil {
+			continue
+		}
+		if sessionID == "" || !runtime.IsSessionRunning(sessionID, ignoreHeartbeats) {
+			continue
+		}
+		busy = append(busy, sessionID)
+	}
+	return count, busy
+}
+
+// projectRunningSessions 项目移除时仍持有工作的会话列表。
+// Python: project_adapter.py _project_running_sessions（:204-233）。
+//
+// 偏差：Python 还会从 admission controller 的 active_heartbeat_sessions() 补入
+// 心跳会话；Go 侧心跳服务体未装配（⤴️15.20，SetHeartbeatService(nil)），
+// 无 active_heartbeat_sessions 等价面，该补集为空。
+func projectRunningSessions(projectID string, runtime *swruntime.AgentRuntime) []string {
+	if runtime == nil || projectID == "" {
+		return []string{}
+	}
+	_, busy := projectConversationState(projectID, runtime, false)
+	return append([]string{}, busy...)
+}
+
+// projectStopSnapshot 隐藏前捕获 (session, channel, generation) 停止目标。
+// Python: project_adapter.py _project_stop_snapshot（:236-260）。
+func projectStopSnapshot(projectID string, runtime *swruntime.AgentRuntime) []projectStopTarget {
+	if runtime == nil || projectID == "" {
+		return []projectStopTarget{}
+	}
+	coordinator := runtime.Coordinator()
+	snapshot := make([]projectStopTarget, 0)
+	for _, sessionID := range projectRunningSessions(projectID, runtime) {
+		meta := map[string]any{}
+		if raw, err := lifecycle.RawMetadata(sessionID); err == nil && raw != nil {
+			meta = raw
+		}
+		channelID := ""
+		if value, ok := meta["channel_id"]; ok && pyTruthyValue(value) {
+			channelID = pyAnyString(value)
+		}
+		var generation *int
+		if coordinator != nil {
+			if sessionSnapshot := coordinator.SnapshotSession(sessionID); sessionSnapshot != nil {
+				gen := sessionSnapshot.Generation
+				generation = &gen
+			}
+		}
+		snapshot = append(snapshot, projectStopTarget{
+			SessionID:  sessionID,
+			ChannelID:  channelID,
+			Generation: generation,
+		})
+	}
+	return snapshot
+}
+
+// scheduleProjectStop 在响应返回后后台停止被移除项目的运行中会话。
+// Python: project_adapter.py _schedule_project_stop（:271-286）。
+func (s *AgentServer) scheduleProjectStop(
+	runtime *swruntime.AgentRuntime, snapshot []projectStopTarget, projectID string,
+) {
+	if runtime == nil || projectID == "" {
+		return
+	}
+	s.projectStopWG.Add(1)
+	go func() {
+		defer s.projectStopWG.Done()
+		s.stopProjectSessions(runtime, snapshot, projectID)
+	}()
+}
+
+// stopProjectSessions 以固定的小重试预算后台停止被移除项目的会话。
+// Python: project_adapter.py _stop_project_sessions（:289-363）。
+func (s *AgentServer) stopProjectSessions(
+	runtime *swruntime.AgentRuntime, snapshot []projectStopTarget, projectID string,
+) {
+	// 尽力补抓一次快照：隐藏后才被准入的轮次否则永不被停。已存在的条目保留
+	// 隐藏前捕获的代次，项目恢复后重开的会话不会被过期移除意图误停。
+	order := make([]string, 0, len(snapshot))
+	merged := make(map[string]projectStopTarget, len(snapshot))
+	for _, target := range snapshot {
+		if _, exists := merged[target.SessionID]; !exists {
+			order = append(order, target.SessionID)
+		}
+		merged[target.SessionID] = target
+	}
+	project := swarmsession.GetProjectByID(projectID, true)
+	if project == nil || project.Hidden {
+		refreshed := projectStopSnapshot(projectID, runtime)
+		for _, target := range refreshed {
+			if _, exists := merged[target.SessionID]; !exists {
+				order = append(order, target.SessionID)
+				merged[target.SessionID] = target
+			}
+		}
+	} else {
+		logger.Debug(logComponent).
+			Str("project_id", projectID).
+			Msg("project restored before cleanup; not expanding stop set")
+	}
+
+	semaphore := make(chan struct{}, 4)
+	var waitGroup sync.WaitGroup
+	for _, sessionID := range order {
+		target := merged[sessionID]
+		waitGroup.Add(1)
+		go func() {
+			defer waitGroup.Done()
+			semaphore <- struct{}{}
+			defer func() { <-semaphore }()
+			s.stopOneProjectSession(runtime, target)
+		}()
+	}
+	waitGroup.Wait()
+}
+
+// stopOneProjectSession 停止单个会话，失败最多重试 projectStopMaxAttempts 次。
+// Python: project_adapter.py _stop_project_sessions 内的 _one（:332-359）。
+func (s *AgentServer) stopOneProjectSession(runtime *swruntime.AgentRuntime, target projectStopTarget) {
+	for attempt := 1; attempt <= projectStopMaxAttempts; attempt++ {
+		if err := s.stopSessionForProjectRemoval(runtime, target); err == nil {
+			return
+		} else if attempt >= projectStopMaxAttempts {
+			logger.Warn(logComponent).
+				Err(err).
+				Str("session_id", target.SessionID).
+				Int("attempts", attempt).
+				Msg("giving up on session stop after project removal")
+			return
+		}
+		index := attempt - 1
+		if index >= len(projectStopBackoff) {
+			index = len(projectStopBackoff) - 1
+		}
+		if index >= 0 {
+			time.Sleep(projectStopBackoff[index])
+		}
+	}
+}
+
+// stopSessionForProjectRemoval 停止移除项目下的单个会话（按隐藏前代次绑定）。
+// Python: runtime/service.py stop_session_for_lifecycle → stop_session_for_archive。
+//
+// 偏差：Go 心跳服务体未装配（⤴️15.20），跳过 stop_heartbeat_runs；
+// 实际停止走既有 quiesceSessionForDelete（等价 stop_session_for_archive 主体）。
+func (s *AgentServer) stopSessionForProjectRemoval(
+	runtime *swruntime.AgentRuntime, target projectStopTarget,
+) error {
+	if target.Generation != nil && runtime != nil {
+		coordinator := runtime.Coordinator()
+		if coordinator != nil {
+			snapshot := coordinator.SnapshotSession(target.SessionID)
+			if snapshot == nil || snapshot.Generation != *target.Generation {
+				return nil
+			}
+		}
+	}
+	return s.quiesceSessionForDelete(context.Background(), target.ChannelID, target.SessionID)
+}
+
+// removeProject 隐藏项目并报告随之移除的活动会话数。
+// Python: project_adapter.py _remove_project（:366-396）。
+func removeProject(
+	params map[string]any, runtime *swruntime.AgentRuntime,
+) (map[string]any, string, string) {
+	projectID := projectStringParam(params, "project_id")
+	if projectID == "" {
+		return nil, "project_id is required", "BAD_REQUEST"
+	}
+	if swarmsession.IsDefaultProjectID(projectID) {
+		return nil, "default project cannot be removed", "FORBIDDEN"
+	}
+	project := swarmsession.GetProjectByID(projectID, true)
+	if project == nil {
+		return nil, "project not found", "NOT_FOUND"
+	}
+	if project.Hidden {
+		return map[string]any{"project_id": projectID, "hidden": true, "affected_sessions": 0}, "", ""
+	}
+	affected, _ := projectConversationState(projectID, runtime, false)
+	hidden, err := swarmsession.HideProject(projectID)
+	if err != nil {
+		return nil, err.Error(), "INTERNAL_ERROR"
+	}
+	if hidden == nil {
+		return map[string]any{"project_id": projectID, "hidden": true, "affected_sessions": 0}, "", ""
+	}
+	if reindexErr := swarmsession.ReindexProjectPinOrders(); reindexErr != nil {
+		return nil, reindexErr.Error(), "INTERNAL_ERROR"
+	}
+	return map[string]any{
+		"project_id":        projectID,
+		"hidden":            true,
+		"affected_sessions": affected,
+	}, "", ""
+}
+
+// restoreProject 恢复已隐藏项目并报告随之回归的会话数。
+// Python: project_adapter.py _restore_project（:399-432）。
+func restoreProject(params map[string]any) (map[string]any, string, string) {
+	projectID := projectStringParam(params, "project_id")
+	if projectID == "" {
+		return nil, "project_id is required", "BAD_REQUEST"
+	}
+	if swarmsession.IsDefaultProjectID(projectID) {
+		return nil, "default project cannot be restored", "FORBIDDEN"
+	}
+	project := swarmsession.GetProjectByID(projectID, true)
+	if project == nil {
+		return nil, "project not found", "NOT_FOUND"
+	}
+	if !project.Hidden {
+		return nil, "project is not hidden", "CONFLICT"
+	}
+	affected, _ := projectConversationState(projectID, nil, false)
+	restored, err := swarmsession.RestoreProject(projectID)
+	if err != nil {
+		var conflict *swarmsession.ProjectNameConflict
+		if errors.As(err, &conflict) {
+			return nil, "a project with this name exists; rename it before restoring", "PROJECT_NAME_CONFLICT"
+		}
+		return nil, err.Error(), "INTERNAL_ERROR"
+	}
+	if restored == nil {
+		return nil, "project is not hidden", "CONFLICT"
+	}
+	workMode := restored.WorkMode
+	if workMode == "" {
+		workMode = swarmsession.DefaultWebWorkMode
+	}
+	return map[string]any{
+		"project_id":        restored.ProjectID,
+		"restored":          true,
+		"work_mode":         workMode,
+		"affected_sessions": affected,
+	}, "", ""
+}
+
+// projectMetaString 读取会话元数据字符串字段（对齐 Python str(meta.get(k) or "")）。
+func projectMetaString(meta map[string]any, key string) string {
+	value := meta[key]
+	if !pyTruthyValue(value) {
+		return ""
+	}
+	return pyAnyString(value)
+}
+
+// projectMetaTruthy 会话元数据字段在 Python 真值语义下是否为真。
+func projectMetaTruthy(meta map[string]any, key string) bool {
+	return pyTruthyValue(meta[key])
 }
 
 // projectOKResponse 构造 project 域成功响应（对齐 Python _ok_response）。

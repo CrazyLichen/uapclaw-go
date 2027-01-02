@@ -102,6 +102,12 @@ func (r *MemberActivityRegistry) IsIdle() bool {
 	return true
 }
 
+// SelfMemberName 返回拥有者（leader）自己的成员名。
+// Python: MemberActivityRegistry.self_member_name
+func (r *MemberActivityRegistry) SelfMemberName() string {
+	return r.selfMemberName
+}
+
 // Snapshot 名册的 名→状态值 副本，供上报。
 // Python: snapshot（member_activity.py L148-150）
 func (r *MemberActivityRegistry) Snapshot() map[string]string {
