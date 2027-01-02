@@ -12,7 +12,6 @@
 //	├── message_handler.go # MessageHandler 核心结构（双 channel、transport、state、SessionMap/hookHandler 装配）
 //	├── forward_loop.go    # 入站转发循环（forwardLoop 11步骤含步骤3 UserPromptSubmit hook + 步骤6 Inbound Pipeline + processStream）
 //	├── outbound.go        # 出站 push 消费 + handleAgentServerPush + cron/kb/trace.updated/诊断 push 拦截 + ACP 出站别名回落
-//	├── web_event_sink.go  # 27.3：WebEventSink 窄接口 + SetWebEventSink（会话定向事件下发注入面）
 //	├── channel_state.go   # ChannelControlState + ApplyChannelState（SessionMap 双分支）+ 身份四元组提取
 //	├── convert.go         # E2AResponse→Message 转换函数（ResponseToMessage、ChunkToMessage、MergeAgentMetadata）
 //	├── cancel.go          # 取消/中断逻辑（CancelAgentWorkForSession + sendInterruptResultNotification）

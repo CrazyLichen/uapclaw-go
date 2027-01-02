@@ -695,6 +695,7 @@ func getPanel() map[string]any {
 			"setup_guide_enabled":                            "true",
 			"rsi_enabled":                                    "true",
 			"skill_evolution":                                "false",
+			"ttse_enabled":                                   "false",
 			"memory_forbidden_enabled":                       "false",
 			"memory_forbidden_description":                   "",
 			"a2ui_enabled":                                   "false",
@@ -748,6 +749,9 @@ func getPanel() map[string]any {
 		payload["permissions_enabled"] = boolTextStr(boolText(permCfg["enabled"], false))
 		evolutionCfg, _ := reactCfg["evolution"].(map[string]any)
 		payload["skill_evolution"] = boolTextStr(boolText(evolutionCfg["skill_evolution"], false))
+		// Python: config_set_handlers.py:1878-1879 ttse_cfg → ttse_enabled
+		ttseCfg, _ := reactCfg["ttse"].(map[string]any)
+		payload["ttse_enabled"] = boolTextStr(boolText(ttseCfg["enabled"], false))
 		memoryCfgAll, _ := raw["memory"].(map[string]any)
 		memoryCfg, _ := memoryCfgAll["forbidden_memory_definition"].(map[string]any)
 		payload["memory_forbidden_enabled"] = boolTextStr(boolText(memoryCfg["enabled"], false))
