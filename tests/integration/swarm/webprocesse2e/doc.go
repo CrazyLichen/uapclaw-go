@@ -9,5 +9,6 @@
 //
 //	webprocesse2e/
 //	├── doc.go                        # 包文档
-//	└── model_selection_ws_e2e_test.go # 会话模型选择真实进程 WS 端到端
+//	├── model_selection_ws_e2e_test.go # 会话模型选择真实进程 WS 端到端
+//	└── nav_project_git_realllm_e2e_test.go # 27.6 真实服务+真实 LLM：项目控制面/会话导航/Git
 package webprocesse2e
