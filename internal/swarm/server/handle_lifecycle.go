@@ -13,6 +13,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/runtime/session/lifecycle"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
+	swarmsession "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
 )
 
 // ──────────────────────────── 常量 ────────────────────────────
@@ -213,23 +214,35 @@ func (s *AgentServer) lifecycleSessionBatch(
 }
 
 // projectLifecycleInventory project.lifecycle inventory 分支（Python :6139-6152）。
-// D-16 退化：project_store 缺失 → 只扫 lifecycle/resources 目录的未完成
-// project operation，无已知项目清单（known 恒空）。
+// 先列全部项目（含隐藏）生成 {project_id, operation}，再补 lifecycle/resources
+// 中未知且未 completed 的项目操作。
 func (s *AgentServer) projectLifecycleInventory() (map[string]any, bool, *lifecycle.LifecycleError, error) {
 	projects := make([]map[string]any, 0)
+	known := make(map[string]bool)
+	for _, project := range swarmsession.ListProjects(true, true) {
+		var operation any
+		if op, ok := lifecycle.State("project", project.ProjectID)["operation"].(map[string]any); ok {
+			operation = op
+		}
+		projects = append(projects, map[string]any{
+			"project_id": project.ProjectID,
+			"operation":  operation,
+		})
+		known[project.ProjectID] = true
+	}
 	directory := filepath.Join(lifecycle.GetAgentRootDir(), "lifecycle", "resources")
 	paths, _ := filepath.Glob(filepath.Join(directory, "project_*.json"))
 	for _, path := range paths {
 		value, err := lifecycle.ReadJSON(path)
 		if err != nil {
-			continue
+			return nil, true, lifecycle.AsLifecycleError(err), err
 		}
 		operation, _ := value["operation"].(map[string]any)
 		if operation == nil {
 			continue
 		}
 		projectID, _ := operation["resource_id"].(string)
-		if projectID == "" {
+		if projectID == "" || known[projectID] {
 			continue
 		}
 		if status, _ := operation["status"].(string); status == lifecycle.OperationStatusCompleted {
@@ -241,21 +254,29 @@ func (s *AgentServer) projectLifecycleInventory() (map[string]any, bool, *lifecy
 }
 
 // projectLifecycleSnapshot project.lifecycle 默认分支（Python :6153-6196）。
-// D-16 退化：project 恒 nil → exists=false、hidden=false；
-// running_sessions 兼容垫片（旧 gateway 预检用）恒 has_running_sessions=false。
+// exists/hidden 读真实项目清单；running_sessions 兼容旧 Gateway 预检。
 func (s *AgentServer) projectLifecycleSnapshot(params map[string]any) (map[string]any, bool, *lifecycle.LifecycleError, error) {
 	projectID, err := lifecycle.ValidateID(lifecycleStringOf(params, "project_id"))
 	if err != nil {
 		return nil, true, lifecycle.AsLifecycleError(err), err
 	}
 	value := lifecycle.State("project", projectID)
+	project := swarmsession.GetProjectByID(projectID, true)
 	payload := lifecycle.Projection("project", projectID, "", value, nil, nil)
-	payload["exists"] = false
-	payload["hidden"] = false
-	operation, _ := value["operation"].(map[string]any)
+	payload["exists"] = project != nil
+	payload["hidden"] = project != nil && project.Hidden
+	var operation any
+	if op, ok := value["operation"].(map[string]any); ok {
+		operation = op
+	}
 	payload["operation"] = operation
 	if lifecycleBoolOf(params, "running_sessions") {
-		payload["has_running_sessions"] = false
+		if project == nil || project.Hidden {
+			payload["has_running_sessions"] = false
+		} else {
+			_, busy := projectConversationState(projectID, s.agentRuntime, true)
+			payload["has_running_sessions"] = len(busy) > 0
+		}
 	}
 	return payload, true, nil, nil
 }
