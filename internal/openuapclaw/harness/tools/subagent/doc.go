@@ -7,8 +7,10 @@
 // 文件目录：
 //
 //	subagent/
+//	├── control_registry.go # Get/Release/ReleaseAllSubagentControl 控制表注册表（父会话级）
 //	├── doc.go           # 包文档
 //	├── session_tools.go # SessionTaskRow + SessionToolkit + SessionsList/Spawn/Cancel 工具
+//	├── subagent_events.go # status_events 重导出 + TaskToolEventHook 事件钩子接口
 //	└── task_tool.go     # TaskTool 子代理委托工具 + CreateTaskTool 工厂
 //
 // 对应 Python 代码：openjiuwen/harness/tools/subagent/

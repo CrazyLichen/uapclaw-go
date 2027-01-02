@@ -60,6 +60,7 @@ import (
 	hres "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/resources"
 	hschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/schema"
 	hsecurity "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/security"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/subagent_runtime"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/task_loop"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/tools/subagent"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/tools/web_tools"
@@ -253,6 +254,88 @@ type DeepAgent struct {
 	loadRecords map[string]hres.LoadRecord
 	// loadRecordsMu 保护 loadRecords（activeAgentTemplate 复用既有字段）
 	loadRecordsMu sync.Mutex
+
+	// subagentControls 父会话级子代理控制表（session ID → SubagentControl，懒建）。
+	// Python: DeepAgent._subagent_controls（动态属性，_control_registry.py:17）
+	subagentControls map[string]*subagent_runtime.SubagentControl
+	// subagentControlsMu 保护 subagentControls（Go 并发移植加锁）
+	subagentControlsMu sync.Mutex
+	// activeSessions 活跃调用会话（session ID → 会话），供子代理控制表按会话 ID
+	// 绑定父会话的写流与持久化能力。
+	// Python: 父会话由工具 kwargs["session"] 显式传入；Go 接口只带 sessionID
+	// （偏差登记见 spec §9）。
+	activeSessions map[string]sessioninterfaces.SessionFacade
+	// activeSessionsMu 保护 activeSessions
+	activeSessionsMu sync.RWMutex
+}
+
+// GetSubagentControl 获取或懒创建父会话级子代理控制表。
+// Python: get_subagent_control(parent_agent, session)（_control_registry.py:20）
+func (d *DeepAgent) GetSubagentControl(sessionID string) *subagent_runtime.SubagentControl {
+	if d == nil {
+		return nil
+	}
+	parentSession := d.resolveSubagentParentSession(sessionID)
+	d.subagentControlsMu.Lock()
+	if d.subagentControls == nil {
+		d.subagentControls = make(map[string]*subagent_runtime.SubagentControl)
+	}
+	control := d.subagentControls[sessionID]
+	if control == nil {
+		control = subagent_runtime.NewSubagentControl(
+			d,
+			sessionID,
+			subagent_runtime.DefaultSubagentRuntimeConfig(),
+			parentSession,
+		)
+		control.Hydrate()
+		d.subagentControls[sessionID] = control
+	} else if parentSession != nil {
+		control.SetParentSession(parentSession)
+	}
+	d.subagentControlsMu.Unlock()
+	control.MergePersistedRecords()
+	return control
+}
+
+// ReleaseSubagentControl 取消父会话下全部子代理并摘除该会话控制表。
+// Python: release_subagent_control(parent_agent, parent_session_id, reason)（_control_registry.py:39）
+func (d *DeepAgent) ReleaseSubagentControl(sessionID, reason string) error {
+	if d == nil {
+		return nil
+	}
+	d.subagentControlsMu.Lock()
+	control := d.subagentControls[sessionID]
+	if control != nil {
+		delete(d.subagentControls, sessionID)
+	}
+	d.subagentControlsMu.Unlock()
+	if control != nil {
+		control.CancelAll(context.Background(), reason)
+	}
+	return nil
+}
+
+// ReleaseAllSubagentControls 取消该 agent 上全部父会话的子代理控制表。
+// Python: release_all_subagent_controls(parent_agent, reason)（_control_registry.py:55）
+func (d *DeepAgent) ReleaseAllSubagentControls(reason string) {
+	if d == nil {
+		return
+	}
+	d.subagentControlsMu.Lock()
+	sessionIDs := make([]string, 0, len(d.subagentControls))
+	for sessionID := range d.subagentControls {
+		sessionIDs = append(sessionIDs, sessionID)
+	}
+	d.subagentControlsMu.Unlock()
+	for _, sessionID := range sessionIDs {
+		if err := d.ReleaseSubagentControl(sessionID, reason); err != nil {
+			logger.Warn(logComponent).Err(err).
+				Str("session_id", sessionID).
+				Str("reason", reason).
+				Msg("release subagent control failed")
+		}
+	}
 }
 
 // LoadRecordsSnapshot 返回台账的快照副本（调用方可安全遍历）。
@@ -1325,6 +1408,9 @@ func (d *DeepAgent) Invoke(ctx context.Context, inputs map[string]any, opts ...a
 	}
 	sess = prepared
 
+	d.registerActiveSession(sess)
+	defer d.unregisterActiveSession(sess)
+
 	// 17.4b2 增强件：invocation 日志作用域（Python with self._invocation_log_context(session), deep_agent.py:3364）
 	invCtx, invFinish, invErr := d.startInvocationLogContext(ctx, sess)
 	if invErr != nil {
@@ -1421,6 +1507,8 @@ func (d *DeepAgent) Stream(ctx context.Context, inputs map[string]any, opts ...a
 	}
 	sess = prepared
 
+	d.registerActiveSession(sess)
+
 	// 17.4b2 增强件：invocation 日志作用域（Python with self._invocation_log_context(session), deep_agent.py:3449）
 	invCtx, invFinish, invErr := d.startInvocationLogContext(ctx, sess)
 	if invErr != nil {
@@ -1445,6 +1533,7 @@ func (d *DeepAgent) Stream(ctx context.Context, inputs map[string]any, opts ...a
 		}
 		defer d.invokeActive.Store(false)
 		defer close(outCh)
+		defer d.unregisterActiveSession(sess)
 
 		// Python: async with ctx.lifecycle(BEFORE_INVOKE, AFTER_INVOKE):
 		// 使用 FireLifecycle 包裹 chunk 循环，保证 AFTER_INVOKE 必定触发
@@ -5952,4 +6041,89 @@ func (d *DeepAgent) UnloadHarnessConfig(ctx context.Context, configPath string) 
 		return []string{}, nil
 	}
 	return d.UnloadExtension(ctx, *targetRecord)
+}
+
+// resolveSubagentParentSession 按会话 ID 解析活跃父会话对象。
+// Python: 父会话由工具 kwargs["session"] 显式传入 get_subagent_control（_control_registry.py:20）；
+// Go 接口方法只接收 sessionID，故按 ID 从活跃调用会话/绑定会话中解析（见 spec §9）。
+func (d *DeepAgent) resolveSubagentParentSession(sessionID string) sessioninterfaces.SessionFacade {
+	if sessionID == "" {
+		return nil
+	}
+	d.activeSessionsMu.RLock()
+	active := d.activeSessions[sessionID]
+	d.activeSessionsMu.RUnlock()
+	if !sessionFacadeIsNil(active) {
+		return active
+	}
+	if interaction := d.InteractionSession(); interaction != nil && interaction.GetSessionID() == sessionID {
+		return interaction
+	}
+	if loopSess := d.LoopSession(); loopSess != nil && loopSess.GetSessionID() == sessionID {
+		return loopSess
+	}
+	return nil
+}
+
+// registerActiveSession 登记活跃调用会话（供子代理控制表绑定父会话）。
+// Python: 无对应物（父会话经 kwargs["session"] 传递，Go 以会话表承载）。
+func (d *DeepAgent) registerActiveSession(sess sessioninterfaces.SessionFacade) {
+	if sessionFacadeIsNil(sess) {
+		return
+	}
+	sessionID := sess.GetSessionID()
+	if sessionID == "" {
+		return
+	}
+	d.activeSessionsMu.Lock()
+	if d.activeSessions == nil {
+		d.activeSessions = make(map[string]sessioninterfaces.SessionFacade)
+	}
+	d.activeSessions[sessionID] = sess
+	d.activeSessionsMu.Unlock()
+}
+
+// unregisterActiveSession 注销活跃调用会话（仅移除同一引用，避免并发覆盖）。
+// Python: 无对应物（同 registerActiveSession）。
+func (d *DeepAgent) unregisterActiveSession(sess sessioninterfaces.SessionFacade) {
+	if sessionFacadeIsNil(sess) {
+		return
+	}
+	sessionID := sess.GetSessionID()
+	if sessionID == "" {
+		return
+	}
+	d.activeSessionsMu.Lock()
+	if current, ok := d.activeSessions[sessionID]; ok && sameSessionFacade(current, sess) {
+		delete(d.activeSessions, sessionID)
+	}
+	d.activeSessionsMu.Unlock()
+}
+
+// sessionFacadeIsNil 判断 SessionFacade 是否为 nil（含 typed nil）。
+func sessionFacadeIsNil(sess sessioninterfaces.SessionFacade) bool {
+	if sess == nil {
+		return true
+	}
+	value := reflect.ValueOf(sess)
+	switch value.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Ptr, reflect.Slice:
+		return value.IsNil()
+	default:
+		return false
+	}
+}
+
+// sameSessionFacade 判断两个 SessionFacade 是否指向同一会话对象。
+func sameSessionFacade(a, b sessioninterfaces.SessionFacade) bool {
+	aNil := sessionFacadeIsNil(a)
+	bNil := sessionFacadeIsNil(b)
+	if aNil || bNil {
+		return aNil && bNil
+	}
+	aType := reflect.TypeOf(a)
+	if aType != reflect.TypeOf(b) || !aType.Comparable() {
+		return false
+	}
+	return a == b
 }

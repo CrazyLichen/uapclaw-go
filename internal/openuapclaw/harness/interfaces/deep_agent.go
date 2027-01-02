@@ -13,6 +13,7 @@ import (
 	saprompt "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/prompts"
 	agentschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/schema"
 	hschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/schema"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/subagent_runtime"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -142,6 +143,16 @@ type DeepAgentInterface interface {
 	// CancelRound 取消当前活跃轮
 	// Python: DeepAgent.cancel_round
 	CancelRound(ctx context.Context, reason string) (bool, error)
+	// ── 持久化子代理控制表（25.8a）──
+	// GetSubagentControl 获取或懒创建指定父会话的子代理控制表。
+	// Python: DeepAgent._subagent_controls 字典 + tools/subagent/_control_registry.get_subagent_control
+	GetSubagentControl(sessionID string) *subagent_runtime.SubagentControl
+	// ReleaseSubagentControl 取消父会话下全部子代理并从控制表摘除该会话。
+	// Python: tools/subagent/_control_registry.release_subagent_control
+	ReleaseSubagentControl(sessionID, reason string) error
+	// ReleaseAllSubagentControls 取消该 agent 全部父会话的子代理控制表。
+	// Python: tools/subagent/_control_registry.release_all_subagent_controls
+	ReleaseAllSubagentControls(reason string)
 }
 
 // UnimplementedDeepAgentInteraction DeepAgentInterface 交互方法的空实现，供测试替身嵌入。
@@ -200,6 +211,17 @@ func (UnimplementedDeepAgentInteraction) SendInput(context.Context, hschema.Send
 func (UnimplementedDeepAgentInteraction) CancelRound(context.Context, string) (bool, error) {
 	return false, nil
 }
+
+// GetSubagentControl 空实现：替身无控制表，恒返回 nil。
+func (UnimplementedDeepAgentInteraction) GetSubagentControl(string) *subagent_runtime.SubagentControl {
+	return nil
+}
+
+// ReleaseSubagentControl 空实现
+func (UnimplementedDeepAgentInteraction) ReleaseSubagentControl(string, string) error { return nil }
+
+// ReleaseAllSubagentControls 空实现
+func (UnimplementedDeepAgentInteraction) ReleaseAllSubagentControls(string) {}
 
 // LoopCoordinatorInterface 循环协调器接口（最小集）。
 // 仅包含 DeepAgentInterface 消费者实际调用的方法。
