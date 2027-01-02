@@ -10,6 +10,7 @@ import (
 
 	hookscfg "github.com/uapclaw/uapclaw-go/internal/common/hooks"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/gateway/channel_manager/web"
 	hooksgw "github.com/uapclaw/uapclaw-go/internal/swarm/gateway/hooks"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/gateway/routing"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
@@ -157,9 +158,9 @@ type MessageHandler struct {
 	// 等价 singleflight：并发同 key 只发起一次 RPC，其余等待后重查缓存。
 	acpSessionAliasInflight map[string]chan struct{}
 
-	// webEventSink 会话定向事件下发面（27.3 回填；由 NewAppGatewayServer 注入 *web.WebChannel）。
+	// webChannel Web 频道（27.3 回填；由 NewAppGatewayServer 注入 *web.WebChannel）。
 	// 对齐 Python message_handler.py _resolve_web_channel()。
-	webEventSink WebEventSink
+	webChannel *web.WebChannel
 }
 
 // CronControllerAPI handleCronPushPayload 所需的 CronController 接口。
@@ -381,6 +382,12 @@ func (mh *MessageHandler) StopForwarding() error {
 // 对齐 Python: set_cron_controller (message_handler.py L1674-1675)。
 func (mh *MessageHandler) SetCronController(cc CronControllerAPI) {
 	mh.cronController = cc
+}
+
+// SetWebChannel 注入 Web 频道（会话定向事件下发消费面）。
+// 对齐 Python message_handler.py _resolve_web_channel()。
+func (mh *MessageHandler) SetWebChannel(webChannel *web.WebChannel) {
+	mh.webChannel = webChannel
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
