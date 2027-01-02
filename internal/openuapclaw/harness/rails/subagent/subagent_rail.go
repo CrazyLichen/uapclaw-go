@@ -409,7 +409,7 @@ func (r *SubagentRail) BeforeModelCall(ctx context.Context, cbc *agentinterfaces
 	if !r.enableAsyncSubagent {
 		// 同步模式：注入 task_tool prompt section
 		// Python: section = build_task_section(language=self.system_prompt_builder.language)
-		section := hsections.BuildTaskToolSection(r.promptBuilder.Language())
+		section := hsections.BuildTaskSection(r.promptBuilder.Language(), "")
 		r.promptBuilder.RemoveSection(hsections.SectionTaskTool)
 		r.promptBuilder.AddSection(section)
 		return nil

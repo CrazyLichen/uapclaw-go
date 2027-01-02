@@ -5,6 +5,8 @@ import saprompt "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_
 // ──────────────────────────── 常量 ────────────────────────────
 
 const (
+	// sessionSystemPromptCN 会话工具系统提示（中文，逐字节对齐 Python）
+	// Python: SESSION_SYSTEM_PROMPT_CN (sections/session_tools.py:19)
 	sessionSystemPromptCN = `## 会话工具sessions_spawn 用于创建临时子代理，独立完成复杂任务
 说明:
     - 部分会话或代码类工具返回中若含 status 为 pending（或等价字段），表示请求已受理，任务正在后台执行，并非失败。
@@ -25,6 +27,8 @@ const (
     - 仅当用户明确要求重试、变更参数或取消时，再发起新的 function_call
 `
 
+	// sessionSystemPromptEN 会话工具系统提示（英文，逐字节对齐 Python）
+	// Python: SESSION_SYSTEM_PROMPT_EN (sections/session_tools.py:44)
 	sessionSystemPromptEN = `## Session tools sessions_spawn is used to create temporary subagents
 that handle isolated tasks.
 
@@ -51,18 +55,22 @@ and ask them to wait for subsequent system notifications or the next round of in
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 
-// BuildSessionToolsSection 构建会话工具提示节（历史检索工具的用法）。
-func BuildSessionToolsSection(lang string) saprompt.PromptSection {
-	var content string
-	if lang == "en" {
-		content = sessionSystemPromptEN
-	} else {
-		content = sessionSystemPromptCN
+// BuildSessionToolsSystemPrompt 返回会话工具系统提示（语言未命中回退中文）。
+// Python: build_session_tools_system_prompt (sections/session_tools.py:73)
+func BuildSessionToolsSystemPrompt(language string) string {
+	if language == "en" {
+		return sessionSystemPromptEN
 	}
+	return sessionSystemPromptCN
+}
 
+// BuildSessionToolsSection 构建会话工具提示节（priority=82；上游无 extension 参数）。
+// Python: build_session_tools_section (sections/session_tools.py:87)
+func BuildSessionToolsSection(language string) saprompt.PromptSection {
+	content := BuildSessionToolsSystemPrompt(language)
 	return saprompt.PromptSection{
 		Name:     SectionSessionTools,
-		Content:  map[string]string{lang: content},
-		Priority: 85,
+		Content:  map[string]string{language: content},
+		Priority: 82,
 	}
 }

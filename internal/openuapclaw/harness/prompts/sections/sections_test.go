@@ -350,8 +350,8 @@ func TestBuildSessionToolsSection_基本验证(t *testing.T) {
 		if s.Name != SectionSessionTools {
 			t.Errorf("lang=%s: Name = %q, want %q", lang, s.Name, SectionSessionTools)
 		}
-		if s.Priority != 85 {
-			t.Errorf("lang=%s: Priority = %d, want 85", lang, s.Priority)
+		if s.Priority != 82 {
+			t.Errorf("lang=%s: Priority = %d, want 82", lang, s.Priority)
 		}
 		if s.Content[lang] == "" {
 			t.Errorf("lang=%s: Content 不应为空", lang)
@@ -385,15 +385,15 @@ func TestBuildPlanModeSection_替换占位符(t *testing.T) {
 	}
 }
 
-// TestBuildTaskToolSection_基本验证 测试任务工具节
-func TestBuildTaskToolSection_基本验证(t *testing.T) {
+// TestBuildTaskSection_基本验证 测试任务工具节
+func TestBuildTaskSection_基本验证(t *testing.T) {
 	for _, lang := range []string{"cn", "en"} {
-		s := BuildTaskToolSection(lang)
+		s := BuildTaskSection(lang, "")
 		if s.Name != SectionTaskTool {
 			t.Errorf("lang=%s: Name = %q, want %q", lang, s.Name, SectionTaskTool)
 		}
-		if s.Priority != 85 {
-			t.Errorf("lang=%s: Priority = %d, want 85", lang, s.Priority)
+		if s.Priority != 80 {
+			t.Errorf("lang=%s: Priority = %d, want 80", lang, s.Priority)
 		}
 		if s.Content[lang] == "" {
 			t.Errorf("lang=%s: Content 不应为空", lang)
