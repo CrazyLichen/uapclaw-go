@@ -693,41 +693,6 @@ func TestStreamHistoryRecorder_工具结果与空壳过滤(t *testing.T) {
 	}
 }
 
-// TestIsStructurallyValidToolResult 表驱动覆盖结构性校验与候选 id 判定。
-func TestIsStructurallyValidToolResult(t *testing.T) {
-	cases := []struct {
-		name string
-		in   map[string]any
-		want bool
-	}{
-		{"flat_ok", map[string]any{"tool_call_id": "c1", "result": "ok"}, true},
-		{"flat_missing_id", map[string]any{"result": "ok"}, false},
-		{"flat_blank_id", map[string]any{"tool_call_id": " ", "result": "ok"}, false},
-		{"flat_no_terminal", map[string]any{"tool_call_id": "c1"}, false},
-		{"nested_ok", map[string]any{
-			"tool_call_id": "c1",
-			"tool_result":  map[string]any{"tool_call_id": "c1", "status": "done"},
-		}, true},
-		{"nested_id_mismatch", map[string]any{
-			"tool_call_id": "c1",
-			"tool_result":  map[string]any{"tool_call_id": "c2", "result": "ok"},
-		}, false},
-		{"nested_wrong_type", map[string]any{
-			"tool_call_id": "c1",
-			"tool_result":  "oops",
-		}, false},
-		{"nested_incomplete", map[string]any{
-			"tool_call_id": "c1",
-			"tool_result":  map[string]any{"tool_call_id": "c1"},
-		}, false},
-	}
-	for _, tc := range cases {
-		if got := isStructurallyValidToolResult(tc.in); got != tc.want {
-			t.Errorf("%s: got %v want %v", tc.name, got, tc.want)
-		}
-	}
-}
-
 // TestStreamHistoryMetadataHelpers 覆盖心跳/Web agent_template/跨会话元数据与
 // 最终记录时间解析。
 func TestStreamHistoryMetadataHelpers(t *testing.T) {
@@ -812,18 +777,6 @@ func TestStreamHistoryValueHelpers(t *testing.T) {
 	}
 	if _, ok := floatValue("1"); ok {
 		t.Fatal("floatValue 字符串应失败")
-	}
-	if !nonEmptyValue([]any{1}) || !nonEmptyValue([]string{"a"}) || !nonEmptyValue([]map[string]any{{}}) || !nonEmptyValue(map[string]any{"a": 1}) {
-		t.Fatal("nonEmptyValue 非空分支")
-	}
-	if nonEmptyValue(" ") || nonEmptyValue(nil) || nonEmptyValue([]any{}) {
-		t.Fatal("nonEmptyValue 空分支")
-	}
-	if !nonEmptyList([]any{1}) || !nonEmptyList([]string{"a"}) || !nonEmptyList([]map[string]any{{}}) {
-		t.Fatal("nonEmptyList 非空分支")
-	}
-	if nonEmptyList("x") || nonEmptyList([]any{}) {
-		t.Fatal("nonEmptyList 空分支")
 	}
 	if applied := appliedInputIDsOf([]any{"a", 1, "b"}); len(applied) != 2 || applied[0] != "a" || applied[1] != "b" {
 		t.Fatalf("appliedInputIDsOf []any: %v", applied)

@@ -25,6 +25,8 @@ import (
 type historyWriteItem struct {
 	// sessionID 会话标识
 	sessionID string
+	// subagentID 子代理标识（非空时写入父会话 subagents/<id>/ 分桶）
+	subagentID string
 	// record 待写入记录
 	record map[string]any
 	// flushDone 哨兵项专用：FlushHistoryQueue 发送后 worker 确认的通道
@@ -49,6 +51,9 @@ const (
 	teamHistoryReadMaxRetries = 5
 	// flushDrainTimeoutSeconds 重置 worker 后等待残留写入收尾的上限（秒）
 	flushDrainTimeoutSeconds = 1.0
+	// crossSessionMessageOrigin 跨会话消息来源标记（message_origin）
+	// Python: gateway/common/session_message.py SESSION_MESSAGE_ORIGIN
+	crossSessionMessageOrigin = "cross_session_agent"
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
@@ -80,6 +85,10 @@ var sessionRequestTerminalStatuses = map[string]bool{
 	"success": true, "error": true, "cancelled": true,
 	"failed": true, "waiting_user": true, "unknown": true,
 }
+
+// toolResultTerminalFields tool_result 终态字段集合。
+// Python: session_history.py _TOOL_RESULT_TERMINAL_FIELDS
+var toolResultTerminalFields = []string{"result", "error", "status", "success", "is_error"}
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 // FlushHistoryQueue 等待 history 异步写入队列刷盘。
@@ -201,88 +210,131 @@ func EnqueueHistoryRequestCompletion(sessionID, requestID, terminalStatus string
 func AppendHistoryRecord(sessionID, requestID, channelID, role, content string,
 	timestamp float64, eventType string, extra map[string]any,
 	channelMetadata map[string]any, mode string) {
-	// 规范化
-	sid := NormalizeSessionID(sessionID)
-	rid := requestID
-	cid := channelID
-	roleNorm := "assistant"
-	if role != "assistant" {
-		roleNorm = "user"
-	}
-	contentText := content
+	appendHistoryRecordInternal(sessionID, "", requestID, channelID, role, content,
+		timestamp, eventType, extra, channelMetadata, mode)
+}
 
-	// 构建记录项
-	item := map[string]any{
-		"id":         rid + ":" + roleNorm,
-		"role":       roleNorm,
-		"request_id": rid,
-		"channel_id": cid,
-		"timestamp":  timestamp,
-		"content":    contentText,
-	}
+// AppendSubagentHistoryRecord 向父会话下的子代理历史分桶追加一条记录。
+// Python: append_history_record(..., subagent_id=subagent_id)
+func AppendSubagentHistoryRecord(sessionID, subagentID, requestID, channelID, role, content string,
+	timestamp float64, eventType string, extra map[string]any, mode string) {
+	appendHistoryRecordInternal(sessionID, subagentID, requestID, channelID, role, content,
+		timestamp, eventType, extra, nil, mode)
+}
 
-	// event_type：仅在 assistant 且非空时写入
-	if roleNorm == "assistant" && eventType != "" {
-		item["event_type"] = eventType
+// ListSessionSubagentIDs 返回父会话目录下可发现的子代理标识列表。
+// Python: session_history.py:400 list_session_subagent_ids
+func ListSessionSubagentIDs(sessionID string) []string {
+	parentDir, _, err := common.ResolveSessionDir(strings.TrimSpace(sessionID), GetSessionsDir())
+	if err != nil || parentDir == "" {
+		return nil
 	}
+	root := filepath.Join(parentDir, "subagents")
+	info, statErr := os.Stat(root)
+	if statErr != nil || !info.IsDir() {
+		return nil
+	}
+	children, readErr := os.ReadDir(root)
+	if readErr != nil {
+		return nil
+	}
+	discovered := make([]string, 0)
+	seen := make(map[string]bool)
+	for _, child := range children {
+		if !child.IsDir() || strings.HasPrefix(child.Name(), ".") {
+			continue
+		}
+		subDir := filepath.Join(root, child.Name())
+		sid := peekSubagentIDFromHistoryDir(subDir)
+		if sid == "" && common.IsValidSessionID(child.Name()) {
+			sid = child.Name()
+		}
+		if sid == "" || seen[sid] {
+			continue
+		}
+		seen[sid] = true
+		discovered = append(discovered, sid)
+	}
+	return discovered
+}
 
-	// extra 字段使用 SerializeValue 递归序列化后展开到顶层
-	serializedExtra := SerializeValue(extra)
-	if m, ok := serializedExtra.(map[string]any); ok && len(m) > 0 {
-		for k, v := range m {
-			item[k] = v
+// HasPersistableAssistantPayload 过滤空 assistant 壳记录。
+// Python: session_history.py _has_persistable_assistant_payload
+func HasPersistableAssistantPayload(content, eventType string, extra map[string]any) bool {
+	trimmed := strings.TrimSpace(content)
+	if trimmed == "HEALTH_CHECK_OK" || trimmed == "HEARTBEAT_OK" {
+		return false
+	}
+	et := strings.TrimSpace(eventType)
+	payload := extra
+	if payload == nil {
+		payload = map[string]any{}
+	}
+	if et == "chat.tool_result" {
+		return isStructurallyValidToolResult(payload)
+	}
+	if trimmed != "" {
+		return true
+	}
+	if s, _ := payload["reasoning_content"].(string); strings.TrimSpace(s) != "" {
+		return true
+	}
+	if et == "context.usage" {
+		_, hasWindow := payload["context_window"].(map[string]any)
+		_, hasParts := payload["parts"].(map[string]any)
+		return hasWindow && hasParts
+	}
+	if et == "chat.usage_summary" {
+		if usage, ok := payload["usage"].(map[string]any); ok {
+			return len(usage) > 0
 		}
 	}
-
-	// mode：非空时写入
-	if mode != "" {
-		item["mode"] = mode
+	if et == "chat.file" && nonEmptyValue(payload["files"]) {
+		return true
 	}
-
-	// 取队列快照（启动 worker 后取，重置期间为空不会 panic）
-	queue := historyWorkerQueue()
-
-	// 尝试入队
-	select {
-	case queue <- historyWriteItem{sessionID: sid, record: item}:
-	default:
-		// 队列满时退化为同步写，避免丢失记录
-		writeHistoryItem(sid, item)
+	if et == "chat.tool_call" && (nonEmptyValue(payload["tool_call"]) || nonEmptyValue(payload["tool_calls"])) {
+		return true
 	}
-
-	// Python: append_history_record 内部的元数据联动（第 176-200 行）
-	// 同步调用，对齐 Python 行为。联动失败仅 log.Warn，不影响主流程
-	func() {
-		defer func() {
-			if r := recover(); r != nil {
-				logger.Warn(logComponent).Any("recover", r).Msg("session metadata linkage panic recovered")
+	if nonEmptyValue(payload["error"]) || nonEmptyValue(payload["files"]) {
+		return true
+	}
+	if nonEmptyValue(payload["tool_call"]) || nonEmptyValue(payload["tool_calls"]) {
+		return true
+	}
+	if et == "chat.subagent_activity" {
+		if _, ok := payload["subagent_activity"].(map[string]any); ok {
+			return true
+		}
+	}
+	if et == "chat.subtask_update" {
+		for _, key := range []string{"subagent_id", "subagentId", "description"} {
+			if s, _ := payload[key].(string); strings.TrimSpace(s) != "" {
+				return true
 			}
-		}()
-		userContent := contentText
-		if roleNorm != "user" {
-			userContent = ""
 		}
-		// ChannelID/Mode 仅在非空时覆盖：runner assistant 事件落史可能缺
-		// channel_id（空串）——无条件覆盖会把分流同步/普通链路已首次锁定的
-		// channel_id/mode 抹回空串，导致会话被侧栏 project.get_sessions 的
-		// channel_id!="web" 硬过滤排除（任务列表看不到诊断会话）。
-		linkage := SessionMetadataUpdate{
-			SessionID:             sid,
-			IncrementMessageCount: true,
-			UserContent:           PtrStr(userContent),
-			ChannelMetadata:       channelMetadata,
+		return false
+	}
+	if et == "chat.ask_user_question" {
+		return nonEmptyList(payload["questions"])
+	}
+	if et == "chat.ask_user_answer" {
+		return nonEmptyList(payload["answers"])
+	}
+	if et == "chat.llm_call_start" {
+		if s, _ := payload["prompt"].(string); strings.TrimSpace(s) != "" {
+			return true
 		}
-		if cid != "" {
-			linkage.ChannelID = PtrStr(cid)
-		}
-		if mode != "" {
-			linkage.Mode = PtrStr(mode)
-		}
-		UpdateSessionMetadata(linkage)
-		if roleNorm == "user" {
-			SetSessionDeliveryContext(sid, PtrStr(cid), PtrStr(rid), channelMetadata)
-		}
-	}()
+	}
+	if et == "chat.usage_metadata" {
+		return nonEmptyValue(payload["metadata"])
+	}
+	if et == "chat.llm_call_end" {
+		return true
+	}
+	if strings.HasPrefix(et, "chat.") || et == "" || et == "chat.final" {
+		return false
+	}
+	return len(payload) > 0
 }
 
 // AppendCompactHistoryRecords 写入 context compact 的 boundary + summary 记录。
@@ -601,6 +653,273 @@ func ReadTeamHistoryRecords(sessionID string) ([]map[string]any, error) {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+
+// appendHistoryRecordInternal 追加一条历史记录（根会话或子代理分桶共用路径）。
+// Python: session_history.py:1470 append_history_record
+func appendHistoryRecordInternal(sessionID, subagentID, requestID, channelID, role, content string,
+	timestamp float64, eventType string, extra map[string]any,
+	channelMetadata map[string]any, mode string) {
+	// 规范化（Python: sid = (session_id or "default").strip() or "default"）
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		sid = "default"
+	}
+	if isEphemeralHeartbeatSession(sid) {
+		logger.Debug(logComponent).
+			Str("session_id", sid).
+			Str("event_type", eventType).
+			Msg("skip heartbeat session history")
+		return
+	}
+	subID := strings.TrimSpace(subagentID)
+	rid := strings.TrimSpace(requestID)
+	cid := strings.TrimSpace(channelID)
+	roleNorm := "assistant"
+	if role != "assistant" {
+		roleNorm = "user"
+	}
+	contentText := content
+	// 子代理分桶路径按上游 append_history_record 规则过滤空壳 assistant 记录；
+	// 父会话既有路径保持历史行为（调用方 runtime stream recorder 已做同款过滤，
+	// 既有回归用例依赖未过滤写入，见 plan Task 18「既有回归保持」）。
+	if roleNorm == "assistant" && subID != "" && !HasPersistableAssistantPayload(contentText, eventType, extra) {
+		logger.Debug(logComponent).
+			Str("session_id", sid).
+			Str("event_type", eventType).
+			Msg("skip empty assistant history")
+		return
+	}
+
+	// 构建记录项（字段顺序对齐 Python item 构造）
+	item := map[string]any{
+		"id":         rid + ":" + roleNorm,
+		"role":       roleNorm,
+		"request_id": rid,
+		"channel_id": cid,
+		"timestamp":  timestamp,
+		"content":    contentText,
+	}
+	if subID != "" {
+		item["subagent_id"] = subID
+	}
+	if eventType != "" && (roleNorm == "assistant" || strings.HasPrefix(eventType, "design.")) {
+		item["event_type"] = eventType
+	}
+	serializedExtra := SerializeValue(extra)
+	if m, ok := serializedExtra.(map[string]any); ok && len(m) > 0 {
+		for k, v := range m {
+			item[k] = v
+		}
+	}
+	if mode != "" {
+		item["mode"] = mode
+	}
+
+	isCrossSessionUser := roleNorm == "user" && extra != nil &&
+		fmt.Sprint(extra["message_origin"]) == crossSessionMessageOrigin
+
+	// 取队列快照（启动 worker 后取，重置期间为空不会 panic）
+	queue := historyWorkerQueue()
+	select {
+	case queue <- historyWriteItem{sessionID: sid, subagentID: subID, record: item}:
+	default:
+		// 队列满时退化为同步写，避免丢失记录
+		writeHistoryItem(sid, subID, item)
+	}
+
+	// Python: append_history_record 内部的元数据联动（第 176-200 行）
+	// 同步调用，对齐 Python 行为。联动失败仅 log.Warn，不影响主流程
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				logger.Warn(logComponent).Any("recover", r).Msg("session metadata linkage panic recovered")
+			}
+		}()
+		userContent := contentText
+		if roleNorm != "user" || isCrossSessionUser {
+			userContent = ""
+		}
+		// ChannelID/Mode 仅在非空时覆盖：runner assistant 事件落史可能缺
+		// channel_id（空串）——无条件覆盖会把分流同步/普通链路已首次锁定的
+		// channel_id/mode 抹回空串，导致会话被侧栏 project.get_sessions 的
+		// channel_id!="web" 硬过滤排除（任务列表看不到诊断会话）。
+		linkage := SessionMetadataUpdate{
+			SessionID:             sid,
+			IncrementMessageCount: true,
+			UserContent:           PtrStr(userContent),
+			ChannelMetadata:       channelMetadata,
+		}
+		if cid != "" {
+			linkage.ChannelID = PtrStr(cid)
+		}
+		// 子代理记录自带历史 mode，但属于父产品会话，不得用内部 "subagent"
+		// 覆盖父会话路由 mode（Python: mode=None if subagent_id else mode）。
+		if subID == "" && mode != "" {
+			linkage.Mode = PtrStr(mode)
+		}
+		if roleNorm == "user" && !isCrossSessionUser {
+			lastUser := timestamp
+			linkage.LastUserMessageAt = &lastUser
+		}
+		UpdateSessionMetadata(linkage)
+		// 子代理内部 channel 不是外部回传路由，不得覆盖父会话 delivery context。
+		if roleNorm == "user" && subID == "" && !isCrossSessionUser {
+			SetSessionDeliveryContext(sid, PtrStr(cid), PtrStr(rid), channelMetadata)
+		}
+	}()
+}
+
+// isEphemeralHeartbeatSession 判断是否为一发探活/心跳会话（不落历史）。
+// Python: session_history.py:439 _is_ephemeral_heartbeat_session
+func isEphemeralHeartbeatSession(sessionID string) bool {
+	return strings.HasPrefix(sessionID, "health_check_") || strings.HasPrefix(sessionID, "heartbeat_")
+}
+
+// peekSubagentIDFromHistoryDir 从子代理历史桶尽力读取 subagent_id。
+// Python: session_history.py:372 _peek_subagent_id_from_history_dir
+func peekSubagentIDFromHistoryDir(subDir string) string {
+	jsonlPath := filepath.Join(subDir, jsonlHistoryFileName)
+	legacyPath := filepath.Join(subDir, "history.json")
+	for _, path := range []string{jsonlPath, legacyPath} {
+		info, err := os.Stat(path)
+		if err != nil || info.IsDir() {
+			continue
+		}
+		var records []map[string]any
+		if strings.HasSuffix(strings.ToLower(path), ".jsonl") {
+			records, _ = readHistoryJSONLFile(path)
+		} else {
+			records, _ = readHistoryFileCompat(path)
+		}
+		for _, record := range records {
+			if sid := strings.TrimSpace(stringField(record["subagent_id"])); sid != "" {
+				return sid
+			}
+			if nested, ok := record["subagent_activity"].(map[string]any); ok {
+				if sid := strings.TrimSpace(stringField(nested["subagent_id"])); sid != "" {
+					return sid
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// stringField 把任意值按字符串读取（缺失/nil 返回空串）。
+func stringField(v any) string {
+	if v == nil {
+		return ""
+	}
+	if s, ok := v.(string); ok {
+		return s
+	}
+	return fmt.Sprint(v)
+}
+
+// isStructurallyValidToolResult 校验 tool_result 结构与终态字段。
+// Python: session_history.py _is_structurally_valid_tool_result
+func isStructurallyValidToolResult(payload map[string]any) bool {
+	nestedRaw, hasNested := payload["tool_result"]
+	nested, nestedIsMap := nestedRaw.(map[string]any)
+	if hasNested && !nestedIsMap {
+		return false
+	}
+	flatID, flatValid := candidateToolCallID(payload)
+	nestedPayload := map[string]any{}
+	if nestedIsMap {
+		nestedPayload = nested
+	}
+	nestedID, nestedValid := candidateToolCallID(nestedPayload)
+	if !flatValid || !nestedValid {
+		return false
+	}
+	if flatID != "" && nestedID != "" && flatID != nestedID {
+		return false
+	}
+	isComplete := func(candidate map[string]any, toolCallID string) bool {
+		if toolCallID == "" {
+			return false
+		}
+		for _, field := range toolResultTerminalFields {
+			if _, ok := candidate[field]; ok {
+				return true
+			}
+		}
+		return false
+	}
+	if hasNested {
+		return isComplete(nestedPayload, nestedID)
+	}
+	return isComplete(payload, flatID)
+}
+
+// candidateToolCallID 读取候选 tool_call_id（缺失合法，非法/空串不合法）。
+func candidateToolCallID(candidate map[string]any) (string, bool) {
+	raw, exists := candidate["tool_call_id"]
+	if !exists {
+		return "", true
+	}
+	s, ok := raw.(string)
+	if !ok || strings.TrimSpace(s) == "" {
+		return "", false
+	}
+	return strings.TrimSpace(s), true
+}
+
+// nonEmptyValue 判断值是否非空（nil/空串/false/空集合为假）。
+func nonEmptyValue(v any) bool {
+	switch val := v.(type) {
+	case nil:
+		return false
+	case string:
+		return strings.TrimSpace(val) != ""
+	case []any:
+		return len(val) > 0
+	case []string:
+		return len(val) > 0
+	case []map[string]any:
+		return len(val) > 0
+	case map[string]any:
+		return len(val) > 0
+	default:
+		return truthyAny(v)
+	}
+}
+
+// nonEmptyList 判断是否为非空列表（[]any/[]string/[]map）。
+func nonEmptyList(v any) bool {
+	switch val := v.(type) {
+	case []any:
+		return len(val) > 0
+	case []string:
+		return len(val) > 0
+	case []map[string]any:
+		return len(val) > 0
+	default:
+		return false
+	}
+}
+
+// truthyAny 解释任意值为真假（对齐 Python bool() 常见分支）。
+func truthyAny(v any) bool {
+	switch val := v.(type) {
+	case nil:
+		return false
+	case bool:
+		return val
+	case string:
+		return val != ""
+	case float64:
+		return val != 0
+	case int:
+		return val != 0
+	case int64:
+		return val != 0
+	default:
+		return true
+	}
+}
+
 // historyWorkerQueue 启动（如尚未启动）并返回当前写入队列。
 func historyWorkerQueue() chan historyWriteItem {
 	ensureHistoryWorker()
@@ -636,7 +955,7 @@ func historyWorker(queue chan historyWriteItem) {
 			}
 			continue
 		}
-		writeHistoryItem(item.sessionID, item.record)
+		writeHistoryItem(item.sessionID, item.subagentID, item.record)
 		// 10.7.2: 单条落盘回执（fork 推送前等待完成行写盘）
 		if item.writeDone != nil {
 			close(item.writeDone)
@@ -645,18 +964,80 @@ func historyWorker(queue chan historyWriteItem) {
 }
 
 // writeHistoryItem 同步写入单条记录（持文件锁）。
-func writeHistoryItem(sessionID string, record map[string]any) {
-	fpath := historyFilePath(sessionID)
-
+// Python: session_history.py _write_item
+func writeHistoryItem(sessionID, subagentID string, record map[string]any) {
 	historyFileMu.Lock()
 	defer historyFileMu.Unlock()
 
+	if strings.TrimSpace(subagentID) != "" {
+		writeSubagentHistoryItem(sessionID, subagentID, record)
+		return
+	}
+
+	fpath := historyFilePath(sessionID)
 	records, _ := readHistoryFile(fpath)
 	records = append(records, record)
 
 	if err := writeHistoryFile(fpath, records); err != nil {
 		logger.Error(logComponent).Err(err).Str("session_id", sessionID).Msg("history  write failed")
 	}
+}
+
+// writeSubagentHistoryItem 写入子代理历史分桶（legacy JSON 存在则追加 JSON，否则追加 JSONL 行）。
+// Python: session_history.py _write_item 的 subagent 分支（:1249-1273）
+func writeSubagentHistoryItem(sessionID, subagentID string, record map[string]any) {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		sid = "default"
+	}
+	subID := strings.TrimSpace(subagentID)
+	sessionDir, _, err := common.ResolveSessionDir(sid, GetSessionsDir())
+	if err != nil || sessionDir == "" {
+		logger.Warn(logComponent).Err(err).Str("session_id", sid).Str("subagent_id", subID).
+			Msg("skip subagent history write: invalid session_id")
+		return
+	}
+	if err := os.MkdirAll(sessionDir, 0o755); err != nil {
+		logger.Warn(logComponent).Err(err).Str("session_id", sid).Str("subagent_id", subID).
+			Msg("skip subagent history write: create session dir failed")
+		return
+	}
+	subDir := filepath.Join(sessionDir, "subagents", SubagentHistoryDirName(subID))
+	legacyPath := filepath.Join(subDir, "history.json")
+	if info, statErr := os.Stat(legacyPath); statErr == nil && !info.IsDir() {
+		records, _ := readHistoryFileCompat(legacyPath)
+		records = append(records, record)
+		if err := writeHistoryFile(legacyPath, records); err != nil {
+			logger.Error(logComponent).Err(err).Str("session_id", sid).Str("subagent_id", subID).
+				Msg("subagent history write failed")
+		}
+		return
+	}
+	jsonlPath := filepath.Join(subDir, jsonlHistoryFileName)
+	if err := appendHistoryJSONLRecord(jsonlPath, record); err != nil {
+		logger.Error(logComponent).Err(err).Str("session_id", sid).Str("subagent_id", subID).
+			Msg("subagent history write failed")
+	}
+}
+
+// appendHistoryJSONLRecord 向 JSONL 文件追加一行记录（不转义 HTML，对齐 Python ensure_ascii=False）。
+func appendHistoryJSONLRecord(path string, record map[string]any) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	line, err := utils.MarshalNoEscape(record)
+	if err != nil {
+		return err
+	}
+	fh, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = fh.Close() }()
+	if _, err := fh.Write(append(line, '\n')); err != nil {
+		return err
+	}
+	return nil
 }
 
 // historyFilePath 返回 history.json 的完整路径。

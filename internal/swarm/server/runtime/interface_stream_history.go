@@ -109,10 +109,6 @@ var crossSessionHistoryFields = []string{
 	"parent_message_id", "hop_count", "language",
 }
 
-// toolResultTerminalFields tool_result 终态字段集合。
-// Python: session_history.py _TOOL_RESULT_TERMINAL_FIELDS
-var toolResultTerminalFields = []string{"result", "error", "status", "success", "is_error"}
-
 // ──────────────────────────── 全局变量 ────────────────────────────
 
 // ──────────────────────────── 导出函数 ────────────────────────────
@@ -335,7 +331,7 @@ func (r *streamHistoryRecorder) recordAssistantEvent(
 	if msgContent == "" {
 		msgContent, _ = payload["error"].(string)
 	}
-	if !hasPersistableAssistantPayload(msgContent, et, extra) {
+	if !session.HasPersistableAssistantPayload(msgContent, et, extra) {
 		return
 	}
 	recordTimestamp := resolveFinalRecordTimestamp(et, finalSegmentStartedAt, extra)
@@ -770,135 +766,6 @@ func firstHistoryMediaString(item map[string]any, keys ...string) string {
 	return ""
 }
 
-// hasPersistableAssistantPayload 过滤空 assistant 壳记录。
-// Python: session_history.py _has_persistable_assistant_payload
-func hasPersistableAssistantPayload(content, eventType string, extra map[string]any) bool {
-	trimmed := strings.TrimSpace(content)
-	if trimmed == "HEALTH_CHECK_OK" || trimmed == "HEARTBEAT_OK" {
-		return false
-	}
-	et := strings.TrimSpace(eventType)
-	payload := extra
-	if payload == nil {
-		payload = map[string]any{}
-	}
-	if et == "chat.tool_result" {
-		return isStructurallyValidToolResult(payload)
-	}
-	if trimmed != "" {
-		return true
-	}
-	if s, _ := payload["reasoning_content"].(string); strings.TrimSpace(s) != "" {
-		return true
-	}
-	if et == "context.usage" {
-		_, hasWindow := payload["context_window"].(map[string]any)
-		_, hasParts := payload["parts"].(map[string]any)
-		return hasWindow && hasParts
-	}
-	if et == "chat.usage_summary" {
-		if usage, ok := payload["usage"].(map[string]any); ok {
-			return len(usage) > 0
-		}
-	}
-	if et == "chat.file" && nonEmptyValue(payload["files"]) {
-		return true
-	}
-	if et == "chat.tool_call" && (nonEmptyValue(payload["tool_call"]) || nonEmptyValue(payload["tool_calls"])) {
-		return true
-	}
-	if nonEmptyValue(payload["error"]) || nonEmptyValue(payload["files"]) {
-		return true
-	}
-	if nonEmptyValue(payload["tool_call"]) || nonEmptyValue(payload["tool_calls"]) {
-		return true
-	}
-	if et == "chat.subagent_activity" {
-		if _, ok := payload["subagent_activity"].(map[string]any); ok {
-			return true
-		}
-	}
-	if et == "chat.subtask_update" {
-		for _, key := range []string{"subagent_id", "subagentId", "description"} {
-			if s, _ := payload[key].(string); strings.TrimSpace(s) != "" {
-				return true
-			}
-		}
-		return false
-	}
-	if et == "chat.ask_user_question" {
-		return nonEmptyList(payload["questions"])
-	}
-	if et == "chat.ask_user_answer" {
-		return nonEmptyList(payload["answers"])
-	}
-	if et == "chat.llm_call_start" {
-		if s, _ := payload["prompt"].(string); strings.TrimSpace(s) != "" {
-			return true
-		}
-	}
-	if et == "chat.usage_metadata" {
-		return nonEmptyValue(payload["metadata"])
-	}
-	if et == "chat.llm_call_end" {
-		return true
-	}
-	if strings.HasPrefix(et, "chat.") || et == "" || et == "chat.final" {
-		return false
-	}
-	return len(payload) > 0
-}
-
-// isStructurallyValidToolResult 校验 tool_result 结构与终态字段。
-// Python: session_history.py _is_structurally_valid_tool_result
-func isStructurallyValidToolResult(payload map[string]any) bool {
-	nestedRaw, hasNested := payload["tool_result"]
-	nested, nestedIsMap := nestedRaw.(map[string]any)
-	if hasNested && !nestedIsMap {
-		return false
-	}
-	flatID, flatValid := candidateToolCallID(payload)
-	nestedPayload := map[string]any{}
-	if nestedIsMap {
-		nestedPayload = nested
-	}
-	nestedID, nestedValid := candidateToolCallID(nestedPayload)
-	if !flatValid || !nestedValid {
-		return false
-	}
-	if flatID != "" && nestedID != "" && flatID != nestedID {
-		return false
-	}
-	isComplete := func(candidate map[string]any, toolCallID string) bool {
-		if toolCallID == "" {
-			return false
-		}
-		for _, field := range toolResultTerminalFields {
-			if _, ok := candidate[field]; ok {
-				return true
-			}
-		}
-		return false
-	}
-	if hasNested {
-		return isComplete(nestedPayload, nestedID)
-	}
-	return isComplete(payload, flatID)
-}
-
-// candidateToolCallID 读取候选 tool_call_id（缺失合法，非法/空串不合法）。
-func candidateToolCallID(candidate map[string]any) (string, bool) {
-	raw, exists := candidate["tool_call_id"]
-	if !exists {
-		return "", true
-	}
-	s, ok := raw.(string)
-	if !ok || strings.TrimSpace(s) == "" {
-		return "", false
-	}
-	return strings.TrimSpace(s), true
-}
-
 // resolveFinalRecordTimestamp chat.final 用气泡出现时刻，completed_at 另存。
 // Python: session_history.py resolve_final_record_timestamp
 func resolveFinalRecordTimestamp(eventType string, segmentStartedAt float64, extra map[string]any) float64 {
@@ -1114,40 +981,6 @@ func floatValue(v any) (float64, bool) {
 		return float64(val), true
 	default:
 		return 0, false
-	}
-}
-
-// nonEmptyValue 判断值是否非空（nil/空串/false/空集合为假）。
-func nonEmptyValue(v any) bool {
-	switch val := v.(type) {
-	case nil:
-		return false
-	case string:
-		return strings.TrimSpace(val) != ""
-	case []any:
-		return len(val) > 0
-	case []string:
-		return len(val) > 0
-	case []map[string]any:
-		return len(val) > 0
-	case map[string]any:
-		return len(val) > 0
-	default:
-		return truthyAny(v)
-	}
-}
-
-// nonEmptyList 判断是否为非空列表（[]any/[]string/[]map）。
-func nonEmptyList(v any) bool {
-	switch val := v.(type) {
-	case []any:
-		return len(val) > 0
-	case []string:
-		return len(val) > 0
-	case []map[string]any:
-		return len(val) > 0
-	default:
-		return false
 	}
 }
 

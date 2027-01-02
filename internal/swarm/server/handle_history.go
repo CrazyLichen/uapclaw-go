@@ -400,6 +400,21 @@ func (s *AgentServer) handleHistoryGetStream(_ context.Context, request *schema.
 			donePayload["session_usage"] = usage
 		}
 	}
+	// 父会话首屏冷启动：通告磁盘上已存在的子代理历史桶，前端可逐个拉转录。
+	// Python: agent_ws_server.py:8786-8803（GitCode #4887）
+	parentSessionID := strings.TrimSpace(params.SessionID)
+	isParentHistoryRequest := responseSubagentID == "" && strings.TrimSpace(params.SubagentID) == ""
+	if isInitialHistoryBatch && isParentHistoryRequest && parentSessionID != "" {
+		ids := session.ListSessionSubagentIDs(parentSessionID)
+		if len(ids) == 0 {
+			logger.Warn(logComponent).
+				Str("session_id", parentSessionID).
+				Str("request_id", request.RequestID).
+				Msg("[history.get] list_session_subagent_ids returned empty")
+		} else {
+			donePayload["subagent_ids"] = ids
+		}
+	}
 	doneChunk := schema.NewAgentResponseChunk(request.RequestID, request.ChannelID,
 		donePayload,
 		schema.WithChunkIsComplete(true),

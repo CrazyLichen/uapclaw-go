@@ -46,6 +46,8 @@ type SessionMetadataUpdate struct {
 	// TouchLastMessageAt 是否刷新 last_message_at；nil 视为 true（保持默认语义）。
 	// Python: update_session_metadata(touch_last_message_at=False)
 	TouchLastMessageAt *bool
+	// LastUserMessageAt 最后用户消息时间戳（非 nil 时覆盖；Python: last_user_message_at）
+	LastUserMessageAt *float64
 	// SessionEquipment 会话装备快照（agent_template_name/plugin_names/mcp）。
 	// Python: update_session_metadata(session_equipment=...)；nil=不修改。
 	SessionEquipment map[string]any
@@ -352,6 +354,9 @@ func UpdateSessionMetadata(update SessionMetadataUpdate) {
 		if update.SessionEquipment != nil {
 			metadata["session_equipment"] = update.SessionEquipment
 		}
+		if update.LastUserMessageAt != nil {
+			metadata["last_user_message_at"] = *update.LastUserMessageAt
+		}
 	} else {
 		// 更新现有元数据
 		if update.ChannelID != nil {
@@ -415,6 +420,9 @@ func UpdateSessionMetadata(update SessionMetadataUpdate) {
 		// Python update_session_metadata 的非消息操作复用语义）
 		if update.TouchLastMessageAt == nil || *update.TouchLastMessageAt {
 			metadata["last_message_at"] = CurrentTimestamp()
+		}
+		if update.LastUserMessageAt != nil {
+			metadata["last_user_message_at"] = *update.LastUserMessageAt
 		}
 	}
 
