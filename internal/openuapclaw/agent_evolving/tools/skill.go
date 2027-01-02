@@ -162,7 +162,7 @@ func CreateMainEvolutionTools(
 	}
 	// Python: self._task_tool = TaskTool(card=self.card, parent_agent=..., language=...)
 	// Go 侧 NewTaskTool 自建 task_tool 卡（仅程序化 Invoke，不注册，卡身份无影响）。
-	evolveReview.taskTool = subagent.NewTaskTool(parentAgent, review.EvolutionReviewAgentName, language, agentID)
+	evolveReview.taskTool = subagent.NewTaskTool(parentAgent, review.EvolutionReviewAgentName, language, agentID, nil)
 
 	listCard, err := promptsTool.BuildEvolutionToolCard("list_skill_experiences", "ListSkillExperiencesTool", language, agentID)
 	if err != nil {
@@ -224,7 +224,7 @@ func CreateEvolveReviewTaskTool(deps EvolveReviewTaskToolDeps) ([]tool.Tool, err
 		reviewRuntime: deps.ReviewRuntime,
 		parentAgent:   deps.ParentAgent,
 	}
-	t.taskTool = subagent.NewTaskTool(deps.ParentAgent, review.EvolutionReviewAgentName, deps.Language, deps.AgentID)
+	t.taskTool = subagent.NewTaskTool(deps.ParentAgent, review.EvolutionReviewAgentName, deps.Language, deps.AgentID, nil)
 	return []tool.Tool{t}, nil
 }
 

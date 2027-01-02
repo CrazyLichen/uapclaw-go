@@ -12,7 +12,7 @@
 //	├── session_tools.go # SessionTaskRow + SessionToolkit + SessionsList/Spawn/Cancel 工具
 //	├── subagent_events.go # status_events 重导出 + TaskToolEventHook 事件钩子接口
 //	├── subagent_tools.go # 6 个持久化子代理 runtime 工具 + RenderFields
-//	└── task_tool.go     # TaskTool 子代理委托工具 + CreateTaskTool 工厂
+//	└── task_tool.go     # TaskTool 子代理委托工具 + NewTaskTool 构造
 //
 // 对应 Python 代码：openjiuwen/harness/tools/subagent/
 package subagent

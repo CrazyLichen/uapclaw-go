@@ -15,6 +15,6 @@ func CreateTaskTool(parentAgent hinterfaces.DeepAgentInterface, availableAgents,
 	if card := parentAgent.Card(); card != nil {
 		agentID = card.ID
 	}
-	t := subagent.NewTaskTool(parentAgent, availableAgents, language, agentID)
+	t := subagent.NewTaskTool(parentAgent, availableAgents, language, agentID, nil)
 	return []tool.Tool{t}
 }

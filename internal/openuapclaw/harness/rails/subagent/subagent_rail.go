@@ -372,7 +372,7 @@ func (r *SubagentRail) Init(_ context.Context, agent agentinterfaces.BaseAgent) 
 		// 同步模式：注册 TaskTool
 		// Python: self.tools = create_task_tool(parent_agent=agent, available_agents=..., language=..., agent_id=...)
 		r.tools = []tool.Tool{
-			hsubagent.NewTaskTool(deepAgent, availableAgents, language, agentID),
+			hsubagent.NewTaskTool(deepAgent, availableAgents, language, agentID, nil),
 		}
 	}
 

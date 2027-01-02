@@ -207,7 +207,7 @@ func TestEvolveReviewTaskInvoke_成功端到端(t *testing.T) {
 	}, tool.WithToolSession(&fakeSessionFacadeForEvolve{sessionID: "sess1"}))
 	require.NoError(t, err)
 	assert.Equal(t, false, result2["success"])
-	assert.Contains(t, result2["error"], "子代理")
+	assert.Contains(t, result2["error"], "Subagent evolution_reviewer execution failed")
 }
 
 // fakeSessionFacadeForEvolve 最小 SessionFacade 替身。
