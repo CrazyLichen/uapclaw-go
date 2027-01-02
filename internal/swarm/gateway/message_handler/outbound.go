@@ -314,7 +314,7 @@ func parsePushInt(v any) (int64, bool) {
 // handleTraceUpdatedPush 校验 trace.updated 六字段并转 WebChannel 合并调度。
 // Python: message_handler.py _handle_trajectory_update_push。
 func (mh *MessageHandler) handleTraceUpdatedPush(payload map[string]any, wireSessionID string) {
-	if mh.webEventSink == nil {
+	if mh.webChannel == nil {
 		logger.Debug(logComponent).Str("event_type", "trace_updated_skipped").Msg("trajectory update skipped because web channel is unavailable")
 		return
 	}
@@ -353,13 +353,13 @@ func (mh *MessageHandler) handleTraceUpdatedPush(payload map[string]any, wireSes
 	if lifecycle == "" {
 		lifecycle = "final"
 	}
-	mh.webEventSink.ScheduleTrajectoryUpdate(sid, traceID, revision, frameSeq, storeEpoch, lifecycle)
+	mh.webChannel.ScheduleTrajectoryUpdate(sid, traceID, revision, frameSeq, storeEpoch, lifecycle)
 }
 
 // handleDiagnosisPush 剥离 event_type 后按会话定向发送诊断进度/状态事件。
 // Python: message_handler.py _handle_diagnosis_push。
 func (mh *MessageHandler) handleDiagnosisPush(payload map[string]any, wireSessionID, event string) {
-	if mh.webEventSink == nil {
+	if mh.webChannel == nil {
 		logger.Debug(logComponent).Str("event_type", "diagnosis_push_skipped").Msg("diagnosis push skipped because web channel is unavailable")
 		return
 	}
@@ -377,5 +377,5 @@ func (mh *MessageHandler) handleDiagnosisPush(payload map[string]any, wireSessio
 			body[k] = v
 		}
 	}
-	mh.webEventSink.SendSessionEvent(sid, event, body)
+	mh.webChannel.SendSessionEvent(sid, event, body)
 }

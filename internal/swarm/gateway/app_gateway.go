@@ -141,9 +141,9 @@ func NewAppGatewayServer(cfg *config.Config, agentClient *routing.AgentClient) (
 	onConfigSavedCb := s.OnConfigSaved()
 	wc := web.NewWebChannel(webCfg, channelMgr, onConfigSavedCb)
 
-	// 27.3 回填：向 MessageHandler 注入 WebChannel 会话定向事件下发面
+	// 27.3 回填：向 MessageHandler 注入 WebChannel 会话定向事件下发消费面
 	// （对齐 Python message_handler.py _resolve_web_channel）。
-	msgHandler.SetWebEventSink(wc)
+	msgHandler.SetWebChannel(wc)
 
 	s.webChannel = wc
 
