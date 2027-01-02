@@ -128,7 +128,7 @@ func NewJiuwenMemoryProvider(opts JiuwenMemoryOptions) (*JiuwenMemoryProvider, e
 	if mode == "" {
 		mode = "server"
 	}
-	if mode != "server" {
+	if mode != "server" && mode != "sdk" {
 		return nil, fmt.Errorf("mode must be 'server' or 'sdk', got %q", opts.Mode)
 	}
 	readTimeout := opts.ReadTimeout
@@ -162,15 +162,26 @@ func NewJiuwenMemoryProvider(opts JiuwenMemoryOptions) (*JiuwenMemoryProvider, e
 	if opts.SaveAssistantTurns != nil {
 		saveAssistantTurns = *opts.SaveAssistantTurns
 	}
-	backend := &serverBackend{
-		baseURL:      strings.TrimRight(opts.BaseURL, "/"),
-		apiKey:       opts.APIKey,
-		tenantID:     tenantID,
-		userID:       opts.UserID,
-		identityOrg:  identityOrg,
-		identityUser: identityUser,
-		readTimeout:  readTimeout,
-		writeTimeout: writeTimeout,
+	var backend jiuwenMemoryBackend
+	if mode == "sdk" {
+		backend = &sdkBackend{
+			configDict:         opts.ConfigDict,
+			tenantID:           tenantID,
+			userID:             opts.UserID,
+			inferTurns:         inferTurns,
+			saveAssistantTurns: saveAssistantTurns,
+		}
+	} else {
+		backend = &serverBackend{
+			baseURL:      strings.TrimRight(opts.BaseURL, "/"),
+			apiKey:       opts.APIKey,
+			tenantID:     tenantID,
+			userID:       opts.UserID,
+			identityOrg:  identityOrg,
+			identityUser: identityUser,
+			readTimeout:  readTimeout,
+			writeTimeout: writeTimeout,
+		}
 	}
 	return &JiuwenMemoryProvider{
 		backend:            backend,
@@ -657,5 +668,57 @@ func (s *serverBackend) shutdown(_ context.Context) error {
 	if client != nil {
 		client.CloseIdleConnections()
 	}
+	return nil
+}
+
+// ──────────────────────────── SDK 后端（fail-closed） ────────────────────────────
+
+// sdkBackend JiuwenMemory 进程内 SDK 后端。
+// Go 无 jiuwen_memory 内核包，保留 Python _SDKBackend 结构面并运行时 fail-closed（D-24.6-1）。
+type sdkBackend struct {
+	configDict         map[string]any
+	tenantID           string
+	userID             string
+	inferTurns         bool
+	saveAssistantTurns bool
+	initialized        bool
+}
+
+func (s *sdkBackend) backendUserID() string   { return s.userID }
+func (s *sdkBackend) backendTenantID() string { return s.tenantID }
+func (s *sdkBackend) isAvailable() bool       { return false }
+func (s *sdkBackend) isInitialized() bool     { return s.initialized }
+
+func (s *sdkBackend) initialize(_ context.Context, _ ProviderOptions) error {
+	err := fmt.Errorf("JiuwenMemory SDK mode is not available in Go: jiuwen_memory kernel is not implemented")
+	logger.Warn(logComponent).Str("event_type", "jiuwen_memory_sdk").Str("tenant", s.tenantID).Str("user", s.userID).Msg("SDK mode unavailable in Go")
+	return err
+}
+
+func (s *sdkBackend) search(_ context.Context, _ string, _ int, _ ProviderOptions) ([]map[string]any, error) {
+	return []map[string]any{}, nil
+}
+
+func (s *sdkBackend) prefetch(_ context.Context, _ string, _ ProviderOptions) (string, error) {
+	return "", nil
+}
+
+func (s *sdkBackend) add(_ context.Context, _ string, _ bool, _ []string, _ ProviderOptions) (map[string]any, error) {
+	return nil, nil
+}
+
+func (s *sdkBackend) syncTurn(_ context.Context, _, _ string, _, _ bool, _ ProviderOptions) error {
+	return nil
+}
+
+func (s *sdkBackend) handleToolCall(_ context.Context, _ string, _ map[string]any) (string, error) {
+	return marshalJSONString(map[string]any{
+		"error":   "JiuwenMemory SDK mode is not available in Go: jiuwen_memory kernel is not implemented",
+		"results": []any{},
+	}), nil
+}
+
+func (s *sdkBackend) shutdown(_ context.Context) error {
+	s.initialized = false
 	return nil
 }

@@ -144,3 +144,32 @@ func TestJiuwenMemoryProvider_未初始化与熔断(t *testing.T) {
 		t.Error("成功后应复位")
 	}
 }
+
+func TestJiuwenMemoryProvider_SDK模式failClosed(t *testing.T) {
+	p, err := NewJiuwenMemoryProvider(JiuwenMemoryOptions{
+		Mode: "SDK", TenantID: "org1", UserID: "u1",
+		ConfigDict: map[string]any{"globals": map[string]any{}},
+	})
+	if err != nil {
+		t.Fatalf("sdk 模式应可构造（结构保留）: %v", err)
+	}
+	if p.Mode() != "sdk" || p.IsAvailable() || p.IsInitialized() {
+		t.Errorf("sdk 应 fail-closed: mode=%q avail=%v init=%v", p.Mode(), p.IsAvailable(), p.IsInitialized())
+	}
+	if err := p.Initialize(context.Background()); err == nil || !strings.Contains(err.Error(), "not available") {
+		t.Errorf("sdk Initialize 应返回不可用错误: %v", err)
+	}
+	if out, err := p.Prefetch(context.Background(), "q"); err != nil || out != "" {
+		t.Errorf("sdk prefetch=%q err=%v", out, err)
+	}
+	out, err := p.HandleToolCall(context.Background(), "mem2_search", map[string]any{"query": "q"})
+	if err != nil || !strings.Contains(out, "SDK mode is not available") {
+		t.Errorf("sdk handle_tool_call=%q err=%v", out, err)
+	}
+	if err := p.SyncTurn(context.Background(), "u", "a"); err != nil {
+		t.Errorf("sdk sync_turn=%v", err)
+	}
+	if err := p.Shutdown(context.Background()); err != nil {
+		t.Errorf("sdk shutdown=%v", err)
+	}
+}
