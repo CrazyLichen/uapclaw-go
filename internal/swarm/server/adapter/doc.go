@@ -37,6 +37,7 @@
 //	├── deep_adapter.go                         # DeepAdapter 核心结构体 + 8 接口方法 + 模型构建 + CWD 种子
 //	├── deep_adapter_parse_stream_chunk.go      # 15.18：流式投影跨块累加状态与逐块解析（循环/external 共用）+ sessionOutputStreamGate 相位/抑制/兜底 final/空 run 守卫
 //	├── deep_adapter_subagent_events.go         # 25.8a：子代理事件投影/落史/并行批次顺序（Python interface_deep.py:20850-21095 / :21319-21355）
+//	├── subagent_event_hook.go                  # 25.8a：同步 TaskTool 委派观测钩子（花名册/心跳/活动转发，Python task_tool_events.py）
 //	├── external_harness_helpers.go             # 15.18：单会话 External Harness 全链（绑定/启动/流/中断/checkpoint）
 //	├── deep_adapter_sessions.go                # 会话分身：child 工厂 + 缓存/锁/TTL 淘汰 + 清理 + 根 instance 惰建 + 分流辅助
 //	├── deep_adapter_rails.go                   # ~20 个 rail builder + buildAgentRails + 幂等 UpdateAgentRails

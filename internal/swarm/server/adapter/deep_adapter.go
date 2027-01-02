@@ -650,6 +650,9 @@ func NewDeepAdapter() *DeepAdapter {
 	// 模型配置兜底读取器：对齐 Python _has_valid_model_config 第 4 步。
 	// 优先读已发布的 configBase 快照，未初始化时才回退读盘（见 T-07）。
 	d.defaultModelConfigReader = d.defaultModelClientConfigFromConfigBase
+	// 同步 TaskTool 委派观测钩子：对齐 Python interface_deep.__init__ 中的
+	// apply_task_tool_event_patch()（幂等，保证在创建任何 DeepAgent 前安装）。
+	ensureTaskToolEventHookInstalled()
 	return d
 }
 
