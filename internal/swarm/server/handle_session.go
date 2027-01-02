@@ -3,11 +3,15 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	"github.com/uapclaw/uapclaw-go/internal/common/utils"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/sessionops"
 	swruntime "github.com/uapclaw/uapclaw-go/internal/swarm/runtime"
@@ -188,104 +192,302 @@ func (s *AgentServer) disposeSessionAfterResourceRelease(
 
 // handleSessionRewind 处理 session.rewind 请求，对齐 Python _handle_session_rewind_full(restore_files=False)。
 func (s *AgentServer) handleSessionRewind(ctx context.Context, request *schema.AgentRequest) (*schema.AgentResponse, error) {
-	var params struct {
-		SessionID string `json:"session_id"`
-		TurnIndex int    `json:"turn_index"`
-	}
-	if request.Params != nil {
-		if err := json.Unmarshal(request.Params, &params); err != nil {
-			return nil, fmt.Errorf("解析参数失败: %w", err)
-		}
-	}
-	if params.SessionID == "" {
-		return nil, fmt.Errorf("session_id required")
-	}
-	if params.TurnIndex < 1 {
-		return nil, fmt.Errorf("turn_index must be >= 1")
-	}
-
-	// Python: 1. rewind_session
-	rewindResult, err := sessionops.RewindSession(sessionops.RewindSessionParams{
-		SessionID: params.SessionID,
-		TurnIndex: params.TurnIndex,
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	// Python: 2. resolve_rewind_agent → rewind_session_context
-	rewindContext := false
-	deepAgent := s.resolveRewindAgent(request.ChannelID)
-	if deepAgent != nil {
-		rewindContext = sessionops.RewindSessionContext(ctx, deepAgent, params.SessionID, params.TurnIndex)
-	}
-
-	payload := map[string]any{
-		"session_id":        rewindResult.SessionID,
-		"turn_index":        rewindResult.TurnIndex,
-		"content":           rewindResult.Content,
-		"content_preview":   rewindResult.ContentPreview,
-		"remaining_records": rewindResult.RemainingRecords,
-		"removed_records":   rewindResult.RemovedRecords,
-		"rewind_context":    rewindContext,
-	}
-	return schema.NewAgentResponse(request.RequestID, request.ChannelID,
-		schema.WithPayload(payload),
-	), nil
+	return s.handleSessionRewindFull(ctx, request, false, false)
 }
 
 // handleSessionRewindAndRestore 处理 session.rewind_and_restore 请求，对齐 Python _handle_session_rewind_full(restore_files=True)。
 func (s *AgentServer) handleSessionRewindAndRestore(ctx context.Context, request *schema.AgentRequest) (*schema.AgentResponse, error) {
-	var params struct {
-		SessionID string `json:"session_id"`
-		TurnIndex int    `json:"turn_index"`
-	}
-	if request.Params != nil {
-		if err := json.Unmarshal(request.Params, &params); err != nil {
-			return nil, fmt.Errorf("解析参数失败: %w", err)
+	return s.handleSessionRewindFull(ctx, request, true, false)
+}
+
+// handleSessionRewindCompact 处理 session.rewind_compact 请求，对齐 Python _handle_session_rewind_full(compact=True)。
+func (s *AgentServer) handleSessionRewindCompact(ctx context.Context, request *schema.AgentRequest) (*schema.AgentResponse, error) {
+	return s.handleSessionRewindFull(ctx, request, false, true)
+}
+
+// handleSessionRewindFull 统一实现 session.rewind / rewind_and_restore / rewind_compact。
+// Python: agent_ws_server.py:6341-6545 _handle_session_rewind_full。
+func (s *AgentServer) handleSessionRewindFull(
+	ctx context.Context,
+	request *schema.AgentRequest,
+	restoreFiles bool,
+	compact bool,
+) (*schema.AgentResponse, error) {
+	params := parseSessionParams(request)
+	targetSID := strings.TrimSpace(sessionRewindParamText(params["session_id"], request.SessionID))
+	turnIndexRaw, hasTurnIndex := params["turn_index"]
+
+	// Python: compact 专属参数（非 compact 时保持 None / "from" / 0）
+	var compactSummary *string
+	direction := "from"
+	summarizedCount := 0
+	if compact {
+		if raw, exists := params["compact_summary"]; exists {
+			if str, ok := raw.(string); ok {
+				compactSummary = &str
+			}
+		}
+		if raw, exists := params["direction"]; exists && sessionRewindTruthy(raw) {
+			direction = strings.TrimSpace(utils.PyStr(raw))
+		}
+		if raw, exists := params["summarized_count"]; exists && sessionRewindTruthy(raw) {
+			if n, ok := sessionRewindInt(raw); ok {
+				summarizedCount = n
+			}
 		}
 	}
-	if params.SessionID == "" {
-		return nil, fmt.Errorf("session_id required")
-	}
-	if params.TurnIndex < 1 {
-		return nil, fmt.Errorf("turn_index must be >= 1")
-	}
 
-	// Python: 1. restore_session_files
-	restoreResult := sessionops.RestoreSessionFiles(params.SessionID, params.TurnIndex)
-
-	// Python: 2. rewind_session
-	rewindResult, err := sessionops.RewindSession(sessionops.RewindSessionParams{
-		SessionID: params.SessionID,
-		TurnIndex: params.TurnIndex,
-	})
-	if err != nil {
-		return nil, err
+	if targetSID == "" || !hasTurnIndex || turnIndexRaw == nil {
+		return sessionRewindErrorResponse(request, "session_id and turn_index required", "BAD_REQUEST"), nil
+	}
+	turnIndex, ok := sessionRewindInt(turnIndexRaw)
+	if !ok {
+		return sessionRewindErrorResponse(request, "turn_index must be integer", "BAD_REQUEST"), nil
 	}
 
-	// Python: 3. resolve_rewind_agent → rewind_session_context
-	rewindContext := false
+	// Step 1: Optionally restore files first
+	var restoreResult sessionops.RestoreSessionFilesResult
+	if restoreFiles {
+		restoreResult = *sessionops.RestoreSessionFiles(targetSID, turnIndex)
+	}
+
+	// Step 2: Truncate history.json (local file operation)
+	// "up_to" direction: keep messages from turn_index onward, summarize the prefix.
+	// compact_partial_session handles this correctly (rewind_session only supports
+	// the "from" direction — keeping the prefix and truncating the tail).
+	payload := map[string]any{}
+	if compact && direction == "up_to" {
+		result, err := sessionops.CompactPartialSession(sessionops.CompactPartialSessionParams{
+			SessionID:  targetSID,
+			TurnIndex:  turnIndex,
+			Direction:  "up_to",
+			LLMSummary: compactSummary,
+		})
+		if err != nil {
+			return s.sessionRewindFailureResponse(request, targetSID, err), nil
+		}
+		payload = map[string]any{
+			"session_id":          result.SessionID,
+			"turn_index":          result.TurnIndex,
+			"content":             result.Content,
+			"content_preview":     result.ContentPreview,
+			"remaining_records":   result.RemainingRecords,
+			"removed_records":     result.RemovedRecords,
+			"summarized_messages": result.SummarizedMessages,
+			"direction":           result.Direction,
+		}
+	} else {
+		result, err := sessionops.RewindSession(sessionops.RewindSessionParams{
+			SessionID: targetSID,
+			TurnIndex: turnIndex,
+		})
+		if err != nil {
+			return s.sessionRewindFailureResponse(request, targetSID, err), nil
+		}
+		payload = map[string]any{
+			"session_id":        result.SessionID,
+			"turn_index":        result.TurnIndex,
+			"content":           result.Content,
+			"content_preview":   result.ContentPreview,
+			"remaining_records": result.RemainingRecords,
+			"removed_records":   result.RemovedRecords,
+		}
+	}
+
+	// Step 3: Truncate context_engine in-place + persist to checkpointer.
+	// rewind_session_context reads the already-truncated history.json and
+	// converts ALL records to context messages, so it naturally produces the
+	// correct result for both "from" and "up_to" directions.
+	contextOK := false
 	deepAgent := s.resolveRewindAgent(request.ChannelID)
-	if deepAgent != nil {
-		rewindContext = sessionops.RewindSessionContext(ctx, deepAgent, params.SessionID, params.TurnIndex)
+	if deepAgent == nil {
+		logger.Warn(logComponent).
+			Str("session_id", targetSID).
+			Str("channel_id", request.ChannelID).
+			Msg("[AgentWS] session.rewind: no agent for context rebuild; history truncated but model context may still contain rewound turns")
+	} else {
+		contextOK = sessionops.RewindSessionContext(ctx, deepAgent, targetSID, turnIndex)
+		if !contextOK {
+			logger.Warn(logComponent).
+				Str("session_id", targetSID).
+				Msg("[AgentWS] session.rewind: history truncated but rewind_context=false")
+		}
+	}
+	payload["rewind_context"] = contextOK
+
+	if restoreFiles {
+		payload["restored_files"] = restoreResult.RestoredFiles
+		payload["deleted_files"] = restoreResult.DeletedFiles
+		payload["restore_errors"] = restoreResult.Errors
 	}
 
-	payload := map[string]any{
-		"session_id":        rewindResult.SessionID,
-		"turn_index":        rewindResult.TurnIndex,
-		"content":           rewindResult.Content,
-		"content_preview":   rewindResult.ContentPreview,
-		"remaining_records": rewindResult.RemainingRecords,
-		"removed_records":   rewindResult.RemovedRecords,
-		"rewind_context":    rewindContext,
-		"restored_files":    restoreResult.RestoredFiles,
-		"deleted_files":     restoreResult.DeletedFiles,
-		"restore_errors":    restoreResult.Errors,
+	// Step 4: For compact mode, append boundary + rewind_summary + compact_summary records.
+	// compact_partial_session already writes these for "up_to", so only append for "from".
+	if compact && direction == "from" {
+		requestID := uuid.New().String()
+		now := float64(time.Now().UnixNano()) / 1e9
+
+		shortText := fmt.Sprintf("Summarized %d messages from this point.", summarizedCount)
+		if direction != "from" {
+			shortText = fmt.Sprintf("Summarized %d messages up to this point.", summarizedCount)
+		}
+		channelID := request.ChannelID
+		if channelID == "" {
+			channelID = "tui"
+		}
+		compactMetadata := func() map[string]any {
+			return map[string]any{
+				"trigger":             "manual_rewind",
+				"direction":           direction,
+				"turn_index":          turnIndex,
+				"summarized_messages": summarizedCount,
+			}
+		}
+
+		swarmsession.AppendHistoryRecord(
+			targetSID, requestID, channelID, "assistant",
+			"Conversation compacted", now, "context.compact_boundary",
+			map[string]any{"compact_metadata": compactMetadata()}, nil, "",
+		)
+		swarmsession.AppendHistoryRecord(
+			targetSID, requestID, channelID, "assistant",
+			shortText, now+0.001, "context.rewind_summary",
+			map[string]any{
+				"compact_metadata":   compactMetadata(),
+				"is_compact_summary": true,
+			}, nil, "",
+		)
+		if compactSummary != nil && strings.TrimSpace(*compactSummary) != "" {
+			swarmsession.AppendHistoryRecord(
+				targetSID, requestID, channelID, "assistant",
+				strings.TrimSpace(*compactSummary), now+0.002, "context.compact_summary",
+				map[string]any{
+					"compact_metadata":   compactMetadata(),
+					"is_compact_summary": true,
+					"transcript_only":    true,
+				}, nil, "",
+			)
+		}
+		payload["summarized_messages"] = summarizedCount
 	}
+
 	return schema.NewAgentResponse(request.RequestID, request.ChannelID,
+		schema.WithResponseMetadata(request.Metadata),
 		schema.WithPayload(payload),
 	), nil
+}
+
+// sessionRewindFailureResponse 把 rewind 错误映射为响应。
+// Python: ValueError → {error, code:"BAD_REQUEST"}；其他异常 → 记日志 + {error}。
+func (s *AgentServer) sessionRewindFailureResponse(
+	request *schema.AgentRequest,
+	sessionID string,
+	err error,
+) *schema.AgentResponse {
+	var valueErr *sessionops.ValueError
+	if errors.As(err, &valueErr) {
+		return sessionRewindErrorResponse(request, valueErr.Error(), "BAD_REQUEST")
+	}
+	logger.Error(logComponent).
+		Err(err).
+		Str("session_id", sessionID).
+		Msg("[AgentWS] session.rewind failed")
+	return sessionRewindErrorResponse(request, err.Error(), "")
+}
+
+// sessionRewindErrorResponse 构造 rewind 失败响应（带 metadata）。
+func sessionRewindErrorResponse(request *schema.AgentRequest, message, code string) *schema.AgentResponse {
+	payload := map[string]any{"error": message}
+	if code != "" {
+		payload["code"] = code
+	}
+	return schema.NewAgentResponse(request.RequestID, request.ChannelID,
+		schema.WithResponseOK(false),
+		schema.WithResponseMetadata(request.Metadata),
+		schema.WithPayload(payload),
+	)
+}
+
+// sessionRewindParamText 对齐 Python `str(params.get("session_id") or request.session_id or "")`。
+func sessionRewindParamText(paramsValue any, requestSessionID *string) string {
+	if sessionRewindTruthy(paramsValue) {
+		return utils.PyStr(paramsValue)
+	}
+	if requestSessionID != nil && *requestSessionID != "" {
+		return *requestSessionID
+	}
+	return ""
+}
+
+// sessionRewindTruthy 判断 Python 真值语义（用于 `x or default`）。
+func sessionRewindTruthy(v any) bool {
+	switch val := v.(type) {
+	case nil:
+		return false
+	case bool:
+		return val
+	case string:
+		return val != ""
+	case float64:
+		return val != 0
+	case float32:
+		return val != 0
+	case int:
+		return val != 0
+	case int64:
+		return val != 0
+	case json.Number:
+		f, err := val.Float64()
+		return err == nil && f != 0
+	case []any:
+		return len(val) > 0
+	case map[string]any:
+		return len(val) > 0
+	default:
+		return true
+	}
+}
+
+// sessionRewindInt 对齐 Python int(value) 的宽松整数转换。
+// 接受 bool、整数/浮点（向零截断）、数字字符串（strip 后十进制整数）。
+func sessionRewindInt(v any) (int, bool) {
+	switch val := v.(type) {
+	case bool:
+		if val {
+			return 1, true
+		}
+		return 0, true
+	case int:
+		return val, true
+	case int32:
+		return int(val), true
+	case int64:
+		return int(val), true
+	case float32:
+		return int(val), true
+	case float64:
+		return int(val), true
+	case json.Number:
+		if iv, err := val.Int64(); err == nil {
+			return int(iv), true
+		}
+		if fv, err := val.Float64(); err == nil {
+			return int(fv), true
+		}
+		return 0, false
+	case string:
+		trimmed := strings.TrimSpace(val)
+		if trimmed == "" {
+			return 0, false
+		}
+		iv, err := strconv.Atoi(trimmed)
+		if err != nil {
+			return 0, false
+		}
+		return iv, true
+	default:
+		return 0, false
+	}
 }
 
 // handleSessionRewindContext 处理 session.rewind_context 请求，对齐 Python _handle_session_rewind_context。

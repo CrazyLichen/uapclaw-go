@@ -10,7 +10,10 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
+
+	"github.com/google/uuid"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	commonutils "github.com/uapclaw/uapclaw-go/internal/common/utils"
@@ -51,6 +54,16 @@ type ForkSessionResult struct {
 	Title string
 }
 
+// ValueError 业务校验错误（对齐 Python ValueError）。
+// handler 层据此映射为 BAD_REQUEST；其他 error 走通用异常分支（无 code）。
+type ValueError struct {
+	// Message 错误消息
+	Message string
+}
+
+// Error 返回错误消息（实现 error 接口）
+func (e *ValueError) Error() string { return e.Message }
+
 // RewindSessionParams rewind_session 参数
 type RewindSessionParams struct {
 	// SessionID 会话标识
@@ -73,6 +86,38 @@ type RewindSessionResult struct {
 	RemainingRecords int
 	// RemovedRecords 移除的记录数
 	RemovedRecords int
+}
+
+// CompactPartialSessionParams compact_partial_session 参数
+type CompactPartialSessionParams struct {
+	// SessionID 会话标识
+	SessionID string
+	// TurnIndex 目标用户 turn 索引（从 1 开始）
+	TurnIndex int
+	// Direction 方向："from"（默认，保留前缀）或 "up_to"（保留尾部）
+	Direction string
+	// LLMSummary 可选的 LLM 摘要文本（对应 Python llm_summary）
+	LLMSummary *string
+}
+
+// CompactPartialSessionResult compact_partial_session 返回值
+type CompactPartialSessionResult struct {
+	// SessionID 会话标识
+	SessionID string
+	// TurnIndex 目标 turn 索引
+	TurnIndex int
+	// Content 被移除/摘要的 turn 内容
+	Content string
+	// ContentPreview 内容预览（前 80 字符）
+	ContentPreview string
+	// RemainingRecords 剩余记录数（对齐 Python remaining + 2）
+	RemainingRecords int
+	// RemovedRecords 移除记录数
+	RemovedRecords int
+	// SummarizedMessages 被摘要消息数
+	SummarizedMessages int
+	// Direction 方向
+	Direction string
 }
 
 // SessionTurnInfo 单个用户 turn 信息
@@ -290,13 +335,13 @@ func ForkSession(params ForkSessionParams) (*ForkSessionResult, error) {
 // Python: rewind_session(*, session_id, turn_index)
 func RewindSession(params RewindSessionParams) (*RewindSessionResult, error) {
 	if params.TurnIndex < 1 {
-		return nil, fmt.Errorf("turn_index must be >= 1")
+		return nil, &ValueError{Message: "turn_index must be >= 1"}
 	}
 
 	sessionsDir := workspace.AgentSessionsDir()
 	historyPath := filepath.Join(sessionsDir, params.SessionID, "history.json")
 	if _, err := os.Stat(historyPath); os.IsNotExist(err) {
-		return nil, fmt.Errorf("session history not found")
+		return nil, &ValueError{Message: "session history not found"}
 	}
 
 	// Python: 读取 history 定位用户 turn
@@ -306,7 +351,7 @@ func RewindSession(params RewindSessionParams) (*RewindSessionResult, error) {
 	}
 	var history []map[string]any
 	if err := json.Unmarshal(data, &history); err != nil {
-		return nil, fmt.Errorf("invalid history format")
+		return nil, &ValueError{Message: "invalid history format"}
 	}
 
 	userPositions := []int{}
@@ -318,10 +363,10 @@ func RewindSession(params RewindSessionParams) (*RewindSessionResult, error) {
 
 	totalTurns := len(userPositions)
 	if totalTurns == 0 {
-		return nil, fmt.Errorf("no user messages in session")
+		return nil, &ValueError{Message: "no user messages in session"}
 	}
 	if params.TurnIndex > totalTurns {
-		return nil, fmt.Errorf("turn_index %d exceeds total turns (%d)", params.TurnIndex, totalTurns)
+		return nil, &ValueError{Message: fmt.Sprintf("turn_index %d exceeds total turns (%d)", params.TurnIndex, totalTurns)}
 	}
 
 	// Python: cut_index = target_user_index
@@ -366,6 +411,180 @@ func RewindSession(params RewindSessionParams) (*RewindSessionResult, error) {
 		ContentPreview:   contentPreview,
 		RemainingRecords: result.RemainingRecords,
 		RemovedRecords:   result.RemovedRecords,
+	}, nil
+}
+
+// CompactPartialSession 压缩式部分回退会话。
+// Python: compact_partial_session(*, session_id, turn_index, direction="from", llm_summary=None)
+//
+// direction=="from"：保留前缀（截断到 turn_index 的用户消息位置），摘要尾部；
+// direction=="up_to"：保留尾部（从 turn_index 的用户消息位置开始），摘要前缀。
+// 两种方向都会追加 context.compact_boundary / context.rewind_summary 记录，
+// 可选追加 context.compact_summary（llm_summary 非空时）。
+func CompactPartialSession(params CompactPartialSessionParams) (*CompactPartialSessionResult, error) {
+	if params.TurnIndex < 1 {
+		return nil, &ValueError{Message: "turn_index must be >= 1"}
+	}
+	direction := params.Direction
+	if direction == "" {
+		direction = "from"
+	}
+
+	sessionsDir := workspace.AgentSessionsDir()
+	historyPath := filepath.Join(sessionsDir, params.SessionID, "history.json")
+	if _, err := os.Stat(historyPath); os.IsNotExist(err) {
+		return nil, &ValueError{Message: "session history not found"}
+	}
+
+	// Python: history = load_history_records(session_id)
+	data, err := os.ReadFile(historyPath)
+	if err != nil {
+		return nil, fmt.Errorf("读取 history.json 失败: %w", err)
+	}
+	var history []map[string]any
+	if err := json.Unmarshal(data, &history); err != nil {
+		return nil, &ValueError{Message: "invalid history format"}
+	}
+
+	userPositions := []int{}
+	for i, record := range history {
+		if role, _ := record["role"].(string); role == "user" {
+			userPositions = append(userPositions, i)
+		}
+	}
+	totalTurns := len(userPositions)
+	if totalTurns == 0 {
+		return nil, &ValueError{Message: "no user messages in session"}
+	}
+	if params.TurnIndex > totalTurns {
+		return nil, &ValueError{Message: fmt.Sprintf("turn_index %d exceeds total turns (%d)", params.TurnIndex, totalTurns)}
+	}
+
+	targetUserIndex := userPositions[params.TurnIndex-1]
+
+	// Python: 提取目标用户消息内容（剥离 <file-content> 块）
+	removedTurnContent := ""
+	if targetUserIndex >= 0 && targetUserIndex < len(history) {
+		raw := ""
+		if content, ok := history[targetUserIndex]["content"]; ok && content != nil {
+			if s, ok2 := content.(string); ok2 {
+				raw = s
+			} else {
+				raw = fmt.Sprintf("%v", content)
+			}
+		}
+		removedTurnContent = fileContentRe.ReplaceAllString(raw, "")
+		removedTurnContent = strings.TrimSpace(removedTurnContent)
+	}
+
+	var remaining, removed, summarizedCount int
+	switch direction {
+	case "from":
+		summarizedCount = len(history) - targetUserIndex
+		// Python: 在 update_session_metadata 之前解析 project_dir（diff 软截断 ⤵️ Task 26 回填）
+		result, truncErr := session.TruncateHistoryRecords(params.SessionID, targetUserIndex)
+		if truncErr != nil {
+			return nil, fmt.Errorf("截断 history 失败: %w", truncErr)
+		}
+		remaining = result.RemainingRecords
+		removed = result.RemovedRecords
+	case "up_to":
+		kept := history[targetUserIndex:]
+		summarizedCount = targetUserIndex
+		removed = summarizedCount
+		remaining = len(kept)
+
+		// Python: WRITE_QUEUE.join(); with FILE_LOCK: _write_records_to_path(history_path, kept)
+		if err := session.RewriteHistoryRecords(params.SessionID, kept); err != nil {
+			return nil, fmt.Errorf("写回 history.json 失败: %w", err)
+		}
+	default:
+		return nil, &ValueError{Message: fmt.Sprintf("unknown direction: %s", direction)}
+	}
+
+	// Python: update_session_metadata(session_id=session_id, set_message_count=remaining)
+	remainingCount := remaining
+	session.UpdateSessionMetadata(session.SessionMetadataUpdate{
+		SessionID:       params.SessionID,
+		SetMessageCount: &remainingCount,
+	})
+
+	requestID := uuid.New().String()
+	now := float64(time.Now().UnixNano()) / 1e9
+
+	shortText := fmt.Sprintf("Summarized %d messages from this point.", summarizedCount)
+	if direction != "from" {
+		shortText = fmt.Sprintf("Summarized %d messages up to this point.", summarizedCount)
+	}
+
+	compactMetadata := map[string]any{
+		"trigger":             "manual_rewind",
+		"direction":           direction,
+		"turn_index":          params.TurnIndex,
+		"summarized_messages": summarizedCount,
+	}
+
+	boundaryRecord := map[string]any{
+		"id":               requestID + ":assistant",
+		"role":             "assistant",
+		"request_id":       requestID,
+		"channel_id":       "tui",
+		"timestamp":        now,
+		"content":          "Conversation compacted",
+		"event_type":       "context.compact_boundary",
+		"compact_metadata": compactMetadata,
+	}
+	summaryRecord := map[string]any{
+		"id":                 requestID + ":assistant_summary",
+		"role":               "assistant",
+		"request_id":         requestID,
+		"channel_id":         "tui",
+		"timestamp":          now + 0.001,
+		"content":            shortText,
+		"event_type":         "context.rewind_summary",
+		"compact_metadata":   compactMetadata,
+		"is_compact_summary": true,
+	}
+
+	// Python: WRITE_QUEUE.join(); with FILE_LOCK: existing = load_history_records(...)
+	existing, readErr := session.ReadHistoryRecords(params.SessionID)
+	if readErr != nil {
+		existing = []map[string]any{}
+	}
+	existing = append(existing, boundaryRecord, summaryRecord)
+	if params.LLMSummary != nil && *params.LLMSummary != "" {
+		compactSummaryRecord := map[string]any{
+			"id":                 requestID + ":assistant_csummary",
+			"role":               "assistant",
+			"request_id":         requestID,
+			"channel_id":         "tui",
+			"timestamp":          now + 0.002,
+			"content":            *params.LLMSummary,
+			"event_type":         "context.compact_summary",
+			"compact_metadata":   compactMetadata,
+			"is_compact_summary": true,
+			"transcript_only":    true,
+		}
+		existing = append(existing, compactSummaryRecord)
+	}
+	if err := session.RewriteHistoryRecords(params.SessionID, existing); err != nil {
+		return nil, fmt.Errorf("写回 history.json 失败: %w", err)
+	}
+
+	contentPreview := ""
+	if removedTurnContent != "" {
+		contentPreview = truncRunes(removedTurnContent, 80)
+	}
+
+	return &CompactPartialSessionResult{
+		SessionID:          params.SessionID,
+		TurnIndex:          params.TurnIndex,
+		Content:            removedTurnContent,
+		ContentPreview:     contentPreview,
+		RemainingRecords:   remaining + 2,
+		RemovedRecords:     removed,
+		SummarizedMessages: summarizedCount,
+		Direction:          direction,
 	}, nil
 }
 

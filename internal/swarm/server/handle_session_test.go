@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -353,14 +354,21 @@ func TestHandleSessionDelete_空SessionID空白字符(t *testing.T) {
 	}
 }
 
-// TestHandleSessionRewind_缺少参数 验证 session.rewind 缺少参数时返回错误。
+// TestHandleSessionRewind_缺少参数 验证 session.rewind 缺少参数时返回 BAD_REQUEST。
+// Python: _handle_session_rewind_full "session_id and turn_index required"。
 func TestHandleSessionRewind_缺少参数(t *testing.T) {
 	s, _ := newTestServer(t)
 	req := schema.NewAgentRequest("req-1", "web", schema.ReqMethodSessionRewind, nil)
 
-	_, err := s.handleSessionRewind(context.Background(), req)
-	if err == nil {
-		t.Error("期望返回错误（缺少 session_id）")
+	resp, err := s.handleSessionRewind(context.Background(), req)
+	if err != nil {
+		t.Fatalf("不应返回 Go 错误: %v", err)
+	}
+	if resp.OK {
+		t.Error("resp.OK 应为 false")
+	}
+	if resp.Payload["code"] != "BAD_REQUEST" || resp.Payload["error"] != "session_id and turn_index required" {
+		t.Errorf("payload = %v，期望 BAD_REQUEST/session_id and turn_index required", resp.Payload)
 	}
 }
 
@@ -401,14 +409,20 @@ func TestHandleSessionRewind_正常回退(t *testing.T) {
 	}
 }
 
-// TestHandleSessionRewindAndRestore_缺少参数 验证 session.rewind_and_restore 缺少参数时返回错误。
+// TestHandleSessionRewindAndRestore_缺少参数 验证 session.rewind_and_restore 缺少参数时返回 BAD_REQUEST。
 func TestHandleSessionRewindAndRestore_缺少参数(t *testing.T) {
 	s, _ := newTestServer(t)
 	req := schema.NewAgentRequest("req-1", "web", schema.ReqMethodSessionRewindAndRestore, nil)
 
-	_, err := s.handleSessionRewindAndRestore(context.Background(), req)
-	if err == nil {
-		t.Error("期望返回错误（缺少 session_id）")
+	resp, err := s.handleSessionRewindAndRestore(context.Background(), req)
+	if err != nil {
+		t.Fatalf("不应返回 Go 错误: %v", err)
+	}
+	if resp.OK {
+		t.Error("resp.OK 应为 false")
+	}
+	if resp.Payload["code"] != "BAD_REQUEST" || resp.Payload["error"] != "session_id and turn_index required" {
+		t.Errorf("payload = %v，期望 BAD_REQUEST/session_id and turn_index required", resp.Payload)
 	}
 }
 
@@ -858,4 +872,549 @@ type stubArchiveRuntime struct {
 // DeleteSession 实现 archive.SessionRuntime。
 func (s *stubArchiveRuntime) DeleteSession(ctx context.Context, channelID, sessionID string) error {
 	return s.deleteFn(ctx, channelID, sessionID)
+}
+
+// ──────────────────────────── session.rewind_compact 测试 ────────────────────────────
+
+// rewindTestInt 把测试中的数值统一转 int（兼容 JSON 解码后的 float64 与内存 int）。
+func rewindTestInt(t *testing.T, v any) int {
+	t.Helper()
+	switch n := v.(type) {
+	case int:
+		return n
+	case int64:
+		return int(n)
+	case float64:
+		return int(n)
+	case float32:
+		return int(n)
+	default:
+		t.Fatalf("无法把 %T=%v 转为 int", v, v)
+		return 0
+	}
+}
+
+// rewindTestMap 断言值是 map[string]any 并返回。
+func rewindTestMap(t *testing.T, v any) map[string]any {
+	t.Helper()
+	m, ok := v.(map[string]any)
+	if !ok {
+		t.Fatalf("期望 map[string]any，实际 %T", v)
+	}
+	return m
+}
+
+// rewindCompactHistory 构造 3 轮对话（6 条记录）的会话 metadata + history。
+func rewindCompactHistory(t *testing.T, sessionsDir, sessionID string) []map[string]any {
+	t.Helper()
+	writeTestMetadata(t, sessionsDir, sessionID, map[string]any{
+		"session_id":      sessionID,
+		"title":           "压缩回退",
+		"last_message_at": 1000.0,
+		"message_count":   6,
+		"mode":            "code.normal",
+	})
+	records := []map[string]any{
+		{"id": "u1", "role": "user", "content": "q1", "timestamp": 1.0},
+		{"id": "a1", "role": "assistant", "content": "a1", "timestamp": 1.1},
+		{"id": "u2", "role": "user", "content": "q2 <file-content path=\"a.go\">code</file-content>", "timestamp": 2.0},
+		{"id": "a2", "role": "assistant", "content": "a2", "timestamp": 2.1},
+		{"id": "u3", "role": "user", "content": "q3", "timestamp": 3.0},
+		{"id": "a3", "role": "assistant", "content": "a3", "timestamp": 3.1},
+	}
+	writeTestHistory(t, sessionsDir, sessionID, records)
+	return records
+}
+
+// TestHandleSessionRewindCompact_参数校验 验证缺参/非整数 turn_index 返回 BAD_REQUEST 且透传 metadata。
+func TestHandleSessionRewindCompact_参数校验(t *testing.T) {
+	s, _ := newTestServer(t)
+	metadata := map[string]any{"trace_id": "trace-compact"}
+
+	cases := []struct {
+		name     string
+		params   string
+		wantCode string
+		wantErr  string
+	}{
+		{"空参数", "", "BAD_REQUEST", "session_id and turn_index required"},
+		{"缺 turn_index", `{"session_id":"s1"}`, "BAD_REQUEST", "session_id and turn_index required"},
+		{"turn_index 为 null", `{"session_id":"s1","turn_index":null}`, "BAD_REQUEST", "session_id and turn_index required"},
+		{"缺 session_id", `{"turn_index":1}`, "BAD_REQUEST", "session_id and turn_index required"},
+		{"turn_index 非整数", `{"session_id":"s1","turn_index":"abc"}`, "BAD_REQUEST", "turn_index must be integer"},
+		{"turn_index 小数串", `{"session_id":"s1","turn_index":"1.0"}`, "BAD_REQUEST", "turn_index must be integer"},
+		{"turn_index 数组", `{"session_id":"s1","turn_index":[1]}`, "BAD_REQUEST", "turn_index must be integer"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var raw json.RawMessage
+			if tc.params != "" {
+				raw = json.RawMessage(tc.params)
+			}
+			req := schema.NewAgentRequest("req-c-validate", "web",
+				schema.ReqMethodSessionRewindCompact, raw,
+				schema.WithAgentMetadata(metadata))
+			resp, err := s.handleSessionRewindCompact(context.Background(), req)
+			if err != nil {
+				t.Fatalf("不应返回 Go 错误: %v", err)
+			}
+			if resp.OK {
+				t.Errorf("resp.OK 应为 false")
+			}
+			if resp.Payload["code"] != tc.wantCode {
+				t.Errorf("code = %v，期望 %q", resp.Payload["code"], tc.wantCode)
+			}
+			if resp.Payload["error"] != tc.wantErr {
+				t.Errorf("error = %v，期望 %q", resp.Payload["error"], tc.wantErr)
+			}
+			if resp.Metadata["trace_id"] != "trace-compact" {
+				t.Errorf("metadata 未透传: %v", resp.Metadata)
+			}
+		})
+	}
+}
+
+// TestHandleSessionRewindCompact_upTo 验证 direction=up_to：保留 turn_index 起的尾部、
+// 前缀摘要、追加 3 条压缩记录（含 compact_summary 原文）、payload 字段与顺序。
+func TestHandleSessionRewindCompact_upTo(t *testing.T) {
+	sessionsDir, s, cleanup := setupTestSessionsDir(t)
+	defer cleanup()
+
+	sid := "sess_compact_up_to"
+	rewindCompactHistory(t, sessionsDir, sid)
+
+	params, _ := json.Marshal(map[string]any{
+		"session_id":       sid,
+		"turn_index":       2,
+		"direction":        "up_to",
+		"compact_summary":  "  raw summary  ",
+		"summarized_count": 99, // up_to 由 history 计算，忽略入参
+	})
+	req := schema.NewAgentRequest("req-c-upto", "web",
+		schema.ReqMethodSessionRewindCompact, params,
+		schema.WithAgentMetadata(map[string]any{"trace_id": "t-upto"}))
+	resp, err := s.handleSessionRewindCompact(context.Background(), req)
+	if err != nil {
+		t.Fatalf("handleSessionRewindCompact 返回错误: %v", err)
+	}
+	if !resp.OK {
+		t.Fatalf("resp.OK 应为 true，payload=%v", resp.Payload)
+	}
+	if resp.Metadata["trace_id"] != "t-upto" {
+		t.Errorf("metadata 未透传: %v", resp.Metadata)
+	}
+	if resp.Payload["session_id"] != sid {
+		t.Errorf("session_id = %v，期望 %q", resp.Payload["session_id"], sid)
+	}
+	if rewindTestInt(t, resp.Payload["turn_index"]) != 2 {
+		t.Errorf("turn_index = %v，期望 2", resp.Payload["turn_index"])
+	}
+	if resp.Payload["content"] != "q2" {
+		t.Errorf("content = %v，期望 %q（剥离 file-content）", resp.Payload["content"], "q2")
+	}
+	if resp.Payload["content_preview"] != "q2" {
+		t.Errorf("content_preview = %v，期望 %q", resp.Payload["content_preview"], "q2")
+	}
+	if rewindTestInt(t, resp.Payload["remaining_records"]) != 6 {
+		t.Errorf("remaining_records = %v，期望 6（kept 4 + 2）", resp.Payload["remaining_records"])
+	}
+	if rewindTestInt(t, resp.Payload["removed_records"]) != 2 {
+		t.Errorf("removed_records = %v，期望 2", resp.Payload["removed_records"])
+	}
+	if rewindTestInt(t, resp.Payload["summarized_messages"]) != 2 {
+		t.Errorf("summarized_messages = %v，期望 2", resp.Payload["summarized_messages"])
+	}
+	if resp.Payload["direction"] != "up_to" {
+		t.Errorf("direction = %v，期望 up_to", resp.Payload["direction"])
+	}
+	if resp.Payload["rewind_context"] != false {
+		t.Errorf("rewind_context = %v，期望 false", resp.Payload["rewind_context"])
+	}
+
+	session.FlushMetadataQueue(5.0)
+	meta := session.ReadSessionMetadata(session.GetSessionsDir(), sid)
+	if rewindTestInt(t, meta["message_count"]) != 4 {
+		t.Errorf("message_count = %v，期望 4（保留尾部条数）", meta["message_count"])
+	}
+
+	history, err := session.ReadHistoryRecords(sid)
+	if err != nil {
+		t.Fatalf("读取 history 失败: %v", err)
+	}
+	if len(history) != 7 {
+		t.Fatalf("history 条数 = %d，期望 7（保留 4 + 追加 3）", len(history))
+	}
+	// 保留尾部：u2,a2,u3,a3
+	wantIDs := []string{"u2", "a2", "u3", "a3"}
+	for i, wantID := range wantIDs {
+		if history[i]["id"] != wantID {
+			t.Errorf("history[%d].id = %v，期望 %q", i, history[i]["id"], wantID)
+		}
+	}
+	boundary := history[4]
+	summary := history[5]
+	compactSummary := history[6]
+	requestID, _ := boundary["request_id"].(string)
+	if requestID == "" {
+		t.Fatal("boundary.request_id 为空")
+	}
+	if boundary["id"] != requestID+":assistant" {
+		t.Errorf("boundary.id = %v，期望 %s:assistant", boundary["id"], requestID)
+	}
+	if boundary["event_type"] != "context.compact_boundary" || boundary["content"] != "Conversation compacted" {
+		t.Errorf("boundary 字段异常: %v", boundary)
+	}
+	if boundary["channel_id"] != "tui" || boundary["role"] != "assistant" {
+		t.Errorf("boundary channel/role 异常: %v", boundary)
+	}
+	if summary["id"] != requestID+":assistant_summary" {
+		t.Errorf("summary.id = %v，期望 %s:assistant_summary", summary["id"], requestID)
+	}
+	if summary["event_type"] != "context.rewind_summary" ||
+		summary["content"] != "Summarized 2 messages up to this point." {
+		t.Errorf("summary 字段异常: %v", summary)
+	}
+	if summary["is_compact_summary"] != true {
+		t.Errorf("summary.is_compact_summary = %v，期望 true", summary["is_compact_summary"])
+	}
+	if compactSummary["id"] != requestID+":assistant_csummary" {
+		t.Errorf("compactSummary.id = %v，期望 %s:assistant_csummary", compactSummary["id"], requestID)
+	}
+	if compactSummary["event_type"] != "context.compact_summary" ||
+		compactSummary["content"] != "  raw summary  " {
+		t.Errorf("compactSummary 字段异常: %v", compactSummary)
+	}
+	if compactSummary["is_compact_summary"] != true || compactSummary["transcript_only"] != true {
+		t.Errorf("compactSummary 标记异常: %v", compactSummary)
+	}
+	for idx, rec := range []map[string]any{boundary, summary, compactSummary} {
+		cm := rewindTestMap(t, rec["compact_metadata"])
+		if cm["trigger"] != "manual_rewind" || cm["direction"] != "up_to" {
+			t.Errorf("记录[%d] compact_metadata 异常: %v", idx, cm)
+		}
+		if rewindTestInt(t, cm["turn_index"]) != 2 || rewindTestInt(t, cm["summarized_messages"]) != 2 {
+			t.Errorf("记录[%d] compact_metadata 数值异常: %v", idx, cm)
+		}
+	}
+	// 追加记录时间戳递增（+0.001 / +0.002）
+	ts0 := boundary["timestamp"].(float64)
+	ts1 := summary["timestamp"].(float64)
+	ts2 := compactSummary["timestamp"].(float64)
+	if ts1 <= ts0 || ts2 <= ts1 {
+		t.Errorf("时间戳未递增: %v %v %v", ts0, ts1, ts2)
+	}
+}
+
+// TestHandleSessionRewindCompact_upTo无摘要 验证 compact_summary 为空时不追加 compact_summary 记录。
+func TestHandleSessionRewindCompact_upTo无摘要(t *testing.T) {
+	sessionsDir, s, cleanup := setupTestSessionsDir(t)
+	defer cleanup()
+
+	sid := "sess_compact_upto_nosummary"
+	rewindCompactHistory(t, sessionsDir, sid)
+
+	params, _ := json.Marshal(map[string]any{
+		"session_id": sid,
+		"turn_index": 2,
+		"direction":  "up_to",
+	})
+	req := schema.NewAgentRequest("req-c-upto2", "web",
+		schema.ReqMethodSessionRewindCompact, params)
+	resp, err := s.handleSessionRewindCompact(context.Background(), req)
+	if err != nil {
+		t.Fatalf("返回错误: %v", err)
+	}
+	if !resp.OK {
+		t.Fatalf("resp.OK 应为 true，payload=%v", resp.Payload)
+	}
+	history, err := session.ReadHistoryRecords(sid)
+	if err != nil {
+		t.Fatalf("读取 history 失败: %v", err)
+	}
+	if len(history) != 6 {
+		t.Fatalf("history 条数 = %d，期望 6（保留 4 + boundary/summary 2）", len(history))
+	}
+	for _, rec := range history[4:] {
+		if rec["event_type"] == "context.compact_summary" {
+			t.Errorf("无 llm_summary 时不应写 compact_summary 记录: %v", rec)
+		}
+	}
+}
+
+// TestHandleSessionRewindCompact_from 验证 direction=from：截断尾部 + 追加 3 条记录（channel 取 request）+
+// payload summarized_messages 取入参。
+func TestHandleSessionRewindCompact_from(t *testing.T) {
+	sessionsDir, s, cleanup := setupTestSessionsDir(t)
+	defer cleanup()
+
+	sid := "sess_compact_from"
+	rewindCompactHistory(t, sessionsDir, sid)
+
+	params, _ := json.Marshal(map[string]any{
+		"session_id":       sid,
+		"turn_index":       2,
+		"direction":        "from",
+		"compact_summary":  "  llm summary  ",
+		"summarized_count": 3,
+	})
+	req := schema.NewAgentRequest("req-c-from", "web",
+		schema.ReqMethodSessionRewindCompact, params)
+	resp, err := s.handleSessionRewindCompact(context.Background(), req)
+	if err != nil {
+		t.Fatalf("handleSessionRewindCompact 返回错误: %v", err)
+	}
+	if !resp.OK {
+		t.Fatalf("resp.OK 应为 true，payload=%v", resp.Payload)
+	}
+	if resp.Payload["content"] != "q2" {
+		t.Errorf("content = %v，期望 q2", resp.Payload["content"])
+	}
+	if rewindTestInt(t, resp.Payload["remaining_records"]) != 2 {
+		t.Errorf("remaining_records = %v，期望 2", resp.Payload["remaining_records"])
+	}
+	if rewindTestInt(t, resp.Payload["removed_records"]) != 4 {
+		t.Errorf("removed_records = %v，期望 4", resp.Payload["removed_records"])
+	}
+	if rewindTestInt(t, resp.Payload["summarized_messages"]) != 3 {
+		t.Errorf("summarized_messages = %v，期望 3", resp.Payload["summarized_messages"])
+	}
+	if _, exists := resp.Payload["direction"]; exists {
+		t.Errorf("from 分支不应带 direction 字段: %v", resp.Payload)
+	}
+
+	session.FlushHistoryQueue(5.0)
+	history, err := session.ReadHistoryRecords(sid)
+	if err != nil {
+		t.Fatalf("读取 history 失败: %v", err)
+	}
+	if len(history) != 5 {
+		t.Fatalf("history 条数 = %d，期望 5（保留 2 + 追加 3）", len(history))
+	}
+	if history[0]["id"] != "u1" || history[1]["id"] != "a1" {
+		t.Errorf("保留前缀异常: %v %v", history[0]["id"], history[1]["id"])
+	}
+	boundary := history[2]
+	summary := history[3]
+	compactSummary := history[4]
+	if boundary["event_type"] != "context.compact_boundary" || boundary["content"] != "Conversation compacted" {
+		t.Errorf("boundary 字段异常: %v", boundary)
+	}
+	if summary["event_type"] != "context.rewind_summary" ||
+		summary["content"] != "Summarized 3 messages from this point." {
+		t.Errorf("summary 字段异常: %v", summary)
+	}
+	if compactSummary["event_type"] != "context.compact_summary" ||
+		compactSummary["content"] != "llm summary" {
+		t.Errorf("compactSummary 字段异常: %v", compactSummary)
+	}
+	if summary["is_compact_summary"] != true {
+		t.Errorf("summary.is_compact_summary 应为 true")
+	}
+	if compactSummary["is_compact_summary"] != true || compactSummary["transcript_only"] != true {
+		t.Errorf("compactSummary 标记异常: %v", compactSummary)
+	}
+	rid, _ := boundary["request_id"].(string)
+	if rid == "" {
+		t.Fatal("boundary.request_id 为空")
+	}
+	for idx, rec := range []map[string]any{boundary, summary, compactSummary} {
+		if rec["channel_id"] != "web" {
+			t.Errorf("记录[%d].channel_id = %v，期望 web", idx, rec["channel_id"])
+		}
+		if rec["request_id"] != rid {
+			t.Errorf("记录[%d].request_id = %v，期望 %s", idx, rec["request_id"], rid)
+		}
+		cm := rewindTestMap(t, rec["compact_metadata"])
+		if cm["trigger"] != "manual_rewind" || cm["direction"] != "from" {
+			t.Errorf("记录[%d] compact_metadata 异常: %v", idx, cm)
+		}
+		if rewindTestInt(t, cm["turn_index"]) != 2 || rewindTestInt(t, cm["summarized_messages"]) != 3 {
+			t.Errorf("记录[%d] compact_metadata 数值异常: %v", idx, cm)
+		}
+	}
+}
+
+// TestHandleSessionRewindCompact_默认from无摘要 验证缺省 direction=from 且无 compact_summary 时只追加 2 条记录。
+func TestHandleSessionRewindCompact_默认from无摘要(t *testing.T) {
+	sessionsDir, s, cleanup := setupTestSessionsDir(t)
+	defer cleanup()
+
+	sid := "sess_compact_default"
+	rewindCompactHistory(t, sessionsDir, sid)
+
+	params, _ := json.Marshal(map[string]any{
+		"session_id": sid,
+		"turn_index": 2,
+	})
+	req := schema.NewAgentRequest("req-c-default", "web",
+		schema.ReqMethodSessionRewindCompact, params)
+	resp, err := s.handleSessionRewindCompact(context.Background(), req)
+	if err != nil {
+		t.Fatalf("返回错误: %v", err)
+	}
+	if !resp.OK {
+		t.Fatalf("resp.OK 应为 true，payload=%v", resp.Payload)
+	}
+	if rewindTestInt(t, resp.Payload["summarized_messages"]) != 0 {
+		t.Errorf("summarized_messages = %v，期望 0", resp.Payload["summarized_messages"])
+	}
+	session.FlushHistoryQueue(5.0)
+	history, err := session.ReadHistoryRecords(sid)
+	if err != nil {
+		t.Fatalf("读取 history 失败: %v", err)
+	}
+	if len(history) != 4 {
+		t.Fatalf("history 条数 = %d，期望 4（保留 2 + 追加 2）", len(history))
+	}
+	if history[2]["event_type"] != "context.compact_boundary" ||
+		history[3]["event_type"] != "context.rewind_summary" {
+		t.Errorf("追加记录类型异常: %v %v", history[2]["event_type"], history[3]["event_type"])
+	}
+}
+
+// TestHandleSessionRewindCompact_错误与未知方向 验证业务错误映射与未知 direction 按 rewind 路径处理。
+func TestHandleSessionRewindCompact_错误与未知方向(t *testing.T) {
+	t.Run("会话历史不存在", func(t *testing.T) {
+		sessionsDir, s, cleanup := setupTestSessionsDir(t)
+		defer cleanup()
+		sid := "sess_compact_nohistory"
+		writeTestMetadata(t, sessionsDir, sid, map[string]any{"session_id": sid})
+		params, _ := json.Marshal(map[string]any{"session_id": sid, "turn_index": 1})
+		resp, err := s.handleSessionRewindCompact(context.Background(),
+			schema.NewAgentRequest("req-e1", "web", schema.ReqMethodSessionRewindCompact, params))
+		if err != nil {
+			t.Fatalf("不应返回 Go 错误: %v", err)
+		}
+		if resp.OK || resp.Payload["code"] != "BAD_REQUEST" ||
+			resp.Payload["error"] != "session history not found" {
+			t.Errorf("payload = %v，期望 BAD_REQUEST/session history not found", resp.Payload)
+		}
+	})
+
+	t.Run("turn_index 小于 1", func(t *testing.T) {
+		sessionsDir, s, cleanup := setupTestSessionsDir(t)
+		defer cleanup()
+		sid := "sess_compact_zero"
+		rewindCompactHistory(t, sessionsDir, sid)
+		params, _ := json.Marshal(map[string]any{"session_id": sid, "turn_index": 0})
+		resp, err := s.handleSessionRewindCompact(context.Background(),
+			schema.NewAgentRequest("req-e2", "web", schema.ReqMethodSessionRewindCompact, params))
+		if err != nil {
+			t.Fatalf("不应返回 Go 错误: %v", err)
+		}
+		if resp.OK || resp.Payload["code"] != "BAD_REQUEST" ||
+			resp.Payload["error"] != "turn_index must be >= 1" {
+			t.Errorf("payload = %v，期望 BAD_REQUEST/turn_index must be >= 1", resp.Payload)
+		}
+	})
+
+	t.Run("turn_index 超出总轮数", func(t *testing.T) {
+		sessionsDir, s, cleanup := setupTestSessionsDir(t)
+		defer cleanup()
+		sid := "sess_compact_over"
+		rewindCompactHistory(t, sessionsDir, sid)
+		params, _ := json.Marshal(map[string]any{"session_id": sid, "turn_index": 99})
+		resp, err := s.handleSessionRewindCompact(context.Background(),
+			schema.NewAgentRequest("req-e3", "web", schema.ReqMethodSessionRewindCompact, params))
+		if err != nil {
+			t.Fatalf("不应返回 Go 错误: %v", err)
+		}
+		if resp.OK || resp.Payload["code"] != "BAD_REQUEST" ||
+			resp.Payload["error"] != "turn_index 99 exceeds total turns (3)" {
+			t.Errorf("payload = %v，期望 BAD_REQUEST/越界错误", resp.Payload)
+		}
+	})
+
+	t.Run("未知 direction 走 rewind 且不追加压缩记录", func(t *testing.T) {
+		sessionsDir, s, cleanup := setupTestSessionsDir(t)
+		defer cleanup()
+		sid := "sess_compact_weird"
+		rewindCompactHistory(t, sessionsDir, sid)
+		params, _ := json.Marshal(map[string]any{
+			"session_id": sid,
+			"turn_index": 2,
+			"direction":  "sideways",
+		})
+		resp, err := s.handleSessionRewindCompact(context.Background(),
+			schema.NewAgentRequest("req-e4", "web", schema.ReqMethodSessionRewindCompact, params))
+		if err != nil {
+			t.Fatalf("不应返回 Go 错误: %v", err)
+		}
+		if !resp.OK {
+			t.Fatalf("resp.OK 应为 true，payload=%v", resp.Payload)
+		}
+		if _, exists := resp.Payload["summarized_messages"]; exists {
+			t.Errorf("未知 direction 不应写 summarized_messages: %v", resp.Payload)
+		}
+		if _, exists := resp.Payload["direction"]; exists {
+			t.Errorf("未知 direction 走 rewind_session 不应带 direction: %v", resp.Payload)
+		}
+		history, err := session.ReadHistoryRecords(sid)
+		if err != nil {
+			t.Fatalf("读取 history 失败: %v", err)
+		}
+		if len(history) != 2 {
+			t.Errorf("history 条数 = %d，期望 2（仅截断，不追加）", len(history))
+		}
+	})
+
+	t.Run("数字字符串 turn_index 宽松解析", func(t *testing.T) {
+		sessionsDir, s, cleanup := setupTestSessionsDir(t)
+		defer cleanup()
+		sid := "sess_compact_strint"
+		rewindCompactHistory(t, sessionsDir, sid)
+		params, _ := json.Marshal(map[string]any{
+			"session_id": sid,
+			"turn_index": "2",
+		})
+		resp, err := s.handleSessionRewindCompact(context.Background(),
+			schema.NewAgentRequest("req-e5", "web", schema.ReqMethodSessionRewindCompact, params))
+		if err != nil {
+			t.Fatalf("不应返回 Go 错误: %v", err)
+		}
+		if !resp.OK {
+			t.Fatalf("resp.OK 应为 true，payload=%v", resp.Payload)
+		}
+		if rewindTestInt(t, resp.Payload["turn_index"]) != 2 {
+			t.Errorf("turn_index = %v，期望 2", resp.Payload["turn_index"])
+		}
+	})
+}
+
+// TestHandleMessage_rewind_compact分派 验证 handleMessage 将 session.rewind_compact 分派到 handler
+// （而非落入未知方法路径），返回业务 BAD_REQUEST 载荷。
+func TestHandleMessage_rewind_compact分派(t *testing.T) {
+	tmpDir := t.TempDir()
+	sessionsDir := filepath.Join(tmpDir, "agent", "sessions")
+	if err := os.MkdirAll(sessionsDir, 0o755); err != nil {
+		t.Fatalf("创建 sessions 目录失败: %v", err)
+	}
+	t.Setenv("UAPCLAW_DATA_DIR", tmpDir)
+	path.ResetCache()
+	session.ClearAllSessionMetadataCache()
+	s, transport := newTestServer(t)
+	defer func() {
+		session.FlushMetadataQueue(5.0)
+		session.FlushHistoryQueue(5.0)
+		session.ResetHistoryWorker()
+		session.ClearAllSessionMetadataCache()
+		path.ResetCache()
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	env := makeTestEnvelope(string(schema.ReqMethodSessionRewindCompact), false)
+	recvCh, err := transport.Recv()
+	if err != nil {
+		t.Fatalf("获取接收通道失败: %v", err)
+	}
+	go s.handleMessage(ctx, env)
+	select {
+	case data := <-recvCh:
+		if !strings.Contains(string(data), "session_id and turn_index required") {
+			t.Errorf("响应未包含业务错误文案: %s", string(data))
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("超时：未收到响应")
+	}
 }

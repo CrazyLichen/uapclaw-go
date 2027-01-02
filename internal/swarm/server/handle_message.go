@@ -168,6 +168,8 @@ func (s *AgentServer) handleMessage(ctx context.Context, envelope *e2a.E2AEnvelo
 		resp, err = s.handleSessionRewindAndRestore(ctx, request)
 	case schema.ReqMethodSessionRewindContext:
 		resp, err = s.handleSessionRewindContext(ctx, request)
+	case schema.ReqMethodSessionRewindCompact:
+		resp, err = s.handleSessionRewindCompact(ctx, request)
 	case schema.ReqMethodHistoryListTurns:
 		resp, err = s.handleHistoryListTurns(ctx, request)
 	case schema.ReqMethodSessionRestoreFiles:

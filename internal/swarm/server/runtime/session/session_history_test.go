@@ -444,3 +444,35 @@ func TestHistoryExistsAndReadFor_JSONL与Legacy(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, legacyRecords, 1)
 }
+
+// TestRewriteHistoryRecords 验证覆盖写回全量记录（compact_partial_session up_to 使用）。
+func TestRewriteHistoryRecords(t *testing.T) {
+	tmpDir := t.TempDir()
+	t.Setenv("UAPCLAW_DATA_DIR", tmpDir)
+	resetHistoryWorkspaceCache()
+
+	require.NoError(t, RewriteHistoryRecords("sess-rw", []map[string]any{
+		{"id": "1", "role": "user", "content": "hi"},
+	}))
+	records, err := ReadHistoryRecords("sess-rw")
+	require.NoError(t, err)
+	require.Len(t, records, 1)
+	assert.Equal(t, "1", records[0]["id"])
+
+	// 覆盖写（旧记录被替换）
+	require.NoError(t, RewriteHistoryRecords("sess-rw", []map[string]any{
+		{"id": "2", "role": "assistant", "content": "ok"},
+		{"id": "3", "role": "assistant", "content": "tail"},
+	}))
+	records, err = ReadHistoryRecords("sess-rw")
+	require.NoError(t, err)
+	require.Len(t, records, 2)
+	assert.Equal(t, "2", records[0]["id"])
+	assert.Equal(t, "tail", records[1]["content"])
+
+	// 空记录覆写
+	require.NoError(t, RewriteHistoryRecords("sess-rw", []map[string]any{}))
+	records, err = ReadHistoryRecords("sess-rw")
+	require.NoError(t, err)
+	assert.Len(t, records, 0)
+}

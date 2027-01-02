@@ -3,6 +3,7 @@ package sessionops
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	"os"
 	"path/filepath"
@@ -831,5 +832,248 @@ func TestBuildContextMessagesFromHistory_主干三类记录(t *testing.T) {
 	}
 	if messages[0].GetContent().Text() != "hello" || messages[1].GetContent().Text() != "world" {
 		t.Fatal("重建顺序或内容不符")
+	}
+}
+
+// ──────────────────────────── CompactPartialSession 测试 ────────────────────────────
+
+// TestCompactPartialSession_参数校验 验证 ValueError 语义与错误消息对齐 Python。
+func TestCompactPartialSession_参数校验(t *testing.T) {
+	sessionsDir, cleanup := setupTestSessionsDir(t)
+	defer cleanup()
+
+	cases := []struct {
+		name       string
+		sessionID  string
+		turnIndex  int
+		direction  string
+		setup      func(sid string)
+		wantErrMsg string
+	}{
+		{
+			name:       "turn_index 小于 1",
+			sessionID:  "sess_c1",
+			turnIndex:  0,
+			direction:  "from",
+			wantErrMsg: "turn_index must be >= 1",
+		},
+		{
+			name:       "history 不存在",
+			sessionID:  "sess_c_missing",
+			turnIndex:  1,
+			direction:  "from",
+			wantErrMsg: "session history not found",
+		},
+		{
+			name:      "history 格式非法",
+			sessionID: "sess_c_badjson",
+			turnIndex: 1,
+			direction: "from",
+			setup: func(sid string) {
+				dir := filepath.Join(sessionsDir, sid)
+				_ = os.MkdirAll(dir, 0o755)
+				_ = os.WriteFile(filepath.Join(dir, "history.json"), []byte("{not json"), 0o644)
+			},
+			wantErrMsg: "invalid history format",
+		},
+		{
+			name:      "无用户消息",
+			sessionID: "sess_c_nouser",
+			turnIndex: 1,
+			direction: "from",
+			setup: func(sid string) {
+				writeTestHistory(t, sessionsDir, sid, []map[string]any{
+					{"role": "assistant", "content": "only assistant"},
+				})
+			},
+			wantErrMsg: "no user messages in session",
+		},
+		{
+			name:      "turn_index 超界",
+			sessionID: "sess_c_over",
+			turnIndex: 3,
+			direction: "from",
+			setup: func(sid string) {
+				writeTestHistory(t, sessionsDir, sid, []map[string]any{
+					{"role": "user", "content": "q1"},
+					{"role": "assistant", "content": "a1"},
+				})
+			},
+			wantErrMsg: "turn_index 3 exceeds total turns (1)",
+		},
+		{
+			name:      "未知 direction",
+			sessionID: "sess_c_dir",
+			turnIndex: 1,
+			direction: "sideways",
+			setup: func(sid string) {
+				writeTestHistory(t, sessionsDir, sid, []map[string]any{
+					{"role": "user", "content": "q1"},
+				})
+			},
+			wantErrMsg: "unknown direction: sideways",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.setup != nil {
+				tc.setup(tc.sessionID)
+			}
+			_, err := CompactPartialSession(CompactPartialSessionParams{
+				SessionID: tc.sessionID,
+				TurnIndex: tc.turnIndex,
+				Direction: tc.direction,
+			})
+			if err == nil {
+				t.Fatalf("期望返回错误 %q", tc.wantErrMsg)
+			}
+			var ve *ValueError
+			if !errors.As(err, &ve) {
+				t.Fatalf("错误应为 *ValueError，实际 %T: %v", err, err)
+			}
+			if err.Error() != tc.wantErrMsg {
+				t.Errorf("错误消息 = %q，期望 %q", err.Error(), tc.wantErrMsg)
+			}
+		})
+	}
+}
+
+// TestCompactPartialSession_from 验证 from 方向：保留前缀、追加 3 条记录、返回 remaining+2。
+func TestCompactPartialSession_from(t *testing.T) {
+	sessionsDir, cleanup := setupTestSessionsDir(t)
+	defer cleanup()
+
+	sid := "sess_c_from"
+	writeTestMetadata(t, sessionsDir, sid, map[string]any{
+		"session_id": sid, "message_count": 6,
+	})
+	writeTestHistory(t, sessionsDir, sid, []map[string]any{
+		{"role": "user", "content": "q1", "timestamp": 1.0},
+		{"role": "assistant", "content": "a1", "timestamp": 1.1},
+		{"role": "user", "content": "q2", "timestamp": 2.0},
+		{"role": "assistant", "content": "a2", "timestamp": 2.1},
+		{"role": "user", "content": "q3", "timestamp": 3.0},
+		{"role": "assistant", "content": "a3", "timestamp": 3.1},
+	})
+	summary := "llm digest"
+	res, err := CompactPartialSession(CompactPartialSessionParams{
+		SessionID:  sid,
+		TurnIndex:  2,
+		Direction:  "from",
+		LLMSummary: &summary,
+	})
+	if err != nil {
+		t.Fatalf("CompactPartialSession 返回错误: %v", err)
+	}
+	if res.Content != "q2" || res.ContentPreview != "q2" {
+		t.Errorf("content/preview = %q/%q，期望 q2", res.Content, res.ContentPreview)
+	}
+	if res.RemainingRecords != 4 { // 保留 2 + 2
+		t.Errorf("RemainingRecords = %d，期望 4", res.RemainingRecords)
+	}
+	if res.RemovedRecords != 4 {
+		t.Errorf("RemovedRecords = %d，期望 4", res.RemovedRecords)
+	}
+	if res.SummarizedMessages != 4 { // 6 - 2
+		t.Errorf("SummarizedMessages = %d，期望 4", res.SummarizedMessages)
+	}
+	if res.Direction != "from" {
+		t.Errorf("Direction = %q，期望 from", res.Direction)
+	}
+	history, err := session.ReadHistoryRecords(sid)
+	if err != nil {
+		t.Fatalf("读取 history 失败: %v", err)
+	}
+	if len(history) != 5 {
+		t.Fatalf("history 条数 = %d，期望 5", len(history))
+	}
+	if history[0]["content"] != "q1" || history[1]["content"] != "a1" {
+		t.Errorf("保留前缀异常: %v %v", history[0], history[1])
+	}
+	if history[2]["event_type"] != "context.compact_boundary" ||
+		history[3]["event_type"] != "context.rewind_summary" ||
+		history[4]["event_type"] != "context.compact_summary" {
+		t.Errorf("追加记录类型异常: %v %v %v",
+			history[2]["event_type"], history[3]["event_type"], history[4]["event_type"])
+	}
+	if history[4]["content"] != "llm digest" {
+		t.Errorf("compact_summary 内容 = %v", history[4]["content"])
+	}
+}
+
+// TestCompactPartialSession_upTo 验证 up_to 方向：保留尾部、前缀摘要、LLMSummary 原样写入。
+func TestCompactPartialSession_upTo(t *testing.T) {
+	sessionsDir, cleanup := setupTestSessionsDir(t)
+	defer cleanup()
+
+	sid := "sess_c_upto"
+	writeTestHistory(t, sessionsDir, sid, []map[string]any{
+		{"role": "user", "content": "q1", "timestamp": 1.0},
+		{"role": "assistant", "content": "a1", "timestamp": 1.1},
+		{"role": "user", "content": "q2", "timestamp": 2.0},
+		{"role": "assistant", "content": "a2", "timestamp": 2.1},
+		{"role": "user", "content": "q3", "timestamp": 3.0},
+		{"role": "assistant", "content": "a3", "timestamp": 3.1},
+	})
+	summary := "  raw digest  "
+	res, err := CompactPartialSession(CompactPartialSessionParams{
+		SessionID:  sid,
+		TurnIndex:  2,
+		Direction:  "up_to",
+		LLMSummary: &summary,
+	})
+	if err != nil {
+		t.Fatalf("CompactPartialSession 返回错误: %v", err)
+	}
+	if res.RemainingRecords != 6 { // 尾部 4 + 2
+		t.Errorf("RemainingRecords = %d，期望 6", res.RemainingRecords)
+	}
+	if res.RemovedRecords != 2 || res.SummarizedMessages != 2 {
+		t.Errorf("Removed/Summarized = %d/%d，期望 2/2", res.RemovedRecords, res.SummarizedMessages)
+	}
+	if res.Direction != "up_to" {
+		t.Errorf("Direction = %q，期望 up_to", res.Direction)
+	}
+	history, err := session.ReadHistoryRecords(sid)
+	if err != nil {
+		t.Fatalf("读取 history 失败: %v", err)
+	}
+	if len(history) != 7 { // 尾部 4 + 3 条记录
+		t.Fatalf("history 条数 = %d，期望 7", len(history))
+	}
+	if history[0]["content"] != "q2" || history[3]["content"] != "a3" {
+		t.Errorf("保留尾部异常: %v / %v", history[0]["content"], history[3]["content"])
+	}
+	if history[5]["content"] != "Summarized 2 messages up to this point." {
+		t.Errorf("rewind_summary 文案异常: %v", history[5]["content"])
+	}
+	if history[6]["content"] != "  raw digest  " {
+		t.Errorf("up_to compact_summary 应保留原文: %q", history[6]["content"])
+	}
+}
+
+// TestCompactPartialSession_默认direction为from 验证 Direction 空串按 from 处理。
+func TestCompactPartialSession_默认direction为from(t *testing.T) {
+	sessionsDir, cleanup := setupTestSessionsDir(t)
+	defer cleanup()
+
+	sid := "sess_c_default"
+	writeTestHistory(t, sessionsDir, sid, []map[string]any{
+		{"role": "user", "content": "q1"},
+		{"role": "assistant", "content": "a1"},
+		{"role": "user", "content": "q2"},
+	})
+	res, err := CompactPartialSession(CompactPartialSessionParams{
+		SessionID: sid,
+		TurnIndex: 2,
+	})
+	if err != nil {
+		t.Fatalf("CompactPartialSession 返回错误: %v", err)
+	}
+	if res.Direction != "from" {
+		t.Errorf("Direction = %q，期望 from", res.Direction)
+	}
+	if res.SummarizedMessages != 1 {
+		t.Errorf("SummarizedMessages = %d，期望 1", res.SummarizedMessages)
 	}
 }

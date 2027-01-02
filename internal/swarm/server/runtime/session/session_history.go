@@ -527,6 +527,19 @@ func TruncateHistoryRecords(sessionID string, cutIndex int) (TruncateResult, err
 	}, nil
 }
 
+// RewriteHistoryRecords 覆盖写入会话 history.json 全量记录。
+// Python: _write_records_to_path（compact_partial_session 的 up_to 分支保留尾部写回）。
+// 先等异步写入队列刷盘，再持文件锁写入，避免与后台追加交错。
+func RewriteHistoryRecords(sessionID string, records []map[string]any) error {
+	FlushHistoryQueue(5.0)
+	sid := NormalizeSessionID(sessionID)
+	fpath := historyFilePath(sid)
+
+	historyFileMu.Lock()
+	defer historyFileMu.Unlock()
+	return writeHistoryFile(fpath, records)
+}
+
 // IsTeamRelevant 判断记录是否为 team 相关事件。
 // Python: _is_team_relevant(item)
 func IsTeamRelevant(item map[string]any) bool {
