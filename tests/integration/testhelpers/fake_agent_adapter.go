@@ -63,6 +63,11 @@ func (f *FakeAgentAdapter) HandleHeartbeat(ctx context.Context, req *schema2.Age
 	return nil, nil
 }
 
+// ReleaseSubagentRuntimeForSession no-op（测试桩）。
+func (f *FakeAgentAdapter) ReleaseSubagentRuntimeForSession(sessionID, reason string) error {
+	return nil
+}
+
 // Cleanup no-op（测试桩）。
 func (f *FakeAgentAdapter) Cleanup() error {
 	return nil
