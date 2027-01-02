@@ -273,3 +273,116 @@ func TestLoadPluginProvider(t *testing.T) {
 func writeFile(path, content string) error {
 	return os.WriteFile(path, []byte(content), 0o644)
 }
+
+func TestBuildJiuwenSDKConfigDict_全量拼装(t *testing.T) {
+	injectTestConfigLoader(t, `embed:
+  embed_api_key: ek
+  embed_base_url: http://embed/v1/embeddings
+  embed_model: bge-m3
+`)
+	ClearConfigCache()
+	defer ClearConfigCache()
+	full := map[string]any{"models": map[string]any{"defaults": []any{
+		map[string]any{"is_default": false, "model_client_config": map[string]any{"api_base": "http://other", "api_key": "x", "model_name": "m"}},
+		map[string]any{"is_default": true, "model_client_config": map[string]any{
+			"api_base": "https://dashscope.aliyuncs.com/compatible-mode/v1", "api_key": "lk", "model_name": "qwen", "client_provider": "OpenAI",
+		}},
+	}}}
+	cfg := buildJiuwenSDKConfigDict(map[string]any{
+		"kv_type": "sqlite", "kv_url": "redis://bad", "vector_type": "memory", "db_type": "memory",
+		"embedder_dim": 768, "log_file": "agent_memory.log", "log_level": "debug",
+	}, full)
+	globals := cfg["globals"].(map[string]any)
+	if globals["embedder_dim"] != 768 || globals["enable_thinking"] != "false" || globals["embedder_ssl_verify"] != "false" || globals["graph_enabled"] != false || globals["rerank_enabled"] != false {
+		t.Errorf("globals 固定项错误: %v", globals)
+	}
+	if globals["log_file"] != "agent_memory.log" || globals["log_level"] != "DEBUG" {
+		t.Errorf("log 配置错误: %v", globals)
+	}
+	if globals["llm_api_key"] != "lk" || globals["llm_model"] != "qwen" || globals["llm_base_url"] == "" {
+		t.Errorf("llm 凭证错误: %v", globals)
+	}
+	if globals["embedder_base_url"] != "http://embed/v1" || globals["embedder_model"] != "bge-m3" || globals["embedder_api_key"] != "ek" {
+		t.Errorf("embed 凭证错误: %v", globals)
+	}
+	if cfg["llm"].(map[string]any)["default"].(map[string]any)["target"] != "dashscope" {
+		t.Errorf("llm target 错误: %v", cfg["llm"])
+	}
+	if cfg["embedder"].(map[string]any)["default"].(map[string]any)["target"] != "openai" {
+		t.Errorf("embedder target 错误: %v", cfg["embedder"])
+	}
+	kv := cfg["kv_store"].(map[string]any)["default"].(map[string]any)
+	if kv["target"] != "sqlite" || kv["params"].(map[string]any)["db_path"] != "agent_memory.db" {
+		t.Errorf("kv sqlite 错误: %v", kv)
+	}
+	vec := cfg["vector_store"].(map[string]any)["default"].(map[string]any)
+	if vec["target"] != "memory" {
+		t.Errorf("vector memory 错误: %v", vec)
+	}
+	ft := cfg["fulltext_store"].(map[string]any)["default"].(map[string]any)
+	if ft["target"] != "memory" {
+		t.Errorf("fulltext memory 错误: %v", ft)
+	}
+	if cfg["tokenizer"].(map[string]any)["default"].(map[string]any)["target"] != "jieba" {
+		t.Errorf("tokenizer 错误: %v", cfg["tokenizer"])
+	}
+}
+
+func TestBuildJiuwenSDKConfigDict_默认值与缺凭证(t *testing.T) {
+	injectTestConfigLoader(t, "embed: {}\n")
+	ClearConfigCache()
+	defer ClearConfigCache()
+	cfg := buildJiuwenSDKConfigDict(nil, map[string]any{})
+	if _, ok := cfg["llm"]; ok {
+		t.Error("无 LLM 凭证不应有 llm 段")
+	}
+	if _, ok := cfg["embedder"]; ok {
+		t.Error("无 embed 凭证不应有 embedder 段")
+	}
+	kv := cfg["kv_store"].(map[string]any)["default"].(map[string]any)
+	if kv["target"] != "sqlite" || kv["params"].(map[string]any)["db_path"] != "agent_memory.db" {
+		t.Errorf("默认 kv 错误: %v", kv)
+	}
+	vec := cfg["vector_store"].(map[string]any)["default"].(map[string]any)
+	if vec["target"] != "milvus" || vec["params"].(map[string]any)["uri"] != "http://localhost:19530" || vec["params"].(map[string]any)["metric_type"] != "COSINE" || vec["params"].(map[string]any)["collection"] != "agent_memory_vectors" {
+		t.Errorf("默认 vector 错误: %v", vec)
+	}
+	ft := cfg["fulltext_store"].(map[string]any)["default"].(map[string]any)
+	if ft["target"] != "elasticsearch" || ft["params"].(map[string]any)["hosts"] != "http://localhost:9200" {
+		t.Errorf("默认 fulltext 错误: %v", ft)
+	}
+	// 三个后端 memory 分支
+	cfg2 := buildJiuwenSDKConfigDict(map[string]any{"kv_type": "memory", "vector_type": "memory", "db_type": "memory"}, map[string]any{})
+	for _, key := range []string{"kv_store", "vector_store", "fulltext_store"} {
+		if cfg2[key].(map[string]any)["default"].(map[string]any)["target"] != "memory" {
+			t.Errorf("%s memory 分支错误: %v", key, cfg2[key])
+		}
+	}
+	// redis / milvus / elasticsearch 自定义 URL
+	cfg3 := buildJiuwenSDKConfigDict(map[string]any{
+		"kv_type": "redis", "kv_url": "redis://r:6379/1", "vector_type": "milvus", "vector_url": "http://m:19531", "db_type": "elasticsearch", "db_url": "http://es:9201",
+	}, map[string]any{})
+	if cfg3["kv_store"].(map[string]any)["default"].(map[string]any)["params"].(map[string]any)["url"] != "redis://r:6379/1" {
+		t.Errorf("redis url 错误")
+	}
+	if cfg3["vector_store"].(map[string]any)["default"].(map[string]any)["params"].(map[string]any)["uri"] != "http://m:19531" {
+		t.Errorf("milvus uri 错误")
+	}
+	if cfg3["fulltext_store"].(map[string]any)["default"].(map[string]any)["params"].(map[string]any)["hosts"] != "http://es:9201" {
+		t.Errorf("es hosts 错误")
+	}
+}
+
+func TestStripEmbeddingsSuffix(t *testing.T) {
+	cases := map[string]string{
+		"http://x/v1/embeddings": "http://x/v1",
+		"http://x/v1/embedding/": "http://x/v1",
+		"http://x/v1":            "http://x/v1",
+		"":                       "",
+	}
+	for in, want := range cases {
+		if got := stripEmbeddingsSuffix(in); got != want {
+			t.Errorf("strip(%q)=%q, want %q", in, got, want)
+		}
+	}
+}

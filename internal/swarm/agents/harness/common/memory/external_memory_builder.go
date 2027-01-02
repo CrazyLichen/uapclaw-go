@@ -2,8 +2,12 @@ package memory
 
 import (
 	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	"github.com/uapclaw/uapclaw-go/internal/common/workspace"
 	ext "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/memory/external"
 	agentinterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
 	memrail "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/memory"
@@ -181,4 +185,266 @@ func loadPluginProvider(name string, allowed []string) ext.MemoryProvider {
 		Int("allowed_count", len(allowed)).
 		Msg("plugin requested but plugin_discovery not yet available")
 	return nil
+}
+
+// jiuwenLLMCreds jiuwenswarm 默认 LLM 凭证与 agent-memory target。
+type jiuwenLLMCreds struct {
+	APIKey  string
+	Model   string
+	BaseURL string
+	Target  string
+}
+
+// buildJiuwenSDKConfigDict 将 jiuwen.sdk 扁平配置 + jiuwenswarm LLM/embed 配置
+// 拼成 agent-memory 两层命名空间配置字典。
+// 对齐 Python _build_jiuwen_sdk_config_dict。
+func buildJiuwenSDKConfigDict(sdkCfg map[string]any, fullConfig map[string]any) map[string]any {
+	if sdkCfg == nil {
+		sdkCfg = map[string]any{}
+	}
+	kvType := strings.ToLower(strCfgDefault(sdkCfg["kv_type"], "sqlite"))
+	kvURL := strCfgDefault(sdkCfg["kv_url"], "")
+	vectorType := strings.ToLower(strCfgDefault(sdkCfg["vector_type"], "milvus"))
+	vectorURL := strCfgDefault(sdkCfg["vector_url"], "")
+	dbType := strings.ToLower(strCfgDefault(sdkCfg["db_type"], "elasticsearch"))
+	dbURL := strCfgDefault(sdkCfg["db_url"], "")
+	embedderDim := intValDefault(sdkCfg["embedder_dim"], 1024)
+
+	creds := jiuwenswarmLLMCreds(fullConfig)
+	embedCfg := GetEmbedConfig()
+
+	globals := map[string]any{
+		"vector_enabled":      true,
+		"graph_enabled":       false,
+		"rerank_enabled":      false,
+		"embedder_dim":        embedderDim,
+		"chunk_size":          512,
+		"enable_thinking":     "false",
+		"embedder_ssl_verify": "false",
+	}
+	logFile := strings.TrimSpace(strCfgDefault(sdkCfg["log_file"], ""))
+	if logFile == "" {
+		dir := workspace.LogsDir()
+		if err := os.MkdirAll(dir, 0o755); err == nil {
+			logFile = filepath.Join(dir, "jiuwen_memory.log")
+		} else {
+			logger.Warn(logComponent).Err(err).Str("event_type", "external_memory").Msg("resolve agent-memory log dir failed")
+		}
+	}
+	if logFile != "" {
+		globals["log_file"] = logFile
+		if lvl := strings.ToUpper(strings.TrimSpace(strCfgDefault(sdkCfg["log_level"], ""))); lvl != "" {
+			globals["log_level"] = lvl
+		}
+	}
+	hasLLM := creds.APIKey != "" && creds.Model != "" && creds.BaseURL != ""
+	if hasLLM {
+		globals["llm_api_key"] = creds.APIKey
+		globals["llm_model"] = creds.Model
+		globals["llm_base_url"] = creds.BaseURL
+	}
+	hasEmbed := embedCfg.APIKey != "" && embedCfg.BaseURL != "" && embedCfg.Model != ""
+	if hasEmbed {
+		globals["embedder_api_key"] = embedCfg.APIKey
+		globals["embedder_base_url"] = stripEmbeddingsSuffix(embedCfg.BaseURL)
+		globals["embedder_model"] = embedCfg.Model
+	}
+
+	cfg := map[string]any{
+		"globals":        globals,
+		"tokenizer":      map[string]any{"default": map[string]any{"target": "jieba"}},
+		"kv_store":       kvSpec(kvType, kvURL),
+		"vector_store":   vectorSpec(vectorType, vectorURL, embedderDim),
+		"fulltext_store": fulltextSpec(dbType, dbURL),
+	}
+	if hasLLM {
+		cfg["llm"] = map[string]any{"default": map[string]any{"target": creds.Target}}
+	}
+	if hasEmbed {
+		cfg["embedder"] = map[string]any{"default": map[string]any{"target": "openai"}}
+	}
+	return cfg
+}
+
+// kvSpec kv_type/kv_url → agent-memory kv_store.default spec。
+func kvSpec(kvType, kvURL string) map[string]any {
+	switch kvType {
+	case "redis":
+		url := kvURL
+		if url == "" {
+			url = "redis://localhost:6379/0"
+		}
+		return map[string]any{"default": map[string]any{"target": "redis", "params": map[string]any{"url": url}}}
+	case "memory":
+		return map[string]any{"default": map[string]any{"target": "memory"}}
+	default:
+		if kvURL != "" && strings.Contains(kvURL, "://") {
+			kvURL = "agent_memory.db"
+		}
+		path := kvURL
+		if path == "" {
+			path = "agent_memory.db"
+		}
+		return map[string]any{"default": map[string]any{"target": "sqlite", "params": map[string]any{"db_path": path}}}
+	}
+}
+
+// vectorSpec vector_type/vector_url/dim → agent-memory vector_store.default spec。
+func vectorSpec(vectorType, vectorURL string, dim int) map[string]any {
+	if vectorType == "memory" {
+		return map[string]any{"default": map[string]any{"target": "memory"}}
+	}
+	uri := vectorURL
+	if uri == "" {
+		uri = "http://localhost:19530"
+	}
+	return map[string]any{"default": map[string]any{
+		"target": "milvus",
+		"params": map[string]any{
+			"uri": uri, "collection": "agent_memory_vectors", "dim": dim, "metric_type": "COSINE",
+		},
+	}}
+}
+
+// fulltextSpec db_type/db_url → agent-memory fulltext_store.default spec。
+func fulltextSpec(dbType, dbURL string) map[string]any {
+	if dbType == "memory" {
+		return map[string]any{"default": map[string]any{"target": "memory"}}
+	}
+	hosts := dbURL
+	if hosts == "" {
+		hosts = "http://localhost:9200"
+	}
+	return map[string]any{"default": map[string]any{"target": "elasticsearch", "params": map[string]any{"hosts": hosts}}}
+}
+
+// jiuwenswarmLLMCreds 从 models.defaults 提取默认 LLM 凭证与 target。
+// 对齐 Python _jiuwenswarm_llm_creds。
+func jiuwenswarmLLMCreds(fullConfig map[string]any) jiuwenLLMCreds {
+	if fullConfig == nil {
+		fullConfig = loadConfig()
+	}
+	modelsCfg, _ := fullConfig["models"].(map[string]any)
+	var defaultModel map[string]any
+	if modelsCfg != nil {
+		switch d := modelsCfg["defaults"].(type) {
+		case []any:
+			for _, entry := range d {
+				if m, ok := entry.(map[string]any); ok && m["is_default"] == true {
+					defaultModel = m
+					break
+				}
+			}
+			if defaultModel == nil && len(d) > 0 {
+				defaultModel, _ = d[0].(map[string]any)
+			}
+		case map[string]any:
+			defaultModel = d
+		default:
+			defaultModel, _ = modelsCfg["default"].(map[string]any)
+		}
+	}
+	clientCfg, _ := defaultModel["model_client_config"].(map[string]any)
+	if clientCfg == nil {
+		clientCfg = map[string]any{}
+	}
+	apiBase := strCfgDefault(clientCfg["api_base"], "")
+	apiKey := strCfgDefault(clientCfg["api_key"], "")
+	modelName := strCfgDefault(clientCfg["model_name"], "")
+	clientProvider := strCfgDefault(clientCfg["client_provider"], "OpenAI")
+	target := "openai"
+	if strings.Contains(strings.ToLower(apiBase+clientProvider), "dashscope") {
+		target = "dashscope"
+	}
+	return jiuwenLLMCreds{APIKey: apiKey, Model: modelName, BaseURL: apiBase, Target: target}
+}
+
+// stripEmbeddingsSuffix 去掉 embed URL 尾部的 /embeddings 或 /embedding。
+// 对齐 Python _strip_embeddings_suffix。
+func stripEmbeddingsSuffix(baseURL string) string {
+	if baseURL == "" {
+		return baseURL
+	}
+	s := strings.TrimRight(baseURL, "/")
+	lower := strings.ToLower(s)
+	for _, suffix := range []string{"/embeddings", "/embedding"} {
+		if strings.HasSuffix(lower, suffix) {
+			return strings.TrimRight(s[:len(s)-len(suffix)], "/")
+		}
+	}
+	return baseURL
+}
+
+// strCfgDefault 字符串值非空返回，否则默认。
+func strCfgDefault(v any, def string) string {
+	if s, ok := v.(string); ok && s != "" {
+		return s
+	}
+	return def
+}
+
+// intValDefault 数值转 int（0/缺失回落默认）。
+// 对齐 Python int(v or 1024) 语义。
+func intValDefault(v any, def int) int {
+	var n int
+	switch t := v.(type) {
+	case int:
+		n = t
+	case int64:
+		n = int(t)
+	case float64:
+		n = int(t)
+	case string:
+		i, err := strconv.Atoi(t)
+		if err != nil {
+			return def
+		}
+		n = i
+	default:
+		return def
+	}
+	if n == 0 {
+		return def
+	}
+	return n
+}
+
+// anyToFloat 数值/字符串转 float64。
+func anyToFloat(v any) (float64, bool) {
+	switch n := v.(type) {
+	case float64:
+		return n, true
+	case float32:
+		return float64(n), true
+	case int:
+		return float64(n), true
+	case int64:
+		return float64(n), true
+	case string:
+		f, err := strconv.ParseFloat(n, 64)
+		return f, err == nil
+	}
+	return 0, false
+}
+
+// jiuwenDurationSeconds 将秒配置转 time.Duration，并应用最小钳制。
+// 对齐 Python float(v or default) + max(..., floor)。
+func jiuwenSeconds(v1, v2 any, def, floor float64) float64 {
+	pick := func(v any) (float64, bool) {
+		f, ok := anyToFloat(v)
+		if !ok || f == 0 {
+			return 0, false
+		}
+		return f, true
+	}
+	sec := def
+	if f, ok := pick(v1); ok {
+		sec = f
+	} else if f, ok := pick(v2); ok {
+		sec = f
+	}
+	if sec < floor {
+		sec = floor
+	}
+	return sec
 }
