@@ -30,6 +30,8 @@ type lifecycleStubServer struct {
 	mu sync.Mutex
 	// payloads method → 响应 payload（session.delete 等）
 	payloads map[string]map[string]any
+	// failures method → 失败响应 details（模拟 AgentServer 返回 ok=false）
+	failures map[string]map[string]any
 	// events project.lifecycle events=true 返回的事件条目表
 	events []map[string]any
 	// polls project.lifecycle 请求计数
@@ -48,7 +50,11 @@ func newLifecycleStubServer(t *testing.T) (*lifecycleStubServer, *routing.AgentC
 	t.Helper()
 	ct := transport.NewChannelTransport()
 	ac := routing.NewAgentClient(ct)
-	stub := &lifecycleStubServer{t: ct, payloads: map[string]map[string]any{}}
+	stub := &lifecycleStubServer{
+		t:        ct,
+		payloads: map[string]map[string]any{},
+		failures: map[string]map[string]any{},
+	}
 
 	// connection.ack 握手（AgentClient.Connect 等待该帧）
 	ackData, _ := json.Marshal(transport.BuildConnectionAckFrame())
@@ -70,6 +76,7 @@ func newLifecycleStubServer(t *testing.T) (*lifecycleStubServer, *routing.AgentC
 			method, _ := envelope["method"].(string)
 			stub.mu.Lock()
 			var payload map[string]any
+			failure := stub.failures[method]
 			if method == "project.lifecycle" {
 				stub.polls++
 				// 深拷贝事件表：payload 在锁外经 json.Marshal 读，测试 goroutine
@@ -79,15 +86,21 @@ func newLifecycleStubServer(t *testing.T) (*lifecycleStubServer, *routing.AgentC
 				payload = stub.payloads[method]
 			}
 			stub.mu.Unlock()
-			if payload == nil {
-				payload = map[string]any{"ok": true}
-			}
 			resp := e2a.NewE2AResponse()
 			resp.RequestID = rid
-			resp.ResponseKind = e2a.E2AResponseKindE2AComplete
-			resp.Status = e2a.E2AResponseStatusSucceeded
 			resp.EnsureTimestamp()
-			resp.Body = map[string]any{"result": payload}
+			if failure != nil {
+				resp.ResponseKind = e2a.E2AResponseKindE2AError
+				resp.Status = e2a.E2AResponseStatusFailed
+				resp.Body = map[string]any{"details": failure}
+			} else {
+				if payload == nil {
+					payload = map[string]any{"ok": true}
+				}
+				resp.ResponseKind = e2a.E2AResponseKindE2AComplete
+				resp.Status = e2a.E2AResponseStatusSucceeded
+				resp.Body = map[string]any{"result": payload}
+			}
 			respData, _ := json.Marshal(resp.ToMap())
 			ct.TrySendToRecvCh(respData)
 		}
@@ -129,6 +142,13 @@ func (s *lifecycleStubServer) setPayload(method string, payload map[string]any) 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.payloads[method] = payload
+}
+
+// setFailure 设置 method 的失败响应 details（ok=false 的结构化错误载荷）。
+func (s *lifecycleStubServer) setFailure(method string, payload map[string]any) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.failures[method] = payload
 }
 
 // startLifecycleWSServer 起装配 lifecycle handler 的 WS 服务并返回客户端连接。

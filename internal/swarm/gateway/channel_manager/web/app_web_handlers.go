@@ -484,8 +484,7 @@ func RegisterWebHandlers(bind *WebHandlersBindParams) *WebChannel {
 	// ─── 项目控制面 5 方法（Python app_web_handlers.py:5701-5709
 	// _project_list/_project_info/_project_get_sessions/_project_get_cron_sessions
 	// + lifecycle_handlers _project_pinned_sessions——全部 E2A 转发
-	// AgentServer 控制面 project_repository；session.archive 族与
-	// project.create/rename/pin/remove/restore/git.* 在执行平面，⤴️ 挂账）───
+	// AgentServer 控制面 project_repository；git.* 在执行平面，⤴️ 挂账）───
 	for _, m := range []string{
 		"project.list",
 		"project.info",
@@ -506,6 +505,18 @@ func RegisterWebHandlers(bind *WebHandlersBindParams) *WebChannel {
 			wc.registerMethod(m, base, false)
 		}
 	}
+
+	// ─── 项目写方法 5 个（27.6；Python app_web_handlers.py:3183-3455,5701-5709
+	// _project_create/_project_rename/_project_pin/_project_remove/_project_restore）───
+	wc.registerMethod("project.create",
+		projectForwardHandler(wc, agentClient, "project.create", projectCreateAfter), false)
+	wc.registerMethod("project.rename",
+		projectForwardHandler(wc, agentClient, "project.rename", nil), false)
+	wc.registerMethod("project.pin",
+		projectForwardHandler(wc, agentClient, "project.pin", nil), false)
+	wc.registerMethod("project.remove", projectRemoveHandler(wc, agentClient), false)
+	wc.registerMethod("project.restore",
+		projectForwardHandler(wc, agentClient, "project.restore", projectRestoreAfter), false)
 
 	// ─── 会话控制面（Python app_web_handlers.py:5694 _session_pin——
 	// E2A 转发 AgentServer 控制面 session_repository handle_pin）───
