@@ -17,6 +17,10 @@
 //	├── web_connect.go                  # WebChannel 核心（WS 服务端 + 连接管理 + 两层消息架构）
 //	├── trace_update.go                 # 27.3：CommittedTraceUpdate + 会话定向 SendSessionEvent + 16ms 合并 drain
 //	├── app_web_handlers.go             # 全部 RPC handler + 注册 + 配置写入 + 内存采集
+//	├── project_handlers.go             # 27.6：项目控制面五方法（create/rename/pin/remove/restore）网关薄代理与事件广播
+//	├── git_diff_status.go              # 27.6：Git diff 事件字典辅助（无 hunk 条目 / summary 条目）
+//	├── git_ws_handler.go               # 27.6：/ws/git 消息分发（diff watch/unwatch + discard/redo 代理）
+//	├── project_git.go                  # 27.6：网关侧 GitError 结构化错误与错误响应 helper
 //	├── web_lifecycle_handlers.go       # lifecycle WS 注册面（6 方法转发 + 事件派生 + watch 补投递）
 //	├── web_http_routes.go              # 27-A B2：/api/v1 CORE 路由 + envelope + 三分发通道（unary/stream/history）
 //	├── web_handlers_trajectory_http.go # 22.7：/api/trajectory 八条 GET 读路由 + origin 门 + blob 重组 + zip 导出

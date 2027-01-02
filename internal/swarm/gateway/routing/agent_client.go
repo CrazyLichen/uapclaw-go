@@ -16,6 +16,19 @@ import (
 
 // ──────────────────────────── 结构体 ────────────────────────────
 
+// DuplicateRequestIdError 同一连接上 request_id 撞号，第二个请求被拒绝注册响应队列。
+// 该拒绝发生在发送之前，请求尚未写入 WebSocket，调用方换号重试安全。
+// Python: gateway/routing/agent_client.py:56 DuplicateRequestIdError
+type DuplicateRequestIdError struct {
+	// RequestID 撞号的请求标识
+	RequestID string
+}
+
+// Error 实现 error 接口（保留 Go 既有中文文案）。
+func (e *DuplicateRequestIdError) Error() string {
+	return fmt.Sprintf("重复的进行中请求 request_id=%s；拒绝注册队列", e.RequestID)
+}
+
 // AgentClient AgentServer 客户端，通过 AgentTransport 与 AgentServer 通信。
 // Python: jiuwenswarm/gateway/routing/agent_client.py (WebSocketAgentServerClient)
 // 核心流程：
@@ -260,7 +273,7 @@ func (ac *AgentClient) SendRequest(ctx context.Context, envelope *e2a.E2AEnvelop
 	ac.messageQueuesMu.Lock()
 	if _, exists := ac.messageQueues[rid]; exists {
 		ac.messageQueuesMu.Unlock()
-		return nil, fmt.Errorf("重复的进行中请求 request_id=%s；拒绝注册队列", rid)
+		return nil, &DuplicateRequestIdError{RequestID: rid}
 	}
 	queue := make(chan map[string]any, messageQueueBufferSize)
 	ac.messageQueues[rid] = queue
@@ -300,8 +313,13 @@ func (ac *AgentClient) SendRequest(ctx context.Context, envelope *e2a.E2AEnvelop
 			Str("request_id", rid).
 			Int("timeout_seconds", unaryRequestTimeoutSeconds).
 			Msg("AgentServer non-streaming request timed out")
-		return nil, fmt.Errorf("AgentServer 非流式请求超时 (request_id=%s, timeout=%ds)", rid, unaryRequestTimeoutSeconds)
+		return nil, &AgentRequestTimeoutError{
+			Message: fmt.Sprintf("AgentServer 非流式请求超时 (request_id=%s, timeout=%ds)", rid, unaryRequestTimeoutSeconds),
+		}
 	case <-ctx.Done():
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return nil, &AgentRequestTimeoutError{Message: ctx.Err().Error()}
+		}
 		return nil, ctx.Err()
 	}
 }
@@ -336,7 +354,7 @@ func (ac *AgentClient) SendRequestStream(ctx context.Context, envelope *e2a.E2AE
 	ac.messageQueuesMu.Lock()
 	if _, exists := ac.messageQueues[rid]; exists {
 		ac.messageQueuesMu.Unlock()
-		return nil, fmt.Errorf("重复的进行中请求 request_id=%s；拒绝注册队列", rid)
+		return nil, &DuplicateRequestIdError{RequestID: rid}
 	}
 	queue := make(chan map[string]any, messageQueueBufferSize)
 	ac.messageQueues[rid] = queue

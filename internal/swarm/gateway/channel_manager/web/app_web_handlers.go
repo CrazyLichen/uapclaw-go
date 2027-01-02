@@ -412,6 +412,8 @@ func RegisterWebHandlers(bind *WebHandlersBindParams) *WebChannel {
 		cronController = bind.CronController
 		heartbeatSvc = bind.HeartbeatService
 	}
+	// /ws/git 首次快照经 E2A 拉 diff 状态用同一 AgentClient（Python channel.agent_client）。
+	wc.agentClient = agentClient
 
 	// ─── 本地实现方法 ───
 	wc.registerMethod("config.get", configForwardToAgent(wc, agentClient, "config.get"), false)

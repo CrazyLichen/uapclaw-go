@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/uapclaw/uapclaw-go/internal/common"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/common/wsorigin"
 	"github.com/uapclaw/uapclaw-go/internal/common/wswrite"
@@ -90,6 +91,27 @@ type WebChannel struct {
 	trajectoryWake chan struct{}
 	// trajectoryStop 停止 drain
 	trajectoryStop chan struct{}
+	// agentClient AgentServer 客户端（/ws/git 首次快照经 E2A 拉 diff 状态用）
+	// Python: WebChannel.agent_client
+	agentClient *routing.AgentClient
+	// gitWatcherRegistry /ws/git watcher 注册表（nil 时 /ws/git 以 1011 关闭连接）
+	// Python: WebChannel.git_watcher_registry
+	gitWatcherRegistry gitWatcherRegistry
+	// sessionBusy session_id → 是否处理中（对齐 Python _session_busy，供 /ws/git 写操作校验）
+	sessionBusy map[string]bool
+	// expertProcessingRequests session_id → 专家请求集合（对齐 _expert_processing_requests）
+	expertProcessingRequests map[string]map[gitExpertRequestKey]struct{}
+	// sessionBusyMu 保护 sessionBusy / expertProcessingRequests
+	sessionBusyMu sync.Mutex
+}
+
+// gitExpertRequestKey 专家请求身份（team_id + request_id）。
+// Python: _expert_processing_requests 集合元素 (team_id, request_id)
+type gitExpertRequestKey struct {
+	// TeamID 团队标识
+	TeamID string
+	// RequestID 请求标识
+	RequestID string
 }
 
 // wsSender 一帧写出的目标。
@@ -218,12 +240,14 @@ func NewWebChannel(cfg WebChannelConfig, channelMgr *cm.ChannelManager, onConfig
 		upgrader: websocket.Upgrader{
 			CheckOrigin: wsorigin.GorillaCheckOrigin(),
 		},
-		onConfigSavedCb:  onConfigSaved,
-		channelMgr:       channelMgr,
-		methodHandlers:   make(map[string]methodHandler),
-		localOnlyMethods: make(map[string]bool),
-		connSessions:     make(map[*websocket.Conn]map[string]struct{}),
-		kbUploadSessions: make(map[string]map[string]struct{}),
+		onConfigSavedCb:          onConfigSaved,
+		channelMgr:               channelMgr,
+		methodHandlers:           make(map[string]methodHandler),
+		localOnlyMethods:         make(map[string]bool),
+		connSessions:             make(map[*websocket.Conn]map[string]struct{}),
+		kbUploadSessions:         make(map[string]map[string]struct{}),
+		sessionBusy:              make(map[string]bool),
+		expertProcessingRequests: make(map[string]map[gitExpertRequestKey]struct{}),
 	}
 	wc.startTrajectoryUpdateDrain()
 
@@ -234,6 +258,11 @@ func NewWebChannel(cfg WebChannelConfig, channelMgr *cm.ChannelManager, onConfig
 // 升级 HTTP 连接为 WebSocket，触发 onConnect 钩子，进入消息读取循环。
 // Python: WebChannel._connection_handler 逻辑。
 func (wc *WebChannel) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
+	// 路径分发（对齐 Python _connection_handler）：/ws/git → GitDiffWebSocketHandler。
+	if r.URL.Path == "/ws/git" {
+		wc.handleGitWSConnection(w, r)
+		return
+	}
 	// path 校验（对齐 Python _connection_handler 中 URL path 检查）
 	if r.URL.Path != wc.config.Path {
 		http.Error(w, fmt.Sprintf("unsupported path: %s", r.URL.Path), http.StatusNotFound)
@@ -511,6 +540,9 @@ func (wc *WebChannel) Send(_ context.Context, msg *schema.Message) error {
 	if msg == nil {
 		return nil
 	}
+	// 维护 session busy 映射（对齐 Python send() 入口 _track_session_busy，
+	// 先于任何路由分支执行，供 /ws/git 写操作查询）。
+	wc.trackSessionBusy(msg)
 
 	// 响应消息：构造完整 res 帧（对齐 Python L319-341）
 	if msg.Type == schema.MessageTypeRes {
@@ -608,6 +640,32 @@ func (wc *WebChannel) Addr() string {
 // ClientCount 返回当前连接的客户端数量。
 func (wc *WebChannel) ClientCount() int {
 	return wc.clientCount()
+}
+
+// SendResponse 向指定连接回写 res 帧（导出，供 routing.ProxyChannel 使用）。
+// Python: WebChannel.send_response
+func (wc *WebChannel) SendResponse(ws any, reqID string, ok bool, payload map[string]any, errMsg, code string) {
+	sender, isSender := ws.(wsSender)
+	if !isSender {
+		logger.Warn(logComponent).Str("req_id", reqID).Msg("SendResponse skipped: ws does not implement wsSender")
+		return
+	}
+	wc.sendResponse(sender, reqID, ok, payload, errMsg, code)
+}
+
+// SetAgentClient 注入 AgentServer 客户端（/ws/git 首次快照经 E2A 拉 diff 状态用）。
+func (wc *WebChannel) SetAgentClient(ac *routing.AgentClient) {
+	wc.agentClient = ac
+}
+
+// SetGitWatcherRegistry 注入 /ws/git watcher 注册表。
+func (wc *WebChannel) SetGitWatcherRegistry(registry gitWatcherRegistry) {
+	wc.gitWatcherRegistry = registry
+}
+
+// HandleGitWebSocket /ws/git 路由入口（app_gateway 路由注册用）。
+func (wc *WebChannel) HandleGitWebSocket(w http.ResponseWriter, r *http.Request) {
+	wc.handleGitWSConnection(w, r)
 }
 
 // broadcastEvent 向所有已连接客户端广播事件帧。
@@ -900,4 +958,275 @@ func (wc *WebChannel) broadcastInterruptSideEffect(msg *schema.Message) {
 // 归一旧 canonical，缺省/非法值回落 agent.work.normal（plan 是运行期状态，不是缺省档）。
 func parseMode(rawMode any) schema.Mode {
 	return schema.ModeFromRaw(rawMode, schema.ModeAgentWorkNormal)
+}
+
+// handleGitWSConnection 处理 /ws/git 路由的连接。
+// Python: WebChannel._handle_git_ws_connection（web_connect.py:1932-2000）
+func (wc *WebChannel) handleGitWSConnection(w http.ResponseWriter, r *http.Request) {
+	conn, err := wc.upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		logger.Error(logComponent).
+			Err(err).
+			Msg("git WebSocket upgrade failed")
+		return
+	}
+	conn.SetReadLimit(webWSMaxMessageBytes)
+	wswrite.Register(conn)
+	defer func() {
+		wswrite.Unregister(conn)
+		_ = conn.Close()
+	}()
+
+	query := r.URL.Query()
+	flatQuery := make(map[string]string, len(query))
+	for k, values := range query {
+		if len(values) > 0 {
+			flatQuery[k] = values[0]
+		} else {
+			flatQuery[k] = ""
+		}
+	}
+
+	// session_id 为传输层占位，不是聊天会话；非法输入先于 registry 检查被拒绝。
+	rawGitSessionID := flatQuery["session_id"]
+	var sessionID string
+	if rawGitSessionID != "" {
+		if err := common.ValidateSessionID(rawGitSessionID); err != nil {
+			logger.Warn(logComponent).
+				Err(err).
+				Str("remote_addr", conn.RemoteAddr().String()).
+				Str("path", "/ws/git").
+				Msg("rejected websocket with invalid session_id")
+			closeGitConn(conn, websocket.ClosePolicyViolation, err.Error())
+			return
+		}
+		sessionID = rawGitSessionID
+	} else {
+		sessionID = "gitws_" + hexUUID()[:12]
+	}
+
+	registry := wc.gitWatcherRegistry
+	if registry == nil {
+		closeGitConn(conn, websocket.CloseInternalServerErr, "git watcher registry not available")
+		return
+	}
+
+	connectionUserID := strings.TrimSpace(flatQuery["user_id"])
+	if connectionUserID == "" {
+		connectionUserID = strings.TrimSpace(r.Header.Get("X-User-Id"))
+	}
+	gconn := &gitWSConn{
+		conn:     conn,
+		userID:   connectionUserID,
+		watchKey: fmt.Sprintf("%p", conn),
+	}
+
+	logger.Info(logComponent).
+		Str("event_type", "ws_connected").
+		Str("user_id", connectionUserID).
+		Str("session_id", sessionID).
+		Str("channel", wc.ChannelID()).
+		Str("remote_addr", conn.RemoteAddr().String()).
+		Str("path", "/ws/git").
+		Msg("git WebSocket connected")
+
+	handler := NewGitDiffWebSocketHandler(wc, registry)
+	handler.HandleConnection(gconn, flatQuery)
+	func() {
+		defer func() {
+			if rec := recover(); rec != nil {
+				logger.Debug(logComponent).
+					Str("panic", fmt.Sprintf("%v", rec)).
+					Msg("[WebChannel] /ws/git cleanup_ws failed")
+			}
+		}()
+		registry.CleanupWS(gconn)
+	}()
+	logger.Info(logComponent).
+		Str("event_type", "ws_disconnected").
+		Str("session_id", sessionID).
+		Str("remote_addr", conn.RemoteAddr().String()).
+		Str("path", "/ws/git").
+		Msg("git WebSocket disconnected")
+}
+
+// closeGitConn 发送关闭帧并关闭连接。
+// Python: await ws.close(code=..., reason=...)
+func closeGitConn(conn *websocket.Conn, code int, reason string) {
+	_ = conn.WriteControl(
+		websocket.CloseMessage,
+		websocket.FormatCloseMessage(code, reason),
+		time.Now().Add(time.Second),
+	)
+	_ = conn.Close()
+}
+
+// trackSessionBusy 在所有路由分支之前维护 session busy 映射（供 /ws/git 写操作查询）。
+// Python: WebChannel._track_session_busy（web_connect.py:1573-1641）
+func (wc *WebChannel) trackSessionBusy(msg *schema.Message) {
+	if msg == nil {
+		return
+	}
+	if msg.Payload != nil {
+		if suppressed, ok := msg.Payload["output_suppressed"].(bool); ok && suppressed {
+			return
+		}
+	}
+	if msg.Type != schema.MessageTypeEvent {
+		return
+	}
+	var payload map[string]any
+	if msg.Payload != nil {
+		payload = msg.Payload
+	}
+	var eventName string
+	if msg.EventType != "" {
+		eventName = string(msg.EventType)
+	} else if payload != nil {
+		if et, ok := payload["event_type"].(string); ok {
+			eventName = et
+		}
+	}
+
+	if payload != nil {
+		if source, _ := payload["source"].(string); source == "org_stop" {
+			sid := sessionIDFromPayload(payload, msg.SessionID)
+			if sid != "" {
+				if success, _ := payload["success"].(bool); success {
+					wc.sessionBusyMu.Lock()
+					wc.sessionBusy[sid] = false
+					requests := wc.expertProcessingRequests[sid]
+					if items, ok := payload["cancelled_requests"].([]any); ok {
+						for _, raw := range items {
+							item, isMap := raw.(map[string]any)
+							if !isMap {
+								continue
+							}
+							teamID, teamOK := item["team_id"].(string)
+							requestID, requestOK := item["request_id"].(string)
+							if teamOK && requestOK {
+								delete(requests, gitExpertRequestKey{TeamID: teamID, RequestID: requestID})
+							}
+						}
+					}
+					if len(requests) == 0 {
+						delete(wc.expertProcessingRequests, sid)
+					}
+					wc.sessionBusyMu.Unlock()
+				}
+			}
+			return
+		}
+		if source, _ := payload["source"].(string); strings.HasPrefix(source, "org_") {
+			// 专家终态不能清除属主 busy 标记：聚合保留到所有专家请求退出。
+			sid := sessionIDFromPayload(payload, msg.SessionID)
+			teamID := orgTeamIDFromPayload(payload)
+			terminal := eventName == "org.turn_completed" || eventName == "chat.error"
+			isProcessingEvent := eventName == "chat.processing_status" || terminal
+			if sid != "" && teamID != "" && isProcessingEvent {
+				requestID, _ := payload["request_id"].(string)
+				requestID = strings.TrimSpace(requestID)
+				if requestID == "" {
+					return
+				}
+				key := gitExpertRequestKey{TeamID: teamID, RequestID: requestID}
+				wc.sessionBusyMu.Lock()
+				requests := wc.expertProcessingRequests[sid]
+				if requests == nil {
+					requests = map[gitExpertRequestKey]struct{}{}
+					wc.expertProcessingRequests[sid] = requests
+				}
+				isProcessing, _ := payload["is_processing"].(bool)
+				if !terminal && isProcessing {
+					requests[key] = struct{}{}
+				} else {
+					delete(requests, key)
+				}
+				if len(requests) == 0 {
+					delete(wc.expertProcessingRequests, sid)
+				}
+				wc.sessionBusyMu.Unlock()
+			}
+			return
+		}
+	}
+
+	if eventName == "chat.processing_status" && payload != nil {
+		sid := sessionIDFromPayload(payload, msg.SessionID)
+		if sid != "" {
+			isProcessing, _ := payload["is_processing"].(bool)
+			wc.sessionBusyMu.Lock()
+			wc.sessionBusy[sid] = isProcessing
+			wc.sessionBusyMu.Unlock()
+		}
+	} else if eventName == "chat.interrupt_result" {
+		busy := false
+		if payload != nil {
+			if raw, exists := payload["intent"]; exists {
+				if intent, ok := raw.(string); ok {
+					busy = intent == "pause" || intent == "supplement" || intent == "resume"
+				}
+			}
+		}
+		if msg.SessionID != "" {
+			wc.sessionBusyMu.Lock()
+			wc.sessionBusy[msg.SessionID] = busy
+			wc.sessionBusyMu.Unlock()
+		}
+	}
+}
+
+// isSessionBusy 查询 session 是否正在执行（agent 处理中）。
+// Python: WebChannel.is_session_busy
+func (wc *WebChannel) isSessionBusy(sessionID string) bool {
+	wc.sessionBusyMu.Lock()
+	defer wc.sessionBusyMu.Unlock()
+	return wc.sessionBusy[sessionID] || len(wc.expertProcessingRequests[sessionID]) > 0
+}
+
+// clearSessionBusy 清除缓存的 busy 标记（归档/删除等不经过事件流停止的场景）。
+// Python: WebChannel.clear_session_busy
+func (wc *WebChannel) clearSessionBusy(sessionID string) {
+	if sessionID == "" {
+		return
+	}
+	wc.sessionBusyMu.Lock()
+	delete(wc.sessionBusy, sessionID)
+	wc.sessionBusyMu.Unlock()
+}
+
+// clearExpertProcessing 会话关闭后释放专家请求记录。
+// Python: WebChannel.clear_expert_processing
+func (wc *WebChannel) clearExpertProcessing(sessionID string) {
+	wc.sessionBusyMu.Lock()
+	delete(wc.expertProcessingRequests, sessionID)
+	wc.sessionBusyMu.Unlock()
+}
+
+// sessionIDFromPayload 取 payload.session_id，空时回退 msg.session_id。
+// Python: payload.get("session_id") or msg.session_id
+func sessionIDFromPayload(payload map[string]any, fallback string) string {
+	if payload != nil {
+		if raw, exists := payload["session_id"]; exists && raw != nil {
+			if sid, ok := raw.(string); ok && sid != "" {
+				return sid
+			}
+		}
+	}
+	return fallback
+}
+
+// orgTeamIDFromPayload 取专家事件团队标识（team_id 优先，回退 team_name）。
+// Python: str(payload.get("team_id") or payload.get("team_name") or "")
+func orgTeamIDFromPayload(payload map[string]any) string {
+	if payload == nil {
+		return ""
+	}
+	if teamID, ok := payload["team_id"].(string); ok && teamID != "" {
+		return teamID
+	}
+	if teamName, ok := payload["team_name"].(string); ok && teamName != "" {
+		return teamName
+	}
+	return ""
 }

@@ -698,6 +698,8 @@ func (s *AppGatewayServer) setupRouter() {
 
 	// WebSocket 路由
 	r.Get("/ws", s.webChannel.HandleWebSocket)
+	// /ws/git：Git diff 订阅与 turn 改动专用长连（27.6，Python /ws/git 路径分发）
+	r.Get("/ws/git", s.webChannel.HandleGitWebSocket)
 
 	// /api/v1 HTTP 面：CORE + mapped 表路由（27-A B2；与 /ws 同端口同进程，
 	// 对齐 Python uvicorn 同端口承载）。
