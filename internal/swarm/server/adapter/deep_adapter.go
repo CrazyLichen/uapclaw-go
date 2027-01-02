@@ -39,6 +39,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/skills"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/subagent"
 	hschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/schema"
+	hsubagent "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/tools/subagent"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/tools/todo"
 	hworkspace "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/workspace"
 	commmem "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/memory"
@@ -3059,6 +3060,30 @@ func (d *DeepAdapter) GetLiveSessionInstance(sessionID string) *harness.DeepAgen
 		return nil
 	}
 	return child.GetLiveSessionInstance(sid)
+}
+
+// ReleaseSubagentRuntimeForSession 取消该会话常驻子代理并清理并行批次顺序。
+// Python: interface_deep.py:12771-12796 release_subagent_runtime_for_session
+func (d *DeepAdapter) ReleaseSubagentRuntimeForSession(sessionID, reason string) error {
+	sid := sessionAdapterKey(&sessionID)
+	if sid == "" {
+		return nil
+	}
+	clearSubagentProgressBatch(sid)
+	deepAgent := d.GetLiveSessionInstance(sid)
+	if deepAgent == nil {
+		deepAgent = d.instance
+	}
+	if deepAgent == nil {
+		return nil
+	}
+	if err := hsubagent.ReleaseSubagentControl(deepAgent, sid, reason); err != nil {
+		logger.Warn(logComponent).Err(err).
+			Str("session_id", sid).
+			Str("reason", reason).
+			Msg("release subagent runtime failed")
+	}
+	return nil
 }
 
 // HandleSwarmflowReply 处理人对 swarmflow 人工轮次的回复。

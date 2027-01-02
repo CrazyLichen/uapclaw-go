@@ -84,6 +84,9 @@ func (s *stubAdapter) MarkAsSessionScoped(string) {}
 // GetLiveSessionInstance 桩：恒 nil。
 func (s *stubAdapter) GetLiveSessionInstance(string) *harness.DeepAgent { return nil }
 
+// ReleaseSubagentRuntimeForSession 桩：不释放（25.8a 回填 R-2）。
+func (s *stubAdapter) ReleaseSubagentRuntimeForSession(string, string) error { return nil }
+
 // HandleSwarmflowReply 桩：返回未实现错误（方法体归团队域）。
 func (s *stubAdapter) HandleSwarmflowReply(_ context.Context, _ *schema.AgentRequest) (*schema.AgentResponse, error) {
 	return nil, errors.New("swarmflow reply not implemented")

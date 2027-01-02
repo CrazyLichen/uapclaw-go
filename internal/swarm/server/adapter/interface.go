@@ -114,6 +114,10 @@ type AgentAdapter interface {
 	// Python: interface_deep.py get_live_session_instance（:12744）
 	GetLiveSessionInstance(sessionID string) *harness.DeepAgent
 
+	// ReleaseSubagentRuntimeForSession 取消该会话常驻子代理并刷写持久化。
+	// Python: interface_deep.py release_subagent_runtime_for_session（:12771）
+	ReleaseSubagentRuntimeForSession(sessionID, reason string) error
+
 	// StartInteraction 绑定会话并启动交互循环（GoalManager 的唯一构造点）。
 	// Python: interface_deep.py:15044 start_interaction
 	StartInteraction(ctx context.Context, sessionID string) error

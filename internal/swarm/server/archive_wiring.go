@@ -126,7 +126,7 @@ func (a *archiveStopperAdapter) StopSessionForLifecycle(
 // StopSubagentRuntimes 实现 archive.SubagentStopper：桥接 provisioner 的能力面。
 // Python: runtime.stop_subagent_runtimes。
 func (a *archiveStopperAdapter) StopSubagentRuntimes(ctx context.Context, sessionID, channelID, reason string) error {
-	return a.server.provisioner.SubagentStopper.StopSubagentRuntimes(ctx, sessionID, reason)
+	return a.server.provisioner.SubagentStopper.StopSubagentRuntimes(ctx, sessionID, channelID, reason)
 }
 
 // ──────────────────────────── 枚举 ────────────────────────────

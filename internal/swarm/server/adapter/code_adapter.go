@@ -561,6 +561,15 @@ func (c *CodeAdapter) CleanupSessionAdapter(sessionID string) bool {
 	return c.deep.CleanupSessionAdapter(sessionID)
 }
 
+// ReleaseSubagentRuntimeForSession 委托 DeepAdapter 释放该会话常驻子代理。
+// Python: JiuwenSwarmCodeAdapter 继承 JiuWenSwarmDeepAdapter，同理委托。
+func (c *CodeAdapter) ReleaseSubagentRuntimeForSession(sessionID, reason string) error {
+	if c.deep == nil {
+		return nil
+	}
+	return c.deep.ReleaseSubagentRuntimeForSession(sessionID, reason)
+}
+
 // Instance 返回适配器持有的 DeepAgent 实例。
 func (c *CodeAdapter) Instance() *harness.DeepAgent {
 	if c.deep == nil {

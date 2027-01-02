@@ -179,7 +179,7 @@ func (s *AgentServer) quiesceSessionForDelete(ctx context.Context, channelID, se
 // Python: runtime/service.py _dispose_agent_session_after_resource_release（:3424）
 //
 // 三步：清建议生成 → 停常驻子代理 → 清内存运行时；Runner.release 由 provisioner
-// 在其后调用。三条实现中 PromptForks / SubagentStopper 仍是桩（spec D-9/D-10）。
+// 在其后调用。
 func (s *AgentServer) disposeSessionAfterResourceRelease(
 	ctx context.Context, channelID, sessionID string,
 ) error {

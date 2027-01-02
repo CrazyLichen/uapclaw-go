@@ -29,19 +29,21 @@ func (p *recordingPromptForks) count() int {
 
 // recordingSubagentStopper 记录 StopSubagentRuntimes 调用。
 type recordingSubagentStopper struct {
-	mu      sync.Mutex
-	calls   []string
-	reasons []string
-	err     error
+	mu       sync.Mutex
+	calls    []string
+	channels []string
+	reasons  []string
+	err      error
 }
 
 // StopSubagentRuntimes 记录调用并返回预设错误。
 func (s *recordingSubagentStopper) StopSubagentRuntimes(
-	_ context.Context, sessionID, reason string,
+	_ context.Context, sessionID, channelID, reason string,
 ) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.calls = append(s.calls, sessionID)
+	s.channels = append(s.channels, channelID)
 	s.reasons = append(s.reasons, reason)
 	return s.err
 }
@@ -100,6 +102,9 @@ func TestDisposeSessionAfterResourceRelease_三步都调用(t *testing.T) {
 	// 上游固定传 reason="session_deleted"
 	if len(stopper.reasons) != 1 || stopper.reasons[0] != "session_deleted" {
 		t.Errorf("reason 应为 session_deleted，实际 %v", stopper.reasons)
+	}
+	if len(stopper.channels) != 1 || stopper.channels[0] != "ch-1" {
+		t.Errorf("channel 应透传 ch-1，实际 %v", stopper.channels)
 	}
 	if cleaner.count() != 1 || cleaner.calls[0] != "s1" {
 		t.Errorf("应调用 SessionCleaner.CleanupSession(s1)，实际 %v", cleaner.calls)
@@ -169,15 +174,35 @@ func (disposeTestNoopForks) SessionDeleted(string) {}
 type disposeTestNoopStopper struct{}
 
 // StopSubagentRuntimes 返回 nil。
-func (disposeTestNoopStopper) StopSubagentRuntimes(context.Context, string, string) error {
+func (disposeTestNoopStopper) StopSubagentRuntimes(context.Context, string, string, string) error {
 	return nil
+}
+
+// TestStopSubagentRuntimes_channelID与reason透传 验证四参签名下 channelID 不被丢弃。
+func TestStopSubagentRuntimes_channelID与reason透传(t *testing.T) {
+	stopper := &recordingSubagentStopper{}
+	prov := &RuntimeSessionProvisioner{SubagentStopper: stopper}
+	if err := prov.DisposeSessionAfterResourceRelease(context.Background(), "ch-9", "s9"); err != nil {
+		t.Fatalf("DisposeSessionAfterResourceRelease 不应报错: %v", err)
+	}
+	stopper.mu.Lock()
+	defer stopper.mu.Unlock()
+	if len(stopper.calls) != 1 || stopper.calls[0] != "s9" {
+		t.Fatalf("sessionID 应为 s9，实际 %v", stopper.calls)
+	}
+	if len(stopper.channels) != 1 || stopper.channels[0] != "ch-9" {
+		t.Fatalf("channelID 应为 ch-9，实际 %v", stopper.channels)
+	}
+	if len(stopper.reasons) != 1 || stopper.reasons[0] != "session_deleted" {
+		t.Fatalf("reason 应为 session_deleted，实际 %v", stopper.reasons)
+	}
 }
 
 // TestDisposeStubs_无操作 桩可安全调用。
 func TestDisposeStubs_无操作(t *testing.T) {
 	disposeTestNoopForks{}.SessionDeleted("s1")
 	if err := (disposeTestNoopStopper{}).StopSubagentRuntimes(
-		context.Background(), "s1", "session_deleted"); err != nil {
+		context.Background(), "s1", "ch-1", "session_deleted"); err != nil {
 		t.Errorf("桩应返回 nil，实际 %v", err)
 	}
 }

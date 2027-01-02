@@ -76,9 +76,13 @@ type sessionRuntimeCleanerAgent struct {
 // 而整体失败，否则 team.delete 仍然不可用。
 type teamExecutionControllerAdapter struct{}
 
-// noopSubagentRuntimeStopper 子代理运行时停止器桩。
-// spec §8 D-9：待 25.8 subagent_runtime（3650 行）落地后回填。
-type noopSubagentRuntimeStopper struct{}
+// agentManagerSubagentStopper 子代理运行时停止器实现。
+// Python: runtime/service.py stop_subagent_runtimes（:3183）逐 manager 调
+// release_subagent_runtime_for_session；Go 侧对应 AgentManager 的单一入口。
+type agentManagerSubagentStopper struct {
+	// mgr 被适配的 AgentManager
+	mgr *srvruntime.AgentManager
+}
 
 // ──────────────────────────── 全局变量 ────────────────────────────
 
@@ -113,7 +117,7 @@ func newSessionProvisioner(
 		LifecycleJournal:        lifecycleJournal{},
 		ParticipantRegistry:     sessionpkg.NewRuntimeParticipantRegistry(),
 		PromptForks:             recommendation.Forks,
-		SubagentStopper:         noopSubagentRuntimeStopper{},
+		SubagentStopper:         &agentManagerSubagentStopper{mgr: mgr},
 		TeamExecutionController: teamExecutionControllerAdapter{},
 	})
 	prov.SetListTeamSessions(listTeamSessionIDs)
@@ -410,12 +414,15 @@ func (teamExecutionControllerAdapter) DeleteCommitted(target sessionpkg.SessionL
 		Msg("team delete committed")
 }
 
-// StopSubagentRuntimes 桩：记 Debug 并返回 nil。
-func (noopSubagentRuntimeStopper) StopSubagentRuntimes(
-	_ context.Context, sessionID, _ string,
+// StopSubagentRuntimes 委托 AgentManager 释放该会话常驻子代理。
+// Python: runtime.stop_subagent_runtimes（逐 manager 调 release_subagent_runtime_for_session）。
+func (a *agentManagerSubagentStopper) StopSubagentRuntimes(
+	_ context.Context, sessionID, channelID, reason string,
 ) error {
-	logger.Debug(logComponent).Str("session_id", sessionID).
-		Msg("stop subagent runtimes not implemented (see 10.3.28 spec D-9)")
+	if a == nil || a.mgr == nil {
+		return nil
+	}
+	a.mgr.ReleaseSubagentRuntimeForSession(channelID, sessionID, reason)
 	return nil
 }
 

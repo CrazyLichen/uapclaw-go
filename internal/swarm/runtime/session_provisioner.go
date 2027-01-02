@@ -69,10 +69,9 @@ type PromptSuggestionForks interface {
 
 // SubagentRuntimeStopper 会话常驻子代理运行时停止器。
 // Python: runtime/service.py stop_subagent_runtimes（:3183）
-// spec §8 D-9：实现待 25.8 subagent_runtime，桩被调用时记 Debug 并返回 nil。
 type SubagentRuntimeStopper interface {
 	// StopSubagentRuntimes 释放该会话常驻的子代理
-	StopSubagentRuntimes(ctx context.Context, sessionID, reason string) error
+	StopSubagentRuntimes(ctx context.Context, sessionID, channelID, reason string) error
 }
 
 // SessionRuntimeCleaner 会话内存运行时清理器。
@@ -1136,7 +1135,7 @@ func (p *RuntimeSessionProvisioner) deleteTeamRunner(
 //
 // 三步顺序不得调整（短路顺序即语义边界）：
 //  1. PromptForks.SessionDeleted(session_id)               清建议生成
-//  2. SubagentStopper.StopSubagentRuntimes(session_id)     停常驻子代理
+//  2. SubagentStopper.StopSubagentRuntimes(session_id, channel_id) 停常驻子代理
 //  3. SessionCleaner.CleanupSession(session_id)            清内存运行时
 //
 // 注意第 3 步的 resetPlanState 恒为 false：删除事务还在进行，plan 状态要留到
@@ -1150,7 +1149,7 @@ func (p *RuntimeSessionProvisioner) disposeSessionAfterResourceRelease(
 		p.PromptForks.SessionDeleted(sessionID)
 	}
 	if p.SubagentStopper != nil {
-		if err := p.SubagentStopper.StopSubagentRuntimes(ctx, sessionID, "session_deleted"); err != nil {
+		if err := p.SubagentStopper.StopSubagentRuntimes(ctx, sessionID, channelID, "session_deleted"); err != nil {
 			logger.Warn(logComponent).Err(err).Str("session_id", sessionID).
 				Msg("Runtime session delete could not release subagents")
 		}

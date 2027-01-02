@@ -1188,6 +1188,44 @@ func (am *AgentManager) GetAgentForSessionNowait(channelID, sessionID string) *U
 	return nil
 }
 
+// ReleaseSubagentRuntimeForSession 释放该会话所属 Agent 的常驻子代理运行时。
+// Python: agent_manager.py:1027-1051 release_subagent_runtime_for_session
+//
+// 先按会话运行时定位 owner agent，未命中回退通用 get_agent_nowait；从
+// adapter 调 release_subagent_runtime_for_session（缺失返回 false）。
+// adapter 返回错误仍返回 true 并告警（对齐上游 try/except 吞错语义）。
+func (am *AgentManager) ReleaseSubagentRuntimeForSession(channelID, sessionID, reason string) bool {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return false
+	}
+	agent := am.GetAgentForSessionNowait(channelID, sid)
+	if agent == nil {
+		agent = am.GetAgentNoWait(channelID, "", "", "")
+	}
+	if agent == nil {
+		return false
+	}
+	adapterValue := agent.adapterSnapshot()
+	if adapterValue == nil {
+		return false
+	}
+	releaser, ok := adapterValue.(interface {
+		ReleaseSubagentRuntimeForSession(sessionID, reason string) error
+	})
+	if !ok {
+		return false
+	}
+	if err := releaser.ReleaseSubagentRuntimeForSession(sid, reason); err != nil {
+		logger.Warn(logComponent).Err(err).
+			Str("channel_id", channelID).
+			Str("session_id", sid).
+			Str("reason", reason).
+			Msg("release subagent runtime for session failed")
+	}
+	return true
+}
+
 // SetRuntimeProvider 注入执行账本归属方提供者。
 // Python: 门面不持有 coordinator，账本由 AgentRuntime 唯一持有。
 //

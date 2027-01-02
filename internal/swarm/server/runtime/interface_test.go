@@ -52,6 +52,18 @@ type fakeAdapter struct {
 	contextUsageErr    error
 	recapResult        map[string]any
 	recapErr           error
+	// releaseCalls 记录 ReleaseSubagentRuntimeForSession 调用
+	releaseCalls []releaseCallRecord
+	// releaseErr 预设 ReleaseSubagentRuntimeForSession 返回值
+	releaseErr error
+}
+
+// releaseCallRecord 一次子代理运行时释放调用记录。
+type releaseCallRecord struct {
+	// sessionID 会话标识
+	sessionID string
+	// reason 释放原因
+	reason string
 }
 
 // UnloadEquipmentIfLoaded 测试桩 no-op（AgentAdapter 接口收敛）。
@@ -128,6 +140,14 @@ func (f *fakeAdapter) MarkAsSessionScoped(string) {}
 
 // GetLiveSessionInstance 桩：恒 nil。
 func (f *fakeAdapter) GetLiveSessionInstance(string) *harness.DeepAgent { return nil }
+
+// ReleaseSubagentRuntimeForSession 记录调用并返回预设错误（25.8a 回填 R-2）。
+func (f *fakeAdapter) ReleaseSubagentRuntimeForSession(sessionID, reason string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.releaseCalls = append(f.releaseCalls, releaseCallRecord{sessionID: sessionID, reason: reason})
+	return f.releaseErr
+}
 
 // HandleSwarmflowReply 桩：未实现（方法体归团队域）。
 func (f *fakeAdapter) HandleSwarmflowReply(_ context.Context, _ *schema.AgentRequest) (*schema.AgentResponse, error) {
