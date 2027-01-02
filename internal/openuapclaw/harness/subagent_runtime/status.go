@@ -18,6 +18,8 @@ type StatusChannel struct {
 	version int
 	// closed 通道是否已关闭
 	closed bool
+	// inCallback 状态回调执行中（期间等待者不得观察到版本变化）
+	inCallback bool
 	// notify 广播通知通道（每次变更关闭并替换，等价 asyncio.Condition.notify_all）
 	notify chan struct{}
 }
@@ -89,6 +91,21 @@ func (c *StatusChannel) Close() {
 func (c *StatusChannel) WaitForVersionChange(ctx context.Context, seen int) (int, bool) {
 	for {
 		c.mu.Lock()
+		// 状态回调执行期间不提前返回版本变化：等待回调副作用（如轮次归档）完成。
+		if c.inCallback {
+			waitCh := c.notify
+			c.mu.Unlock()
+			select {
+			case <-waitCh:
+				continue
+			case <-ctx.Done():
+				c.mu.Lock()
+				version := c.version
+				changed := c.version != seen
+				c.mu.Unlock()
+				return version, changed
+			}
+		}
 		if c.version != seen || c.closed {
 			version := c.version
 			changed := c.version != seen
@@ -127,33 +144,70 @@ func (r *StatusReceiver) Changed(ctx context.Context) bool {
 // Python: StatusReceiver.wait_for_final (status.py:65)
 func (r *StatusReceiver) WaitForFinal(ctx context.Context) SubagentStatus {
 	status := r.Current()
-	for !status.IsFinal() {
+	for {
+		if status.IsFinal() {
+			if !r.channel.waitCallbackSettled(ctx) {
+				return r.Current()
+			}
+			settled := r.Current()
+			if settled.IsFinal() {
+				return settled
+			}
+			status = settled
+			continue
+		}
 		if !r.Changed(ctx) {
 			return r.Current()
 		}
 		status = r.Current()
 	}
-	return status
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
 // setWithCallback 更新状态并执行同步回调后唤醒等待者。
 // Go 并发适配：Python 中状态通知入队后回调的同步前缀会先于等待协程执行；
-// Go 侧把广播延后到回调返回，保持等待者看到终态时轮次归档等回调副作用已完成。
+// Go 侧把广播延后到回调返回，并标记 inCallback 阻止等待者经版本快路径提前
+// 观察到终态（否则可能在轮次归档/输出文件写入完成前返回）。
 func (c *StatusChannel) setWithCallback(status SubagentStatus, callback func() error) error {
 	c.mu.Lock()
 	c.status = status
 	c.version++
+	if callback != nil {
+		c.inCallback = true
+	}
 	c.mu.Unlock()
 	var err error
 	if callback != nil {
 		err = callback()
+		c.mu.Lock()
+		c.inCallback = false
+		c.broadcastLocked()
+		c.mu.Unlock()
+		return err
 	}
 	c.mu.Lock()
 	c.broadcastLocked()
 	c.mu.Unlock()
 	return err
+}
+
+// waitCallbackSettled 等待状态回调执行完毕（无回调或已结束立即返回 true）。
+func (c *StatusChannel) waitCallbackSettled(ctx context.Context) bool {
+	for {
+		c.mu.Lock()
+		if !c.inCallback {
+			c.mu.Unlock()
+			return true
+		}
+		waitCh := c.notify
+		c.mu.Unlock()
+		select {
+		case <-waitCh:
+		case <-ctx.Done():
+			return false
+		}
+	}
 }
 
 // broadcastLocked 关闭当前通知通道并替换为新通道（调用方持锁）。
