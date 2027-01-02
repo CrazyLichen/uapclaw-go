@@ -173,3 +173,146 @@ func TestJiuwenMemoryProvider_SDK模式failClosed(t *testing.T) {
 		t.Errorf("sdk shutdown=%v", err)
 	}
 }
+
+func TestJiuwenMemoryProvider_默认值与覆盖(t *testing.T) {
+	infer := false
+	save := true
+	p, err := NewJiuwenMemoryProvider(JiuwenMemoryOptions{
+		InferTurns: &infer, SaveAssistantTurns: &save,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Mode() != "server" || p.inferTurns || !p.saveAssistantTurns {
+		t.Errorf("默认/显式选项错误: mode=%q infer=%v save=%v", p.Mode(), p.inferTurns, p.saveAssistantTurns)
+	}
+	if !strings.Contains(p.SystemPromptBlock(), "user=?") {
+		t.Errorf("空 user 应显示 ?: %q", p.SystemPromptBlock())
+	}
+	// scopePayload 覆盖与默认
+	p2, _ := NewJiuwenMemoryProvider(JiuwenMemoryOptions{Mode: "server", BaseURL: "http://x"})
+	sb := p2.backend.(*serverBackend)
+	scope := sb.scopePayload(ProviderOptions{TenantID: "t2", UserID: "u2", ScopeID: "s2"})
+	if scope["agent"] != "t2" || scope["session"] != "u2" || scope["org"] != "local" || scope["user"] != "developer" {
+		t.Errorf("scope 覆盖错误: %v", scope)
+	}
+	scope = sb.scopePayload(ProviderOptions{ScopeID: "s3"})
+	if scope["session"] != "s3" || scope["agent"] != "default" {
+		t.Errorf("scope scope_id 回退错误: %v", scope)
+	}
+	// Initialize 覆盖 + healthz 非 200
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "bad", http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+	p3, _ := NewJiuwenMemoryProvider(JiuwenMemoryOptions{Mode: "server", BaseURL: "http://127.0.0.1:1"})
+	if err := p3.Initialize(context.Background(),
+		WithTenantID("org9"), WithUserID("u9"), WithScopeID("s9"),
+		WithIdentityOrg("o"), WithIdentityUser("i"), WithBaseURL(srv.URL),
+		WithAPIKey("k9"), WithInferTurns(false), WithSaveAssistantTurns(true)); err != nil {
+		t.Fatal(err)
+	}
+	if p3.inferTurns || !p3.saveAssistantTurns {
+		t.Error("Initialize 应覆盖 infer/save")
+	}
+	sb3 := p3.backend.(*serverBackend)
+	if sb3.backendTenantID() != "org9" || sb3.backendUserID() != "u9" || sb3.identityOrg != "o" || sb3.identityUser != "i" || sb3.apiKey != "k9" {
+		t.Errorf("Initialize 覆盖字段错误: %+v", sb3)
+	}
+	// baseURL 缺失报错
+	p4, _ := NewJiuwenMemoryProvider(JiuwenMemoryOptions{Mode: "server", BaseURL: ""})
+	if err := p4.Initialize(context.Background()); err == nil || !strings.Contains(err.Error(), "base_url is required") {
+		t.Errorf("缺 base_url 应报错: %v", err)
+	}
+	// SDK 后端直调（结构面可覆盖）
+	ps, _ := NewJiuwenMemoryProvider(JiuwenMemoryOptions{Mode: "sdk", TenantID: "t", UserID: "u"})
+	if !strings.Contains(ps.SystemPromptBlock(), "user=u") {
+		t.Errorf("sdk prompt=%q", ps.SystemPromptBlock())
+	}
+	sdkb := ps.backend.(*sdkBackend)
+	if sdkb.backendUserID() != "u" || sdkb.backendTenantID() != "t" {
+		t.Error("sdk tenant/user 错误")
+	}
+	if hits, _ := sdkb.search(context.Background(), "q", 10, ProviderOptions{}); len(hits) != 0 {
+		t.Error("sdk search 应返回空")
+	}
+	if d, _ := sdkb.add(context.Background(), "c", false, nil, ProviderOptions{}); d != nil {
+		t.Error("sdk add 应返回 nil")
+	}
+	// 空 query prefetch
+	if out, _ := p.Prefetch(context.Background(), ""); out != "" {
+		t.Errorf("空 query prefetch=%q", out)
+	}
+	// 熔断冷却到期复位分支
+	sb.mu.Lock()
+	sb.consecutiveFailures = jiuwenBreakerThreshold
+	sb.breakerOpenUntil = time.Now().Add(-time.Second)
+	sb.mu.Unlock()
+	if sb.isBreakerOpen() {
+		t.Error("冷却到期应复位")
+	}
+}
+
+func TestJiuwenMemoryProvider_HTTP错误与解析失败(t *testing.T) {
+	var mode int
+	var gotTopK float64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/healthz" {
+			_, _ = w.Write([]byte(`{"status":"ok"}`))
+			return
+		}
+		switch mode {
+		case 1:
+			http.Error(w, "err", http.StatusInternalServerError)
+		case 2:
+			_, _ = w.Write([]byte("not-json"))
+		default:
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if v, ok := body["top_k"].(float64); ok {
+				gotTopK = v
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": []any{}})
+		}
+	}))
+	defer srv.Close()
+	p, err := NewJiuwenMemoryProvider(JiuwenMemoryOptions{Mode: "server", BaseURL: srv.URL, ReadTimeout: time.Second, WriteTimeout: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := p.Initialize(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// top_k 上限钳制
+	p.HandleToolCall(ctx, "mem2_search", map[string]any{"query": "q", "top_k": 100})
+	if gotTopK != 50 {
+		t.Errorf("top_k 应钳制到 50, got %v", gotTopK)
+	}
+	mode = 1
+	out, _ := p.HandleToolCall(ctx, "mem2_search", map[string]any{"query": "q"})
+	if !strings.Contains(out, `"count":0`) {
+		t.Errorf("search 500 应空结果: %s", out)
+	}
+	out, _ = p.HandleToolCall(ctx, "mem2_add", map[string]any{"content": "c"})
+	if !strings.Contains(out, "Mem2 add failed (server unavailable).") {
+		t.Errorf("add 500 错误: %s", out)
+	}
+	mode = 2
+	if out, _ := p.Prefetch(ctx, "q"); out != "" {
+		t.Errorf("解析失败 prefetch=%q", out)
+	}
+	// 连接失败路径
+	pc, _ := NewJiuwenMemoryProvider(JiuwenMemoryOptions{Mode: "server", BaseURL: "http://127.0.0.1:1", ReadTimeout: 100 * time.Millisecond, WriteTimeout: 120 * time.Second})
+	if err := pc.Initialize(ctx); err != nil {
+		t.Fatalf("healthz 失败不应致命: %v", err)
+	}
+	if out, _ := pc.Prefetch(ctx, "q"); out != "" {
+		t.Errorf("连接失败 prefetch=%q", out)
+	}
+	// 未知工具工具调用（server）
+	out, _ = p.HandleToolCall(ctx, "nope", nil)
+	if !strings.Contains(out, "Unknown tool: nope") {
+		t.Errorf("unknown=%s", out)
+	}
+}

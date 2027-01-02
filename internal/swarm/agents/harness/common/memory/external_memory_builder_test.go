@@ -516,3 +516,73 @@ func TestBuildExternalMemoryRail_sessionID透传(t *testing.T) {
 		t.Errorf("rail.sessionID = %q, want sess-123", rv.String())
 	}
 }
+
+func TestJiuwenBuilder辅助函数(t *testing.T) {
+	if strCfgDefault("", "d") != "d" || strCfgDefault("x", "d") != "x" || strCfgDefault(1, "d") != "d" {
+		t.Error("strCfgDefault 错误")
+	}
+	if intValDefault(int(2), 9) != 2 || intValDefault(int64(3), 9) != 3 || intValDefault(float64(4), 9) != 4 || intValDefault("5", 9) != 5 || intValDefault("bad", 9) != 9 || intValDefault(0, 9) != 9 || intValDefault(nil, 9) != 9 {
+		t.Error("intValDefault 错误")
+	}
+	if f, ok := anyToFloat(int(1)); !ok || f != 1 {
+		t.Error("anyToFloat int 错误")
+	}
+	if f, ok := anyToFloat(int64(2)); !ok || f != 2 {
+		t.Error("anyToFloat int64 错误")
+	}
+	if f, ok := anyToFloat(float32(3)); !ok || f != 3 {
+		t.Error("anyToFloat float32 错误")
+	}
+	if f, ok := anyToFloat("4.5"); !ok || f != 4.5 {
+		t.Error("anyToFloat string 错误")
+	}
+	if _, ok := anyToFloat("bad"); ok {
+		t.Error("anyToFloat invalid 错误")
+	}
+	if f, ok := anyToFloat(nil); ok || f != 0 {
+		t.Error("anyToFloat nil 错误")
+	}
+	unsetEnv(t, "TEST_LOOKUP_ENV_KEY")
+	if lookupEnvDefault("TEST_LOOKUP_ENV_KEY", "def") != "def" {
+		t.Error("lookupEnvDefault 默认值错误")
+	}
+	t.Setenv("TEST_LOOKUP_ENV_KEY", "v")
+	if lookupEnvDefault("TEST_LOOKUP_ENV_KEY", "def") != "v" {
+		t.Error("lookupEnvDefault 取值错误")
+	}
+	if jiuwenSeconds(0, 0, 30, 30) != 30 || jiuwenSeconds("45", nil, 30, 30) != 45 || jiuwenSeconds(-5, nil, 30, 30) != 30 {
+		t.Error("jiuwenSeconds 错误")
+	}
+}
+
+func TestBuildJiuwenProvider_顶层配置与默认回退(t *testing.T) {
+	for _, k := range []string{"JIUWEN_MEMORY_MODE", "JIUWEN_MEMORY_TENANT_ID", "JIUWEN_MEMORY_USER_ID", "JIUWEN_MEMORY_BASE_URL", "JIUWEN_MEMORY_API_KEY"} {
+		unsetEnv(t, k)
+	}
+	p := buildJiuwenProvider(ExternalMemoryConfig{Jiuwen: map[string]any{
+		"mode": "server", "base_url": "http://top-level:8137", "api_key": "tk",
+		"read_timeout": "45", "write_timeout": 200.0,
+	}}, nil)
+	if p == nil {
+		t.Fatal("顶层配置应构建成功")
+	}
+	jp := p.(*ext.JiuwenMemoryProvider)
+	if jp.Mode() != "server" {
+		t.Error("应 server 模式")
+	}
+	// 未配置 base_url 与环境变量：默认 http://127.0.0.1:8137 可构建
+	p2 := buildJiuwenProvider(ExternalMemoryConfig{Jiuwen: map[string]any{"mode": "server"}}, nil)
+	if p2 == nil {
+		t.Error("默认 base_url 应可构建")
+	}
+	// 未知 mode 走 server 分支
+	p3 := buildJiuwenProvider(ExternalMemoryConfig{Jiuwen: map[string]any{"mode": "weird", "base_url": "http://x"}}, nil)
+	if p3 == nil {
+		t.Error("未知 mode 应回落 server 分支")
+	}
+	// SDK 无凭证也应 fail-closed
+	p4 := buildJiuwenProvider(ExternalMemoryConfig{Jiuwen: map[string]any{"mode": "sdk"}}, nil)
+	if p4 != nil {
+		t.Error("sdk 应 fail-closed")
+	}
+}

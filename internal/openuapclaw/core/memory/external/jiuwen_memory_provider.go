@@ -317,17 +317,6 @@ func (s *serverBackend) recordFailure() {
 	}
 }
 
-func (s *serverBackend) headers() map[string]string {
-	s.mu.Lock()
-	apiKey := s.apiKey
-	s.mu.Unlock()
-	h := map[string]string{"Content-Type": "application/json"}
-	if apiKey != "" {
-		h["Authorization"] = "Bearer " + apiKey
-	}
-	return h
-}
-
 // scopePayload 构造五段 scope 对象。
 // 对齐 Python _ServerBackend._scope_payload。
 func (s *serverBackend) scopePayload(po ProviderOptions) map[string]string {

@@ -263,3 +263,158 @@ func TestLakeBaseProvider_HandleToolCall全分支(t *testing.T) {
 		t.Errorf("unknown: %s", out)
 	}
 }
+
+func TestLakeBaseProvider_错误路径与辅助分支(t *testing.T) {
+	// HTTP 500 错误 + 熔断 + 连接错误
+	p, _ := newLakeBaseTestProvider(t, func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "boom", http.StatusInternalServerError)
+	})
+	ctx := context.Background()
+	if err := p.Initialize(ctx); err != nil {
+		t.Fatal(err)
+	}
+	out, err := p.HandleToolCall(ctx, "lkb_memory_search", map[string]any{"query": "q"})
+	if err != nil || !strings.Contains(out, "API error [500]: boom") {
+		t.Errorf("HTTP 错误分支: %q err=%v", out, err)
+	}
+	if _, err := p.Prefetch(ctx, "q"); err != nil {
+		t.Errorf("Prefecth error path should swallow: %v", err)
+	}
+	if err := p.SyncTurn(ctx, "u", "a"); err != nil {
+		t.Fatalf("sync_turn 应吞错: %v", err)
+	}
+	// 熔断打开
+	for i := 0; i < 6; i++ {
+		p.recordFailure()
+	}
+	out, _ = p.HandleToolCall(ctx, "lkb_memory_search", map[string]any{"query": "q"})
+	if !strings.Contains(out, "Circuit breaker open") {
+		t.Errorf("熔断分支: %s", out)
+	}
+	// 冷却到期复位
+	p.mu.Lock()
+	p.breakerUntil = time.Now().Add(-time.Second)
+	p.mu.Unlock()
+	if p.isBreakerOpen() {
+		t.Error("冷却到期应复位")
+	}
+	// 参数辅助：字符串/整型/浮点/切片
+	args := map[string]any{"s": 123, "i": "7", "i2": int64(3), "i3": "bad", "f": int(2), "f2": "1.5", "f3": "bad", "list": []any{"a", 2}}
+	if toolArgString(args, "missing") != "" || toolArgInt(args, "i", 0) != 7 || toolArgInt(args, "i2", 0) != 3 || toolArgInt(args, "i3", 9) != 9 || toolArgInt(args, "missing", 4) != 4 {
+		t.Error("toolArgInt/String 分支错误")
+	}
+	if toolArgFloat(args, "f", 0) != 2 || toolArgFloat(args, "f2", 0) != 1.5 || toolArgFloat(args, "f3", 9) != 9 || toolArgFloat(args, "missing", 5) != 5 {
+		t.Error("toolArgFloat 分支错误")
+	}
+	if got := toolArgStringSlice(args, "list"); len(got) != 1 || got[0] != "a" {
+		t.Errorf("toolArgStringSlice=%v", got)
+	}
+	if asFloat(int(2)) != 2 || asFloat(int64(3)) != 3 || asFloat("x") != 0 || asString(1) != "" {
+		t.Error("asFloat/asString 分支错误")
+	}
+	if f, ok := lakeBaseFloat("2.5"); !ok || f != 2.5 {
+		t.Error("lakeBaseFloat string 分支")
+	}
+	if _, ok := lakeBaseFloat("x"); ok {
+		t.Error("lakeBaseFloat 非法字符串应为 false")
+	}
+	if f, ok := lakeBaseFloat(int64(4)); !ok || f != 4 {
+		t.Error("lakeBaseFloat int64 分支")
+	}
+}
+
+func TestLakeBaseProvider_未初始化与分支错误路径(t *testing.T) {
+	// 未 Initialize：doJSON 返回 HTTP client not initialized
+	p := NewLakeBaseProvider("k", "http://127.0.0.1:1/api/v1", "b", "d", 1)
+	ctx := context.Background()
+	if _, err := p.ingest(ctx, "c", "fact", 0.5, nil); err == nil || !strings.Contains(err.Error(), "HTTP client not initialized") {
+		t.Errorf("未初始化 ingest 错误: %v", err)
+	}
+	// 未初始化 HandleToolCall
+	out, _ := p.HandleToolCall(ctx, "lkb_memory_list", nil)
+	if !strings.Contains(out, "Provider not initialized") {
+		t.Errorf("未初始化 tool: %s", out)
+	}
+	// 500 服务覆盖分支/版本方法错误路径
+	p2, _ := newLakeBaseTestProvider(t, func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "err", http.StatusInternalServerError)
+	})
+	if err := p2.Initialize(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p2.listBranches(ctx); err == nil {
+		t.Error("listBranches 应报错")
+	}
+	if _, err := p2.createBranch(ctx, "n", "parent"); err == nil {
+		t.Error("createBranch 应报错")
+	}
+	if err := p2.deleteBranch(ctx, "b"); err == nil {
+		t.Error("deleteBranch 应报错")
+	}
+	if err := p2.promoteBranch(ctx, "b"); err == nil {
+		t.Error("promoteBranch 应报错")
+	}
+	if err := p2.restoreBranch(ctx, "b", "v", "l"); err == nil {
+		t.Error("restoreBranch 应报错")
+	}
+	if _, err := p2.listVersions(ctx, ""); err == nil {
+		t.Error("listVersions 应报错")
+	}
+	if _, err := p2.createVersion(ctx, "n", "", ""); err == nil {
+		t.Error("createVersion 应报错")
+	}
+	if err := p2.deleteVersion(ctx, "v", ""); err == nil {
+		t.Error("deleteVersion 应报错")
+	}
+	// 参数缺失分支
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+		want string
+	}{
+		{"lkb_memory_add", map[string]any{}, ""},
+		{"lkb_branch_create", map[string]any{}, "name required"},
+		{"lkb_branch_delete", map[string]any{}, "branch_id required"},
+		{"lkb_branch_promote", map[string]any{}, "branch_id required"},
+		{"lkb_branch_restore", map[string]any{}, "branch_id required"},
+		{"lkb_version_create", map[string]any{}, "name required"},
+		{"lkb_version_delete", map[string]any{}, "version_id required"},
+		{"lkb_memory_switch_base", map[string]any{}, "base_id required"},
+	} {
+		got, _ := p2.HandleToolCall(ctx, tc.name, tc.args)
+		if tc.want != "" && !strings.Contains(got, tc.want) {
+			t.Errorf("%s 缺参结果=%s", tc.name, got)
+		}
+	}
+	// checkBaseExists 500 分支
+	if err := p2.checkBaseExists(ctx, "b"); err == nil || !strings.Contains(err.Error(), "HTTP 500") {
+		t.Errorf("checkBaseExists 500: %v", err)
+	}
+	// 连接错误分支
+	p3 := NewLakeBaseProvider("k", "http://127.0.0.1:1/api/v1", "b", "d", 1)
+	_ = p3.Initialize(ctx)
+	out, _ = p3.HandleToolCall(ctx, "lkb_memory_search", map[string]any{"query": "q"})
+	if !strings.Contains(out, "Connection failed") && !strings.Contains(out, "API error") && !strings.Contains(out, "connection") {
+		t.Errorf("连接失败消息: %s", out)
+	}
+	// 空响应体分支
+	p4, _ := newLakeBaseTestProvider(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	_ = p4.Initialize(ctx)
+	if _, err := p4.getStats(ctx); err != nil {
+		t.Errorf("空响应应返回空 map: %v", err)
+	}
+	// FromConfig timeout 字符串
+	p5 := FromConfig(map[string]any{"lakebase": map[string]any{"timeout": "12.5"}})
+	if p5.timeout != 12*time.Second && p5.timeout != 12500*time.Millisecond {
+		t.Errorf("timeout=%v", p5.timeout)
+	}
+}
+
+func TestLakeBaseProvider_Shutdown无客户端(t *testing.T) {
+	p := NewLakeBaseProvider("k", "http://u", "b", "d", 1)
+	if err := p.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}

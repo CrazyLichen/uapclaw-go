@@ -164,7 +164,6 @@ func TestWithTopK(t *testing.T) {
 	}
 }
 
-
 func TestApplyOptions_Jiuwen与LakeBase扩展选项(t *testing.T) {
 	infer := true
 	save := false
