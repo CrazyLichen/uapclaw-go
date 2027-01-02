@@ -227,6 +227,21 @@ func (s *AgentServer) handleMessage(ctx context.Context, envelope *e2a.E2AEnvelo
 		resp, err = s.handleProjectRemove(ctx, request)
 	case schema.ReqMethodProjectRestore:
 		resp, err = s.handleProjectRestore(ctx, request)
+	// 项目 Git 操作（project_adapter.py，27.6）
+	case schema.ReqMethodProjectGitStatus:
+		resp, err = s.handleProjectGitStatus(ctx, request, false)
+	case schema.ReqMethodProjectGitProbe:
+		resp, err = s.handleProjectGitStatus(ctx, request, true)
+	case schema.ReqMethodProjectGitInit:
+		resp, err = s.handleProjectGitInit(ctx, request)
+	case schema.ReqMethodProjectGitSwitchBranch:
+		resp, err = s.handleProjectGitSwitchBranch(ctx, request)
+	case schema.ReqMethodProjectGitCreateBranch:
+		resp, err = s.handleProjectGitCreateBranch(ctx, request)
+	case schema.ReqMethodProjectGitCommit:
+		resp, err = s.handleProjectGitCommit(ctx, request)
+	case schema.ReqMethodProjectGitPush:
+		resp, err = s.handleProjectGitPush(ctx, request)
 	// 会话控制面（session_repository.py pin/color_set/preview）
 	case schema.ReqMethodSessionPin,
 		schema.ReqMethodSessionColorSet,

@@ -294,6 +294,33 @@ const (
 	// ReqMethodProjectRestore 恢复已移除项目（Python PROJECT_RESTORE）
 	ReqMethodProjectRestore ReqMethod = "project.restore"
 
+	// ─── 项目 Git 操作（project_adapter.py ProjectAdapter.methods，27.6）───
+
+	// ReqMethodProjectGitStatus 查询项目 Git 仓库状态（Python PROJECT_GIT_STATUS）
+	ReqMethodProjectGitStatus ReqMethod = "project.git.status"
+	// ReqMethodProjectGitProbe 重新探测项目 Git 状态并持久化（Python PROJECT_GIT_PROBE）
+	ReqMethodProjectGitProbe ReqMethod = "project.git.probe"
+	// ReqMethodProjectGitInit 初始化项目 Git 仓库（Python PROJECT_GIT_INIT）
+	ReqMethodProjectGitInit ReqMethod = "project.git.init"
+	// ReqMethodProjectGitSwitchBranch 切换分支（Python PROJECT_GIT_SWITCH_BRANCH）
+	ReqMethodProjectGitSwitchBranch ReqMethod = "project.git.switch_branch"
+	// ReqMethodProjectGitCreateBranch 新建分支（Python PROJECT_GIT_CREATE_BRANCH）
+	ReqMethodProjectGitCreateBranch ReqMethod = "project.git.create_branch"
+	// ReqMethodProjectGitCommit 提交工作区改动（Python PROJECT_GIT_COMMIT）
+	ReqMethodProjectGitCommit ReqMethod = "project.git.commit"
+	// ReqMethodProjectGitPush 推送分支到远程（Python PROJECT_GIT_PUSH）
+	ReqMethodProjectGitPush ReqMethod = "project.git.push"
+	// ReqMethodProjectGitDiffStatus 项目 diff 状态聚合（Python PROJECT_GIT_DIFF_STATUS）
+	ReqMethodProjectGitDiffStatus ReqMethod = "project.git.diff_status"
+	// ReqMethodProjectGitTurnDiffList 轮次 diff 摘要列表（Python PROJECT_GIT_TURN_DIFF_LIST）
+	ReqMethodProjectGitTurnDiffList ReqMethod = "project.git.turn_diff_list"
+	// ReqMethodProjectGitTurnDiff 单轮 diff 详情（Python PROJECT_GIT_TURN_DIFF）
+	ReqMethodProjectGitTurnDiff ReqMethod = "project.git.turn_diff"
+	// ReqMethodProjectGitDiscardTurnChanges 撤销最近改动轮次（Python PROJECT_GIT_DISCARD_TURN_CHANGES）
+	ReqMethodProjectGitDiscardTurnChanges ReqMethod = "project.git.discard_turn_changes"
+	// ReqMethodProjectGitRedoTurnChanges 重做已撤销轮次（Python PROJECT_GIT_REDO_TURN_CHANGES）
+	ReqMethodProjectGitRedoTurnChanges ReqMethod = "project.git.redo_turn_changes"
+
 	// ─── 会话控制面（session_repository.py）───
 
 	// ReqMethodSessionPin 置顶/取消置顶会话（Python SESSION_PIN）
@@ -1191,6 +1218,19 @@ func AllReqMethods() []ReqMethod {
 		ReqMethodProjectPin,
 		ReqMethodProjectRemove,
 		ReqMethodProjectRestore,
+		// 项目 Git 操作（project_adapter.py，27.6）
+		ReqMethodProjectGitStatus,
+		ReqMethodProjectGitProbe,
+		ReqMethodProjectGitInit,
+		ReqMethodProjectGitSwitchBranch,
+		ReqMethodProjectGitCreateBranch,
+		ReqMethodProjectGitCommit,
+		ReqMethodProjectGitPush,
+		ReqMethodProjectGitDiffStatus,
+		ReqMethodProjectGitTurnDiffList,
+		ReqMethodProjectGitTurnDiff,
+		ReqMethodProjectGitDiscardTurnChanges,
+		ReqMethodProjectGitRedoTurnChanges,
 		ReqMethodSessionPin,
 		// 扩展设备管理（extension_package_manager.py 本地半区）
 		ReqMethodAgentTemplatesList,
