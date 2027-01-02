@@ -5,13 +5,19 @@ import (
 	"testing"
 	"time"
 
+	"go.opentelemetry.io/otel/trace"
+
+	observability "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/observability"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/state"
 	agentinterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
+	agentschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/schema"
+	harnessobservability "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/observability"
 	hschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/subagent_runtime"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/workspace"
 )
 
 // ──────────────────────────── 测试 ────────────────────────────
@@ -228,5 +234,76 @@ func TestDeepAgent_runTaskLoopStream_取消时释放控制表(t *testing.T) {
 drained:
 	if hasSubagentControlEntry(agent, "stream-cancel") {
 		t.Fatal("流式取消后控制表应被摘除")
+	}
+}
+
+// harnessPortTestSpan 观测根 span 测试替身（仅 IsRecording 为 true）。
+type harnessPortTestSpan struct {
+	trace.Span
+}
+
+// IsRecording 返回 true。
+func (*harnessPortTestSpan) IsRecording() bool { return true }
+
+// TestDeepAgent_子代理运行时端口装配 校验 harness 装配的 ParentPorts/ObservabilityPort 行为。
+func TestDeepAgent_子代理运行时端口装配(t *testing.T) {
+	agent := newTestDeepAgent()
+
+	// 配置为空时工作空间根为空、端口齐全
+	ports := agent.subagentPorts()
+	if ports.CreateSubagent == nil || ports.SubagentSpecs == nil || ports.WorkspaceRoot == nil ||
+		ports.AffinityEnabled == nil {
+		t.Fatalf("端口未装配完整: %+v", ports)
+	}
+	if ports.AffinityEnabled() {
+		t.Fatal("未注入 KVC 生命周期实现时应关闭亲和")
+	}
+	if got := ports.WorkspaceRoot(); got != "" {
+		t.Fatalf("空配置工作空间=%q", got)
+	}
+	if _, err := ports.CreateSubagent(context.Background(), "missing_agent", "sub-1"); err == nil {
+		t.Fatal("缺失子代理规格应返回错误")
+	}
+
+	card := agentschema.NewAgentCard(agentschema.WithAgentName("worker"))
+	withCard := &hschema.SubAgentConfig{AgentCard: card, DisplayName: "展示名", Role: "角色"}
+	withoutCard := &hschema.SubAgentConfig{DisplayName: "无卡片"}
+	agent.deepConfig.Store(&hschema.DeepAgentConfig{
+		Subagents: []hschema.SubagentSpec{withCard, withoutCard, agent},
+		Workspace: &workspace.Workspace{RootPath: "/tmp/port-ws"},
+	})
+	if got := agent.subagentPorts().WorkspaceRoot(); got != "/tmp/port-ws" {
+		t.Fatalf("工作空间根=%q", got)
+	}
+	specs := agent.subagentSpecInfos()
+	if len(specs) != 1 {
+		t.Fatalf("规格数=%d，期望 1（跳过无卡片与 DeepAgent 实例）", len(specs))
+	}
+	if specs[0].AgentCard != card || specs[0].DisplayName != "展示名" || specs[0].Role != "角色" {
+		t.Fatalf("规格信息不对: %+v", specs[0])
+	}
+
+	// 观测端口：注册/解析/注销与根查询
+	obsPort := agent.SubagentObservabilityPort()
+	if obsPort.GetRootSpan == nil || obsPort.RegisterRunRootSpan == nil || obsPort.UnregisterRunRootSpan == nil {
+		t.Fatalf("观测端口未装配完整: %+v", obsPort)
+	}
+	span := &harnessPortTestSpan{}
+	obsPort.RegisterRunRootSpan(span, "port-child")
+	t.Cleanup(func() { obsPort.UnregisterRunRootSpan(span, "port-child") })
+	if got := harnessobservability.ResolveRunRootSpan("port-child"); got != span {
+		t.Fatalf("子会话根 span 未注册: %v", got)
+	}
+	obsPort.UnregisterRunRootSpan(span, "port-child")
+	if got := harnessobservability.ResolveRunRootSpan("port-child"); got != nil {
+		t.Fatalf("注销后仍解析到根 span: %v", got)
+	}
+	observability.SetRootSpan(span, "port-parent")
+	t.Cleanup(func() { observability.ClearRootSpan("port-parent", span) })
+	if got := obsPort.GetRootSpan("port-parent"); got != span {
+		t.Fatalf("GetRootSpan 未取到父运行根: %v", got)
+	}
+	if got := obsPort.GetRootSpan("port-unknown"); got != nil {
+		t.Fatalf("未知会话根 span=%v", got)
 	}
 }

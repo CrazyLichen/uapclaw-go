@@ -2,10 +2,11 @@ package subagent_runtime
 
 import (
 	"fmt"
-	"reflect"
 	"strconv"
 	"strings"
 	"time"
+
+	agentschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/schema"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -354,12 +355,12 @@ func (p SubagentMetadataBuildParams) ToMetadata(parentSessionID string) Subagent
 
 // ResolvePresentation 规范化展示字段（显示名、角色）。
 // Python: resolve_presentation (models.py:135)
-func ResolvePresentation(subagentType string, displayName, role *string, agentCard any) (string, string) {
+func ResolvePresentation(subagentType string, displayName, role *string, agentCard *agentschema.AgentCard) (string, string) {
 	cardName := ""
 	cardRole := ""
 	if agentCard != nil {
-		cardName = strings.TrimSpace(cardStringField(agentCard, "name"))
-		cardDesc := strings.TrimSpace(cardStringField(agentCard, "description"))
+		cardName = strings.TrimSpace(agentCard.Name)
+		cardDesc := strings.TrimSpace(agentCard.Description)
 		if runes := []rune(cardDesc); len(runes) > 200 {
 			cardDesc = string(runes[:200])
 		}
@@ -732,30 +733,4 @@ func stringifyValue(value any) string {
 		return s.String()
 	}
 	return fmt.Sprint(value)
-}
-
-// cardStringField 通过反射读取卡片的 name/description 字段（对应 Python getattr）。
-func cardStringField(card any, name string) string {
-	v := reflect.ValueOf(card)
-	for v.IsValid() && (v.Kind() == reflect.Ptr || v.Kind() == reflect.Interface) {
-		if v.IsNil() {
-			return ""
-		}
-		v = v.Elem()
-	}
-	if !v.IsValid() || v.Kind() != reflect.Struct {
-		return ""
-	}
-	for _, fieldName := range []string{strings.ToUpper(name[:1]) + name[1:], name} {
-		f := v.FieldByName(fieldName)
-		if f.IsValid() && f.Kind() == reflect.String {
-			return f.String()
-		}
-	}
-	if strings.EqualFold(name, "id") {
-		if f := v.FieldByName("ID"); f.IsValid() && f.Kind() == reflect.String {
-			return f.String()
-		}
-	}
-	return ""
 }

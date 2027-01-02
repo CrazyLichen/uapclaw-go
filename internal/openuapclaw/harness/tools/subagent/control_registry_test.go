@@ -7,8 +7,11 @@ import (
 	"testing"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/exception"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/kv_cache"
+	sessioninterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/interfaces"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/state"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/interfaces"
+	hschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/subagent_runtime"
 )
 
@@ -70,6 +73,77 @@ func (s *registryFakeSession) Commit(context.Context) error {
 	return nil
 }
 
+// GetSessionID 返回空会话标识（满足 SessionFacade）。
+func (s *registryFakeSession) GetSessionID() string { return "" }
+
+// GetAgentID 返回空 agent 标识。
+func (s *registryFakeSession) GetAgentID() string { return "" }
+
+// GetTeamID 返回空团队标识。
+func (s *registryFakeSession) GetTeamID() string { return "" }
+
+// GetCacheIdentity 返回空缓存身份。
+func (s *registryFakeSession) GetCacheIdentity() kv_cache.KVCacheIdentity {
+	return kv_cache.KVCacheIdentity{}
+}
+
+// GetParentSessionID 返回空父会话标识。
+func (s *registryFakeSession) GetParentSessionID() string { return "" }
+
+// DumpState 返回空状态副本。
+func (s *registryFakeSession) DumpState() map[string]any { return map[string]any{} }
+
+// WriteCustomStream 空实现。
+func (s *registryFakeSession) WriteCustomStream(context.Context, any) error { return nil }
+
+// GetEnv 空实现。
+func (s *registryFakeSession) GetEnv(string, ...any) any { return nil }
+
+// Interact 空实现。
+func (s *registryFakeSession) Interact(context.Context, any) error { return nil }
+
+// ClearSession 空实现。
+func (s *registryFakeSession) ClearSession(context.Context) {}
+
+// ports 构造父代理协作端口（注入 SubagentControl）。
+func (p *registryFakeParent) ports() subagent_runtime.ParentPorts {
+	return subagent_runtime.ParentPorts{
+		CreateSubagent: func(ctx context.Context, subagentType, subSessionID string) (subagent_runtime.SubagentAgent, error) {
+			agent, err := p.CreateSubagent(ctx, subagentType, subSessionID)
+			if err != nil || agent == nil {
+				return nil, err
+			}
+			return agent.(subagent_runtime.SubagentAgent), nil
+		},
+		SubagentSpecs: func() []subagent_runtime.SubagentSpecInfo {
+			cfg := p.DeepConfig()
+			if cfg == nil {
+				return nil
+			}
+			out := make([]subagent_runtime.SubagentSpecInfo, 0, len(cfg.Subagents))
+			for _, spec := range cfg.Subagents {
+				sub, ok := spec.(*hschema.SubAgentConfig)
+				if !ok || sub == nil || sub.AgentCard == nil {
+					continue
+				}
+				out = append(out, subagent_runtime.SubagentSpecInfo{
+					AgentCard:   sub.AgentCard,
+					DisplayName: sub.DisplayName,
+					Role:        sub.Role,
+				})
+			}
+			return out
+		},
+		WorkspaceRoot: func() string {
+			cfg := p.DeepConfig()
+			if cfg == nil || cfg.Workspace == nil {
+				return ""
+			}
+			return cfg.Workspace.RootPath
+		},
+	}
+}
+
 func (s *registryFakeSession) commitCount() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -89,14 +163,14 @@ func (p *registryFakeParent) GetSubagentControl(sessionID string) *subagent_runt
 		control.MergePersistedRecords()
 		return control
 	}
-	var parentSession any
+	var parentSession sessioninterfaces.SessionFacade
 	if session != nil {
 		parentSession = session
 	}
 	cfg := subagent_runtime.DefaultSubagentRuntimeConfig()
 	cfg.EnableActivityStream = false
 	cfg.EnableTranscriptStream = false
-	control = subagent_runtime.NewSubagentControl(p, sessionID, cfg, parentSession)
+	control = subagent_runtime.NewSubagentControl(p.ports(), sessionID, cfg, parentSession)
 	control.Hydrate()
 	p.controls[sessionID] = control
 	control.MergePersistedRecords()

@@ -48,7 +48,7 @@ type closeCallRecord struct {
 // emitCallRecord 记录一次 EmitStatusUpdate 调用。
 type emitCallRecord struct {
 	SubagentID string
-	Session    any
+	Session    subagent_runtime.StreamWriter
 }
 
 // fakeSubagentToolControl 工具测试用的控制表替身。
@@ -1088,7 +1088,7 @@ func (f *fakeSubagentToolControl) Close(
 	return f.closeResult, f.closeErr
 }
 
-func (f *fakeSubagentToolControl) EmitStatusUpdate(_ context.Context, subagentID string, session any) {
+func (f *fakeSubagentToolControl) EmitStatusUpdate(_ context.Context, subagentID string, session subagent_runtime.StreamWriter) {
 	f.emitCalls = append(f.emitCalls, emitCallRecord{SubagentID: subagentID, Session: session})
 }
 

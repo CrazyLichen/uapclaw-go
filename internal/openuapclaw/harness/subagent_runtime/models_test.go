@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	agentschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/schema"
 )
 
 // TestDefaultSubagentRuntimeConfig_默认值对齐上游 校验配置默认值与 Python 一致。
@@ -90,22 +92,21 @@ func TestSubagentMetadata_JSONTagSnakeCase(t *testing.T) {
 
 // TestResolvePresentation_展示名与角色回退 校验回退链与卡片描述截断。
 func TestResolvePresentation_展示名与角色回退(t *testing.T) {
-	type card struct {
-		Name        string
-		Description string
-	}
 	dn, role := ResolvePresentation("explore_agent", nil, nil, nil)
 	if dn != "explore_agent" || role != "" {
 		t.Fatalf("无卡片回退: %q %q", dn, role)
 	}
 	long := strings.Repeat("x", 260)
-	dn, role = ResolvePresentation("t", nil, nil, &card{Name: "Explorer", Description: long})
+	card := &agentschema.AgentCard{}
+	card.Name = "Explorer"
+	card.Description = long
+	dn, role = ResolvePresentation("t", nil, nil, card)
 	if dn != "Explorer" || len(role) != 200 {
 		t.Fatalf("卡片回退: %q len=%d", dn, len(role))
 	}
 	explicit := "  MyName "
 	explicitRole := "  MyRole "
-	dn, role = ResolvePresentation("t", &explicit, &explicitRole, &card{Name: "Explorer"})
+	dn, role = ResolvePresentation("t", &explicit, &explicitRole, card)
 	if dn != "MyName" || role != "MyRole" {
 		t.Fatalf("显式覆盖: %q %q", dn, role)
 	}

@@ -38,7 +38,7 @@ type subagentToolControl interface {
 	// Close 关闭非运行中的子代理
 	Close(ctx context.Context, subagentID, reason string) (subagent_runtime.SubagentStatus, error)
 	// EmitStatusUpdate 向父会话流推送一条子代理状态更新
-	EmitStatusUpdate(ctx context.Context, subagentID string, session any)
+	EmitStatusUpdate(ctx context.Context, subagentID string, session subagent_runtime.StreamWriter)
 }
 
 // subagentToolBase 运行时子代理工具共享底座（卡片与默认调用预算）。

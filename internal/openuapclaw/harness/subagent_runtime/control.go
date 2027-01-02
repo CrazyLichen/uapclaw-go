@@ -3,7 +3,6 @@ package subagent_runtime
 import (
 	"context"
 	"fmt"
-	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -11,7 +10,9 @@ import (
 	"time"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	sessioninterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/interfaces"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/checkpointer"
+	agentschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/schema"
 	subagentlifecycle "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/subagent_lifecycle"
 )
 
@@ -61,12 +62,12 @@ type snapshotItem struct {
 type SubagentControl struct {
 	// mu 保护可变状态（Go 并发偏差 D-25.8a-7）
 	mu sync.Mutex
-	// parentAgent 父代理执行体
-	parentAgent any
+	// ports 父代理协作端口（由 harness 构造注入）
+	ports ParentPorts
 	// parentSessionID 父会话标识
 	parentSessionID string
 	// parentSession 父会话对象
-	parentSession any
+	parentSession sessioninterfaces.SessionFacade
 	// config 运行时配置
 	config SubagentRuntimeConfig
 	// registry 实例配额与元数据注册表
@@ -116,14 +117,14 @@ const (
 // NewSubagentControl 创建父会话级子代理控制表。
 // Python: SubagentControl.__init__ (control.py:113)
 func NewSubagentControl(
-	parentAgent any,
+	ports ParentPorts,
 	parentSessionID string,
 	config SubagentRuntimeConfig,
-	parentSession any,
+	parentSession sessioninterfaces.SessionFacade,
 ) *SubagentControl {
 	semaphore := make(chan struct{}, config.MaxConcurrentRunning)
 	control := &SubagentControl{
-		parentAgent:           parentAgent,
+		ports:                 ports,
 		parentSessionID:       parentSessionID,
 		parentSession:         parentSession,
 		config:                config,
@@ -139,16 +140,12 @@ func NewSubagentControl(
 		mergedRecordsValid:    false,
 		mergedRecordsRevision: 0,
 	}
-	if config.EnableActivityStream && !isNilLike(parentSession) {
-		if writer, ok := parentSession.(StreamWriter); ok {
-			control.activityEmitter = NewActivityEmitter(writer, config)
-			control.activityEmitter.Start()
-		}
+	if config.EnableActivityStream && parentSession != nil {
+		control.activityEmitter = NewActivityEmitter(parentSession, config)
+		control.activityEmitter.Start()
 	}
-	if config.EnableTranscriptStream && !isNilLike(parentSession) {
-		if writer, ok := parentSession.(StreamWriter); ok {
-			control.transcriptEmitter = NewTranscriptEmitter(writer, config)
-		}
+	if config.EnableTranscriptStream && parentSession != nil {
+		control.transcriptEmitter = NewTranscriptEmitter(parentSession, config)
 	}
 	var activityHandler func(activity SubagentActivity)
 	if config.EnableActivityStream {
@@ -159,7 +156,7 @@ func NewSubagentControl(
 		transcriptHandler = control.handleTranscriptMessage
 	}
 	control.manager = NewSubagentSessionManager(
-		parentAgent,
+		ports,
 		config,
 		semaphore,
 		SubagentSessionManagerOptions{
@@ -476,25 +473,25 @@ func (c *SubagentControl) DescribeList() map[string]any {
 
 // EmitStatusUpdate 向父会话流推送一条子代理状态更新。
 // Python: SubagentControl.emit_status_update (control.py:393)
-func (c *SubagentControl) EmitStatusUpdate(ctx context.Context, subagentID string, session any) {
-	target := session
-	if isNilLike(target) {
+func (c *SubagentControl) EmitStatusUpdate(ctx context.Context, subagentID string, session StreamWriter) {
+	var target StreamWriter
+	if session != nil {
+		target = session
+	} else {
 		c.mu.Lock()
-		target = c.parentSession
+		if c.parentSession != nil {
+			target = c.parentSession
+		}
 		c.mu.Unlock()
 	}
-	if isNilLike(target) {
-		return
-	}
-	writer, ok := target.(StreamWriter)
-	if !ok {
+	if target == nil {
 		return
 	}
 	projection := c.DescribeOne(subagentID)
 	if projection == nil {
 		return
 	}
-	EmitSubagentUpdated(ctx, writer, projection)
+	EmitSubagentUpdated(ctx, target, projection)
 }
 
 // SendInput 入队后续输入并返回新任务标识（不阻塞）。
@@ -637,9 +634,9 @@ func (c *SubagentControl) CancelAll(ctx context.Context, reason string) []string
 
 // SetParentSession 重新绑定到同会话 ID 的活跃父会话。
 // Python: SubagentControl.set_parent_session (control.py:523)
-func (c *SubagentControl) SetParentSession(session any) {
+func (c *SubagentControl) SetParentSession(session sessioninterfaces.SessionFacade) {
 	c.mu.Lock()
-	if !sameSessionRef(session, c.parentSession) {
+	if session != c.parentSession {
 		c.mergedRecordsValid = false
 	}
 	c.parentSession = session
@@ -652,7 +649,7 @@ func (c *SubagentControl) MergePersistedRecords() {
 	c.mu.Lock()
 	session := c.parentSession
 	c.mu.Unlock()
-	if isNilLike(session) {
+	if session == nil {
 		return
 	}
 	store, _ := session.(SessionStateStore)
@@ -664,7 +661,7 @@ func (c *SubagentControl) MergePersistedRecords() {
 // Python: SubagentControl.hydrate (control.py:551)
 func (c *SubagentControl) Hydrate() {
 	c.mu.Lock()
-	if c.hydrated || isNilLike(c.parentSession) {
+	if c.hydrated || c.parentSession == nil {
 		c.mu.Unlock()
 		return
 	}
@@ -746,7 +743,7 @@ func (c *SubagentControl) Flush() {
 	c.mu.Lock()
 	session := c.parentSession
 	c.mu.Unlock()
-	if isNilLike(session) {
+	if session == nil {
 		return
 	}
 	store, _ := session.(SessionStateStore)
@@ -828,7 +825,7 @@ func (c *SubagentControl) Persist(ctx context.Context) {
 	c.mu.Lock()
 	session := c.parentSession
 	c.mu.Unlock()
-	if isNilLike(session) {
+	if session == nil {
 		return
 	}
 	committer, ok := session.(interface {
@@ -931,24 +928,6 @@ func dedupStrings(values []string) []string {
 	return result
 }
 
-// sameSessionRef 判断两个会话引用是否同一对象（对齐 Python `is`）。
-func sameSessionRef(a, b any) bool {
-	aNil := isNilLike(a)
-	bNil := isNilLike(b)
-	if aNil || bNil {
-		return aNil && bNil
-	}
-	va := reflect.ValueOf(a)
-	vb := reflect.ValueOf(b)
-	if va.Type() != vb.Type() {
-		return false
-	}
-	if !va.Type().Comparable() {
-		return false
-	}
-	return va.Interface() == vb.Interface()
-}
-
 // dictItems 把取值规整为 map 列表（缺少类型时返回 nil）。
 func dictItems(value any) []map[string]any {
 	switch v := value.(type) {
@@ -967,25 +946,6 @@ func dictItems(value any) []map[string]any {
 	default:
 		return nil
 	}
-}
-
-// anySlice 把任意切片/数组值转为 []any（用于反射读取 Python 列表属性）。
-func anySlice(value any) []any {
-	if isNilLike(value) {
-		return nil
-	}
-	v := reflect.ValueOf(value)
-	if v.Kind() != reflect.Slice && v.Kind() != reflect.Array {
-		return nil
-	}
-	if v.Kind() == reflect.Slice && v.IsNil() {
-		return nil
-	}
-	out := make([]any, v.Len())
-	for i := 0; i < v.Len(); i++ {
-		out[i] = v.Index(i).Interface()
-	}
-	return out
 }
 
 // cursorStartIndexMerged 根据游标查找合并快照项的起始下标。
@@ -1560,7 +1520,11 @@ func (c *SubagentControl) appendTurn(
 
 	var outputFile *string
 	if answer != nil && *answer != "" && taskID != "" {
-		workspaceRoot := ResolveParentWorkspaceRoot(c.parentAgent)
+		root := ""
+		if c.ports.WorkspaceRoot != nil {
+			root = c.ports.WorkspaceRoot()
+		}
+		workspaceRoot := ResolveParentWorkspaceRoot(root)
 		path, err := WriteTurnOutput(workspaceRoot, subagentID, taskID, *answer)
 		if err != nil {
 			logger.Warn(logComponent).Err(err).
@@ -1632,16 +1596,16 @@ func (c *SubagentControl) resolveSpawnPresentation(
 	role *string,
 ) (string, string) {
 	spec := c.lookupSubagentConfig(subagentType)
-	var agentCard any
+	var agentCard *agentschema.AgentCard
 	resolvedDisplay := derefString(displayName)
 	resolvedRole := derefString(role)
 	if spec != nil {
-		agentCard = attrValue(spec, "agent_card")
+		agentCard = spec.AgentCard
 		if resolvedDisplay == "" {
-			resolvedDisplay = attrString(spec, "display_name")
+			resolvedDisplay = spec.DisplayName
 		}
 		if resolvedRole == "" {
-			resolvedRole = attrString(spec, "role")
+			resolvedRole = spec.Role
 		}
 	}
 	var displayPtr, rolePtr *string
@@ -1656,16 +1620,17 @@ func (c *SubagentControl) resolveSpawnPresentation(
 
 // lookupSubagentConfig 在父代理配置中按类型/名称查找子代理规格。
 // Python: SubagentControl._lookup_subagent_config (control.py:1014)
-func (c *SubagentControl) lookupSubagentConfig(subagentType string) any {
-	deepConfig := attrValue(c.parentAgent, "deep_config")
-	subagents := attrValue(deepConfig, "subagents")
-	for _, spec := range anySlice(subagents) {
-		card := attrValue(spec, "agent_card")
-		if isNilLike(card) {
+func (c *SubagentControl) lookupSubagentConfig(subagentType string) *SubagentSpecInfo {
+	if c.ports.SubagentSpecs == nil {
+		return nil
+	}
+	for _, spec := range c.ports.SubagentSpecs() {
+		if spec.AgentCard == nil {
 			continue
 		}
-		if cardStringField(card, "id") == subagentType || cardStringField(card, "name") == subagentType {
-			return spec
+		if spec.AgentCard.ID == subagentType || spec.AgentCard.Name == subagentType {
+			matched := spec
+			return &matched
 		}
 	}
 	return nil
@@ -1765,7 +1730,7 @@ func (c *SubagentControl) mergePersistedRecordBucket(bucket map[string]any) {
 	c.mu.Lock()
 	session := c.parentSession
 	c.mu.Unlock()
-	if isNilLike(session) {
+	if session == nil {
 		return
 	}
 	revision := asInt(bucket["revision"])

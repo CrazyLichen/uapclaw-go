@@ -7,6 +7,8 @@ import (
 	"sync"
 	"time"
 
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/uapclaw/uapclaw-go/internal/common/exception"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	sessioninterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/interfaces"
@@ -34,9 +36,9 @@ type SubagentInstanceParams struct {
 	// ParentSubjectID 父执行主体标识（空串缺省 "main"）
 	ParentSubjectID string
 	// Agent 子代理执行体（支持 Stream/Invoke 的 DeepAgent 或测试替身）
-	Agent any
+	Agent SubagentAgent
 	// SessionFactory 每轮创建子会话的工厂
-	SessionFactory func() any
+	SessionFactory func() sessioninterfaces.SessionFacade
 	// RunningSemaphore 运行并发信号量（缓冲 channel，容量 max_concurrent_running）
 	RunningSemaphore chan struct{}
 	// OnChunk 每消费一个流 chunk 后的回调（可空）
@@ -46,15 +48,17 @@ type SubagentInstanceParams struct {
 	// IncludeParentSessionID 流输入是否携带 parent_session_id
 	IncludeParentSessionID bool
 	// OnTurnStart 每轮开始回调（可空）
-	OnTurnStart func(ctx context.Context, session any) error
+	OnTurnStart func(ctx context.Context, session sessioninterfaces.SessionFacade) error
 	// OnTurnFinished 每轮收尾回调（可空）
-	OnTurnFinished func(ctx context.Context, session any, succeeded bool) error
+	OnTurnFinished func(ctx context.Context, session sessioninterfaces.SessionFacade, succeeded bool) error
 	// OnStatusChanged 状态变更回调（可空）
 	OnStatusChanged func(ctx context.Context, status SubagentStatus) error
 	// OnTurnStreamStart 转写流开始回调（可空）
 	OnTurnStreamStart func(ctx context.Context, op UserInputOp) error
 	// OnTurnStreamEnd 转写流结束回调（可空）
 	OnTurnStreamEnd func(ctx context.Context, op UserInputOp, aggregator *TurnOutputAggregator) error
+	// Observability 观测根别名端口（harness 构造注入）
+	Observability ObservabilityPort
 }
 
 // SubagentInstance 单个活子代理实例，持有一个串行 worker 与每轮会话工厂。
@@ -84,9 +88,9 @@ type SubagentInstance struct {
 	// currentTaskID 当前轮任务标识（可空）
 	currentTaskID *string
 	// agent 子代理执行体
-	agent any
+	agent SubagentAgent
 	// sessionFactory 每轮会话工厂
-	sessionFactory func() any
+	sessionFactory func() sessioninterfaces.SessionFacade
 	// onChunk 流 chunk 回调
 	onChunk func(ctx context.Context, chunk any) error
 	// turnTimeoutS 单轮超时秒数（nil 不超时）
@@ -94,9 +98,9 @@ type SubagentInstance struct {
 	// includeParentSessionID 是否在输入中携带 parent_session_id
 	includeParentSessionID bool
 	// onTurnStart 每轮开始回调
-	onTurnStart func(ctx context.Context, session any) error
+	onTurnStart func(ctx context.Context, session sessioninterfaces.SessionFacade) error
 	// onTurnFinished 每轮收尾回调
-	onTurnFinished func(ctx context.Context, session any, succeeded bool) error
+	onTurnFinished func(ctx context.Context, session sessioninterfaces.SessionFacade, succeeded bool) error
 	// onStatusChanged 状态变更回调
 	onStatusChanged func(ctx context.Context, status SubagentStatus) error
 	// onTurnStreamStart 转写流开始回调
@@ -117,6 +121,8 @@ type SubagentInstance struct {
 	interruptRequested bool
 	// closed 实例是否已关闭
 	closed bool
+	// observability 观测根别名端口
+	observability ObservabilityPort
 }
 
 // subagentTurnRun 一次执行中的轮次任务句柄。
@@ -154,19 +160,6 @@ type subagentInvoker interface {
 
 // errTurnCancelled 外部取消（非 interrupt 请求）导致 worker 退出的哨兵错误。
 var errTurnCancelled = errors.New("subagent turn cancelled")
-
-// observabilityRegisterOwnerHook 观测根别名注册钩子。
-// Python: instance.py:292-308 内延迟 import harness/observability.span_context；
-// Go 因 subagent_runtime ← tools/subagent ← harness/rails ← observability 的
-// 反向依赖无法直接 import，由 harness 包经 SetObservabilityOwnerHooks 注入
-// （未注入时等价 Python try 失败路径：返回 nil）。
-var observabilityRegisterOwnerHook func(parentSessionID, subagentID string) any
-
-// observabilityUnregisterOwnerHook 观测根别名注销钩子。
-var observabilityUnregisterOwnerHook func(ownerRoot any, subagentID string)
-
-// observabilityHooksMu 保护观测钩子变量的并发读写（Go 并发偏差 D-25.8a-7）。
-var observabilityHooksMu sync.RWMutex
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 
@@ -209,18 +202,8 @@ func NewSubagentInstance(params SubagentInstanceParams) *SubagentInstance {
 		onTurnStreamEnd:        params.OnTurnStreamEnd,
 		ops:                    newSubagentOpQueue(),
 		runningSemaphore:       params.RunningSemaphore,
+		observability:          params.Observability,
 	}
-}
-
-// SetObservabilityOwnerHooks 注入观测根别名注册/注销钩子（由 harness 包装配调用）。
-func SetObservabilityOwnerHooks(
-	register func(parentSessionID, subagentID string) any,
-	unregister func(ownerRoot any, subagentID string),
-) {
-	observabilityHooksMu.Lock()
-	observabilityRegisterOwnerHook = register
-	observabilityUnregisterOwnerHook = unregister
-	observabilityHooksMu.Unlock()
 }
 
 // AgentStatus 返回当前代理状态快照。
@@ -448,7 +431,7 @@ func stringValueOrEmpty(value *string) string {
 
 // closeSessionQuietly 安静关闭会话流（无 close_stream 或失败不抛出）。
 // Python: _close_session_quietly (instance.py:30)
-func closeSessionQuietly(session any) {
+func closeSessionQuietly(session sessioninterfaces.SessionFacade) {
 	if session == nil {
 		return
 	}
@@ -660,7 +643,7 @@ func (i *SubagentInstance) buildStreamInputs(op UserInputOp) map[string]any {
 // runOneTurn 执行一轮子代理推理、流消费、终态落定与 finalize 收尾。
 // Python: SubagentInstance._run_one_turn (instance.py:249)
 func (i *SubagentInstance) runOneTurn(ctx context.Context, op UserInputOp) (retErr error) {
-	var session any
+	var session sessioninterfaces.SessionFacade
 	if i.sessionFactory != nil {
 		session = i.sessionFactory()
 	}
@@ -731,9 +714,7 @@ func (i *SubagentInstance) runOneTurn(ctx context.Context, op UserInputOp) (retE
 	inputs := i.buildStreamInputs(op)
 
 	opts := make([]agentinterfaces.AgentOption, 0, 1)
-	if facade, ok := session.(sessioninterfaces.SessionFacade); ok {
-		opts = append(opts, agentinterfaces.WithSession(facade))
-	}
+	opts = append(opts, agentinterfaces.WithSession(session))
 	if streamer, ok := i.agent.(subagentStreamer); ok {
 		streamCtx, streamCancel := context.WithCancel(ctx)
 		defer streamCancel()
@@ -789,14 +770,11 @@ func (i *SubagentInstance) runOneTurn(ctx context.Context, op UserInputOp) (retE
 
 // registerObservabilityOwner 把父运行根 span 别名到本子代理的隔离会话。
 // Python: SubagentInstance._register_observability_owner (instance.py:292)
-func (i *SubagentInstance) registerObservabilityOwner() any {
-	observabilityHooksMu.RLock()
-	register := observabilityRegisterOwnerHook
-	observabilityHooksMu.RUnlock()
-	if register == nil {
+func (i *SubagentInstance) registerObservabilityOwner() trace.Span {
+	if i.observability.GetRootSpan == nil || i.observability.RegisterRunRootSpan == nil {
 		return nil
 	}
-	var ownerRoot any
+	var ownerRoot trace.Span
 	func() {
 		defer func() {
 			if rec := recover(); rec != nil {
@@ -805,21 +783,23 @@ func (i *SubagentInstance) registerObservabilityOwner() any {
 				ownerRoot = nil
 			}
 		}()
-		ownerRoot = register(i.ParentSessionID, i.SubagentID)
+		root := i.observability.GetRootSpan(i.ParentSessionID)
+		if root == nil || !root.IsRecording() {
+			return
+		}
+		ownerRoot = root
+		i.observability.RegisterRunRootSpan(root, i.SubagentID)
 	}()
 	return ownerRoot
 }
 
 // unregisterObservabilityOwner 移除子会话的根 span 别名。
 // Python: SubagentInstance._unregister_observability_owner (instance.py:310)
-func (i *SubagentInstance) unregisterObservabilityOwner(ownerRoot any) {
+func (i *SubagentInstance) unregisterObservabilityOwner(ownerRoot trace.Span) {
 	if ownerRoot == nil {
 		return
 	}
-	observabilityHooksMu.RLock()
-	unregister := observabilityUnregisterOwnerHook
-	observabilityHooksMu.RUnlock()
-	if unregister == nil {
+	if i.observability.UnregisterRunRootSpan == nil {
 		return
 	}
 	defer func() {
@@ -828,7 +808,7 @@ func (i *SubagentInstance) unregisterObservabilityOwner(ownerRoot any) {
 				Msg("[SubagentInstance] Failed to unbind observability owner")
 		}
 	}()
-	unregister(ownerRoot, i.SubagentID)
+	i.observability.UnregisterRunRootSpan(ownerRoot, i.SubagentID)
 }
 
 // settleTurn 根据聚合结果落定轮次终态。
@@ -853,7 +833,7 @@ func (i *SubagentInstance) settleTurn(ctx context.Context, op UserInputOp, aggre
 
 // finalizeTurn 以独立 goroutine 执行收尾并等待完成（屏蔽取消语义）。
 // Python: SubagentInstance._finalize_turn (instance.py:335)
-func (i *SubagentInstance) finalizeTurn(session any, succeeded bool) {
+func (i *SubagentInstance) finalizeTurn(session sessioninterfaces.SessionFacade, succeeded bool) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -864,7 +844,7 @@ func (i *SubagentInstance) finalizeTurn(session any, succeeded bool) {
 
 // finalizeTurnInner 清理任务资源、安静关闭会话并触发轮次结束回调。
 // Python: SubagentInstance._finalize_turn_inner (instance.py:342)
-func (i *SubagentInstance) finalizeTurnInner(session any, succeeded bool) {
+func (i *SubagentInstance) finalizeTurnInner(session sessioninterfaces.SessionFacade, succeeded bool) {
 	subagentlifecycle.CleanupSubagentTaskResources(context.Background(), i.agent)
 	closeSessionQuietly(session)
 	if i.onTurnFinished != nil {

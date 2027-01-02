@@ -9,14 +9,30 @@ import (
 	"testing"
 	"time"
 
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/uapclaw/uapclaw-go/internal/common/exception"
+	sessioninterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/interfaces"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/stream"
 	agentinterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
+	agentschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/schema"
 	executionsubject "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/execution_subject"
 )
 
+// plainSessionFacade 只满足 SessionFacade 而无 PreRun/CloseStream 的测试会话。
+type plainSessionFacade struct {
+	sessionFacadeStub
+}
+
+// cardOnlyAgent 仅有 AgentCard 能力、无 Stream/Invoke 的测试子代理。
+type cardOnlyAgent struct{}
+
+// Card 返回 nil 卡片。
+func (*cardOnlyAgent) Card() *agentschema.AgentCard { return nil }
+
 // fakeTurnSession 记录 PreRun/CloseStream 调用的测试会话。
 type fakeTurnSession struct {
+	sessionFacadeStub
 	mu         sync.Mutex
 	preRun     int
 	closeCalls int
@@ -55,6 +71,9 @@ type fakeStreamAgent struct {
 	prepareErr   error
 	cleanupErr   error
 }
+
+// Card 返回 nil 卡片（满足 SubagentAgent）。
+func (a *fakeStreamAgent) Card() *agentschema.AgentCard { return nil }
 
 func (a *fakeStreamAgent) Stream(ctx context.Context, inputs map[string]any, _ ...agentinterfaces.AgentOption) (<-chan stream.Schema, error) {
 	query, _ := inputs["query"].(string)
@@ -114,6 +133,9 @@ type fakeInvokeAgent struct {
 	inputs  map[string]any
 }
 
+// Card 返回 nil 卡片（满足 SubagentAgent）。
+func (a *fakeInvokeAgent) Card() *agentschema.AgentCard { return nil }
+
 func (a *fakeInvokeAgent) Invoke(_ context.Context, inputs map[string]any, _ ...agentinterfaces.AgentOption) (map[string]any, error) {
 	a.mu.Lock()
 	a.calls++
@@ -144,7 +166,7 @@ func closedChunkStream(chunks ...stream.Schema) <-chan stream.Schema {
 
 func floatPtr(v float64) *float64 { return &v }
 
-func newTestInstance(t *testing.T, agent any, mutate func(p *SubagentInstanceParams)) (*SubagentInstance, *fakeTurnSession) {
+func newTestInstance(t *testing.T, agent SubagentAgent, mutate func(p *SubagentInstanceParams)) (*SubagentInstance, *fakeTurnSession) {
 	t.Helper()
 	sess := &fakeTurnSession{}
 	params := SubagentInstanceParams{
@@ -154,7 +176,7 @@ func newTestInstance(t *testing.T, agent any, mutate func(p *SubagentInstancePar
 		Role:            "helper",
 		ParentSessionID: "parent-1",
 		Agent:           agent,
-		SessionFactory:  func() any { return sess },
+		SessionFactory:  func() sessioninterfaces.SessionFacade { return sess },
 	}
 	if mutate != nil {
 		mutate(&params)
@@ -182,7 +204,7 @@ func TestInstance_无界入队与顺序消费(t *testing.T) {
 		Role:            "helper",
 		ParentSessionID: "parent-1",
 		Agent:           agent,
-		SessionFactory:  func() any { return sess },
+		SessionFactory:  func() sessioninterfaces.SessionFacade { return sess },
 	})
 	t.Cleanup(func() { inst.Shutdown("test_cleanup") })
 
@@ -267,7 +289,7 @@ func TestInstance_流式输出与钩子链路(t *testing.T) {
 			mu.Unlock()
 			return nil
 		}
-		p.OnTurnStart = func(ctx context.Context, _ any) error {
+		p.OnTurnStart = func(ctx context.Context, _ sessioninterfaces.SessionFacade) error {
 			if subj := executionsubject.ExecutionSubjectFromCtx(ctx); subj != nil {
 				mu.Lock()
 				subjectSeen = subj.SubjectID
@@ -287,7 +309,7 @@ func TestInstance_流式输出与钩子链路(t *testing.T) {
 			mu.Unlock()
 			return nil
 		}
-		p.OnTurnFinished = func(_ context.Context, _ any, succeeded bool) error {
+		p.OnTurnFinished = func(_ context.Context, _ sessioninterfaces.SessionFacade, succeeded bool) error {
 			mu.Lock()
 			finished = append(finished, succeeded)
 			mu.Unlock()
@@ -430,7 +452,7 @@ func TestInstance_错误结果与错误映射(t *testing.T) {
 			finishedSucceeded []bool
 		)
 		inst, sess := newTestInstance(t, agent, func(p *SubagentInstanceParams) {
-			p.OnTurnFinished = func(_ context.Context, _ any, succeeded bool) error {
+			p.OnTurnFinished = func(_ context.Context, _ sessioninterfaces.SessionFacade, succeeded bool) error {
 				finMu.Lock()
 				finishedSucceeded = append(finishedSucceeded, succeeded)
 				finMu.Unlock()
@@ -485,7 +507,7 @@ func TestInstance_Invoke回落与缺失执行体(t *testing.T) {
 
 	t.Run("缺失Stream与Invoke", func(t *testing.T) {
 		var gotErr error
-		inst, sess := newTestInstance(t, struct{}{}, nil)
+		inst, sess := newTestInstance(t, &cardOnlyAgent{}, nil)
 		inst.Enqueue(UserInputOp{Query: "q", TaskID: "t-nosup"})
 		st := waitStatusFinal(t, inst)
 		gotErr = errors.New("")
@@ -503,7 +525,7 @@ func TestInstance_Invoke回落与缺失执行体(t *testing.T) {
 			DisplayName:     "d",
 			ParentSessionID: "p",
 			Agent:           agent,
-			SessionFactory:  func() any { return struct{}{} },
+			SessionFactory:  func() sessioninterfaces.SessionFacade { return &plainSessionFacade{} },
 		}
 		inst := NewSubagentInstance(params)
 		inst.StartWorker()
@@ -523,7 +545,7 @@ func TestInstance_Invoke回落与缺失执行体(t *testing.T) {
 			DisplayName:     "d",
 			ParentSessionID: "p",
 			Agent:           agent,
-			SessionFactory:  func() any { return nil },
+			SessionFactory:  func() sessioninterfaces.SessionFacade { return nil },
 		}
 		inst := NewSubagentInstance(params)
 		inst.StartWorker()
@@ -552,7 +574,7 @@ func TestInstance_超时转errored_TIMEOUT(t *testing.T) {
 	finished := make(chan bool, 1)
 	inst, sess := newTestInstance(t, agent, func(p *SubagentInstanceParams) {
 		p.TurnTimeoutS = floatPtr(0.05)
-		p.OnTurnFinished = func(_ context.Context, _ any, succeeded bool) error {
+		p.OnTurnFinished = func(_ context.Context, _ sessioninterfaces.SessionFacade, succeeded bool) error {
 			finished <- succeeded
 			return nil
 		}
@@ -720,25 +742,44 @@ func TestInstance_状态回调失败停止worker(t *testing.T) {
 	}
 }
 
+// testOwnerSpan 观测根 span 测试替身（仅 IsRecording 为 true，其余方法经内嵌接口委托）。
+type testOwnerSpan struct {
+	trace.Span
+}
+
+// IsRecording 返回 true，模拟可记录 span。
+func (*testOwnerSpan) IsRecording() bool { return true }
+
 func TestInstance_观测根钩子与panic恢复(t *testing.T) {
-	defer SetObservabilityOwnerHooks(nil, nil)
+	span := &testOwnerSpan{}
 	var hookMu sync.Mutex
+	var queriedParent string
 	var registered, unregistered []string
-	SetObservabilityOwnerHooks(
-		func(parentSessionID, subagentID string) any {
+	port := ObservabilityPort{
+		GetRootSpan: func(parentSessionID string) trace.Span {
 			hookMu.Lock()
-			registered = append(registered, parentSessionID+">"+subagentID)
+			queriedParent = parentSessionID
 			hookMu.Unlock()
-			return "owner"
+			return span
 		},
-		func(ownerRoot any, subagentID string) {
+		RegisterRunRootSpan: func(root trace.Span, subagentID string) {
 			hookMu.Lock()
-			unregistered = append(unregistered, ownerRoot.(string)+">"+subagentID)
+			if root == span {
+				registered = append(registered, subagentID)
+			}
 			hookMu.Unlock()
 		},
-	)
-	agent := &fakeStreamAgent{}
-	inst, _ := newTestInstance(t, agent, nil)
+		UnregisterRunRootSpan: func(root trace.Span, subagentID string) {
+			hookMu.Lock()
+			if root == span {
+				unregistered = append(unregistered, subagentID)
+			}
+			hookMu.Unlock()
+		},
+	}
+	inst, _ := newTestInstance(t, &fakeStreamAgent{}, func(p *SubagentInstanceParams) {
+		p.Observability = port
+	})
 	inst.Enqueue(UserInputOp{Query: "q", TaskID: "t-obs"})
 	if st := waitStatusFinal(t, inst); st.Kind != SubagentStatusCompleted {
 		t.Fatalf("status=%+v", st)
@@ -749,18 +790,41 @@ func TestInstance_观测根钩子与panic恢复(t *testing.T) {
 		return len(unregistered) == 1
 	})
 	hookMu.Lock()
-	if len(registered) != 1 || registered[0] != "parent-1>s1" || unregistered[0] != "owner>s1" {
+	if queriedParent != "parent-1" || len(registered) != 1 || registered[0] != "s1" || unregistered[0] != "s1" {
 		hookMu.Unlock()
-		t.Fatalf("hooks registered=%v unregistered=%v", registered, unregistered)
+		t.Fatalf("parent=%q registered=%v unregistered=%v", queriedParent, registered, unregistered)
 	}
 	hookMu.Unlock()
 
+	// 非可记录 span 不注册别名
+	nonRecording := ObservabilityPort{
+		GetRootSpan: func(string) trace.Span {
+			return trace.SpanFromContext(context.Background())
+		},
+		RegisterRunRootSpan: func(trace.Span, string) {
+			t.Error("非可记录 span 不应注册")
+		},
+		UnregisterRunRootSpan: func(trace.Span, string) {
+			t.Error("非可记录 span 不应注销")
+		},
+	}
+	instNR, _ := newTestInstance(t, &fakeStreamAgent{}, func(p *SubagentInstanceParams) {
+		p.Observability = nonRecording
+	})
+	instNR.Enqueue(UserInputOp{Query: "q", TaskID: "t-obs-nr"})
+	if st := waitStatusFinal(t, instNR); st.Kind != SubagentStatusCompleted {
+		t.Fatalf("non-recording status=%+v", st)
+	}
+
 	// 注册/注销 panic 均被恢复
-	SetObservabilityOwnerHooks(
-		func(string, string) any { panic("register boom") },
-		func(any, string) { panic("unregister boom") },
-	)
-	inst2, _ := newTestInstance(t, &fakeStreamAgent{}, nil)
+	panicPort := ObservabilityPort{
+		GetRootSpan:           func(string) trace.Span { return span },
+		RegisterRunRootSpan:   func(trace.Span, string) { panic("register boom") },
+		UnregisterRunRootSpan: func(trace.Span, string) { panic("unregister boom") },
+	}
+	inst2, _ := newTestInstance(t, &fakeStreamAgent{}, func(p *SubagentInstanceParams) {
+		p.Observability = panicPort
+	})
 	inst2.Enqueue(UserInputOp{Query: "q", TaskID: "t-panic"})
 	if st := waitStatusFinal(t, inst2); st.Kind != SubagentStatusCompleted {
 		t.Fatalf("panic hook should degrade: %+v", st)
@@ -854,7 +918,7 @@ func TestInstance_流回调与流结束回调错误(t *testing.T) {
 		prepareErr: nil,
 	}
 	inst3, _ := newTestInstance(t, agent3, func(p *SubagentInstanceParams) {
-		p.OnTurnStart = func(context.Context, any) error { return errors.New("turn start failed") }
+		p.OnTurnStart = func(context.Context, sessioninterfaces.SessionFacade) error { return errors.New("turn start failed") }
 	})
 	inst3.Enqueue(UserInputOp{Query: "q", TaskID: "t-start"})
 	if st3 := waitStatusFinal(t, inst3); st3.Kind != SubagentStatusErrored || st3.Message == nil || *st3.Message != "turn start failed" {

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"go.opentelemetry.io/otel/trace"
 	"github.com/uapclaw/uapclaw-go/internal/common/exception"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/common/utils"
@@ -60,6 +61,7 @@ import (
 	hres "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/resources"
 	hschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/schema"
 	hsecurity "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/security"
+	subagentlifecycle "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/subagent_lifecycle"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/subagent_runtime"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/task_loop"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/tools/subagent"
@@ -276,6 +278,9 @@ func (d *DeepAgent) GetSubagentControl(sessionID string) *subagent_runtime.Subag
 		return nil
 	}
 	parentSession := d.resolveSubagentParentSession(sessionID)
+	if sessionFacadeIsNil(parentSession) {
+		parentSession = nil
+	}
 	d.subagentControlsMu.Lock()
 	if d.subagentControls == nil {
 		d.subagentControls = make(map[string]*subagent_runtime.SubagentControl)
@@ -283,7 +288,7 @@ func (d *DeepAgent) GetSubagentControl(sessionID string) *subagent_runtime.Subag
 	control := d.subagentControls[sessionID]
 	if control == nil {
 		control = subagent_runtime.NewSubagentControl(
-			d,
+			d.subagentPorts(),
 			sessionID,
 			subagent_runtime.DefaultSubagentRuntimeConfig(),
 			parentSession,
@@ -296,6 +301,78 @@ func (d *DeepAgent) GetSubagentControl(sessionID string) *subagent_runtime.Subag
 	d.subagentControlsMu.Unlock()
 	control.MergePersistedRecords()
 	return control
+}
+
+// subagentPorts 构造子代理运行时协作端口（依赖倒置注入，替代反射读取父代理字段）。
+// Python: SubagentControl/SubagentSessionManager 通过 getattr(parent_agent, ...) 鸭子读取。
+func (d *DeepAgent) subagentPorts() subagent_runtime.ParentPorts {
+	return subagent_runtime.ParentPorts{
+		CreateSubagent: func(ctx context.Context, subagentType, subSessionID string) (subagent_runtime.SubagentAgent, error) {
+			agent, err := d.CreateSubagent(ctx, subagentType, subSessionID)
+			if err != nil {
+				return nil, err
+			}
+			if agent == nil {
+				return nil, nil
+			}
+			return agent, nil
+		},
+		SubagentSpecs:   d.subagentSpecInfos,
+		WorkspaceRoot:   d.subagentWorkspaceRoot,
+		AffinityEnabled: func() bool { return subagentlifecycle.AffinityEnabled(d) },
+		Observability:   d.subagentObservabilityPort(),
+	}
+}
+
+// SubagentObservabilityPort 返回子代理运行时观测根 span 别名端口。
+func (d *DeepAgent) SubagentObservabilityPort() subagent_runtime.ObservabilityPort {
+	return d.subagentObservabilityPort()
+}
+
+// subagentObservabilityPort 构造观测根 span 别名端口（父运行根注册/注销）。
+// Python: _register_observability_owner（instance.py）与 _invoke_created_subagent（task_tool.py）
+// 直接导入 get_root_span / register_run_root_span / unregister_run_root_span；Go 由 harness 装配注入。
+func (d *DeepAgent) subagentObservabilityPort() subagent_runtime.ObservabilityPort {
+	return subagent_runtime.ObservabilityPort{
+		GetRootSpan: func(sessionID string) trace.Span {
+			return observability.GetRootSpan(sessionID)
+		},
+		RegisterRunRootSpan:   harnessobservability.RegisterRunRootSpan,
+		UnregisterRunRootSpan: harnessobservability.UnregisterRunRootSpan,
+	}
+}
+
+// subagentSpecInfos 收集父配置中带 AgentCard 的子代理规格展示字段。
+// Python: _lookup_subagent_config 遍历 deep_config.subagents，跳过无 agent_card 规格
+// （control.py:1014-1023）。
+func (d *DeepAgent) subagentSpecInfos() []subagent_runtime.SubagentSpecInfo {
+	config := d.DeepConfig()
+	if config == nil {
+		return nil
+	}
+	infos := make([]subagent_runtime.SubagentSpecInfo, 0, len(config.Subagents))
+	for _, spec := range config.Subagents {
+		subConfig, ok := spec.(*hschema.SubAgentConfig)
+		if !ok || subConfig == nil || subConfig.AgentCard == nil {
+			continue
+		}
+		infos = append(infos, subagent_runtime.SubagentSpecInfo{
+			AgentCard:   subConfig.AgentCard,
+			DisplayName: subConfig.DisplayName,
+			Role:        subConfig.Role,
+		})
+	}
+	return infos
+}
+
+// subagentWorkspaceRoot 返回父代理配置的工作空间根目录。
+// Python: resolve_parent_workspace_root 读取 parent_agent.deep_config.workspace（output_file.py:14-27）。
+func (d *DeepAgent) subagentWorkspaceRoot() string {
+	config := d.DeepConfig()
+	if config == nil || config.Workspace == nil {
+		return ""
+	}
+	return config.Workspace.RootPath
 }
 
 // ReleaseSubagentControl 取消父会话下全部子代理并摘除该会话控制表。

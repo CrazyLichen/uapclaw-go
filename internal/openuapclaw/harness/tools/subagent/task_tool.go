@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/exception"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
@@ -26,6 +27,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/interfaces"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/prompts/tools"
 	subagentlifecycle "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/subagent_lifecycle"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/subagent_runtime"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -69,6 +71,8 @@ type TaskTool struct {
 	allowedMu sync.RWMutex
 	// allowedSubagentTypes 允许通过同步 task_tool 派生的类型集合（nil = 不限制）
 	allowedSubagentTypes map[string]struct{}
+	// observability 观测根 span 别名端口（装配层构造注入）
+	observability subagent_runtime.ObservabilityPort
 }
 
 // ──────────────────────────── 常量 ────────────────────────────
@@ -124,6 +128,7 @@ func NewTaskTool(
 	parentAgent interfaces.DeepAgentInterface,
 	availableAgents, language, agentID string,
 	allowedSubagentTypes []string,
+	observability ...subagent_runtime.ObservabilityPort,
 ) *TaskTool {
 	lang := "cn"
 	if language == "en" {
@@ -142,6 +147,11 @@ func NewTaskTool(
 		card:        card,
 		parentAgent: parentAgent,
 		language:    lang,
+	}
+	if len(observability) > 0 {
+		t.observability = observability[0]
+	} else if parentAgent != nil {
+		t.observability = parentAgent.SubagentObservabilityPort()
 	}
 	t.SetAllowedSubagentTypes(allowedSubagentTypes)
 	return t
@@ -409,10 +419,13 @@ func (t *TaskTool) invokeCreatedSubagent(
 		ParentSubjectID: parentSubjectID,
 		SessionID:       subSessionID,
 	}
-	// ⤵️观测根别名注册（register_run_root_span）：依赖 harness 观测接线，
-	// 与 subagent_runtime.SetObservabilityOwnerHooks 尚未接线保持一致（D-25.8a-11）。
+	// 观测根 span 别名：父运行根 span 注册到子代理隔离会话（对齐 Python try 段）
+	// Python: TaskTool._invoke_created_subagent (task_tool.py:1018-1031)
+	ownerRoot := t.bindObservabilityOwner(parentSessionID, subSessionID)
 	ctx = executionsubject.WithExecutionSubject(ctx, subject)
 	defer func() {
+		// Python: finally 顺序 unregister → cleanup → finish → post_run（task_tool.py:1168-1193）
+		t.unbindObservabilityOwner(ownerRoot, subSessionID)
 		func() {
 			defer func() {
 				if childSession != nil && affinityEnabled {
@@ -504,6 +517,50 @@ func (t *TaskTool) invokeCreatedSubagent(
 		subSessionID,
 		subagent,
 	), nil
+}
+
+// bindObservabilityOwner 把父运行根 span 别名到子代理隔离会话。
+// Python: TaskTool._invoke_created_subagent (task_tool.py:1018-1031)
+func (t *TaskTool) bindObservabilityOwner(parentSessionID, subSessionID string) trace.Span {
+	var ownerRoot trace.Span
+	func() {
+		defer func() {
+			if rec := recover(); rec != nil {
+				logger.Debug(logComponent).
+					Any("error", rec).
+					Msg("[TaskTool] Failed to bind subagent observability owner")
+			}
+		}()
+		if t.observability.GetRootSpan == nil {
+			return
+		}
+		root := t.observability.GetRootSpan(parentSessionID)
+		if root != nil && root.IsRecording() {
+			if t.observability.RegisterRunRootSpan != nil {
+				t.observability.RegisterRunRootSpan(root, subSessionID)
+			}
+			ownerRoot = root
+		}
+	}()
+	return ownerRoot
+}
+
+// unbindObservabilityOwner 移除子代理隔离会话的根 span 别名。
+// Python: TaskTool._invoke_created_subagent finally (task_tool.py:1168-1173)
+func (t *TaskTool) unbindObservabilityOwner(ownerRoot trace.Span, subSessionID string) {
+	if ownerRoot == nil {
+		return
+	}
+	defer func() {
+		if rec := recover(); rec != nil {
+			logger.Debug(logComponent).
+				Any("error", rec).
+				Msg("[TaskTool] Failed to unbind subagent observability owner")
+		}
+	}()
+	if t.observability.UnregisterRunRootSpan != nil {
+		t.observability.UnregisterRunRootSpan(ownerRoot, subSessionID)
+	}
 }
 
 // invokeSubagent 子代理执行派发接缝（宿主侧追踪不改写 TaskTool 行为）。

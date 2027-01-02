@@ -82,8 +82,7 @@ func (a *TurnOutputAggregator) IsError() bool {
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
-// parseStreamChunkLike 解析 chunk 的类型与载荷，支持 OutputSchema 值/指针、map
-// 及任意具备 type/payload 字段的形态（对齐 Python _parse_chunk 的鸭子读取）。
+// parseStreamChunkLike 解析 chunk 的类型与载荷，支持 OutputSchema 值/指针与 map 形态。
 // Python: activity.py _parse_chunk (activity.py:43) / stream_output.py consume
 func parseStreamChunkLike(chunk any) (string, map[string]any) {
 	switch v := chunk.(type) {
@@ -98,10 +97,7 @@ func parseStreamChunkLike(chunk any) (string, map[string]any) {
 		chunkType, _ := v["type"].(string)
 		return chunkType, payloadToMap(v["payload"])
 	}
-	// 反射兜底：读取 Type/Payload 字段（对应 Python getattr）
-	chunkType := attrString(chunk, "type")
-	payload := payloadToMap(attrValue(chunk, "payload"))
-	return chunkType, payload
+	return "", nil
 }
 
 // payloadToMap 将 payload 转为 map，非 map 返回 nil。

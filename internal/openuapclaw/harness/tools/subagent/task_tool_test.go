@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/uapclaw/uapclaw-go/internal/common/exception"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/tool"
 	sessioninterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/interfaces"
@@ -17,6 +19,7 @@ import (
 	agentinterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
 	agentschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/interfaces"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/subagent_runtime"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -1230,3 +1233,150 @@ var (
 	_ interfaces.DeepAgentInterface   = (*taskToolInvokeOnlySubagent)(nil)
 	_ sessioninterfaces.SessionFacade = (*taskToolDeadlineSession)(nil)
 )
+
+// taskToolRecordingSpan 观测根 span 测试替身（仅 IsRecording 为 true）。
+type taskToolRecordingSpan struct {
+	trace.Span
+}
+
+// IsRecording 返回 true。
+func (*taskToolRecordingSpan) IsRecording() bool { return true }
+
+// taskToolObservabilityParent 带自定义观测端口的父代理替身。
+type taskToolObservabilityParent struct {
+	*taskToolParentAgent
+	port subagent_runtime.ObservabilityPort
+}
+
+// SubagentObservabilityPort 返回注入的观测端口。
+func (p *taskToolObservabilityParent) SubagentObservabilityPort() subagent_runtime.ObservabilityPort {
+	return p.port
+}
+
+// TestNewTaskTool_默认观测端口来自父代理 校验未显式传参时从父代理读取观测端口。
+func TestNewTaskTool_默认观测端口来自父代理(t *testing.T) {
+	port := subagent_runtime.ObservabilityPort{
+		GetRootSpan:           func(string) trace.Span { return nil },
+		RegisterRunRootSpan:   func(trace.Span, string) {},
+		UnregisterRunRootSpan: func(trace.Span, string) {},
+	}
+	parent := &taskToolObservabilityParent{taskToolParentAgent: &taskToolParentAgent{}, port: port}
+	toolInstance := NewTaskTool(parent, "code", "cn", "a1", nil)
+	if toolInstance.observability.GetRootSpan == nil || toolInstance.observability.RegisterRunRootSpan == nil ||
+		toolInstance.observability.UnregisterRunRootSpan == nil {
+		t.Fatalf("默认观测端口未从父代理读取: %+v", toolInstance.observability)
+	}
+}
+
+// TestTaskTool_观测根span别名绑定与注销 校验父运行根 span 注册到子会话并在 finally 注销。
+// Python: TaskTool._invoke_created_subagent (task_tool.py:1018-1031, 1168-1173)
+func TestTaskTool_观测根span别名绑定与注销(t *testing.T) {
+	session := &fakeHandlerSess{sessionID: "parent_session"}
+
+	makePort := func(span trace.Span, log *[]string) subagent_runtime.ObservabilityPort {
+		return subagent_runtime.ObservabilityPort{
+			GetRootSpan: func(parentSessionID string) trace.Span {
+				*log = append(*log, "get:"+parentSessionID)
+				return span
+			},
+			RegisterRunRootSpan: func(root trace.Span, subSessionID string) {
+				*log = append(*log, "register")
+			},
+			UnregisterRunRootSpan: func(root trace.Span, subSessionID string) {
+				*log = append(*log, "unregister")
+			},
+		}
+	}
+
+	t.Run("成功路径绑定并注销", func(t *testing.T) {
+		sub := &taskToolStreamingSubagent{
+			card: &agentschema.AgentCard{},
+			streamChunks: []stream.Schema{
+				stream.OutputSchema{Type: "answer", Payload: map[string]any{"output": "ok", "result_type": "answer"}},
+			},
+		}
+		span := &taskToolRecordingSpan{}
+		var log []string
+		port := makePort(span, &log)
+		parent := &taskToolParentAgent{createdSubagent: sub}
+		toolInstance := NewTaskTool(parent, "code", "cn", "a1", nil, port)
+		if _, err := toolInstance.Invoke(context.Background(), map[string]any{
+			"subagent_type":    "code",
+			"task_description": "run task",
+		}, tool.WithToolSession(session)); err != nil {
+			t.Fatalf("不应报错: %v", err)
+		}
+		want := []string{"get:parent_session", "register", "unregister"}
+		if strings.Join(log, ",") != strings.Join(want, ",") {
+			t.Fatalf("端口调用序列=%v，期望 %v", log, want)
+		}
+	})
+
+	t.Run("失败路径仍注销", func(t *testing.T) {
+		sub := &taskToolStreamingSubagent{
+			card:    &agentschema.AgentCard{},
+			streamErr: errors.New("stream boom"),
+		}
+		span := &taskToolRecordingSpan{}
+		var log []string
+		port := makePort(span, &log)
+		parent := &taskToolParentAgent{createdSubagent: sub}
+		toolInstance := NewTaskTool(parent, "code", "cn", "a1", nil, port)
+		if _, err := toolInstance.Invoke(context.Background(), map[string]any{
+			"subagent_type":    "code",
+			"task_description": "run task",
+		}, tool.WithToolSession(session)); err == nil {
+			t.Fatal("流错误应返回失败")
+		}
+		if strings.Join(log, ",") != "get:parent_session,register,unregister" {
+			t.Fatalf("端口调用序列=%v", log)
+		}
+	})
+
+	t.Run("非可记录span不绑定", func(t *testing.T) {
+		sub := &taskToolStreamingSubagent{
+			card: &agentschema.AgentCard{},
+			streamChunks: []stream.Schema{
+				stream.OutputSchema{Type: "answer", Payload: map[string]any{"output": "ok", "result_type": "answer"}},
+			},
+		}
+		var log []string
+		port := makePort(trace.SpanFromContext(context.Background()), &log)
+		parent := &taskToolParentAgent{createdSubagent: sub}
+		toolInstance := NewTaskTool(parent, "code", "cn", "a1", nil, port)
+		if _, err := toolInstance.Invoke(context.Background(), map[string]any{
+			"subagent_type":    "code",
+			"task_description": "run task",
+		}, tool.WithToolSession(session)); err != nil {
+			t.Fatalf("不应报错: %v", err)
+		}
+		if strings.Join(log, ",") != "get:parent_session" {
+			t.Fatalf("非可记录 span 不应绑定: %v", log)
+		}
+	})
+
+	t.Run("注册panic降级", func(t *testing.T) {
+		sub := &taskToolStreamingSubagent{
+			card: &agentschema.AgentCard{},
+			streamChunks: []stream.Schema{
+				stream.OutputSchema{Type: "answer", Payload: map[string]any{"output": "ok", "result_type": "answer"}},
+			},
+		}
+		span := &taskToolRecordingSpan{}
+		port := subagent_runtime.ObservabilityPort{
+			GetRootSpan:         func(string) trace.Span { return span },
+			RegisterRunRootSpan: func(trace.Span, string) { panic("register boom") },
+			UnregisterRunRootSpan: func(trace.Span, string) {
+				t.Error("注册 panic 后不应注销")
+			},
+		}
+		parent := &taskToolParentAgent{createdSubagent: sub}
+		toolInstance := NewTaskTool(parent, "code", "cn", "a1", nil, port)
+		if _, err := toolInstance.Invoke(context.Background(), map[string]any{
+			"subagent_type":    "code",
+			"task_description": "run task",
+		}, tool.WithToolSession(session)); err != nil {
+			t.Fatalf("注册 panic 应降级: %v", err)
+		}
+	})
+}

@@ -91,6 +91,12 @@ type ModelSelectionEntry struct {
 type SubAgentConfig struct {
 	// AgentCard Agent 身份卡片
 	AgentCard *schema.AgentCard `json:"agent_card,omitempty"`
+	// DisplayName 展示名称
+	// Python: SubAgentConfig.display_name (config.py:373)
+	DisplayName string `json:"display_name,omitempty"`
+	// Role 角色描述
+	// Python: SubAgentConfig.role (config.py:374)
+	Role string `json:"role,omitempty"`
 	// SystemPrompt 系统提示词
 	SystemPrompt string `json:"system_prompt"`
 	// Tools 工具卡片列表

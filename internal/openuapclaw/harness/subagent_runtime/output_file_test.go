@@ -67,38 +67,17 @@ func TestOutputFile_输出路径与写入(t *testing.T) {
 	}
 }
 
-// TestOutputFile_工作空间根解析 校验 deep_config/workspace/root_path 反射读取。
+// TestOutputFile_工作空间根解析 校验工作空间根字符串归一化与空值回退。
 func TestOutputFile_工作空间根解析(t *testing.T) {
-	if got := ResolveParentWorkspaceRoot(nil); got != absPath(".") {
-		t.Fatalf("nil parent: %q", got)
+	if got := ResolveParentWorkspaceRoot(""); got != absPath(".") {
+		t.Fatalf("空工作空间: %q", got)
 	}
-	type ws struct{ RootPath string }
-	type cfg struct{ Workspace *ws }
-	type agent struct{ DeepConfig func() *cfg }
+	if got := ResolveParentWorkspaceRoot("   "); got != absPath(".") {
+		t.Fatalf("空白工作空间: %q", got)
+	}
 	root := t.TempDir()
-	a := &agent{DeepConfig: func() *cfg { return &cfg{Workspace: &ws{RootPath: root}} }}
-	if got := ResolveParentWorkspaceRoot(a); got != root {
+	if got := ResolveParentWorkspaceRoot("  " + root + "  "); got != root {
 		t.Fatalf("root=%q want=%q", got, root)
-	}
-	// workspace 为字符串的错误形态（应对齐 Python isinstance(workspace, str)）
-	type cfgStr struct{ Workspace any }
-	type agentStr struct{ DeepConfig func() *cfgStr }
-	a2 := &agentStr{DeepConfig: func() *cfgStr { return &cfgStr{Workspace: root} }}
-	if got := ResolveParentWorkspaceRoot(a2); got != root {
-		t.Fatalf("str workspace=%q", got)
-	}
-}
-
-// TestOutputFile_反射辅助函数 校验 attrString/attrValue/nilLike 边界。
-func TestOutputFile_反射辅助函数(t *testing.T) {
-	if attrString("x", "") != "x" || attrString(123, "") != "" {
-		t.Fatal("attrString 基础语义不对")
-	}
-	if !isNilLike(nil) || isNilLike(1) {
-		t.Fatal("isNilLike 不对")
-	}
-	if attrValue(123, "x") != nil {
-		t.Fatal("非结构体应返回 nil")
 	}
 	if !strings.Contains(absPath("."), string(filepath.Separator)) {
 		t.Fatal("absPath 应返回绝对路径")

@@ -3,13 +3,12 @@ package subagent_runtime
 import (
 	"context"
 	"fmt"
-	"reflect"
 	"sync"
 
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/kv_cache"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session"
+	sessioninterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/interfaces"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/checkpointer"
-	agentschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/schema"
 	executionsubject "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/execution_subject"
 	subagentlifecycle "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/subagent_lifecycle"
 )
@@ -37,7 +36,7 @@ type SubagentCreateParams struct {
 // Python: SubagentSessionManager.__init__ 的关键字参数（session_manager.py:57-61）。
 type SubagentSessionManagerOptions struct {
 	// ParentSession 父会话对象（仅 KVC 运行时传递 ⤵️25.8c）
-	ParentSession any
+	ParentSession sessioninterfaces.SessionFacade
 	// StatusChangeHandler 状态变更回调
 	StatusChangeHandler func(ctx context.Context, subagentID string, status SubagentStatus) error
 	// ActivityHandler 活动回调（同步）
@@ -51,14 +50,14 @@ type SubagentSessionManagerOptions struct {
 type SubagentSessionManager struct {
 	// mu 保护实例表与投影器表（Go 并发偏差 D-25.8a-7）
 	mu sync.Mutex
-	// parentAgent 父代理执行体
-	parentAgent any
+	// ports 父代理协作端口（由 harness 构造注入）
+	ports ParentPorts
 	// config 运行时配置
 	config SubagentRuntimeConfig
 	// runningSemaphore 共享并发槽位信号量
 	runningSemaphore chan struct{}
-	// parentSession 父会话对象
-	parentSession any
+	// parentSession 父会话对象（仅 KVC 运行时传递 ⤵️25.8c）
+	parentSession sessioninterfaces.SessionFacade
 	// statusChangeHandler 状态变更回调
 	statusChangeHandler func(ctx context.Context, subagentID string, status SubagentStatus) error
 	// activityHandler 活动回调
@@ -80,13 +79,13 @@ type SubagentSessionManager struct {
 // NewSubagentSessionManager 创建子代理实例管理器。
 // Python: SubagentSessionManager.__init__ (session_manager.py:52)
 func NewSubagentSessionManager(
-	parentAgent any,
+	ports ParentPorts,
 	config SubagentRuntimeConfig,
 	runningSemaphore chan struct{},
 	options SubagentSessionManagerOptions,
 ) *SubagentSessionManager {
 	return &SubagentSessionManager{
-		parentAgent:          parentAgent,
+		ports:                ports,
 		config:               config,
 		runningSemaphore:     runningSemaphore,
 		parentSession:        options.ParentSession,
@@ -102,17 +101,23 @@ func NewSubagentSessionManager(
 // Create 创建并启动一个子代理实例。
 // Python: SubagentSessionManager.create (session_manager.py:102)
 func (m *SubagentSessionManager) Create(ctx context.Context, params SubagentCreateParams) (*SubagentInstance, error) {
-	subagent, err := invokeCreateSubagent(m.parentAgent, ctx, params.SubagentType, params.SubagentID)
+	if m.ports.CreateSubagent == nil {
+		return nil, fmt.Errorf("parent agent does not support CreateSubagent")
+	}
+	subagent, err := m.ports.CreateSubagent(ctx, params.SubagentType, params.SubagentID)
 	if err != nil {
 		return nil, err
 	}
+	if subagent == nil {
+		return nil, fmt.Errorf("parent agent CreateSubagent returned nil subagent")
+	}
 
 	envs := map[string]any{}
-	if subagentlifecycle.AffinityEnabled(m.parentAgent) {
+	if m.affinityEnabled() {
 		envs[kv_cache.KVCacheAffinityParentSessionIDEnv] = params.ParentSessionID
 	}
 
-	card := subagentCard(subagent)
+	card := subagent.Card()
 	parentSubjectID := "main"
 	if ctx != nil {
 		if parentSubject := executionsubject.ExecutionSubjectFromCtx(ctx); parentSubject != nil {
@@ -120,7 +125,7 @@ func (m *SubagentSessionManager) Create(ctx context.Context, params SubagentCrea
 		}
 	}
 
-	sessionFactory := func() any {
+	sessionFactory := func() sessioninterfaces.SessionFacade {
 		opts := []session.SessionOption{
 			session.WithSessionID(params.SubagentID),
 			session.WithParentSessionID(params.ParentSessionID),
@@ -133,9 +138,6 @@ func (m *SubagentSessionManager) Create(ctx context.Context, params SubagentCrea
 		}
 		// Python: kv_cache_runtime=self._parent_session.get_kv_cache_runtime() if self._parent_session is not None else None
 		// ⤵️25.8c：Go Session 暂无 get_kv_cache_runtime / kv_cache_runtime 注入点。
-		if !isNilLike(m.parentSession) {
-			_ = attrValue(m.parentSession, "get_kv_cache_runtime")
-		}
 		return session.NewSession(opts...)
 	}
 
@@ -230,12 +232,13 @@ func (m *SubagentSessionManager) Create(ctx context.Context, params SubagentCrea
 		RunningSemaphore:       m.runningSemaphore,
 		OnChunk:                onChunkParam,
 		TurnTimeoutS:           &turnTimeoutS,
-		IncludeParentSessionID: subagentlifecycle.AffinityEnabled(m.parentAgent),
+		IncludeParentSessionID: m.affinityEnabled(),
 		OnTurnStart:            onTurnStart,
 		OnTurnFinished:         onTurnFinished,
 		OnStatusChanged:        onStatusChanged,
 		OnTurnStreamStart:      onTurnStreamStartParam,
 		OnTurnStreamEnd:        onTurnStreamEndParam,
+		Observability:          m.ports.Observability,
 	})
 	instance = inst
 	inst.StartWorker()
@@ -320,16 +323,16 @@ func (m *SubagentSessionManager) buildTurnHooks(
 	subagentID string,
 	parentSessionID string,
 ) (
-	func(ctx context.Context, session any) error,
-	func(ctx context.Context, session any, succeeded bool) error,
+	func(ctx context.Context, session sessioninterfaces.SessionFacade) error,
+	func(ctx context.Context, session sessioninterfaces.SessionFacade, succeeded bool) error,
 ) {
-	if !subagentlifecycle.AffinityEnabled(m.parentAgent) {
+	if !m.affinityEnabled() {
 		return nil, nil
 	}
-	onTurnStart := func(ctx context.Context, sess any) error {
+	onTurnStart := func(ctx context.Context, sess sessioninterfaces.SessionFacade) error {
 		return subagentlifecycle.PrepareSubagent(ctx, sess, subagentType)
 	}
-	onTurnFinished := func(ctx context.Context, sess any, succeeded bool) error {
+	onTurnFinished := func(ctx context.Context, sess sessioninterfaces.SessionFacade, succeeded bool) error {
 		return subagentlifecycle.FinishSubagentSession(ctx, sess, subagentType, succeeded)
 	}
 	return onTurnStart, onTurnFinished
@@ -345,47 +348,10 @@ func (m *SubagentSessionManager) removeOrderLocked(subagentID string) {
 	}
 }
 
-// invokeCreateSubagent 通过反射调用父代理的 CreateSubagent（对齐 Python
-// `self._parent_agent.create_subagent(...)` 的鸭子调用；避免 subagent_runtime
-// import harness/interfaces 的依赖方向约束）。
-func invokeCreateSubagent(parentAgent any, ctx context.Context, subagentType, subagentID string) (any, error) {
-	if isNilLike(parentAgent) {
-		return nil, fmt.Errorf("parent agent does not support CreateSubagent")
+// affinityEnabled 查询父代理是否启用 KV cache 亲和（端口缺失视为未启用）。
+func (m *SubagentSessionManager) affinityEnabled() bool {
+	if m.ports.AffinityEnabled == nil {
+		return false
 	}
-	method := reflect.ValueOf(parentAgent).MethodByName("CreateSubagent")
-	if !method.IsValid() {
-		return nil, fmt.Errorf("parent agent does not support CreateSubagent")
-	}
-	mt := method.Type()
-	if mt.NumIn() != 3 || mt.NumOut() != 2 {
-		return nil, fmt.Errorf("parent agent CreateSubagent signature mismatch")
-	}
-	args := []reflect.Value{
-		reflect.ValueOf(ctx),
-		reflect.ValueOf(subagentType),
-		reflect.ValueOf(subagentID),
-	}
-	outs := method.Call(args)
-	agent := outs[0].Interface()
-	if !outs[1].IsNil() {
-		err, _ := outs[1].Interface().(error)
-		return nil, err
-	}
-	return agent, nil
-}
-
-// subagentCard 读取子代理的 AgentCard（对齐 Python `subagent.card`）。
-func subagentCard(subagent any) *agentschema.AgentCard {
-	raw := attrValue(subagent, "card")
-	if isNilLike(raw) {
-		return nil
-	}
-	switch card := raw.(type) {
-	case *agentschema.AgentCard:
-		return card
-	case agentschema.AgentCard:
-		return &card
-	default:
-		return nil
-	}
+	return m.ports.AffinityEnabled()
 }

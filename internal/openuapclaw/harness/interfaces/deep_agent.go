@@ -153,6 +153,8 @@ type DeepAgentInterface interface {
 	// ReleaseAllSubagentControls 取消该 agent 全部父会话的子代理控制表。
 	// Python: tools/subagent/_control_registry.release_all_subagent_controls
 	ReleaseAllSubagentControls(reason string)
+	// SubagentObservabilityPort 返回子代理运行时观测根 span 别名端口（harness 装配注入）。
+	SubagentObservabilityPort() subagent_runtime.ObservabilityPort
 }
 
 // UnimplementedDeepAgentInteraction DeepAgentInterface 交互方法的空实现，供测试替身嵌入。
@@ -222,6 +224,11 @@ func (UnimplementedDeepAgentInteraction) ReleaseSubagentControl(string, string) 
 
 // ReleaseAllSubagentControls 空实现
 func (UnimplementedDeepAgentInteraction) ReleaseAllSubagentControls(string) {}
+
+// SubagentObservabilityPort 空实现：替身无观测端口。
+func (UnimplementedDeepAgentInteraction) SubagentObservabilityPort() subagent_runtime.ObservabilityPort {
+	return subagent_runtime.ObservabilityPort{}
+}
 
 // LoopCoordinatorInterface 循环协调器接口（最小集）。
 // 仅包含 DeepAgentInterface 消费者实际调用的方法。

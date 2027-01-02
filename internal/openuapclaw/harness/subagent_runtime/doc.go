@@ -1,8 +1,9 @@
 // Package subagent_runtime 提供持久化子代理运行时的核心类型、状态通道、
 // 事件投影与执行引擎，与 Python openjiuwen.harness.subagent_runtime 一一对应。
 //
-// 本包不依赖 harness/interfaces：父会话写流、子代理创建等协作方能力
-// 均以包内窄接口表达（依赖倒置），由 harness/tools/subagent 与产品层装配。
+// 本包不依赖 harness/interfaces：父会话写流、子代理创建、工作空间根、子代理配置
+// 与观测根 span 别名等协作方能力均以包内显式端口（ParentPorts / ObservabilityPort /
+// SubagentAgent）表达（依赖倒置），由 harness 装配层构造注入。
 // 状态通道（StatusChannel）与实例操作队列（opQueue）使用 Go 互斥锁 + channel
 // 实现，语言层差异见 spec §9（D-25.8a-7）。
 //
@@ -11,6 +12,7 @@
 //	subagent_runtime/
 //	├── doc.go               # 包文档
 //	├── config.go            # SubagentRuntimeConfig 与等待超时常量
+//	├── ports.go             # 父代理协作端口类型（ParentPorts / ObservabilityPort）
 //	├── models.go            # 状态/操作/元数据/结果/记录/活动/消息等值类型
 //	├── ids.go               # 子代理与会话标识生成
 //	├── errors.go            # 子代理运行时错误构造

@@ -37,7 +37,7 @@ func newControlTestEnv(
 	if configure != nil {
 		configure(&cfg, parent, session)
 	}
-	control := NewSubagentControl(parent, "ctrl-parent", cfg, session)
+	control := NewSubagentControl(parent.ports(), "ctrl-parent", cfg, session)
 	t.Cleanup(func() {
 		for _, sid := range control.manager.ListIDs() {
 			control.manager.Remove(sid, "test_cleanup")
@@ -238,8 +238,7 @@ func TestControl_SpawnWait与结果文件(t *testing.T) {
 	if len(otherWriter.snapshot()) != 1 {
 		t.Fatalf("显式目标流写入数=%d", len(otherWriter.snapshot()))
 	}
-	env.control.EmitStatusUpdate(ctx, sid, struct{}{}) // 非 StreamWriter 目标静默忽略
-	env.control.EmitStatusUpdate(ctx, "ghost", nil)    // 无投影静默忽略
+	env.control.EmitStatusUpdate(ctx, "ghost", nil) // 无投影静默忽略
 	if _, err := env.control.SubscribeStatus("ghost"); err == nil {
 		t.Fatal("ghost 不应有订阅")
 	}
@@ -413,17 +412,17 @@ func TestControl_Spawn展示名与任务描述(t *testing.T) {
 	cardDescOnly.Description = longDesc
 	env := newControlTestEnv(t, func(_ *SubagentRuntimeConfig, parent *fakeParentAgent, _ *fakeControlSession) {
 		parent.deepConfig = &testDeepConfig{
-			Subagents: []any{
-				&testSubagentSpec{
+			Subagents: []SubagentSpecInfo{
+				{
 					AgentCard:   specCard,
 					DisplayName: "配置展示名",
 					Role:        "配置角色",
 				},
-				&testSubagentSpec{
+				{
 					AgentCard: cardDescOnly,
 				},
 			},
-			Workspace: parent.deepConfig.(*testDeepConfig).Workspace,
+			Workspace: parent.deepConfig.Workspace,
 		}
 	})
 	ctx := context.Background()
@@ -1161,7 +1160,8 @@ func TestControl_描述分支与父会话为空(t *testing.T) {
 	})
 
 	t.Run("父会话为空", func(t *testing.T) {
-		control := NewSubagentControl(&fakeParentAgent{deepConfig: &testDeepConfig{Workspace: t.TempDir()}}, "ctrl-nil", DefaultSubagentRuntimeConfig(), nil)
+		nilParent := &fakeParentAgent{deepConfig: &testDeepConfig{Workspace: t.TempDir()}}
+		control := NewSubagentControl(nilParent.ports(), "ctrl-nil", DefaultSubagentRuntimeConfig(), nil)
 		t.Cleanup(func() {
 			for _, sid := range control.manager.ListIDs() {
 				control.manager.Remove(sid, "test_cleanup")
@@ -1486,7 +1486,7 @@ func TestControl_FlushHydrate与Snapshot(t *testing.T) {
 				card: newTestAgentCard(subagentType, subagentType),
 			}
 		}
-		control := NewSubagentControl(parent, "hydrate-parent", DefaultSubagentRuntimeConfig(), session)
+		control := NewSubagentControl(parent.ports(), "hydrate-parent", DefaultSubagentRuntimeConfig(), session)
 		t.Cleanup(func() {
 			for _, sid := range control.manager.ListIDs() {
 				control.manager.Remove(sid, "test_cleanup")
@@ -1506,7 +1506,7 @@ func TestControl_FlushHydrate与Snapshot(t *testing.T) {
 		revisionBefore := asInt(control.parentSessionState(t, session)["revision"])
 
 		// 新控制器从同一父会话水合
-		second := NewSubagentControl(parent, "hydrate-parent", DefaultSubagentRuntimeConfig(), session)
+		second := NewSubagentControl(parent.ports(), "hydrate-parent", DefaultSubagentRuntimeConfig(), session)
 		second.Hydrate()
 		second.Hydrate() // 幂等
 		if len(second.turns[spawnRes.SubagentID]) != 1 {
@@ -1574,7 +1574,7 @@ func TestControl_FlushHydrate与Snapshot(t *testing.T) {
 		}
 		bucket["revision"] = 1
 		session.UpdateState(map[string]any{SubagentsKey: bucket})
-		control := NewSubagentControl(parent, "trunc-parent", DefaultSubagentRuntimeConfig(), session)
+		control := NewSubagentControl(parent.ports(), "trunc-parent", DefaultSubagentRuntimeConfig(), session)
 		t.Cleanup(func() {
 			if control.activityEmitter != nil {
 				control.activityEmitter.Close()
@@ -1867,30 +1867,12 @@ func TestControl_辅助函数与边界(t *testing.T) {
 		t.Fatalf("mergeActivities=%+v", mergedActs)
 	}
 
-	// sameSessionRef：不可比较类型返回 false
-	var m1 = map[string]any{"a": 1}
-	if sameSessionRef(m1, m1) {
-		t.Fatal("map 不可比较应返回 false")
-	}
-	if !sameSessionRef(nil, nil) {
-		t.Fatal("nil 与 nil 应视为同一引用")
-	}
-	if sameSessionRef(nil, m1) {
-		t.Fatal("nil 与非 nil 应为不同引用")
-	}
-
-	// dictItems / anySlice 边界
+	// dictItems 边界
 	if got := dictItems(map[string]any{"a": 1}); got != nil {
 		t.Fatalf("dictItems(map)=%v", got)
 	}
 	if got := dictItems([]any{map[string]any{"a": 1}, "x"}); len(got) != 1 {
 		t.Fatalf("dictItems(slice)=%v", got)
-	}
-	if got := anySlice("not-slice"); got != nil {
-		t.Fatalf("anySlice(string)=%v", got)
-	}
-	if got := anySlice([]any(nil)); got != nil {
-		t.Fatalf("anySlice(nil slice)=%v", got)
 	}
 
 	// touchMetadataTimestamps 关闭状态写入 closed_at，idle 清空
@@ -1913,9 +1895,9 @@ func TestControl_辅助函数与边界(t *testing.T) {
 		t.Fatal("errored 映射为 idle 应清空 closed_at")
 	}
 
-	// 父会话为空时父工作区根目录回退当前目录
-	if root := ResolveParentWorkspaceRoot(nil); root == "" {
-		t.Fatal("空父代理应回退当前目录")
+	// 父工作区根目录为空时回退当前目录
+	if root := ResolveParentWorkspaceRoot(""); root == "" {
+		t.Fatal("空工作区应回退当前目录")
 	}
 }
 
