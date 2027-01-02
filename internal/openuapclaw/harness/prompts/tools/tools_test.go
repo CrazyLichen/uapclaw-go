@@ -49,6 +49,8 @@ func TestGetToolProvider_已注册工具(t *testing.T) {
 		"memory_search", "memory_get", "write_memory", "edit_memory", "read_memory",
 		"powershell",
 		"sessions_list", "sessions_spawn", "sessions_cancel",
+		"subagent_spawn", "subagent_wait", "subagent_list",
+		"subagent_send_input", "subagent_close", "subagent_resume",
 		"task_tool",
 		"todo_create", "todo_list", "todo_modify", "todo_get",
 		"video_understanding",
@@ -66,6 +68,79 @@ func TestGetToolProvider_已注册工具(t *testing.T) {
 				t.Errorf("GetName() = %q, 期望 %q", provider.GetName(), name)
 			}
 		})
+	}
+}
+
+// TestSubagentToolsMetadataProvider 校验 6 个 runtime 子代理工具的元数据与参数 Schema。
+func TestSubagentToolsMetadataProvider(t *testing.T) {
+	providers := []struct {
+		provider    ToolMetadataProvider
+		name        string
+		required    []string
+		propertyKey string
+	}{
+		{&SubagentSpawnMetadataProvider{}, "subagent_spawn", []string{"subagent_type", "task_description", "display_name", "role"}, "subagent_type"},
+		{&SubagentWaitMetadataProvider{}, "subagent_wait", []string{"subagent_ids"}, "timeout_ms"},
+		{&SubagentListMetadataProvider{}, "subagent_list", []string{}, ""},
+		{&SubagentSendInputMetadataProvider{}, "subagent_send_input", []string{"subagent_id", "query"}, "interrupt"},
+		{&SubagentCloseMetadataProvider{}, "subagent_close", []string{"subagent_id"}, "subagent_id"},
+		{&SubagentResumeMetadataProvider{}, "subagent_resume", []string{"subagent_id"}, "subagent_id"},
+	}
+	for _, tt := range providers {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.provider.GetName() != tt.name {
+				t.Fatalf("GetName=%q，期望 %q", tt.provider.GetName(), tt.name)
+			}
+			descCn := tt.provider.GetDescription("cn")
+			descEn := tt.provider.GetDescription("en")
+			if strings.TrimSpace(descCn) == "" || strings.TrimSpace(descEn) == "" {
+				t.Fatalf("双语描述为空: cn=%q en=%q", descCn, descEn)
+			}
+			if descCn == descEn {
+				t.Fatalf("cn/en 描述不应相同")
+			}
+			if tt.provider.GetDescription("xyz") != descCn {
+				t.Fatalf("未知语言应回退 cn")
+			}
+			if err := ValidateToolMetadata(tt.provider); err != nil {
+				t.Fatalf("ValidateToolMetadata 失败: %v", err)
+			}
+			schema := tt.provider.GetInputParams("cn")
+			required, _ := schema["required"].([]any)
+			if len(required) != len(tt.required) {
+				t.Fatalf("required=%v，期望 %v", required, tt.required)
+			}
+			for i, want := range tt.required {
+				if required[i] != want {
+					t.Fatalf("required[%d]=%v，期望 %q", i, required[i], want)
+				}
+			}
+			props, _ := schema["properties"].(map[string]any)
+			if tt.propertyKey != "" {
+				if _, ok := props[tt.propertyKey]; !ok {
+					t.Fatalf("properties 缺少 %q", tt.propertyKey)
+				}
+			}
+			if tt.name == "subagent_spawn" {
+				if !strings.Contains(descCn, "{available_agents}") || !strings.Contains(descEn, "{available_agents}") {
+					t.Fatalf("spawn 描述缺少 {available_agents} 占位符")
+				}
+				if !strings.Contains(descCn, "不能单凭此列表 spawn") || !strings.Contains(descEn, "does not authorize spawning alone") {
+					t.Fatalf("spawn 授权约束文案缺失")
+				}
+				browserProp, _ := props["browser_capabilities"].(map[string]any)
+				if browserProp == nil || browserProp["type"] != "array" {
+					t.Fatalf("browser_capabilities schema=%v", props["browser_capabilities"])
+				}
+			}
+			if tt.name == "subagent_wait" && !strings.Contains(descCn, "1800000（30 分钟）") {
+				t.Fatalf("wait 描述应保留上游默认超时文案: %q", descCn)
+			}
+		})
+	}
+	// resume idle 文案双语存在
+	if strings.TrimSpace(SubagentResumeIdleMessage["cn"]) == "" || strings.TrimSpace(SubagentResumeIdleMessage["en"]) == "" {
+		t.Fatalf("SubagentResumeIdleMessage 双语为空: %v", SubagentResumeIdleMessage)
 	}
 }
 

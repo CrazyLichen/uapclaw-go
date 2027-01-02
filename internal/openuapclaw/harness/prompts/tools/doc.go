@@ -27,6 +27,7 @@
 //	├── tool_call.go           # tool_call 工具
 //	├── session_tools.go       # sessions_list / sessions_spawn / sessions_cancel 工具
 //	├── skill_tool.go          # skill_tool 工具
+//	├── subagent_tools.go      # subagent_spawn / wait / list / send_input / close / resume 工具
 //	├── task_tool.go           # task_tool 工具
 //	├── todo.go                # todo_create / todo_list / todo_modify / todo_get 工具
 //	├── video_understanding.go # video_understanding 工具
