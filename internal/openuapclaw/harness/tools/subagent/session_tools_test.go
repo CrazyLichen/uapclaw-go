@@ -2,6 +2,7 @@ package subagent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/kv_cache"
 	"reflect"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/uapclaw/uapclaw-go/internal/common/exception"
 	iface "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/interface"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/controller"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/controller/config"
@@ -494,6 +496,119 @@ func TestSessionsSpawnTool_Invoke_成功(t *testing.T) {
 	all := tk.ListAll()
 	if len(all) != 1 {
 		t.Fatalf("期望 1 个任务, 实际 %d", len(all))
+	}
+}
+
+// newSpawnToolForAllowedTest 构造可成功提交任务的 spawn 工具与 toolkit。
+func newSpawnToolForAllowedTest(language string, allowed []string) (*SessionsSpawnTool, *SessionToolkit) {
+	cfg := config.DefaultControllerConfig()
+	tm := modules.NewTaskManager(cfg)
+	ctrl := &fakeController{taskManager: tm}
+	provider := &fakeDeepAgentProvider{
+		deepConfig:     &hschema.DeepAgentConfig{EnableTaskLoop: true},
+		loopController: ctrl,
+	}
+	tk := NewSessionToolkit()
+	tl := NewSessionsSpawnTool(provider, tk, language, "", "")
+	tl.SetAllowedSubagentTypes(allowed)
+	return tl, tk
+}
+
+// assertSessionToolInvokedError 校验错误为 TOOL_SESSION_TOOL_INVOKED 且 reason 精确匹配。
+func assertSessionToolInvokedError(t *testing.T, err error, wantReason string) {
+	t.Helper()
+	if err == nil {
+		t.Fatalf("期望错误 reason=%q，实际 nil", wantReason)
+	}
+	var baseErr *exception.BaseError
+	if !errors.As(err, &baseErr) {
+		t.Fatalf("期望 *exception.BaseError，实际 %T: %v", err, err)
+	}
+	if baseErr.Status() != exception.StatusToolSessionToolInvoked {
+		t.Fatalf("状态码期望 TOOL_SESSION_TOOL_INVOKED，实际 %v", baseErr.Status())
+	}
+	if got := baseErr.Params()["reason"]; got != wantReason {
+		t.Fatalf("reason 期望 %q，实际 %v", wantReason, got)
+	}
+}
+
+// TestSessionsSpawnTool_SetAllowedSubagentTypes_拒绝未授权类型 设置允许类型后拒绝未授权类型。
+func TestSessionsSpawnTool_SetAllowedSubagentTypes_拒绝未授权类型(t *testing.T) {
+	tl, tk := newSpawnToolForAllowedTest("cn", []string{"code"})
+	_, err := tl.Invoke(context.Background(), map[string]any{
+		"subagent_type":    "general-purpose",
+		"task_description": "测试任务",
+	}, tool.WithToolSession(&fakeHandlerSess{sessionID: "test-session"}))
+	assertSessionToolInvokedError(t, err, "Subagent type 'general-purpose' is not available through sessions_spawn")
+	if len(tk.ListAll()) != 0 {
+		t.Fatalf("未授权类型不应提交任务，实际 %d", len(tk.ListAll()))
+	}
+}
+
+// TestSessionsSpawnTool_SetAllowedSubagentTypes_允许授权类型与幂等设置 校验裁剪空白、重复设置覆盖与 nil 解除限制。
+func TestSessionsSpawnTool_SetAllowedSubagentTypes_允许授权类型与幂等设置(t *testing.T) {
+	tl, tk := newSpawnToolForAllowedTest("cn", []string{" code ", "", "  "})
+	invoke := func(subagentType string) error {
+		_, err := tl.Invoke(context.Background(), map[string]any{
+			"subagent_type":    subagentType,
+			"task_description": "测试任务",
+		}, tool.WithToolSession(&fakeHandlerSess{sessionID: "test-session"}))
+		return err
+	}
+	if err := invoke(" code "); err != nil {
+		t.Fatalf("授权类型（含空白）应通过: %v", err)
+	}
+	if len(tk.ListAll()) != 1 {
+		t.Fatalf("应提交 1 个任务，实际 %d", len(tk.ListAll()))
+	}
+	// 幂等重复设置同一集合
+	tl.SetAllowedSubagentTypes([]string{"code"})
+	if err := invoke("code"); err != nil {
+		t.Fatalf("重复设置后应通过: %v", err)
+	}
+	if len(tk.ListAll()) != 2 {
+		t.Fatalf("重复设置应累计提交 2 个任务，实际 %d", len(tk.ListAll()))
+	}
+	// 覆盖为其他集合后旧类型被拒
+	tl.SetAllowedSubagentTypes([]string{"other"})
+	err := invoke("code")
+	assertSessionToolInvokedError(t, err, "Subagent type 'code' is not available through sessions_spawn")
+	// nil 解除限制（全部可配）
+	tl.SetAllowedSubagentTypes(nil)
+	if err := invoke("anything"); err != nil {
+		t.Fatalf("nil 解除限制后应通过: %v", err)
+	}
+	if len(tk.ListAll()) != 3 {
+		t.Fatalf("应累计提交 3 个任务，实际 %d", len(tk.ListAll()))
+	}
+}
+
+// TestSessionsSpawnTool_SetAllowedSubagentTypes_空切片拒绝全部 非 nil 空集合对齐 Python frozenset() 语义拒绝全部。
+func TestSessionsSpawnTool_SetAllowedSubagentTypes_空切片拒绝全部(t *testing.T) {
+	tl, tk := newSpawnToolForAllowedTest("cn", []string{})
+	_, err := tl.Invoke(context.Background(), map[string]any{
+		"subagent_type":    "code",
+		"task_description": "测试任务",
+	}, tool.WithToolSession(&fakeHandlerSess{sessionID: "test-session"}))
+	assertSessionToolInvokedError(t, err, "Subagent type 'code' is not available through sessions_spawn")
+	if len(tk.ListAll()) != 0 {
+		t.Fatalf("空集合不应提交任务，实际 %d", len(tk.ListAll()))
+	}
+}
+
+// TestSessionsSpawnTool_isAllowedSubagentType 直接验证允许集合判定。
+func TestSessionsSpawnTool_isAllowedSubagentType(t *testing.T) {
+	tl := &SessionsSpawnTool{}
+	if !tl.isAllowedSubagentType("any") {
+		t.Fatal("未设置时应允许任意类型")
+	}
+	tl.SetAllowedSubagentTypes([]string{})
+	if tl.isAllowedSubagentType("any") {
+		t.Fatal("空集合应拒绝任意类型")
+	}
+	tl.SetAllowedSubagentTypes([]string{" code "})
+	if !tl.isAllowedSubagentType("code") || tl.isAllowedSubagentType("code ") {
+		t.Fatal("应仅允许裁剪后的 code")
 	}
 }
 

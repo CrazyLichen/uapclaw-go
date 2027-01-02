@@ -64,6 +64,17 @@ type SessionToolkit struct {
 	mu sync.RWMutex
 }
 
+// SessionsSpawnTool 异步子代理派生工具。
+// Python: SessionsSpawnTool (session_tools.py:244)
+type SessionsSpawnTool struct {
+	// Tool 底层工具实现（Card/Invoke/Stream/GetCallTimeout 透传）
+	tool.Tool
+	// allowedMu 允许类型集合读写锁
+	allowedMu sync.RWMutex
+	// allowedSubagentTypes 允许通过本工具派生的类型集合（nil = 不限制）
+	allowedSubagentTypes map[string]struct{}
+}
+
 // ──────────────────────────── 常量 ────────────────────────────
 
 const (
@@ -196,12 +207,13 @@ func NewSessionsListTool(toolkit *SessionToolkit, language, agentID string) tool
 
 // NewSessionsSpawnTool 创建异步子代理派生工具。
 // Python: SessionsSpawnTool.__init__
-func NewSessionsSpawnTool(provider interfaces.DeepAgentInterface, toolkit *SessionToolkit, language, availableAgents, agentID string) tool.Tool {
+func NewSessionsSpawnTool(provider interfaces.DeepAgentInterface, toolkit *SessionToolkit, language, availableAgents, agentID string) *SessionsSpawnTool {
 	var formatArgs map[string]string
 	if availableAgents != "" {
 		formatArgs = map[string]string{"available_agents": availableAgents}
 	}
 	card, _ := tools.BuildToolCard("sessions_spawn", "SessionsSpawnTool", language, formatArgs, agentID)
+	spawnTool := &SessionsSpawnTool{}
 
 	fn := func(ctx context.Context, input SessionsSpawnInput, opts ...tool.ToolOption) (map[string]any, error) {
 		// 步骤 1：校验 enable_task_loop
@@ -299,7 +311,48 @@ func NewSessionsSpawnTool(provider interfaces.DeepAgentInterface, toolkit *Sessi
 	}
 
 	invokeFn, _ := tool.NewTool(fn, tool.WithToolCard(card))
-	return invokeFn
+	spawnTool.Tool = invokeFn
+	return spawnTool
+}
+
+// Invoke 校验允许类型后交由底层工具执行。
+// 允许类型校验在底层 NewTool 包装之前执行，确保错误状态码为 TOOL_SESSION_TOOL_INVOKED（对齐 Python）。
+func (t *SessionsSpawnTool) Invoke(ctx context.Context, inputs map[string]any, opts ...tool.ToolOption) (map[string]any, error) {
+	var rawType any
+	if inputs != nil {
+		rawType = inputs["subagent_type"]
+	}
+	normalizedType := ""
+	if rawType != nil {
+		normalizedType = strings.TrimSpace(stringifyValue(rawType))
+	}
+	if !t.isAllowedSubagentType(normalizedType) {
+		return nil, exception.BuildError(
+			exception.StatusToolSessionToolInvoked,
+			exception.WithParam("reason", fmt.Sprintf(
+				"Subagent type '%s' is not available through sessions_spawn", normalizedType)),
+		)
+	}
+	return t.Tool.Invoke(ctx, inputs, opts...)
+}
+
+// SetAllowedSubagentTypes 限制可通过 sessions_spawn 派生的子代理类型（nil = 不限制）。
+// Python: SubagentSpawnTool.set_allowed_subagent_types (subagent_tools.py:125)
+func (t *SessionsSpawnTool) SetAllowedSubagentTypes(allowedSubagentTypes []string) {
+	var allowed map[string]struct{}
+	if allowedSubagentTypes != nil {
+		allowed = make(map[string]struct{}, len(allowedSubagentTypes))
+		for _, name := range allowedSubagentTypes {
+			trimmed := strings.TrimSpace(name)
+			if trimmed == "" {
+				continue
+			}
+			allowed[trimmed] = struct{}{}
+		}
+	}
+	t.allowedMu.Lock()
+	t.allowedSubagentTypes = allowed
+	t.allowedMu.Unlock()
 }
 
 // NewSessionsCancelTool 创建取消子代理任务工具。
@@ -425,6 +478,17 @@ func BuildSessionTools(
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+
+// isAllowedSubagentType 判断类型是否在允许集合内（未限制时全部允许）。
+func (t *SessionsSpawnTool) isAllowedSubagentType(normalizedType string) bool {
+	t.allowedMu.RLock()
+	defer t.allowedMu.RUnlock()
+	if t.allowedSubagentTypes == nil {
+		return true
+	}
+	_, ok := t.allowedSubagentTypes[normalizedType]
+	return ok
+}
 
 // generateTokenHex 生成指定字节数的随机十六进制字符串。
 // Python: secrets.token_hex(n)
