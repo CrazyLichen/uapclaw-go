@@ -906,7 +906,11 @@ func (d *DeepAdapter) buildMemoryRail() sainterfaces.AgentRail {
 // get_config()（interface_deep.py:5328-5331）；传 react 段会使
 // GetMemoryEngine 恒回落 builtin，ExternalMemoryRail 永不启用。
 func (d *DeepAdapter) buildExternalMemoryRail() sainterfaces.AgentRail {
-	return commmem.BuildExternalMemoryRail(d.configBaseSnapshot(), d.workspaceDir)
+	sessionID := d.parentSessionID
+	if sessionID == "" {
+		sessionID = "__default__"
+	}
+	return commmem.BuildExternalMemoryRail(d.configBaseSnapshot(), d.workspaceDir, sessionID)
 }
 
 // handleMemoryRailByConfig 按配置注册/注销 MemoryRail。

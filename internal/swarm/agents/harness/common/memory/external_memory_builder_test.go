@@ -2,6 +2,7 @@ package memory
 
 import (
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -16,7 +17,7 @@ func TestBuildExternalMemoryRail_provider为空(t *testing.T) {
 		"engine":   "both",
 		"external": map[string]any{},
 	}}
-	if rail := BuildExternalMemoryRail(cfg, "."); rail != nil {
+	if rail := BuildExternalMemoryRail(cfg, ".", "__default__"); rail != nil {
 		t.Errorf("provider 空时应返回 nil, got %T", rail)
 	}
 }
@@ -33,7 +34,7 @@ func TestBuildExternalMemoryRail_未知provider(t *testing.T) {
 				"mem0":     map[string]any{"api_key": "k"},
 			},
 		}}
-		if rail := BuildExternalMemoryRail(cfg, "."); rail != nil {
+		if rail := BuildExternalMemoryRail(cfg, ".", "__default__"); rail != nil {
 			t.Errorf("provider=%s 应返回 nil（插件机制不可用）, got %T", name, rail)
 		}
 	}
@@ -48,7 +49,7 @@ func TestBuildExternalMemoryRail_mem0可用(t *testing.T) {
 			"mem0":     map[string]any{"api_key": "sk-test"},
 		},
 	}}
-	rail := BuildExternalMemoryRail(cfg, ".")
+	rail := BuildExternalMemoryRail(cfg, ".", "__default__")
 	if rail == nil {
 		t.Fatal("mem0 配置完整时应构建成功")
 	}
@@ -213,7 +214,7 @@ func TestBuildExternalMemoryRail_成功路径(t *testing.T) {
 		"engine":   "both",
 		"external": map[string]any{"provider": "mem0"},
 	}}
-	rail := BuildExternalMemoryRail(cfg, ".")
+	rail := BuildExternalMemoryRail(cfg, ".", "__default__")
 	if rail == nil {
 		t.Fatal("应构建成功")
 	}
@@ -236,7 +237,7 @@ func TestBuildExternalMemoryRail_openjiuwen分支(t *testing.T) {
 		"engine":   "both",
 		"external": map[string]any{"provider": "openjiuwen"},
 	}}
-	rail := BuildExternalMemoryRail(cfg, ".")
+	rail := BuildExternalMemoryRail(cfg, ".", "__default__")
 	if rail == nil {
 		t.Fatal("openjiuwen 分支应构建成功")
 	}
@@ -254,7 +255,7 @@ func TestBuildExternalMemoryRail_openviking分支(t *testing.T) {
 			"openviking": map[string]any{"endpoint": "http://vk"},
 		},
 	}}
-	rail := BuildExternalMemoryRail(cfg, ".")
+	rail := BuildExternalMemoryRail(cfg, ".", "__default__")
 	if rail == nil {
 		t.Fatal("openviking 分支应构建成功")
 	}
@@ -488,7 +489,7 @@ func TestBuildExternalMemoryRail_新增两路分支(t *testing.T) {
 	cfgLB := map[string]any{"memory": map[string]any{
 		"engine": "both", "external": map[string]any{"provider": "lakebase", "lakebase": map[string]any{"api_key": "k", "base_url": "http://lb"}},
 	}}
-	if rail := BuildExternalMemoryRail(cfgLB, "."); rail == nil {
+	if rail := BuildExternalMemoryRail(cfgLB, ".", "__default__"); rail == nil {
 		t.Error("lakebase 分支应构建成功")
 	}
 	cfgJM := map[string]any{"memory": map[string]any{
@@ -496,7 +497,22 @@ func TestBuildExternalMemoryRail_新增两路分支(t *testing.T) {
 			"mode": "server", "server": map[string]any{"base_url": "http://mem2"},
 		}},
 	}}
-	if rail := BuildExternalMemoryRail(cfgJM, "."); rail == nil {
+	if rail := BuildExternalMemoryRail(cfgJM, ".", "__default__"); rail == nil {
 		t.Error("jiuwenmemory 分支应构建成功")
+	}
+}
+
+func TestBuildExternalMemoryRail_sessionID透传(t *testing.T) {
+	t.Setenv("MEM0_API_KEY", "k")
+	cfg := map[string]any{"memory": map[string]any{
+		"engine": "both", "external": map[string]any{"provider": "mem0"},
+	}}
+	rail := BuildExternalMemoryRail(cfg, ".", "sess-123")
+	if rail == nil {
+		t.Fatal("应构建成功")
+	}
+	rv := reflect.ValueOf(rail).Elem().FieldByName("sessionID")
+	if !rv.IsValid() || rv.String() != "sess-123" {
+		t.Errorf("rail.sessionID = %q, want sess-123", rv.String())
 	}
 }

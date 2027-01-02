@@ -35,10 +35,9 @@ const (
 // agentarts provider 保留在 agentcore 但不经此 builder 接线）。
 // workspaceDir 为签名占位（Python builder 签名带它但函数体未用，
 // LTM 目录用 get_user_workspace_dir 即 workspace.WorkspaceDir）。
-// sessionID 传 ""：空串经 provider 侧 if po.SessionID != "" 忽略，
-// 落 provider 自身默认 ltm.DefaultValue "__default__"——与 Python
-// ExternalMemoryRail 不传 session_id 参数（默认 "__default__"）等价。
-func BuildExternalMemoryRail(cfg map[string]any, workspaceDir string) agentinterfaces.AgentRail {
+// sessionID 透传给 ExternalMemoryRail（对齐 Python builder session_id="__default__"
+// 默认值与 adapter _build_external_memory_rail 传入的 _parent_session_id or "__default__"）。
+func BuildExternalMemoryRail(cfg map[string]any, workspaceDir string, sessionID string) agentinterfaces.AgentRail {
 	_ = workspaceDir // 对齐 Python：签名保留但函数体未用
 
 	extCfg := GetExternalMemoryConfig(cfg)
@@ -64,7 +63,7 @@ func BuildExternalMemoryRail(cfg map[string]any, workspaceDir string) agentinter
 		return nil
 	}
 
-	rail := memrail.NewExternalMemoryRail(provider, extCfg.UserID, extCfg.ScopeID, "")
+	rail := memrail.NewExternalMemoryRail(provider, extCfg.UserID, extCfg.ScopeID, sessionID)
 	logger.Info(logComponent).
 		Str("event_type", "external_memory_builder").
 		Str("provider", extCfg.Provider).
