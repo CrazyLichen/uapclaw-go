@@ -833,10 +833,15 @@ func FindOrCreateCodeProjectForDir(projectDir string) (*Project, error) {
 		}
 	}
 	// TUI 会为当前工作目录隐式登记 code 项目（非显式创建），只刷新 Git 快照，不自动 git init。
-	if _, probeErr := GetProjectGitService().Probe(&proj); probeErr != nil {
-		logger.Debug(logComponent).Str("dir", pd).Err(probeErr).
-			Msg("ProjectStore git probe failed")
-	}
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				logger.Debug(logComponent).Str("dir", pd).Interface("panic", r).
+					Msg("ProjectStore git probe failed")
+			}
+		}()
+		GetProjectGitService().Probe(&proj)
+	}()
 	return &proj, nil
 }
 

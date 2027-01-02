@@ -266,8 +266,8 @@ func (s *ProjectGitService) EnsureOnProjectCreate(project *Project) GitProbeResu
 
 // Probe 重新探测项目 Git 状态并刷新 Project.git 快照，不执行 git init。
 // Python: project_git.py probe（:954-958）。
-func (s *ProjectGitService) Probe(project *Project) (GitRepoStatus, error) {
-	return gitToRepoStatus(project, true), nil
+func (s *ProjectGitService) Probe(project *Project) GitRepoStatus {
+	return gitToRepoStatus(project, true)
 }
 
 // Status 查询项目 Git 状态（不持久化）。
@@ -278,10 +278,9 @@ func (s *ProjectGitService) Status(project *Project) GitRepoStatus {
 
 // Init 初始化 Git 仓库，写回 Project.git 快照。
 // Python: project_git.py init（:965-1050）。
-func (s *ProjectGitService) Init(project *Project, initialBranchArgs ...string) GitRepoStatus {
-	initialBranch := "main"
-	if len(initialBranchArgs) > 0 && initialBranchArgs[0] != "" {
-		initialBranch = initialBranchArgs[0]
+func (s *ProjectGitService) Init(project *Project, initialBranch string) GitRepoStatus {
+	if initialBranch == "" {
+		initialBranch = "main"
 	}
 	projectDir := project.ProjectDir
 	if projectDir == "" || !pathExistsDir(projectDir) {
@@ -481,6 +480,25 @@ func isTransientState(projectDir string) (bool, string) {
 	return false, ""
 }
 
+// gitCommandEnv 构造 git 子进程环境：清除可能污染仓库定位的 GIT_* 变量，
+// 并设置 GIT_TERMINAL_PROMPT=0 与 LC_ALL=C（plan Task 21 基线硬化）。
+func gitCommandEnv() []string {
+	env := make([]string, 0, len(os.Environ())+2)
+	for _, item := range os.Environ() {
+		name := item
+		if idx := strings.IndexByte(item, '='); idx >= 0 {
+			name = item[:idx]
+		}
+		switch strings.ToUpper(name) {
+		case "GIT_TERMINAL_PROMPT", "LC_ALL", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE",
+			"GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR":
+			continue
+		}
+		env = append(env, item)
+	}
+	return append(env, "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
+}
+
 // runGit 执行 git 命令（不经 shell）。
 // Python: project_git.py _run_git（:294-336）。
 func runGit(args []string, cwd string, timeout float64, stdinInput string) (gitCmdResult, error) {
@@ -497,6 +515,7 @@ func runGit(args []string, cwd string, timeout float64, stdinInput string) (gitC
 	defer cancel()
 	cmd := exec.CommandContext(ctx, gitExe, args...)
 	cmd.Dir = cwd
+	cmd.Env = gitCommandEnv()
 	if stdinInput != "" {
 		cmd.Stdin = strings.NewReader(stdinInput)
 	}
@@ -724,6 +743,14 @@ func gitToRepoStatus(project *Project, persist bool) GitRepoStatus {
 	}
 	cp, runErr := runGit([]string{"rev-parse", "--show-toplevel"}, projectDir, gitCommandTimeoutSec, "")
 	if runErr != nil {
+		if errors.Is(runErr, errGitTimeout) {
+			return errStatus(makeRepoError("GIT_COMMAND_TIMEOUT", "git command timed out", project,
+				makeErrorOpts{
+					command:   "git rev-parse --show-toplevel",
+					hint:      "Git 响应过慢,请稍后重试或检查仓库大小",
+					retryable: true,
+				}))
+		}
 		return errStatus(gitRunErrorToGitError(project, projectDir, runErr, "git rev-parse --show-toplevel", "", false))
 	}
 	if cp.ReturnCode != 0 {
@@ -743,16 +770,18 @@ func gitToRepoStatus(project *Project, persist bool) GitRepoStatus {
 	isTransient, _ := isTransientState(projectDir)
 	var branch, head, upstream *string
 	detached := false
-	if cpB, errB := runGit([]string{"symbolic-ref", "--short", "HEAD"}, projectDir, gitCommandTimeoutSec, ""); errB == nil && cpB.ReturnCode == 0 {
-		value := strings.TrimSpace(cpB.Stdout)
-		branch = &value
-	} else if errB == nil || errors.Is(errB, errGitTimeout) {
-		detached = true
-		if cpD, errD := runGit([]string{"rev-parse", "--short", "HEAD"}, projectDir, gitCommandTimeoutSec, ""); errD == nil && cpD.ReturnCode == 0 {
-			value := strings.TrimSpace(cpD.Stdout)
-			head = &value
-			branchValue := value
-			branch = &branchValue
+	if cpB, errB := runGit([]string{"symbolic-ref", "--short", "HEAD"}, projectDir, gitCommandTimeoutSec, ""); errB == nil {
+		if cpB.ReturnCode == 0 {
+			value := strings.TrimSpace(cpB.Stdout)
+			branch = &value
+		} else {
+			detached = true
+			if cpD, errD := runGit([]string{"rev-parse", "--short", "HEAD"}, projectDir, gitCommandTimeoutSec, ""); errD == nil && cpD.ReturnCode == 0 {
+				value := strings.TrimSpace(cpD.Stdout)
+				head = &value
+				branchValue := value
+				branch = &branchValue
+			}
 		}
 	}
 	if branch != nil && *branch != "" && !detached {
