@@ -130,6 +130,50 @@ func newSessionProvisioner(
 	// 会话目录解析与删除（删除事务的存在性判定与 rmtree）
 	prov.SetResolveSessionDir(resolveSessionDirForProvisioner)
 	prov.SetRemoveSessionDir(func(dir string) error { return os.RemoveAll(dir) })
+	// 工作模式与项目绑定解析（Python: session_provisioner.py:706-755）
+	prov.SetResolveWorkMode(func(params map[string]any, channelID string) swruntime.ProjectBinding {
+		resolved := swarmsession.ResolveSessionWorkModeParams(params, channelID)
+		if resolved.Error != "" {
+			return swruntime.ProjectBinding{Error: resolved.Error, Code: resolved.Code}
+		}
+		projectID, projectDir, errMsg, code := swarmsession.ResolveSessionProjectBinding(
+			resolved.ProjectID, resolved.ProjectDir)
+		if errMsg != "" {
+			return swruntime.ProjectBinding{Error: errMsg, Code: code}
+		}
+		projectWorkMode := ""
+		if !swarmsession.IsDefaultProjectID(projectID) {
+			project := swarmsession.GetProjectByID(projectID, true)
+			if project == nil {
+				return swruntime.ProjectBinding{
+					Error: "project not found: " + projectID, Code: "NOT_FOUND",
+				}
+			}
+			projectWorkMode = project.WorkMode
+			if projectWorkMode == "" {
+				projectWorkMode = swarmsession.DefaultWebWorkMode
+			}
+		}
+		return swruntime.ProjectBinding{
+			ProjectID:           projectID,
+			ProjectDir:          projectDir,
+			WorkMode:            resolved.WorkMode,
+			ProjectWorkMode:     projectWorkMode,
+			HasExplicitWorkMode: resolved.HasExplicitWorkMode,
+		}
+	})
+	// TUI 项目查找或创建（Python: session_provisioner.py:672-700）
+	prov.SetFindOrCreateProject(func(params map[string]any) (swruntime.ProjectBinding, bool) {
+		project, findErr := swarmsession.FindOrCreateCodeProjectForTuiParams(params)
+		if findErr != nil || project == nil {
+			return swruntime.ProjectBinding{}, false
+		}
+		return swruntime.ProjectBinding{
+			ProjectID:  project.ProjectID,
+			ProjectDir: project.ProjectDir,
+			WorkMode:   project.WorkMode,
+		}, true
+	})
 	return prov
 }
 

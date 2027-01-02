@@ -125,46 +125,6 @@ func TestSessionList_会话目录不可读(t *testing.T) {
 	assert.Equal(t, WsErrInternalError, errorCode(err))
 }
 
-// ──────────────────────────── session.create 会话创建 ────────────────────────────
-
-// TestSessionCreate_写入可选字段 channel_id/user_id/title/mode 一并落 metadata.json。
-func TestSessionCreate_写入可选字段(t *testing.T) {
-	useTempWorkspace(t)
-
-	payload, err := callHandler(sessionCreate(newTestChannel()), map[string]any{
-		"session_id": "sess_meta",
-		"channel_id": "web",
-		"user_id":    "u1",
-		"title":      "标题",
-		"mode":       "BUILD",
-	}, "")
-	require.NoError(t, err)
-	assert.Equal(t, "sess_meta", payload["session_id"])
-
-	data, readErr := os.ReadFile(filepath.Join(workspace.AgentSessionsDir(), "sess_meta", "metadata.json"))
-	require.NoError(t, readErr)
-	var meta map[string]any
-	require.NoError(t, json.Unmarshal(data, &meta))
-	assert.Equal(t, "web", meta["channel_id"])
-	assert.Equal(t, "u1", meta["user_id"])
-	assert.Equal(t, "标题", meta["title"])
-	assert.Equal(t, "BUILD", meta["mode"])
-	assert.Contains(t, meta, "created_at")
-}
-
-// TestSessionCreate_建目录失败 目录位置被文件占用 → INTERNAL_ERROR。
-func TestSessionCreate_建目录失败(t *testing.T) {
-	useTempWorkspace(t)
-
-	sessionsDir := workspace.AgentSessionsDir()
-	require.NoError(t, os.MkdirAll(filepath.Dir(sessionsDir), 0o755))
-	require.NoError(t, os.WriteFile(sessionsDir, []byte("not a dir"), 0o644))
-
-	_, err := callHandler(sessionCreate(newTestChannel()), map[string]any{"session_id": "s1"}, "")
-	require.Error(t, err)
-	assert.Equal(t, WsErrInternalError, errorCode(err))
-}
-
 // ──────────────────────────── history.get 历史读取 ────────────────────────────
 
 // TestHistoryGet_透传cursor与limit 对齐上游 app_web_handlers.py:4165-4176 的四个可选键。

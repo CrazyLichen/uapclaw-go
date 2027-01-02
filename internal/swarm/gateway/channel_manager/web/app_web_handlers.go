@@ -419,7 +419,7 @@ func RegisterWebHandlers(bind *WebHandlersBindParams) *WebChannel {
 	wc.registerMethod("models.list", configForwardToAgent(wc, agentClient, "models.list"), false)
 	wc.registerMethod("channel.get", channelGet(wc, channelMgr), false)
 	wc.registerMethod("session.list", sessionList(wc), false)
-	wc.registerMethod("session.create", sessionCreate(wc), false)
+	wc.registerMethod("session.create", sessionCreateProxy(wc, agentClient), false)
 
 	// ─── 历史辅助方法 ───
 	wc.registerMethod("history.get", historyGet(wc), false)
@@ -1206,58 +1206,62 @@ func sessionLastMessageAt(session map[string]any) float64 {
 	}
 }
 
-// sessionCreate 处理 session.create 请求。
-// 创建会话目录和 metadata.json。
-// Python: session_create_handler，要求 session_id 非空，已存在则 ALREADY_EXISTS。
-func sessionCreate(wc *WebChannel) methodHandler {
+// sessionCreateProxy 把 session.create 经 E2A 转发 AgentServer（薄代理）。
+// Python: app_web_handlers.py:3077-3120 _session_create → proxy_unary_request；
+// 剔除 params.session_id、缺省注入 create_token、失败默认码 SESSION_CREATE_FAILED。
+func sessionCreateProxy(wc *WebChannel, ac *routing.AgentClient) methodHandler {
 	return func(ws wsSender, reqID string, params map[string]any, _ string) {
-		// 要求 session_id（对齐 Python: 必填参数）
-		sessionID, _ := params["session_id"].(string)
-		if sessionID == "" {
-			wc.sendResponse(ws, reqID, false, nil, "session_id 是必填项", WsErrBadRequest)
+		if ac == nil || !ac.ServerReady() {
+			logger.Warn(logComponent).
+				Str("method", "session.create").
+				Str("req_id", reqID).
+				Msg("session.create forward skipped: AgentServer unavailable")
+			wc.sendResponse(ws, reqID, false, nil, "AgentServer is unavailable", WsErrServiceUnavailable)
 			return
 		}
-
-		sessionsDir := workspace.AgentSessionsDir()
-		sessionDir := filepath.Join(sessionsDir, sessionID)
-
-		// 检查是否已存在（对齐 Python: ALREADY_EXISTS）
-		if _, err := os.Stat(sessionDir); err == nil {
-			wc.sendResponse(ws, reqID, false, nil, "会话已存在", WsErrAlreadyExists)
+		createParams := make(map[string]any, len(params)+1)
+		for key, value := range params {
+			if key == "session_id" {
+				continue
+			}
+			createParams[key] = value
+		}
+		if _, exists := createParams["create_token"]; !exists {
+			createParams["create_token"] = hexUUID()
+		}
+		env := e2a.E2AFromAgentFields(reqID,
+			e2a.WithFieldChannelID(wc.ChannelID()),
+			e2a.WithFieldReqMethod("session.create"),
+			e2a.WithFieldParams(createParams),
+		)
+		fwdCtx, fwdCancel := context.WithTimeout(context.Background(), configForwardTimeout)
+		resp, err := ac.SendRequest(fwdCtx, env)
+		fwdCancel()
+		if err != nil {
+			logger.Warn(logComponent).
+				Err(err).
+				Str("req_id", reqID).
+				Msg("session.create forward failed")
+			wc.sendResponse(ws, reqID, false, nil, err.Error(), WsErrServiceUnavailable)
 			return
 		}
-
-		if err := os.MkdirAll(sessionDir, 0o755); err != nil {
-			wc.sendResponse(ws, reqID, false, nil, fmt.Sprintf("创建会话目录失败: %v", err), WsErrInternalError)
+		if resp == nil {
+			wc.sendResponse(ws, reqID, false, nil, "AgentServer returned empty response", WsErrServiceUnavailable)
 			return
 		}
-
-		// 写入完整 metadata.json（对齐 Python: 写入 session_id, channel_id, user_id, title, mode）
-		meta := map[string]any{
-			"session_id": sessionID,
-			"created_at": time.Now().Format(time.RFC3339),
-		}
-		if params != nil {
-			if v, ok := params["channel_id"].(string); ok && v != "" {
-				meta["channel_id"] = v
-			}
-			if v, ok := params["user_id"].(string); ok && v != "" {
-				meta["user_id"] = v
-			}
-			if v, ok := params["title"].(string); ok && v != "" {
-				meta["title"] = v
-			}
-			if v, ok := params["mode"].(string); ok && v != "" {
-				meta["mode"] = v
-			}
-		}
-		metaData, _ := json.MarshalIndent(meta, "", "  ")
-		if err := os.WriteFile(filepath.Join(sessionDir, "metadata.json"), metaData, 0o644); err != nil {
-			wc.sendResponse(ws, reqID, false, nil, fmt.Sprintf("写入 metadata.json 失败: %v", err), WsErrInternalError)
+		if resp.OK {
+			wc.sendResponse(ws, reqID, true, resp.Payload, "", "")
 			return
 		}
-
-		wc.sendResponse(ws, reqID, true, map[string]any{"session_id": sessionID}, "", "")
+		errMsg := "session.create failed"
+		if e, ok := resp.Payload["error"].(string); ok && e != "" {
+			errMsg = e
+		}
+		code := "SESSION_CREATE_FAILED"
+		if c, ok := resp.Payload["code"].(string); ok && c != "" {
+			code = c
+		}
+		wc.sendResponse(ws, reqID, false, nil, errMsg, code)
 	}
 }
 

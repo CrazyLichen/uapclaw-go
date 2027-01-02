@@ -542,7 +542,7 @@ type provisionerExtra struct {
 	// SessionOps 会话复制与元数据能力
 	SessionOps SessionOps
 	// ResolveWorkMode 工作模式与项目绑定解析
-	ResolveWorkMode func(params map[string]any, channelID string) projectBinding
+	ResolveWorkMode func(params map[string]any, channelID string) ProjectBinding
 	// ResolveCanonicalMode 归一化模式解析
 	ResolveCanonicalMode func(params map[string]any, workMode string) (canonical string, isTeam bool)
 	// ResolveMoa MOA 开关与设置解析
@@ -550,7 +550,7 @@ type provisionerExtra struct {
 	// PrewarmModelEligible 模型是否可走预热
 	PrewarmModelEligible func(modelName string) bool
 	// FindOrCreateProject TUI 项目查找或创建
-	FindOrCreateProject func(params map[string]any) (projectBinding, bool)
+	FindOrCreateProject func(params map[string]any) (ProjectBinding, bool)
 	// IsValidSessionID 会话标识合法性
 	IsValidSessionID func(sessionID string) bool
 	// ResolveSessionDir 解析会话目录（返回目录路径与是否存在）
@@ -565,8 +565,8 @@ type provisionerExtra struct {
 	SessionTeamName func(sessionID string) string
 }
 
-// projectBinding 项目绑定解析结果。
-type projectBinding struct {
+// ProjectBinding 项目绑定解析结果。
+type ProjectBinding struct {
 	// ProjectID 项目标识
 	ProjectID string
 	// ProjectDir 项目目录
@@ -1320,6 +1320,16 @@ func (p *RuntimeSessionProvisioner) SetListTeamSessions(fn func(teamName string)
 	p.extra.ListTeamSessions = fn
 }
 
+// SetResolveWorkMode 注入工作模式与项目绑定解析函数。
+func (p *RuntimeSessionProvisioner) SetResolveWorkMode(fn func(params map[string]any, channelID string) ProjectBinding) {
+	p.extra.ResolveWorkMode = fn
+}
+
+// SetFindOrCreateProject 注入 TUI 项目查找或创建函数。
+func (p *RuntimeSessionProvisioner) SetFindOrCreateProject(fn func(params map[string]any) (ProjectBinding, bool)) {
+	p.extra.FindOrCreateProject = fn
+}
+
 // SetTeamManagerProvider 注入按渠道取团队管理器的函数，供会话切换时使用。
 func (p *RuntimeSessionProvisioner) SetTeamManagerProvider(fn func(channelID string) TeamSwitchPreparer) {
 	p.extra.teamManagerProvider = fn
@@ -1942,10 +1952,23 @@ func (p *RuntimeSessionProvisioner) PrepareSessionCreate(
 				params["work_mode"] = binding.WorkMode
 			}
 		}
+	} else if equalFold(trimSpaces(channelID), "tui") && !p.usesProjectlessWorkspace(params, channelID) {
+		// 7b. TUI 非显式 ID：有候选目录且未指定 project_id 时查找或创建 code 项目。
+		// Python: session_provisioner.py:685-700
+		candidateDir := trimSpaces(stringOr(params["project_dir"], stringOr(params["cwd"], "")))
+		if trimSpaces(stringOr(params["project_id"], "")) == "" && candidateDir != "" {
+			if p.extra.FindOrCreateProject != nil {
+				if binding, ok := p.extra.FindOrCreateProject(params); ok {
+					params["project_id"] = binding.ProjectID
+					params["project_dir"] = binding.ProjectDir
+					params["work_mode"] = binding.WorkMode
+				}
+			}
+		}
 	}
 
 	// 8-10. work_mode 与项目绑定解析
-	binding := projectBinding{}
+	binding := ProjectBinding{}
 	if p.extra.ResolveWorkMode != nil {
 		binding = p.extra.ResolveWorkMode(params, channelID)
 		if binding.Error != "" {
@@ -1966,6 +1989,10 @@ func (p *RuntimeSessionProvisioner) PrepareSessionCreate(
 		}
 	}
 	finalWorkMode := binding.WorkMode
+	if !isDefaultProjectID(binding.ProjectID) && binding.ProjectWorkMode != "" {
+		// Python: session_provisioner.py:744-755 —— 真实项目以 Project 记录为准
+		finalWorkMode = binding.ProjectWorkMode
+	}
 	if finalWorkMode == "" {
 		finalWorkMode = input.WorkMode
 	}
@@ -2307,7 +2334,7 @@ func stringOr(v any, fallback string) string {
 // Python: gateway/common/work_mode.is_default_project_id
 func isDefaultProjectID(projectID string) bool {
 	switch projectID {
-	case "", "default", "none":
+	case "", "default", "default_code":
 		return true
 	}
 	return false

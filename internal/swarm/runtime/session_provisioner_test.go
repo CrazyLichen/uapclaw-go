@@ -125,7 +125,7 @@ func newTestProvisioner() *RuntimeSessionProvisioner {
 	p.extra.ResolveSessionDir = func(string) (string, bool) { return "", false }
 	p.extra.RemoveSessionDir = func(string) error { return nil }
 	p.extra.IsValidSessionID = func(string) bool { return true }
-	p.extra.ResolveWorkMode = func(map[string]any, string) projectBinding { return projectBinding{} }
+	p.extra.ResolveWorkMode = func(map[string]any, string) ProjectBinding { return ProjectBinding{} }
 	// 透传请求模式，并按 "team" 前缀判定是否团队（与上游 is_team_mode 同构的最小替身）
 	p.extra.ResolveCanonicalMode = func(params map[string]any, _ string) (string, bool) {
 		mode, _ := params["mode"].(string)
@@ -1266,8 +1266,8 @@ func TestCreate_渠道归属冲突报错(t *testing.T) {
 func TestCreate_projectNotFound报错(t *testing.T) {
 	p := newTestProvisioner()
 	p.SetSessionOps(&fakeSessionOps{})
-	p.extra.ResolveWorkMode = func(map[string]any, string) projectBinding {
-		return projectBinding{Error: "project not found: p1", Code: "NOT_FOUND"}
+	p.extra.ResolveWorkMode = func(map[string]any, string) ProjectBinding {
+		return ProjectBinding{Error: "project not found: p1", Code: "NOT_FOUND"}
 	}
 	_, err := p.PrepareSessionCreate(context.Background(), SessionCreateInput{
 		ChannelID: "web", CreateToken: "tok",
@@ -1282,8 +1282,8 @@ func TestCreate_projectNotFound报错(t *testing.T) {
 func TestCreate_workModeMismatch报BAD_REQUEST(t *testing.T) {
 	p := newTestProvisioner()
 	p.SetSessionOps(&fakeSessionOps{})
-	p.extra.ResolveWorkMode = func(map[string]any, string) projectBinding {
-		return projectBinding{
+	p.extra.ResolveWorkMode = func(map[string]any, string) ProjectBinding {
+		return ProjectBinding{
 			ProjectID: "p1", WorkMode: "code", ProjectWorkMode: "work",
 			HasExplicitWorkMode: true,
 		}
@@ -1306,8 +1306,8 @@ func TestCreate_workModeMismatch报BAD_REQUEST(t *testing.T) {
 func TestCreate_默认项目不校验workMode(t *testing.T) {
 	p := newTestProvisioner()
 	p.SetSessionOps(&fakeSessionOps{})
-	p.extra.ResolveWorkMode = func(map[string]any, string) projectBinding {
-		return projectBinding{
+	p.extra.ResolveWorkMode = func(map[string]any, string) ProjectBinding {
+		return ProjectBinding{
 			ProjectID: "default", WorkMode: "code", ProjectWorkMode: "work",
 			HasExplicitWorkMode: true,
 		}

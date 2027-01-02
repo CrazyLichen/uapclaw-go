@@ -1,6 +1,30 @@
 package session
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+
+	"github.com/uapclaw/uapclaw-go/internal/common/pythonsem"
+)
+
+// ──────────────────────────── 结构体 ────────────────────────────
+
+// SessionWorkModeParams session.create 参数归一化结果（纯归一化，非最终归属绑定）。
+// Python: work_mode.py SessionWorkModeParams（:95-104）
+type SessionWorkModeParams struct {
+	// ProjectID 归一化后的项目标识
+	ProjectID string
+	// ProjectDir 归一化后的项目目录
+	ProjectDir string
+	// WorkMode 归一化后的工作模式
+	WorkMode string
+	// Error 错误说明
+	Error string
+	// Code 错误码
+	Code string
+	// HasExplicitWorkMode 是否显式指定工作模式
+	HasExplicitWorkMode bool
+}
 
 // ──────────────────────────── 常量 ────────────────────────────
 
@@ -104,6 +128,74 @@ func ResolveRequestWorkMode(params map[string]any, channelID string) (string, st
 		return trimLower(s), ""
 	}
 	return "", "BAD_REQUEST"
+}
+
+// ResolveSessionWorkModeParams 为 session.create 归一化 project_id / project_dir / work_mode。
+// Python: work_mode.py resolve_session_work_mode_params（:106-191）
+func ResolveSessionWorkModeParams(params map[string]any, channelID string) SessionWorkModeParams {
+	hasExplicitWorkMode := false
+	if rawWorkMode, ok := params["work_mode"]; ok {
+		if s, isStr := rawWorkMode.(string); isStr && strings.TrimSpace(s) != "" {
+			hasExplicitWorkMode = true
+		}
+	}
+	workMode, modeError := ResolveRequestWorkMode(params, channelID)
+	if modeError != "" {
+		return SessionWorkModeParams{
+			Error: fmt.Sprintf("invalid work_mode: %s", pythonsem.PyRepr(params["work_mode"])),
+			Code:  modeError,
+		}
+	}
+	projectID := ""
+	if raw, ok := params["project_id"].(string); ok {
+		projectID = strings.TrimSpace(raw)
+	}
+	projectDir := ""
+	if raw, ok := params["project_dir"].(string); ok {
+		projectDir = strings.TrimSpace(raw)
+	}
+	if projectID == "" || projectID == DefaultProjectIDWork || projectID == DefaultProjectIDCode {
+		if workMode == WorkModeDesign {
+			return SessionWorkModeParams{
+				Error: "design sessions require a real Design project",
+				Code:  "BAD_REQUEST",
+			}
+		}
+		normalizedDefaultID := ResolveDefaultProjectID(workMode)
+		if projectID == DefaultProjectIDWork {
+			if hasExplicitWorkMode && workMode != DefaultWebWorkMode {
+				return SessionWorkModeParams{
+					Error: fmt.Sprintf("work_mode=%s conflicts with project_id=%s (expected 'work')",
+						pythonsem.PyRepr(workMode), pythonsem.PyRepr(projectID)),
+					Code: "BAD_REQUEST",
+				}
+			}
+			workMode = DefaultWebWorkMode
+			normalizedDefaultID = DefaultProjectIDWork
+		} else if projectID == DefaultProjectIDCode {
+			if hasExplicitWorkMode && workMode != DefaultTuiWorkMode {
+				return SessionWorkModeParams{
+					Error: fmt.Sprintf("work_mode=%s conflicts with project_id=%s (expected 'code')",
+						pythonsem.PyRepr(workMode), pythonsem.PyRepr(projectID)),
+					Code: "BAD_REQUEST",
+				}
+			}
+			workMode = DefaultTuiWorkMode
+			normalizedDefaultID = DefaultProjectIDCode
+		}
+		return SessionWorkModeParams{
+			ProjectID:           normalizedDefaultID,
+			ProjectDir:          projectDir,
+			WorkMode:            workMode,
+			HasExplicitWorkMode: hasExplicitWorkMode,
+		}
+	}
+	return SessionWorkModeParams{
+		ProjectID:           projectID,
+		ProjectDir:          projectDir,
+		WorkMode:            workMode,
+		HasExplicitWorkMode: hasExplicitWorkMode,
+	}
 }
 
 // InferLegacyProjectWorkMode 旧项目记录推断 work_mode：有合法字段用之，否则回退 "work"。

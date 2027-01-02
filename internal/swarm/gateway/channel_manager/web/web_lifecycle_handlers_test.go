@@ -36,6 +36,8 @@ type lifecycleStubServer struct {
 	events []map[string]any
 	// polls project.lifecycle 请求计数
 	polls int
+	// lastParams method → 最近一次转发请求的 params
+	lastParams map[string]map[string]any
 }
 
 // pollCount 返回 project.lifecycle 轮询次数。
@@ -51,9 +53,10 @@ func newLifecycleStubServer(t *testing.T) (*lifecycleStubServer, *routing.AgentC
 	ct := transport.NewChannelTransport()
 	ac := routing.NewAgentClient(ct)
 	stub := &lifecycleStubServer{
-		t:        ct,
-		payloads: map[string]map[string]any{},
-		failures: map[string]map[string]any{},
+		t:          ct,
+		payloads:   map[string]map[string]any{},
+		failures:   map[string]map[string]any{},
+		lastParams: map[string]map[string]any{},
 	}
 
 	// connection.ack 握手（AgentClient.Connect 等待该帧）
@@ -74,7 +77,9 @@ func newLifecycleStubServer(t *testing.T) (*lifecycleStubServer, *routing.AgentC
 			}
 			rid, _ := envelope["request_id"].(string)
 			method, _ := envelope["method"].(string)
+			reqParams, _ := envelope["params"].(map[string]any)
 			stub.mu.Lock()
+			stub.lastParams[method] = reqParams
 			var payload map[string]any
 			failure := stub.failures[method]
 			if method == "project.lifecycle" {
@@ -135,6 +140,13 @@ func deepCopyEvents(events []map[string]any) []map[string]any {
 		out = append(out, cp)
 	}
 	return out
+}
+
+// lastRequestParams 返回 method 最近一次收到的请求 params。
+func (s *lifecycleStubServer) lastRequestParams(method string) map[string]any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lastParams[method]
 }
 
 // setPayload 设置 method 响应 payload。

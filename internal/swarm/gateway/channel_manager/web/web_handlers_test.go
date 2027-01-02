@@ -169,36 +169,6 @@ func TestHandleSessionList_空目录(t *testing.T) {
 	assert.Contains(t, result, "offset")
 }
 
-func TestHandleSessionCreate(t *testing.T) {
-	tmpDir := t.TempDir()
-	_ = os.Setenv("UAPCLAW_DATA_DIR", tmpDir)
-	defer func() { _ = os.Unsetenv("UAPCLAW_DATA_DIR") }()
-	workspace.SetUserHome(workspace.UserHomeDir())
-
-	result, err := callHandler(sessionCreate(newTestChannel()), map[string]any{
-		"session_id": "test-create-session",
-		"title":      "test-session",
-	}, "")
-	require.NoError(t, err)
-	// session.create 响应不再包含 "ok"（对齐 Python: payload 中无 ok）
-	assert.NotContains(t, result, "ok")
-	sessionID, ok := result["session_id"].(string)
-	require.True(t, ok)
-	assert.Equal(t, "test-create-session", sessionID)
-
-	// 验证会话目录已创建
-	sessionsDir := workspace.AgentSessionsDir()
-	sessionDir := filepath.Join(sessionsDir, sessionID)
-	assert.DirExists(t, sessionDir)
-	assert.FileExists(t, filepath.Join(sessionDir, "metadata.json"))
-}
-
-func TestHandleSessionCreate_缺少SessionID(t *testing.T) {
-	_, err := callHandler(sessionCreate(newTestChannel()), map[string]any{}, "")
-	require.Error(t, err)
-	assert.Equal(t, WsErrBadRequest, errorCode(err))
-}
-
 func TestMakeSessionID_格式(t *testing.T) {
 	sid := MakeSessionID()
 
@@ -303,44 +273,6 @@ func TestHandleSessionList_有会话目录(t *testing.T) {
 	sessionList, ok := result["sessions"].([]map[string]any)
 	require.True(t, ok)
 	assert.Len(t, sessionList, 2)
-}
-
-func TestHandleSessionCreate_已存在(t *testing.T) {
-	tmpDir := t.TempDir()
-	_ = os.Setenv("UAPCLAW_DATA_DIR", tmpDir)
-	defer func() { _ = os.Unsetenv("UAPCLAW_DATA_DIR") }()
-	workspace.SetUserHome(workspace.UserHomeDir())
-
-	// 先创建
-	_, err := callHandler(sessionCreate(newTestChannel()), map[string]any{
-		"session_id": "dup-session",
-	}, "")
-	require.NoError(t, err)
-
-	// 重复创建应报 ALREADY_EXISTS
-	_, err = callHandler(sessionCreate(newTestChannel()), map[string]any{
-		"session_id": "dup-session",
-	}, "")
-	require.Error(t, err)
-	assert.Equal(t, WsErrAlreadyExists, errorCode(err))
-}
-
-func TestHandleSessionCreate_含全部字段(t *testing.T) {
-	tmpDir := t.TempDir()
-	_ = os.Setenv("UAPCLAW_DATA_DIR", tmpDir)
-	defer func() { _ = os.Unsetenv("UAPCLAW_DATA_DIR") }()
-	workspace.SetUserHome(workspace.UserHomeDir())
-
-	result, err := callHandler(sessionCreate(newTestChannel()), map[string]any{
-		"session_id": "full-session",
-		"channel_id": "web",
-		"user_id":    "user1",
-		"title":      "测试标题",
-		"mode":       "BUILD",
-	}, "")
-	require.NoError(t, err)
-	// session.create 响应不再包含 "ok"（对齐 Python: payload 中无 ok）
-	assert.NotContains(t, result, "ok")
 }
 
 func TestSortedKeys_空map(t *testing.T) {
