@@ -130,6 +130,21 @@ var (
 	StatusDeepagentUnloadExtensionError = NewStatusCode(
 		"DEEPAGENT_UNLOAD_EXTENSION_ERROR", 123028,
 		"deepagent unload extension error, reason: {error_msg}")
+	// StatusDeepagentSubagentNotFound 子代理实例未找到
+	// Python: codes.py:233 DEEPAGENT_SUBAGENT_NOT_FOUND
+	StatusDeepagentSubagentNotFound = NewStatusCode(
+		"DEEPAGENT_SUBAGENT_NOT_FOUND", 123029,
+		"subagent instance not found, reason: {error_msg}")
+	// StatusDeepagentSubagentCapacityInvalid 子代理容量无效
+	// Python: codes.py:234 DEEPAGENT_SUBAGENT_CAPACITY_INVALID
+	StatusDeepagentSubagentCapacityInvalid = NewStatusCode(
+		"DEEPAGENT_SUBAGENT_CAPACITY_INVALID", 123030,
+		"subagent capacity invalid, reason: {error_msg}")
+	// StatusDeepagentSubagentRuntimeError 子代理运行时错误
+	// Python: codes.py:235 DEEPAGENT_SUBAGENT_RUNTIME_ERROR
+	StatusDeepagentSubagentRuntimeError = NewStatusCode(
+		"DEEPAGENT_SUBAGENT_RUNTIME_ERROR", 123031,
+		"subagent runtime error, reason: {error_msg}")
 
 	// 多 Agent 130000–130999
 
