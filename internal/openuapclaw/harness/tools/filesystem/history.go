@@ -27,6 +27,10 @@ type OpHistoryEntry struct {
 	OldContent *string `json:"old_content"`
 	// NewContent 操作后的文件内容（nil 表示文件被删除）
 	NewContent *string `json:"new_content"`
+	// RewoundOut 是否被 conversation rewind 软删除（文件快照仍保留）
+	RewoundOut bool `json:"rewound_out,omitempty"`
+	// DiscardedOut 是否被 discard_turn_changes 软删除（文件快照仍保留）
+	DiscardedOut bool `json:"discarded_out,omitempty"`
 }
 
 // ──────────────────────────── 常量 ────────────────────────────

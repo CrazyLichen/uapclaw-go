@@ -3,6 +3,8 @@ package utils
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -14,12 +16,14 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	pathutil "github.com/uapclaw/uapclaw-go/internal/common/utils/path"
 	"github.com/uapclaw/uapclaw-go/internal/common/workspace"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/tools/filesystem"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -32,18 +36,34 @@ type DiffService struct {
 }
 
 // TurnDiff 单轮对话的 diff 信息。
-// Python: _compute_turn_diffs 返回值中的每个 turn dict
+// Python: _compute_turn_diffs / _apply_change_set_entry 的 turn dict
 type TurnDiff struct {
-	// TurnIndex 轮次序号（1-based）
+	// TurnIndex 轮次序号（1-based，与 history 中第 N 条 user 消息对齐）
 	TurnIndex int `json:"turnIndex"`
 	// UserPromptPreview 用户消息预览（前 30 字符）
 	UserPromptPreview string `json:"userPromptPreview"`
 	// Timestamp 轮次时间戳（ISO 8601）
 	Timestamp string `json:"timestamp"`
 	// StartTimestamp 轮次起始时间戳
-	StartTimestamp float64 `json:"start_timestamp"`
-	// EndTimestamp 轮次结束时间戳（下一个 user 消息的时间）
-	EndTimestamp float64 `json:"end_timestamp"`
+	StartTimestamp *float64 `json:"start_timestamp"`
+	// EndTimestamp 轮次结束时间戳（下一个 user 消息的时间，可为空）
+	EndTimestamp *float64 `json:"end_timestamp"`
+	// RequestID 用户请求 ID
+	RequestID string `json:"request_id"`
+	// UserMessageID 用户消息 ID
+	UserMessageID string `json:"user_message_id"`
+	// AssistantMessageID 助手消息 ID
+	AssistantMessageID string `json:"assistant_message_id"`
+	// ChangeSetID 变更集 ID（由 change_sets 回填）
+	ChangeSetID string `json:"change_set_id"`
+	// Status 变更集状态：completed 或 discarded
+	Status string `json:"status"`
+	// RepoRoot 变更集关联仓库根
+	RepoRoot *string `json:"repo_root"`
+	// Branch 变更集关联分支
+	Branch *string `json:"branch"`
+	// BaseHead 变更集基线 HEAD
+	BaseHead *string `json:"base_head"`
 	// Files 文件变更详情
 	Files map[string]*FileDiff `json:"files"`
 	// Stats 统计信息
@@ -51,6 +71,7 @@ type TurnDiff struct {
 }
 
 // FileDiff 单个文件的 diff 信息。
+// Python: turn.files 的 file entry dict
 type FileDiff struct {
 	// FilePath 文件路径
 	FilePath string `json:"filePath"`
@@ -58,12 +79,22 @@ type FileDiff struct {
 	Hunks []Hunk `json:"hunks"`
 	// IsNewFile 是否是新建文件
 	IsNewFile bool `json:"isNewFile"`
+	// IsDeletedFile 是否是删除文件
+	IsDeletedFile bool `json:"isDeletedFile"`
+	// IsBinary 是否是二进制文件
+	IsBinary bool `json:"isBinary"`
+	// IsLargeFile 是否超过大小阈值的大文件
+	IsLargeFile bool `json:"isLargeFile"`
+	// IsTruncated 是否被截断（始终 false）
+	IsTruncated bool `json:"isTruncated"`
+	// IsUntracked 是否未跟踪文件
+	IsUntracked bool `json:"isUntracked"`
 	// LinesAdded 新增行数
 	LinesAdded int `json:"linesAdded"`
 	// LinesRemoved 删除行数
 	LinesRemoved int `json:"linesRemoved"`
 	// LastEditTime 最后编辑时间
-	LastEditTime string `json:"lastEditTime"`
+	LastEditTime *string `json:"lastEditTime"`
 }
 
 // Hunk 一个 diff hunk。
@@ -98,7 +129,27 @@ type FileRestoreInfo struct {
 	Action string `json:"action"`
 }
 
-// historyRecord 会话历史记录
+// FileRedoInfo 文件重做信息。
+// Python: get_files_to_redo 返回的每文件字典
+type FileRedoInfo struct {
+	// Content 重新应用内容（nil 表示应删除文件）
+	Content *string `json:"content"`
+	// Action 操作类型："write" 或 "delete"
+	Action string `json:"action"`
+}
+
+// DiffHistoryExpiredError 历史 diff 索引仍存在但详情已无法重建。
+// Python: DiffHistoryExpiredError(RuntimeError)
+type DiffHistoryExpiredError struct {
+	// Message 错误说明
+	Message string
+}
+
+// Error 实现 error 接口。
+func (e *DiffHistoryExpiredError) Error() string { return e.Message }
+
+// historyRecord 会话历史记录。
+// Python: load_history_records 返回的记录字典（按 diff 所需字段解析）
 type historyRecord struct {
 	// Role 角色（user/assistant）
 	Role string `json:"role"`
@@ -106,6 +157,47 @@ type historyRecord struct {
 	Content string `json:"content"`
 	// Timestamp 时间戳
 	Timestamp float64 `json:"timestamp"`
+	// RequestID 请求 ID
+	RequestID string `json:"request_id,omitempty"`
+	// ID 消息 ID
+	ID string `json:"id,omitempty"`
+	// EventType 事件类型
+	EventType string `json:"event_type,omitempty"`
+	// Status 事件状态
+	Status string `json:"status,omitempty"`
+}
+
+// changeSetEntry change_sets.json 中的单条变更集索引。
+// Python: _new_change_set_entry 返回的 entry dict
+type changeSetEntry struct {
+	// ChangeSetID 变更集 ID
+	ChangeSetID string `json:"change_set_id"`
+	// TurnIndex 轮次序号
+	TurnIndex int `json:"turn_index"`
+	// RequestID 请求 ID
+	RequestID string `json:"request_id"`
+	// AssistantMessageID 助手消息 ID
+	AssistantMessageID string `json:"assistant_message_id"`
+	// UserMessageID 用户消息 ID
+	UserMessageID string `json:"user_message_id"`
+	// Timestamp 轮次时间戳
+	Timestamp string `json:"timestamp"`
+	// StartTimestamp 轮次起始时间戳
+	StartTimestamp *float64 `json:"start_timestamp"`
+	// EndTimestamp 轮次结束时间戳
+	EndTimestamp *float64 `json:"end_timestamp"`
+	// UserPromptPreview 用户消息预览
+	UserPromptPreview string `json:"user_prompt_preview"`
+	// Status 状态（completed/discarded）
+	Status string `json:"status"`
+	// RepoRoot 仓库根
+	RepoRoot *string `json:"repo_root"`
+	// Branch 分支
+	Branch *string `json:"branch"`
+	// BaseHead 基线 HEAD
+	BaseHead *string `json:"base_head"`
+	// Stats 统计信息
+	Stats TurnStats `json:"stats"`
 }
 
 // opEntry 操作历史条目
@@ -127,6 +219,15 @@ type opCode struct {
 	i2  int    // 旧文件结束索引（不含）
 	j1  int    // 新文件起始索引
 	j2  int    // 新文件结束索引（不含）
+}
+
+// fileEditInfo 单文件在时间范围内的编辑记录集合。
+// Python: _find_file_edits_by_time_range 返回的 {file_path, operations} 字典
+type fileEditInfo struct {
+	// FilePath 文件路径
+	FilePath string
+	// Operations 命中的操作记录列表
+	Operations []filesystem.OpHistoryEntry
 }
 
 // GitDiffEntry 工作区单个文件的 diff 条目。
@@ -216,6 +317,23 @@ const (
 	maxFilesForDetails = 500
 )
 
+const (
+	// rewoundKey file_ops 条目上的 conversation rewind 软删除标记
+	// Python: _REWOUND_KEY = "rewound_out"
+	rewoundKey = "rewound_out"
+	// discardedKey file_ops 条目上的 discard 软删除标记
+	// Python: _DISCARDED_KEY = "discarded_out"
+	discardedKey = "discarded_out"
+	// historyPriorityProjectRoot 项目目录 file_ops 优先级（Python: HISTORY_PRIORITY_PROJECT_ROOT）
+	historyPriorityProjectRoot = 0
+	// historyPrioritySharedWorkspace 公共 workspace file_ops 优先级（Python: HISTORY_PRIORITY_SHARED_WORKSPACE）
+	historyPrioritySharedWorkspace = 10
+	// historyPriorityExtraRoot 额外历史根 file_ops 优先级（Python: HISTORY_PRIORITY_EXTRA_ROOT）
+	historyPriorityExtraRoot = 20
+	// historyPriorityUnknown 未知来源 file_ops 优先级（Python: HISTORY_PRIORITY_UNKNOWN）
+	historyPriorityUnknown = 50
+)
+
 // ──────────────────────────── 全局变量 ────────────────────────────
 
 // diffServiceInstance DiffService 单例实例
@@ -223,6 +341,17 @@ var diffServiceInstance *DiffService
 
 // diffServiceOnce 单例初始化 Once
 var diffServiceOnce sync.Once
+
+// changeSetMu change_sets.json 写入锁，保证同一进程内多线程惰性回填不互相覆盖。
+// Python: _CHANGE_SET_LOCK = threading.Lock()
+var changeSetMu sync.Mutex
+
+// worktreeHistoryContainers 已知本地 worktree 容器目录（相对项目根）。
+// Python: WORKTREE_HISTORY_CONTAINERS
+var worktreeHistoryContainers = [][]string{
+	{".worktrees"},
+	{".jiuwen", "worktrees"},
+}
 
 // internalUntrackedDirs 不计入工作区 diff 的内部目录（Python: INTERNAL_UNTRACKED_DIRS）
 var internalUntrackedDirs = map[string]bool{".agent_history": true}
@@ -262,11 +391,17 @@ func GetDiffService() *DiffService {
 }
 
 // GetTurnDiffs 获取 session 的所有 turn diff（完整信息）。
-// Python: DiffService.get_turn_diffs(session_id, project_dir) (line 26-37)
+// Python: DiffService.get_turn_diffs(session_id, project_dir, repo_context, extra_history_roots)
 //
 // 返回值：turn diff 列表，按时间倒序排列（最近的优先）
-func (ds *DiffService) GetTurnDiffs(sessionID string, projectDir string) []TurnDiff {
-	turns := ds.computeTurnDiffs(sessionID, projectDir)
+func (ds *DiffService) GetTurnDiffs(
+	sessionID string,
+	projectDir string,
+	repoContext map[string]any,
+	extraHistoryRoots []string,
+) []TurnDiff {
+	turns := ds.computeTurnDiffs(sessionID, projectDir, extraHistoryRoots)
+	ds.enrichWithChangeSets(sessionID, turns, repoContext)
 	// Python: list(reversed(turns))
 	reversed := make([]TurnDiff, len(turns))
 	for i, t := range turns {
@@ -275,19 +410,153 @@ func (ds *DiffService) GetTurnDiffs(sessionID string, projectDir string) []TurnD
 	return reversed
 }
 
+// GetTurnDiffSummaries 获取 session 的历史 turn diff 摘要，包含已持久化快照。
+// Python: DiffService.get_turn_diff_summaries
+//
+// 与 GetTurnDiffs 不同，此方法会把当前 file_ops 已经无法重建、但仍存在于
+// change_sets/snapshot 中的历史轮次也返回出来（例如已撤销的 turn）。
+func (ds *DiffService) GetTurnDiffSummaries(
+	sessionID string,
+	projectDir string,
+	repoContext map[string]any,
+	extraHistoryRoots []string,
+) []TurnDiff {
+	turns := ds.computeTurnDiffs(sessionID, projectDir, extraHistoryRoots)
+	ds.enrichWithChangeSets(sessionID, turns, repoContext)
+	byTurn := make(map[int]TurnDiff)
+	for _, t := range turns {
+		byTurn[t.TurnIndex] = t
+	}
+	for _, entry := range ds.loadChangeSets(sessionID) {
+		if entry.TurnIndex <= 0 {
+			continue
+		}
+		if _, exists := byTurn[entry.TurnIndex]; exists {
+			continue
+		}
+		snapshot := ds.loadTurnSnapshot(sessionID, entry.ChangeSetID)
+		var turn TurnDiff
+		if snapshot == nil {
+			turn = *turnFromChangeSetEntry(&entry)
+		} else {
+			turn = *snapshot
+		}
+		byTurn[entry.TurnIndex] = turn
+	}
+	// Rewind retains snapshots, but their former turn indexes can now
+	// belong to different user messages. Do not expose those stale cards.
+	history := ds.readHistory(sessionID)
+	userRecords := make([]historyRecord, 0, len(history))
+	for _, record := range history {
+		if record.Role == "user" {
+			userRecords = append(userRecords, record)
+		}
+	}
+	currentTurns := make([]TurnDiff, 0, len(byTurn))
+	for index, turn := range byTurn {
+		var prevRecord *historyRecord
+		if index > 0 && index <= len(userRecords) {
+			rec := userRecords[index-1]
+			prevRecord = &rec
+		}
+		t := turn
+		if turnMatchesHistoryRecord(&t, prevRecord) {
+			currentTurns = append(currentTurns, t)
+		}
+	}
+	sort.SliceStable(currentTurns, func(i, j int) bool {
+		return currentTurns[i].TurnIndex > currentTurns[j].TurnIndex
+	})
+	return currentTurns
+}
+
+// GetTurnDiff 获取指定轮次的 turn diff。
+// Python: DiffService.get_turn_diff
+//
+// 优先按 changeSetID 查询；未提供时按 turnIndex 查询。两者均不提供时返回 nil。
+// 索引存在但快照损坏时返回 *DiffHistoryExpiredError。
+func (ds *DiffService) GetTurnDiff(
+	sessionID string,
+	turnIndex *int,
+	changeSetID string,
+	projectDir string,
+	repoContext map[string]any,
+	extraHistoryRoots []string,
+) (*TurnDiff, error) {
+	if changeSetID == "" && turnIndex == nil {
+		return nil, nil
+	}
+	if changeSetID != "" {
+		entries := ds.loadChangeSets(sessionID)
+		foundEntry := false
+		for _, entry := range entries {
+			if entry.ChangeSetID == changeSetID {
+				foundEntry = true
+				break
+			}
+		}
+		if !foundEntry {
+			if ds.loadTurnSnapshot(sessionID, changeSetID) != nil {
+				return nil, &DiffHistoryExpiredError{
+					Message: fmt.Sprintf("diff history expired for change_set_id=%s", changeSetID),
+				}
+			}
+			return nil, nil
+		}
+		snapshot := ds.loadTurnSnapshot(sessionID, changeSetID)
+		if snapshot != nil {
+			return snapshot, nil
+		}
+		turns := ds.GetTurnDiffs(sessionID, projectDir, repoContext, extraHistoryRoots)
+		for i := range turns {
+			if turns[i].ChangeSetID == changeSetID {
+				return &turns[i], nil
+			}
+		}
+		return nil, &DiffHistoryExpiredError{
+			Message: fmt.Sprintf("diff history expired for change_set_id=%s", changeSetID),
+		}
+	}
+	turns := ds.GetTurnDiffs(sessionID, projectDir, repoContext, extraHistoryRoots)
+	for i := range turns {
+		if turns[i].TurnIndex == *turnIndex {
+			return &turns[i], nil
+		}
+	}
+	if turnIndex != nil {
+		for _, entry := range ds.loadChangeSets(sessionID) {
+			if entry.TurnIndex == *turnIndex {
+				snapshot := ds.loadTurnSnapshot(sessionID, entry.ChangeSetID)
+				if snapshot != nil {
+					return snapshot, nil
+				}
+				return nil, &DiffHistoryExpiredError{
+					Message: fmt.Sprintf("diff history expired for turn_index=%d", *turnIndex),
+				}
+			}
+		}
+	}
+	return nil, nil
+}
+
 // GetFilesToRestore 返回需要恢复的文件及其目标内容。
-// Python: DiffService.get_files_to_restore(session_id, turn_index, project_dir) (line 405-464)
+// Python: DiffService.get_files_to_restore
 //
 // 对于在 turn_index 及之后所有 turn 中被修改的文件，
 // 找到它们在 turn_index 开始前的状态（old_content of the first edit at/after the target turn），
 // 以便恢复操作将文件写回。
-func (ds *DiffService) GetFilesToRestore(sessionID string, turnIndex int, projectDir string) map[string]*FileRestoreInfo {
+func (ds *DiffService) GetFilesToRestore(
+	sessionID string,
+	turnIndex int,
+	projectDir string,
+	extraHistoryRoots []string,
+) map[string]*FileRestoreInfo {
 	history := ds.readHistory(sessionID)
 	if len(history) == 0 {
 		return nil
 	}
 
-	// 1. 找到目标 turn 的起始时间
+	// 1. 找到目标 turn 的起始时间（第 N 条 user 消息的 timestamp）
 	var targetTimestamp float64
 	userCount := 0
 	for _, record := range history {
@@ -305,7 +574,9 @@ func (ds *DiffService) GetFilesToRestore(sessionID string, turnIndex int, projec
 	}
 
 	// 2. 读取 file_ops 日志
-	agentHistory := ds.readAgentHistory(sessionID, projectDir)
+	//    include_rewound=true: 之前的 conversation 回退只截断了对话、没有动
+	//    工作区，那些被软删除的快照仍是对应文件唯一的原始内容来源，必须纳入。
+	agentHistory := ds.readAgentHistory(sessionID, projectDir, extraHistoryRoots, true)
 
 	// 3. 对于每个文件，找到第一条 timestamp >= target_timestamp 的 entry
 	filesToRestore := make(map[string]*FileRestoreInfo)
@@ -333,8 +604,359 @@ func (ds *DiffService) GetFilesToRestore(sessionID string, turnIndex int, projec
 	return filesToRestore
 }
 
+// GetFilesToRedo 返回需要重新应用的文件及其新内容（与 GetFilesToRestore 对称）。
+// Python: DiffService.get_files_to_redo
+//
+// discard(soft) 后 file_ops 中 timestamp >= target 的条目被标记 discarded_out。
+// 本方法找出这些条目，返回它们的 new_content，供 redo 写回文件。
+func (ds *DiffService) GetFilesToRedo(
+	sessionID string,
+	turnIndex int,
+	projectDir string,
+	extraHistoryRoots []string,
+) map[string]*FileRedoInfo {
+	history := ds.readHistory(sessionID)
+	if len(history) == 0 {
+		return nil
+	}
+
+	// 1. 找到目标 turn 的起始时间
+	var targetTimestamp float64
+	userCount := 0
+	for _, record := range history {
+		if record.Role == "user" {
+			userCount++
+			if userCount == turnIndex {
+				targetTimestamp = record.Timestamp
+				break
+			}
+		}
+	}
+	if targetTimestamp == 0 {
+		return nil
+	}
+
+	// 2. 读取 file_ops 日志（include_rewound=true 才能看到 discarded_out 条目）
+	agentHistory := ds.readAgentHistory(sessionID, projectDir, extraHistoryRoots, true)
+
+	// 3. 对每个文件，遍历所有 timestamp >= target_timestamp 且被 discard 标记
+	//    的 entry，取最后一条的 new_content（同一 turn 内可能多次编辑）。
+	filesToRedo := make(map[string]*FileRedoInfo)
+	for filePath, entries := range agentHistory {
+		lastIndex := -1
+		for idx, entry := range entries {
+			if !entry.DiscardedOut {
+				continue // 只看被 discard 标记的条目（非 rewind 的 rewound_out）
+			}
+			editTime := isoToTimestamp(entry.Timestamp)
+			if editTime >= targetTimestamp {
+				lastIndex = idx // 持续覆盖，保留最后一条
+			}
+		}
+		if lastIndex < 0 {
+			continue
+		}
+		lastEntry := entries[lastIndex]
+		if lastEntry.NewContent != nil {
+			filesToRedo[filePath] = &FileRedoInfo{
+				Content: lastEntry.NewContent,
+				Action:  "write",
+			}
+		} else {
+			// new_content 为 nil：文件被 agent 删除，redo 时应删除
+			filesToRedo[filePath] = &FileRedoInfo{
+				Content: nil,
+				Action:  "delete",
+			}
+		}
+	}
+	return filesToRedo
+}
+
+// MarkTurnDiscarded 将指定 turn 的 change_set 状态标记为 discarded。
+// Python: DiffService.mark_turn_discarded
+//
+// target 为调用方已查到的该轮 turn diff 时直接复用；为 nil 时按 turnIndex 内部自查。
+// 返回变更集 ID；无可标记时返回空串（Python None）。
+func (ds *DiffService) MarkTurnDiscarded(
+	sessionID string,
+	turnIndex int,
+	projectDir string,
+	extraHistoryRoots []string,
+	target *TurnDiff,
+) string {
+	if turnIndex <= 0 {
+		return ""
+	}
+	if target == nil {
+		idx := turnIndex
+		var err error
+		target, err = ds.GetTurnDiff(sessionID, &idx, "", projectDir, nil, extraHistoryRoots)
+		if err != nil {
+			target = nil
+		}
+	}
+	if target == nil || target.ChangeSetID == "" {
+		return ""
+	}
+	changeSetID := target.ChangeSetID
+	changeSetMu.Lock()
+	entries := ds.loadChangeSets(sessionID)
+	changed := false
+	for i := range entries {
+		if entries[i].ChangeSetID == changeSetID {
+			entries[i].Status = "discarded"
+			changed = true
+			break
+		}
+	}
+	if changed {
+		ds.saveChangeSets(sessionID, entries)
+	}
+	changeSetMu.Unlock()
+
+	snapshot := ds.loadTurnSnapshot(sessionID, changeSetID)
+	if snapshot == nil {
+		snapshot = target
+	}
+	if snapshot != nil {
+		snapshot.Status = "discarded"
+		ds.saveTurnSnapshot(sessionID, snapshot)
+	}
+	return changeSetID
+}
+
+// UnmarkTurnDiscarded 将指定 turn 的 status 恢复为 completed（与 MarkTurnDiscarded 对称）。
+// Python: DiffService.unmark_turn_discarded
+func (ds *DiffService) UnmarkTurnDiscarded(
+	sessionID string,
+	turnIndex int,
+	projectDir string,
+	extraHistoryRoots []string,
+	target *TurnDiff,
+) string {
+	if turnIndex <= 0 {
+		return ""
+	}
+	if target == nil {
+		idx := turnIndex
+		var err error
+		target, err = ds.GetTurnDiff(sessionID, &idx, "", projectDir, nil, extraHistoryRoots)
+		if err != nil {
+			target = nil
+		}
+	}
+	if target == nil || target.ChangeSetID == "" {
+		return ""
+	}
+	changeSetID := target.ChangeSetID
+
+	// 1. 将 change_sets 的 status 显式设回 completed
+	changeSetMu.Lock()
+	entries := ds.loadChangeSets(sessionID)
+	changed := false
+	for i := range entries {
+		if entries[i].ChangeSetID == changeSetID {
+			entries[i].Status = "completed"
+			changed = true
+			break
+		}
+	}
+	if changed {
+		ds.saveChangeSets(sessionID, entries)
+	}
+	changeSetMu.Unlock()
+
+	// 2. 将 snapshot 的 status 显式设回 completed
+	snapshot := ds.loadTurnSnapshot(sessionID, changeSetID)
+	if snapshot == nil {
+		snapshot = target
+	}
+	if snapshot != nil {
+		snapshot.Status = "completed"
+		ds.saveTurnSnapshot(sessionID, snapshot)
+	}
+
+	// 3. 去掉 file_ops 中该轮条目的 discarded_out 标记
+	history := ds.readHistory(sessionID)
+	userCount := 0
+	var targetTimestamp *float64
+	for _, record := range history {
+		if record.Role == "user" {
+			userCount++
+			if userCount == turnIndex {
+				ts := record.Timestamp
+				targetTimestamp = &ts
+				break
+			}
+		}
+	}
+	if targetTimestamp != nil {
+		ds.RestoreRewoundEntriesByTimestamp(
+			sessionID, *targetTimestamp, projectDir, extraHistoryRoots, true,
+		)
+	}
+	return changeSetID
+}
+
+// TruncateFileOpsByTimestamp 截断 file_ops 日志，移除 timestamp >= cutoffTS 的条目。
+// Python: DiffService.truncate_file_ops_by_timestamp
+//
+// soft=false 时物理删除；soft=true 时打上软删除标记（discarded=true 打 discarded_out，
+// 否则打 rewound_out）保留 old_content 供还原层使用。
+func (ds *DiffService) TruncateFileOpsByTimestamp(
+	sessionID string,
+	cutoffTS float64,
+	projectDir string,
+	soft bool,
+	extraHistoryRoots []string,
+	discarded bool,
+) {
+	marker := rewoundKey
+	if discarded {
+		marker = discardedKey
+	}
+	fileOpsPaths := ds.collectSessionFileOpsPaths(sessionID, projectDir, extraHistoryRoots)
+	for _, fileOpsPath := range fileOpsPaths {
+		data, err := readJSONMapFile(fileOpsPath)
+		if err != nil {
+			logger.Warn(logComponent).Str("file_ops_path", fileOpsPath).Err(err).
+				Msg("truncate_file_ops: failed to process")
+			continue
+		}
+		if data == nil {
+			continue
+		}
+		truncated := false
+		newData := make(map[string]any)
+		for filePath, entriesRaw := range data {
+			entries, ok := entriesRaw.([]any)
+			if !ok {
+				continue
+			}
+			filtered := make([]any, 0, len(entries))
+			for _, eRaw := range entries {
+				e, ok := eRaw.(map[string]any)
+				if !ok {
+					filtered = append(filtered, eRaw)
+					continue
+				}
+				entryTS, ok := parseTimestampStrict(anyToString(e["timestamp"]))
+				if !ok {
+					filtered = append(filtered, e) // 无法解析的条目保留
+					continue
+				}
+				if entryTS < cutoffTS {
+					filtered = append(filtered, e)
+				} else if soft {
+					// 保留快照(old_content)，仅对显示层隐藏
+					if !truthyAny(e[marker]) {
+						e[marker] = true
+						truncated = true
+					}
+					filtered = append(filtered, e)
+				} else {
+					truncated = true
+				}
+			}
+			if len(filtered) != len(entries) {
+				truncated = true
+			}
+			if len(filtered) > 0 {
+				newData[filePath] = filtered
+			}
+		}
+		if truncated {
+			if writeErr := writeJSONIndentFile(fileOpsPath, newData); writeErr != nil {
+				logger.Warn(logComponent).Str("file_ops_path", fileOpsPath).Err(writeErr).
+					Msg("truncate_file_ops: failed to write file_ops")
+				continue
+			}
+			logger.Info(logComponent).
+				Str("file_ops_path", filepath.Base(fileOpsPath)).
+				Float64("cutoff_ts", cutoffTS).
+				Bool("soft", soft).
+				Str("marker", marker).
+				Msg("truncate_file_ops: cleaned file_ops")
+		}
+	}
+}
+
+// RestoreRewoundEntriesByTimestamp 去掉 file_ops 中 timestamp >= cutoffTS 的条目的软删除标记。
+// Python: DiffService.restore_rewound_entries_by_timestamp
+func (ds *DiffService) RestoreRewoundEntriesByTimestamp(
+	sessionID string,
+	cutoffTS float64,
+	projectDir string,
+	extraHistoryRoots []string,
+	discarded bool,
+) {
+	marker := rewoundKey
+	if discarded {
+		marker = discardedKey
+	}
+	fileOpsPaths := ds.collectSessionFileOpsPaths(sessionID, projectDir, extraHistoryRoots)
+	for _, fileOpsPath := range fileOpsPaths {
+		data, err := readJSONMapFile(fileOpsPath)
+		if err != nil {
+			logger.Warn(logComponent).Str("file_ops_path", fileOpsPath).Err(err).
+				Msg("restore_rewound_entries: failed to process")
+			continue
+		}
+		if data == nil {
+			continue
+		}
+		restored := false
+		newData := make(map[string]any)
+		for filePath, entriesRaw := range data {
+			entries, ok := entriesRaw.([]any)
+			if !ok {
+				continue
+			}
+			filtered := make([]any, 0, len(entries))
+			for _, eRaw := range entries {
+				e, ok := eRaw.(map[string]any)
+				if !ok {
+					filtered = append(filtered, eRaw)
+					continue
+				}
+				entryTS, ok := parseTimestampStrict(anyToString(e["timestamp"]))
+				if !ok {
+					filtered = append(filtered, e)
+					continue
+				}
+				if entryTS >= cutoffTS && truthyAny(e[marker]) {
+					delete(e, marker)
+					restored = true
+				}
+				filtered = append(filtered, e)
+			}
+			if len(filtered) > 0 {
+				newData[filePath] = filtered
+			}
+		}
+		if restored {
+			if writeErr := writeJSONIndentFile(fileOpsPath, newData); writeErr != nil {
+				logger.Warn(logComponent).Str("file_ops_path", fileOpsPath).Err(writeErr).
+					Msg("restore_rewound_entries: failed to write file_ops")
+				continue
+			}
+			logger.Info(logComponent).
+				Str("file_ops_path", filepath.Base(fileOpsPath)).
+				Float64("cutoff_ts", cutoffTS).
+				Str("marker", marker).
+				Msg("restore_rewound_entries: restored file_ops")
+		}
+	}
+}
+
 // GetProjectDirFromMetadata 从 session metadata.json 中读取项目目录。
-// Python: _get_project_dir_from_metadata (line 159-181)
+// Python: _get_project_dir_from_metadata
+//
+// 读取顺序（任一命中即返回）：
+//  1. channel_metadata.cwd
+//  2. delivery_context.route_metadata.cwd
+//  3. 顶层 project_dir（Web 等通道由 init_session_metadata 写入）
 func (ds *DiffService) GetProjectDirFromMetadata(sessionID string) string {
 	sessionsDir := workspace.AgentSessionsDir()
 	metadataFile := filepath.Join(sessionsDir, sessionID, "metadata.json")
@@ -346,28 +968,42 @@ func (ds *DiffService) GetProjectDirFromMetadata(sessionID string) string {
 
 	var metadata map[string]any
 	if err := json.Unmarshal(data, &metadata); err != nil {
+		logger.Debug(logComponent).Str("metadata_file", metadataFile).Err(err).
+			Msg("Failed to read metadata file")
 		return ""
 	}
 
-	// 从 channel_metadata.cwd 或 delivery_context.route_metadata.cwd 获取
+	// 1. channel_metadata.cwd
 	channelMeta, ok := metadata["channel_metadata"].(map[string]any)
 	if ok {
-		if cwd, ok := channelMeta["cwd"].(string); ok && cwd != "" {
+		if cwd, ok := channelMeta["cwd"].(string); ok && strings.TrimSpace(cwd) != "" {
 			return strings.TrimSpace(cwd)
 		}
 	}
 
+	// 2. delivery_context.route_metadata.cwd
 	deliveryCtx, ok := metadata["delivery_context"].(map[string]any)
 	if ok {
 		routeMeta, ok := deliveryCtx["route_metadata"].(map[string]any)
 		if ok {
-			if cwd, ok := routeMeta["cwd"].(string); ok && cwd != "" {
+			if cwd, ok := routeMeta["cwd"].(string); ok && strings.TrimSpace(cwd) != "" {
 				return strings.TrimSpace(cwd)
 			}
 		}
 	}
 
+	// 3. 顶层 project_dir（新 schema）
+	if topLevel, ok := metadata["project_dir"].(string); ok && strings.TrimSpace(topLevel) != "" {
+		return strings.TrimSpace(topLevel)
+	}
+
 	return ""
+}
+
+// ResolveProjectDir 解析 session 的项目目录（GetProjectDirFromMetadata 的公开入口）。
+// Python: DiffService.resolve_project_dir
+func (ds *DiffService) ResolveProjectDir(sessionID string) string {
+	return ds.GetProjectDirFromMetadata(sessionID)
 }
 
 // GetGitDiff 获取工作区相对于 HEAD 的 git diff，含未跟踪文件行数。
@@ -628,9 +1264,33 @@ func (ds *DiffService) GetGitDiff(
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
+// lineBreakAt 判断 s[i:] 是否以 Python str.splitlines 的行分隔符开头。
+// 返回分隔符字节长度（0 表示不是分隔符）；\r\n 合并计为一个分隔符。
+// Python: _LINE_BREAK_RE / _LINE_BREAK_CHARS
+func lineBreakAt(s string, i int) int {
+	if i >= len(s) {
+		return 0
+	}
+	switch s[i] {
+	case '\r':
+		if i+1 < len(s) && s[i+1] == '\n' {
+			return 2
+		}
+		return 1
+	case '\n', '\v', '\f', 0x1c, 0x1d, 0x1e:
+		return 1
+	}
+	r, size := utf8.DecodeRuneInString(s[i:])
+	switch r {
+	case '\u0085', '\u2028', '\u2029':
+		return size
+	}
+	return 0
+}
+
 // splitLines 对齐 Python str.splitlines()（不带 keepends）。
 // 按行分割，不保留行尾符，末尾空行不产生额外元素。
-// 正确处理 \r\n 和 \r 行尾符。
+// 行分隔符集合与 Python 一致（\r\n、\n、\r、\v、\f、\x1c-\x1e、\x85、\u2028、\u2029）。
 func splitLines(s string) []string {
 	if s == "" {
 		return nil
@@ -638,28 +1298,18 @@ func splitLines(s string) []string {
 	var lines []string
 	start := 0
 	for i := 0; i < len(s); {
-		c := s[i]
-		var lineEnd int
-		var nextStart int
-		switch c {
-		case '\r':
-			if i+1 < len(s) && s[i+1] == '\n' {
-				lineEnd = i // 不含 \r\n
-				nextStart = i + 2
-			} else {
-				lineEnd = i // 不含 \r
-				nextStart = i + 1
-			}
-		case '\n':
-			lineEnd = i // 不含 \n
-			nextStart = i + 1
-		default:
-			i++
+		breakLen := lineBreakAt(s, i)
+		if breakLen > 0 {
+			lines = append(lines, s[start:i])
+			i += breakLen
+			start = i
 			continue
 		}
-		lines = append(lines, s[start:lineEnd])
-		start = nextStart
-		i = nextStart
+		_, size := utf8.DecodeRuneInString(s[i:])
+		if size <= 0 {
+			size = 1
+		}
+		i += size
 	}
 	// 末尾无换行符时，剩余内容作为最后一行
 	if start < len(s) {
@@ -669,7 +1319,7 @@ func splitLines(s string) []string {
 }
 
 // splitLinesKeepEnds 对齐 Python str.splitlines(keepends=True)。
-// 按行分割，保留行尾符（\n、\r\n、\r），末尾空行不产生额外元素。
+// 按行分割，保留行尾符，末尾空行不产生额外元素。
 func splitLinesKeepEnds(s string) []string {
 	if s == "" {
 		return nil
@@ -677,28 +1327,18 @@ func splitLinesKeepEnds(s string) []string {
 	var lines []string
 	start := 0
 	for i := 0; i < len(s); {
-		c := s[i]
-		var lineEnd int
-		var nextStart int
-		switch c {
-		case '\r':
-			if i+1 < len(s) && s[i+1] == '\n' {
-				lineEnd = i + 2 // 含 \r\n
-				nextStart = i + 2
-			} else {
-				lineEnd = i + 1 // 含 \r
-				nextStart = i + 1
-			}
-		case '\n':
-			lineEnd = i + 1 // 含 \n
-			nextStart = i + 1
-		default:
-			i++
+		breakLen := lineBreakAt(s, i)
+		if breakLen > 0 {
+			lines = append(lines, s[start:i+breakLen])
+			i += breakLen
+			start = i
 			continue
 		}
-		lines = append(lines, s[start:lineEnd])
-		start = nextStart
-		i = nextStart
+		_, size := utf8.DecodeRuneInString(s[i:])
+		if size <= 0 {
+			size = 1
+		}
+		i += size
 	}
 	// 末尾无换行符时，剩余内容作为最后一行
 	if start < len(s) {
@@ -707,41 +1347,77 @@ func splitLinesKeepEnds(s string) []string {
 	return lines
 }
 
-// computeTurnDiffs 计算 turn-based diffs。
-// Python: _compute_turn_diffs (line 39-125)
-func (ds *DiffService) computeTurnDiffs(sessionID string, projectDir string) []TurnDiff {
-	history := ds.readHistory(sessionID)
-	agentHistory := ds.readAgentHistory(sessionID, projectDir)
+// countTextLines 返回 Python str.splitlines() 的行数（不分配行列表）。
+// Python: DiffService._count_text_lines
+func countTextLines(content string) int {
+	if content == "" {
+		return 0
+	}
+	count := 0
+	for i := 0; i < len(content); {
+		breakLen := lineBreakAt(content, i)
+		if breakLen > 0 {
+			count++
+			i += breakLen
+			continue
+		}
+		_, size := utf8.DecodeRuneInString(content[i:])
+		if size <= 0 {
+			size = 1
+		}
+		i += size
+	}
+	lastRune, _ := utf8.DecodeLastRuneInString(content)
+	switch lastRune {
+	case '\n', '\r', '\v', '\f', 0x1c, 0x1d, 0x1e, '\u0085', '\u2028', '\u2029':
+		return count
+	}
+	return count + 1
+}
 
+// computeTurnDiffs 计算 turn-based diffs。
+// Python: _compute_turn_diffs
+func (ds *DiffService) computeTurnDiffs(
+	sessionID string,
+	projectDir string,
+	extraHistoryRoots []string,
+) []TurnDiff {
+	history := ds.readHistory(sessionID)
 	if len(history) == 0 {
 		return nil
 	}
 
-	var turns []TurnDiff
+	agentHistory := ds.readAgentHistory(sessionID, projectDir, extraHistoryRoots, false)
+
+	turns := make([]TurnDiff, 0)
+	userCount := 0
 
 	for i, record := range history {
 		if record.Role == "user" {
+			userCount++
 			turnStart := record.Timestamp
+			// Use next user message timestamp as turn end boundary.
 			turnEnd := ds.findNextUserTime(history, i)
-
 			turn := TurnDiff{
-				TurnIndex:         len(turns) + 1,
-				UserPromptPreview: truncate(record.Content, 30),
-				Timestamp:         timestampToISO(record.Timestamp),
-				StartTimestamp:    turnStart,
-				EndTimestamp:      turnEnd,
-				Files:             make(map[string]*FileDiff),
-				Stats:             TurnStats{},
+				TurnIndex:          userCount,
+				UserPromptPreview:  truncate(record.Content, 30),
+				Timestamp:          timestampToISO(record.Timestamp),
+				StartTimestamp:     &turnStart,
+				EndTimestamp:       turnEnd,
+				RequestID:          record.RequestID,
+				UserMessageID:      record.ID,
+				AssistantMessageID: ds.findAssistantMessageID(history, i),
+				Files:              make(map[string]*FileDiff),
+				Stats:              TurnStats{},
 			}
 			turns = append(turns, turn)
 		}
 	}
 
-	// 为每个 turn 匹配文件编辑
 	for i := range turns {
 		fileEdits := ds.findFileEditsByTimeRange(
 			agentHistory,
-			turns[i].StartTimestamp,
+			*turns[i].StartTimestamp,
 			turns[i].EndTimestamp,
 		)
 
@@ -749,27 +1425,46 @@ func (ds *DiffService) computeTurnDiffs(sessionID string, projectDir string) []T
 			if turns[i].Files[filePath] == nil {
 				turns[i].Files[filePath] = &FileDiff{
 					FilePath: filePath,
+					Hunks:    []Hunk{},
 				}
 			}
 
-			for _, op := range editInfo {
-				hunks := computeHunks(op.OldContent, op.NewContent)
-				turns[i].Files[filePath].Hunks = append(turns[i].Files[filePath].Hunks, hunks...)
-				turns[i].Files[filePath].LastEditTime = op.Timestamp
+			fileEntry := turns[i].Files[filePath]
+			// 累积本文件本轮全部 hunk 并按字节统一判定大文件（与工作区
+			// diff 的 splitLargeFileDiffs 口径一致）。
+			fileHunks := []Hunk{}
+			fileDiffBytes := 0
+			for _, op := range editInfo.Operations {
+				remainingBytes := maxDiffSizeBytes - fileDiffBytes
+				if remainingBytes < 0 {
+					remainingBytes = 0
+				}
+				opHunks, opAdded, opRemoved, opBytes, opLarge := computeHunks(
+					op.OldContent, op.NewContent, &remainingBytes,
+				)
+				ts := op.Timestamp
+				fileEntry.LastEditTime = &ts
 
 				if op.Action == "write" && op.OldContent == nil {
-					turns[i].Files[filePath].IsNewFile = true
+					fileEntry.IsNewFile = true
+				}
+				if op.NewContent == nil && op.OldContent != nil {
+					fileEntry.IsDeletedFile = true
 				}
 
-				for _, hunk := range hunks {
-					for _, line := range hunk.Lines {
-						if strings.HasPrefix(line, "+") && !strings.HasPrefix(line, "+++") {
-							turns[i].Files[filePath].LinesAdded++
-						} else if strings.HasPrefix(line, "-") && !strings.HasPrefix(line, "---") {
-							turns[i].Files[filePath].LinesRemoved++
-						}
-					}
+				fileEntry.LinesAdded += opAdded
+				fileEntry.LinesRemoved += opRemoved
+				fileDiffBytes += opBytes
+				if !opLarge && fileDiffBytes <= maxDiffSizeBytes {
+					fileHunks = append(fileHunks, opHunks...)
 				}
+			}
+
+			if fileDiffBytes > maxDiffSizeBytes {
+				fileEntry.IsLargeFile = true
+				fileEntry.Hunks = []Hunk{}
+			} else {
+				fileEntry.Hunks = fileHunks
 			}
 		}
 
@@ -778,8 +1473,8 @@ func (ds *DiffService) computeTurnDiffs(sessionID string, projectDir string) []T
 		turns[i].Stats.LinesRemoved = sumLinesRemoved(turns[i].Files)
 	}
 
-	// 只保留有文件变更的 turn
-	var turnsWithFiles []TurnDiff
+	// 只保留有文件变更的 turn；保留原 turnIndex（与 history 用户消息序号对齐）
+	turnsWithFiles := make([]TurnDiff, 0, len(turns))
 	for _, t := range turns {
 		if len(t.Files) > 0 {
 			turnsWithFiles = append(turnsWithFiles, t)
@@ -789,89 +1484,194 @@ func (ds *DiffService) computeTurnDiffs(sessionID string, projectDir string) []T
 }
 
 // findNextUserTime 查找下一次 user 消息的时间戳。
-// Python: _find_next_user_time (line 138-145)
-// 返回 0 表示"无下一个用户消息"（对齐 Python 返回 None，Go 用 0 表示语义等价，下游以 endTime == 0 判断）
-func (ds *DiffService) findNextUserTime(history []historyRecord, userIndex int) float64 {
+// Python: _find_next_user_time
+func (ds *DiffService) findNextUserTime(history []historyRecord, userIndex int) *float64 {
 	for j := userIndex + 1; j < len(history); j++ {
 		if history[j].Role == "user" {
-			return history[j].Timestamp
+			ts := history[j].Timestamp
+			return &ts
 		}
 	}
-	return 0
+	return nil
+}
+
+// findAssistantMessageID 查找当前 user turn 后第一条 assistant 消息 ID。
+// Python: _find_assistant_message_id
+func (ds *DiffService) findAssistantMessageID(history []historyRecord, userIndex int) string {
+	requestID := history[userIndex].RequestID
+	for j := userIndex + 1; j < len(history); j++ {
+		record := history[j]
+		if record.Role == "user" {
+			break
+		}
+		if record.Role != "assistant" {
+			continue
+		}
+		if requestID != "" {
+			assistantRequestID := record.RequestID
+			if assistantRequestID != "" && assistantRequestID != requestID {
+				continue
+			}
+		}
+		return record.ID
+	}
+	return ""
 }
 
 // readHistory 读取 session history。
-// Python: _read_history (line 148-156)
+// Python: _read_history -> load_history_records
 func (ds *DiffService) readHistory(sessionID string) []historyRecord {
-	sessionsDir := workspace.AgentSessionsDir()
-	historyFile := filepath.Join(sessionsDir, sessionID, "history.json")
-
-	data, err := os.ReadFile(historyFile)
+	records, err := session.ReadHistoryRecordsFor(sessionID, "")
 	if err != nil {
 		return nil
 	}
-
-	var records []historyRecord
-	if err := json.Unmarshal(data, &records); err != nil {
-		return nil
+	result := make([]historyRecord, 0, len(records))
+	for _, item := range records {
+		if item == nil {
+			continue
+		}
+		role, _ := item["role"].(string)
+		content, _ := item["content"].(string)
+		timestamp := anyToFloat(item["timestamp"])
+		requestID, _ := item["request_id"].(string)
+		id, _ := item["id"].(string)
+		eventType, _ := item["event_type"].(string)
+		status, _ := item["status"].(string)
+		result = append(result, historyRecord{
+			Role:      role,
+			Content:   content,
+			Timestamp: timestamp,
+			RequestID: requestID,
+			ID:        id,
+			EventType: eventType,
+			Status:    status,
+		})
 	}
-	return records
+	return result
 }
 
-// readAgentHistory 读取 .agent_history 目录下多个文件并合并。
-// Python: _read_agent_history (line 195-281)
-func (ds *DiffService) readAgentHistory(sessionID string, projectDir string) map[string][]filesystem.OpHistoryEntry {
+// isTurnEnd 判断一条记录是否是 turn 的结束。
+// Python: _is_turn_end
+func isTurnEnd(record historyRecord) bool {
+	if record.EventType == "chat.final" {
+		return true
+	}
+	return record.EventType == "chat.evolution_status" && record.Status == "end"
+}
+
+// readAgentHistory 读取 .agent_history（同时读取全局与 session-specific 文件并合并）。
+// Python: _read_agent_history
+//
+// includeRewound 为 false 时过滤带 rewound_out/discarded_out 标记的软删除条目；
+// 显示层（turn diff）传 false，还原层（get_files_to_restore/redo）传 true。
+func (ds *DiffService) readAgentHistory(
+	sessionID string,
+	projectDir string,
+	extraHistoryRoots []string,
+	includeRewound bool,
+) map[string][]filesystem.OpHistoryEntry {
 	result := make(map[string][]filesystem.OpHistoryEntry)
+	filePriorities := make(map[string]int)
+	resultEntryPriorities := make(map[string][]int)
+	resultPathByComparableKey := make(map[string]string)
 
-	// 收集所有 history 文件路径
 	var paths []string
+	addHistoryFile := func(path string, priority int) {
+		paths = append(paths, path)
+		key := pathKeyForHistory(path)
+		if _, exists := filePriorities[key]; !exists {
+			filePriorities[key] = priority
+		}
+	}
 
-	// 1. 从 Agent Workspace 和 User Workspace 读取
-	agentHistDir := filepath.Join(workspace.AgentWorkspaceDir(), ".agent_history")
-	userHistDir := filepath.Join(workspace.WorkspaceDir(), ".agent_history")
-
-	paths = append(paths,
-		filepath.Join(agentHistDir, fmt.Sprintf("file_ops_%s.json", ds.agentID)),
-		filepath.Join(userHistDir, fmt.Sprintf("file_ops_%s.json", ds.agentID)),
+	// 1. 从 Agent Workspace 和 User Workspace 读取（公共位置）
+	addHistoryFile(
+		filepath.Join(workspace.AgentWorkspaceDir(), ".agent_history", fmt.Sprintf("file_ops_%s.json", ds.agentID)),
+		historyPrioritySharedWorkspace,
+	)
+	addHistoryFile(
+		filepath.Join(workspace.WorkspaceDir(), ".agent_history", fmt.Sprintf("file_ops_%s.json", ds.agentID)),
+		historyPrioritySharedWorkspace,
 	)
 
 	// 2. session-specific file_ops 文件
-	for _, baseDir := range []string{workspace.AgentWorkspaceDir(), workspace.WorkspaceDir()} {
-		histDir := filepath.Join(baseDir, ".agent_history")
-		entries, err := os.ReadDir(histDir)
-		if err != nil {
-			continue
-		}
-		for _, entry := range entries {
-			if ds.isValidFileOpsFile(entry.Name(), sessionID, true) {
-				paths = append(paths, filepath.Join(histDir, entry.Name()))
+	if sessionID != "" {
+		for _, baseDir := range []string{workspace.AgentWorkspaceDir(), workspace.WorkspaceDir()} {
+			histDir := filepath.Join(baseDir, ".agent_history")
+			if info, err := os.Stat(histDir); err != nil || !info.IsDir() {
+				continue
+			}
+			entries, err := os.ReadDir(histDir)
+			if err != nil {
+				continue
+			}
+			for _, entry := range entries {
+				if ds.isValidFileOpsFile(entry.Name(), sessionID, true) {
+					addHistoryFile(filepath.Join(histDir, entry.Name()), historyPrioritySharedWorkspace)
+				}
 			}
 		}
 	}
 
-	// 3. 从项目目录读取
+	// 3. 从项目目录读取（实际写入位置）
 	if projectDir == "" && sessionID != "" {
 		projectDir = ds.GetProjectDirFromMetadata(sessionID)
 	}
 	if projectDir != "" {
 		projectHistDir := filepath.Join(projectDir, ".agent_history")
-		entries, err := os.ReadDir(projectHistDir)
-		if err == nil {
-			for _, entry := range entries {
-				if ds.isValidFileOpsFile(entry.Name(), sessionID, false) {
-					paths = append(paths, filepath.Join(projectHistDir, entry.Name()))
+		if info, err := os.Stat(projectHistDir); err == nil && info.IsDir() {
+			entries, err := os.ReadDir(projectHistDir)
+			if err == nil {
+				for _, entry := range entries {
+					if ds.isValidFileOpsFile(entry.Name(), sessionID, false) {
+						addHistoryFile(filepath.Join(projectHistDir, entry.Name()), historyPriorityProjectRoot)
+					}
 				}
 			}
-			// 全局 file_ops 文件
 			globalFile := filepath.Join(projectHistDir, fmt.Sprintf("file_ops_%s.json", ds.agentID))
 			if _, err := os.Stat(globalFile); err == nil {
-				paths = append(paths, globalFile)
+				addHistoryFile(globalFile, historyPriorityProjectRoot)
 			}
 		}
 	}
 
+	// 额外历史根目录（含 worktree 容器与子 workspace）
+	extraRoots := historyRootsWithWorktreeContainers(projectDir, extraHistoryRoots)
+	for _, projectHistDir := range agentHistoryDirsForRoots(extraRoots, true) {
+		if info, err := os.Stat(projectHistDir); err != nil || !info.IsDir() {
+			continue
+		}
+		entries, err := os.ReadDir(projectHistDir)
+		if err == nil {
+			for _, entry := range entries {
+				if ds.isValidFileOpsFile(entry.Name(), sessionID, false) {
+					addHistoryFile(filepath.Join(projectHistDir, entry.Name()), historyPriorityExtraRoot)
+				}
+			}
+		}
+		globalFile := filepath.Join(projectHistDir, fmt.Sprintf("file_ops_%s.json", ds.agentID))
+		if _, err := os.Stat(globalFile); err == nil {
+			addHistoryFile(globalFile, historyPriorityExtraRoot)
+		}
+	}
+
+	worktreeRootCache := make(map[string]*string)
+	worktreeRootCached := make(map[string]bool)
+	mappedFilePathForHistory := func(filePath string, historyFile string) string {
+		sourceRoot := filepath.Dir(filepath.Dir(historyFile))
+		sourceKey := resolvePath(sourceRoot)
+		if !worktreeRootCached[sourceKey] {
+			worktreeRootCache[sourceKey] = getGitCommonWorktreeRoot(sourceRoot)
+			worktreeRootCached[sourceKey] = true
+		}
+		return mapWorktreeFilePath(filePath, sourceRoot, worktreeRootCache[sourceKey])
+	}
+
 	// 合并所有文件
 	for _, historyFile := range paths {
+		if _, err := os.Stat(historyFile); err != nil {
+			continue
+		}
 		data, err := os.ReadFile(historyFile)
 		if err != nil {
 			continue
@@ -886,38 +1686,62 @@ func (ds *DiffService) readAgentHistory(sessionID string, projectDir string) map
 			continue
 		}
 
+		historyPriority, exists := filePriorities[pathKeyForHistory(historyFile)]
+		if !exists {
+			historyPriority = historyPriorityUnknown
+		}
+
 		for filePath, entriesRaw := range fileData {
-			normalizedPath := normalizePath(filePath)
+			mappedFilePath := mappedFilePathForHistory(filePath, historyFile)
+			normalizedPath := normalizePath(mappedFilePath)
+			comparableKey := strings.ToLower(normalizedPath)
+			if existingPath, ok := resultPathByComparableKey[comparableKey]; ok {
+				normalizedPath = existingPath
+			} else {
+				resultPathByComparableKey[comparableKey] = normalizedPath
+			}
+			if _, ok := result[normalizedPath]; !ok {
+				result[normalizedPath] = []filesystem.OpHistoryEntry{}
+				resultEntryPriorities[normalizedPath] = []int{}
+			}
+
 			entriesList, ok := entriesRaw.([]any)
 			if !ok {
 				continue
 			}
-
 			for _, entryRaw := range entriesList {
 				entryMap, ok := entryRaw.(map[string]any)
 				if !ok {
 					continue
 				}
-
 				entry := parseOpEntry(entryMap)
 				if entry == nil {
 					continue
 				}
-
-				// 去重：检查时间戳相近（±2秒）的相同操作
-				if !isDuplicateEntry(result[normalizedPath], entry) {
-					result[normalizedPath] = append(result[normalizedPath], *entry)
+				// 软删除的快照默认对显示层不可见
+				if !includeRewound && (entry.RewoundOut || entry.DiscardedOut) {
+					continue
 				}
+				duplicateIndex := -1
+				for idx, existing := range result[normalizedPath] {
+					if opEntriesDuplicate(existing, *entry) {
+						duplicateIndex = idx
+						break
+					}
+				}
+				if duplicateIndex >= 0 {
+					priorities := resultEntryPriorities[normalizedPath]
+					if duplicateIndex < len(priorities) && historyPriority < priorities[duplicateIndex] {
+						result[normalizedPath][duplicateIndex] = *entry
+						priorities[duplicateIndex] = historyPriority
+						resultEntryPriorities[normalizedPath] = priorities
+					}
+					continue
+				}
+				result[normalizedPath] = append(result[normalizedPath], *entry)
+				resultEntryPriorities[normalizedPath] = append(resultEntryPriorities[normalizedPath], historyPriority)
 			}
 		}
-	}
-
-	// 对每个文件的 entries 按时间排序
-	for filePath, entries := range result {
-		sort.Slice(entries, func(i, j int) bool {
-			return isoToTimestamp(entries[i].Timestamp) < isoToTimestamp(entries[j].Timestamp)
-		})
-		result[filePath] = entries
 	}
 
 	return result
@@ -925,19 +1749,35 @@ func (ds *DiffService) readAgentHistory(sessionID string, projectDir string) map
 
 // findFileEditsByTimeRange 根据时间范围查找文件编辑记录。
 // Python: _find_file_edits_by_time_range (line 283-313)
+//
+// 时间区间：[startTime, endTime) 左闭右开；endTime 为 nil 表示不限上界。
 func (ds *DiffService) findFileEditsByTimeRange(
 	agentHistory map[string][]filesystem.OpHistoryEntry,
-	startTime, endTime float64,
-) map[string][]filesystem.OpHistoryEntry {
-	fileEdits := make(map[string][]filesystem.OpHistoryEntry)
+	startTime float64,
+	endTime *float64,
+) map[string]*fileEditInfo {
+	fileEdits := make(map[string]*fileEditInfo)
 
 	for filePath, entries := range agentHistory {
 		for _, entry := range entries {
 			editTime := isoToTimestamp(entry.Timestamp)
 
 			if editTime >= startTime {
-				if endTime == 0 || editTime < endTime {
-					fileEdits[filePath] = append(fileEdits[filePath], entry)
+				if endTime == nil || editTime < *endTime {
+					info, ok := fileEdits[filePath]
+					if !ok {
+						info = &fileEditInfo{
+							FilePath:   filePath,
+							Operations: []filesystem.OpHistoryEntry{},
+						}
+						fileEdits[filePath] = info
+					}
+					info.Operations = append(info.Operations, filesystem.OpHistoryEntry{
+						Action:     entry.Action,
+						Timestamp:  entry.Timestamp,
+						OldContent: entry.OldContent,
+						NewContent: entry.NewContent,
+					})
 				}
 			}
 		}
@@ -947,137 +1787,1027 @@ func (ds *DiffService) findFileEditsByTimeRange(
 }
 
 // isValidFileOpsFile 检查文件名是否是有效的 file_ops 文件。
-// Python: _is_valid_file_ops_file (line 183-193)
+// Python: _is_valid_file_ops_file
+//
+// 文件名约定 file_ops_{agent_id}_{session_id}.json；session_id 对应父会话时
+// 也接受子 agent 会话（后缀 _sub_{type}_{suffix}）的 file_ops 文件。
 func (ds *DiffService) isValidFileOpsFile(name string, sessionID string, requireSession bool) bool {
-	prefix := fmt.Sprintf("file_ops_%s_", ds.agentID)
-	if !strings.HasPrefix(name, prefix) {
+	if !strings.HasPrefix(name, "file_ops_") {
 		return false
 	}
 	if !strings.HasSuffix(name, ".json") {
 		return false
 	}
-	if requireSession {
-		return sessionID != "" && strings.Contains(name, sessionID)
+	if sessionID == "" {
+		return !requireSession
 	}
-	return sessionID == "" || strings.Contains(name, sessionID)
+	if strings.HasSuffix(name, "_"+sessionID+".json") {
+		return true
+	}
+	subMarker := "_" + sessionID + "_sub_"
+	idx := strings.Index(name[len("file_ops_"):], subMarker)
+	if idx < 0 {
+		return false
+	}
+	markerPos := len("file_ops_") + idx
+	agentID := name[len("file_ops_"):markerPos]
+	return agentID != "" && !strings.Contains(agentID, "_")
 }
 
-// computeHunks 计算结构化 diff hunks（line-level）。
-// Python: _compute_hunks (line 327-392)
-// 使用简易行级 diff 算法（对齐 Python difflib.SequenceMatcher 的 line-level 输出）
-func computeHunks(oldContent, newContent *string) []Hunk {
+// ──────────────────────────── change_sets 持久化 ────────────────────────────
+
+// changeSetPath change_sets.json 路径。
+// Python: _change_sets_path
+func changeSetPath(sessionID string) string {
+	return filepath.Join(workspace.AgentSessionsDir(), sessionID, "change_sets.json")
+}
+
+// changeSetSnapshotDir change_set 快照目录。
+// Python: _change_set_snapshots_dir
+func changeSetSnapshotDir(sessionID string) string {
+	return filepath.Join(workspace.AgentSessionsDir(), sessionID, "change_sets")
+}
+
+// sanitizeChangeSetID 过滤 change_set_id 中不允许出现在文件名里的字符。
+// Python: _change_set_snapshot_path 的 safe_id（isalnum 或 -/_ 保留，其余替换为 _）
+func sanitizeChangeSetID(changeSetID string) string {
+	var sb strings.Builder
+	for _, ch := range changeSetID {
+		if unicode.IsLetter(ch) || unicode.IsDigit(ch) || ch == '-' || ch == '_' {
+			sb.WriteRune(ch)
+		} else {
+			sb.WriteRune('_')
+		}
+	}
+	return sb.String()
+}
+
+// changeSetSnapshotPath turn 快照路径。
+// Python: _change_set_snapshot_path
+func changeSetSnapshotPath(sessionID, changeSetID string) string {
+	return filepath.Join(changeSetSnapshotDir(sessionID), sanitizeChangeSetID(changeSetID)+".json")
+}
+
+// loadChangeSets 读取 change_sets.json。
+// Python: _load_change_sets
+func (ds *DiffService) loadChangeSets(sessionID string) []changeSetEntry {
+	path := changeSetPath(sessionID)
+	if _, err := os.Stat(path); err != nil {
+		return nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			logger.Warn(logComponent).Str("path", path).Err(err).
+				Msg("Failed to read change_sets.json")
+		}
+		return nil
+	}
+	var raw any
+	if err := json.Unmarshal(data, &raw); err != nil {
+		logger.Warn(logComponent).Str("path", path).Err(err).
+			Msg("Failed to read change_sets.json")
+		return nil
+	}
+	list, ok := raw.([]any)
+	if !ok {
+		return nil
+	}
+	entries := make([]changeSetEntry, 0, len(list))
+	for _, item := range list {
+		m, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		entries = append(entries, changeSetEntryFromMap(m))
+	}
+	return entries
+}
+
+// changeSetEntryFromMap 将 change_sets.json 中的 dict 转为 changeSetEntry。
+func changeSetEntryFromMap(m map[string]any) changeSetEntry {
+	entry := changeSetEntry{
+		ChangeSetID:        anyToString(m["change_set_id"]),
+		TurnIndex:          int(anyToFloat(m["turn_index"])),
+		RequestID:          anyToString(m["request_id"]),
+		AssistantMessageID: anyToString(m["assistant_message_id"]),
+		UserMessageID:      anyToString(m["user_message_id"]),
+		Timestamp:          anyToString(m["timestamp"]),
+		StartTimestamp:     floatPtrFromAny(m["start_timestamp"]),
+		EndTimestamp:       floatPtrFromAny(m["end_timestamp"]),
+		UserPromptPreview:  anyToString(m["user_prompt_preview"]),
+		Status:             anyToString(m["status"]),
+		RepoRoot:           stringPtrFromAny(m["repo_root"]),
+		Branch:             stringPtrFromAny(m["branch"]),
+		BaseHead:           stringPtrFromAny(m["base_head"]),
+		Stats:              turnStatsFromAny(m["stats"]),
+	}
+	return entry
+}
+
+// floatPtrFromAny 从 JSON 数值提取 *float64（非数值/缺失返回 nil）。
+func floatPtrFromAny(v any) *float64 {
+	if v == nil {
+		return nil
+	}
+	f, ok := anyToFloatOK(v)
+	if !ok {
+		return nil
+	}
+	return &f
+}
+
+// stringPtrFromAny 从 JSON 字符串提取 *string（非字符串/空串返回 nil）。
+func stringPtrFromAny(v any) *string {
+	s, ok := v.(string)
+	if !ok || s == "" {
+		return nil
+	}
+	return &s
+}
+
+// turnStatsFromAny 将 JSON dict 转为 TurnStats（非 dict 返回零值统计）。
+func turnStatsFromAny(v any) TurnStats {
+	m, ok := v.(map[string]any)
+	if !ok {
+		return TurnStats{}
+	}
+	return TurnStats{
+		FilesChanged: int(anyToFloat(m["filesChanged"])),
+		LinesAdded:   int(anyToFloat(m["linesAdded"])),
+		LinesRemoved: int(anyToFloat(m["linesRemoved"])),
+	}
+}
+
+// saveChangeSets 原子写入 change_sets.json。
+// Python: _save_change_sets
+func (ds *DiffService) saveChangeSets(sessionID string, changeSets []changeSetEntry) {
+	path := changeSetPath(sessionID)
+	if changeSets == nil {
+		changeSets = []changeSetEntry{}
+	}
+	if err := writeJSONFileAtomic(path, changeSets); err != nil {
+		logger.Warn(logComponent).Str("path", path).Err(err).
+			Msg("Failed to write change_sets.json")
+	}
+}
+
+// loadTurnSnapshot 读取并规范化 turn 快照。
+// Python: _load_turn_snapshot
+func (ds *DiffService) loadTurnSnapshot(sessionID, changeSetID string) *TurnDiff {
+	if changeSetID == "" {
+		return nil
+	}
+	path := changeSetSnapshotPath(sessionID, changeSetID)
+	if _, err := os.Stat(path); err != nil {
+		return nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			logger.Warn(logComponent).Str("path", path).Err(err).
+				Msg("Failed to read change_set snapshot")
+		}
+		return nil
+	}
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return nil
+	}
+	var turn TurnDiff
+	if err := json.Unmarshal(trimmed, &turn); err != nil {
+		logger.Warn(logComponent).Str("path", path).Err(err).
+			Msg("Failed to read change_set snapshot")
+		return nil
+	}
+	normalizeSnapshotDiffSizes(&turn)
+	return &turn
+}
+
+// normalizeSnapshotDiffSizes 对已持久化快照施加单文件预览上限。
+// Python: _normalize_snapshot_diff_sizes
+func normalizeSnapshotDiffSizes(turn *TurnDiff) {
+	if turn == nil || turn.Files == nil {
+		return
+	}
+	for _, entry := range turn.Files {
+		if entry == nil || entry.IsLargeFile {
+			continue
+		}
+		diffBytes := 0
+		isLarge := false
+		for _, hunk := range entry.Hunks {
+			for _, line := range hunk.Lines {
+				diffBytes += len(line)
+				if diffBytes > maxDiffSizeBytes {
+					isLarge = true
+					break
+				}
+			}
+			if isLarge {
+				break
+			}
+		}
+		if isLarge {
+			entry.IsLargeFile = true
+			entry.Hunks = []Hunk{}
+		}
+	}
+}
+
+// saveTurnSnapshot 原子写入 turn 快照。
+// Python: _save_turn_snapshot
+func (ds *DiffService) saveTurnSnapshot(sessionID string, turn *TurnDiff) {
+	if turn == nil {
+		return
+	}
+	changeSetID := turn.ChangeSetID
+	if changeSetID == "" {
+		return
+	}
+	path := changeSetSnapshotPath(sessionID, changeSetID)
+	if err := writeJSONFileAtomic(path, turn); err != nil {
+		logger.Warn(logComponent).Str("path", path).Err(err).
+			Msg("Failed to write change_set snapshot")
+	}
+}
+
+// entryMatchesTurn 校验 change_set entry 是否仍属于当前 turn。
+// Python: _entry_matches_turn
+func entryMatchesTurn(entry *changeSetEntry, turn *TurnDiff) bool {
+	entryTS := entry.Timestamp
+	turnTS := turn.Timestamp
+	if entryTS == "" || entryTS != turnTS {
+		return false
+	}
+	entryRID := entry.RequestID
+	turnRID := turn.RequestID
+	if entryRID != "" || turnRID != "" {
+		return entryRID != "" && turnRID != "" && entryRID == turnRID
+	}
+	return true
+}
+
+// turnFromChangeSetEntry 仅凭 change_set 索引条目重建摘要 turn。
+// Python: _turn_from_change_set_entry
+func turnFromChangeSetEntry(entry *changeSetEntry) *TurnDiff {
+	status := entry.Status
+	if status == "" {
+		status = "completed"
+	}
+	return &TurnDiff{
+		TurnIndex:          entry.TurnIndex,
+		Timestamp:          entry.Timestamp,
+		StartTimestamp:     entry.StartTimestamp,
+		EndTimestamp:       entry.EndTimestamp,
+		UserPromptPreview:  entry.UserPromptPreview,
+		RequestID:          entry.RequestID,
+		ChangeSetID:        entry.ChangeSetID,
+		AssistantMessageID: entry.AssistantMessageID,
+		UserMessageID:      entry.UserMessageID,
+		Status:             status,
+		RepoRoot:           entry.RepoRoot,
+		Branch:             entry.Branch,
+		BaseHead:           entry.BaseHead,
+		Stats:              entry.Stats,
+		Files:              map[string]*FileDiff{},
+	}
+}
+
+// applyChangeSetEntry 把 change_set 索引元数据写回 turn。
+// Python: _apply_change_set_entry
+func applyChangeSetEntry(turn *TurnDiff, entry *changeSetEntry) {
+	turn.ChangeSetID = entry.ChangeSetID
+	if entry.RequestID != "" {
+		turn.RequestID = entry.RequestID
+	}
+	turn.AssistantMessageID = entry.AssistantMessageID
+	turn.UserMessageID = entry.UserMessageID
+	status := entry.Status
+	if status == "" {
+		status = "completed"
+	}
+	turn.Status = status
+	turn.RepoRoot = entry.RepoRoot
+	turn.Branch = entry.Branch
+	turn.BaseHead = entry.BaseHead
+}
+
+// pickRepoContextString 优先取 repo_context 中的非空字符串字段，否则回退 turn 原值。
+func pickRepoContextString(repoContext map[string]any, key string, fallback *string) *string {
+	if repoContext != nil {
+		if v, ok := repoContext[key]; ok && truthyAny(v) {
+			if s, ok := v.(string); ok {
+				return &s
+			}
+		}
+	}
+	return fallback
+}
+
+// newChangeSetEntry 为 turn 创建新的 change_set 索引条目。
+// Python: _new_change_set_entry
+func newChangeSetEntry(sessionID string, turn *TurnDiff, turnIndex int, repoContext map[string]any) changeSetEntry {
+	requestID := turn.RequestID
+	csID := fmt.Sprintf("cs_%s_%d_%s", sessionID, turnIndex, randomHex(4))
+	userMsgID := turn.UserMessageID
+	assistantMsgID := turn.AssistantMessageID
+	if requestID != "" {
+		if userMsgID == "" {
+			userMsgID = requestID + ":user"
+		}
+		if assistantMsgID == "" {
+			assistantMsgID = requestID + ":assistant"
+		}
+	}
+	return changeSetEntry{
+		ChangeSetID:        csID,
+		TurnIndex:          turnIndex,
+		RequestID:          requestID,
+		AssistantMessageID: assistantMsgID,
+		UserMessageID:      userMsgID,
+		Timestamp:          turn.Timestamp,
+		StartTimestamp:     turn.StartTimestamp,
+		EndTimestamp:       turn.EndTimestamp,
+		UserPromptPreview:  turn.UserPromptPreview,
+		Status:             "completed",
+		RepoRoot:           pickRepoContextString(repoContext, "repo_root", turn.RepoRoot),
+		Branch:             pickRepoContextString(repoContext, "branch", turn.Branch),
+		BaseHead:           pickRepoContextString(repoContext, "base_head", turn.BaseHead),
+		Stats:              turn.Stats,
+	}
+}
+
+// enrichWithChangeSets 惰性回填 change_set 索引并合并元数据到每轮 turn。
+// Python: _enrich_with_change_sets
+func (ds *DiffService) enrichWithChangeSets(sessionID string, turns []TurnDiff, repoContext map[string]any) {
+	if len(turns) == 0 {
+		return
+	}
+	changeSetMu.Lock()
+	defer changeSetMu.Unlock()
+
+	existing := ds.loadChangeSets(sessionID)
+	indexByTurn := make(map[int]changeSetEntry, len(existing))
+	for _, entry := range existing {
+		indexByTurn[entry.TurnIndex] = entry
+	}
+
+	newEntries := make([]changeSetEntry, 0)
+	for i := range turns {
+		turnIndex := turns[i].TurnIndex
+		entry, ok := indexByTurn[turnIndex]
+		if ok && entryMatchesTurn(&entry, &turns[i]) {
+			applyChangeSetEntry(&turns[i], &entry)
+		} else {
+			entry = newChangeSetEntry(sessionID, &turns[i], turnIndex, repoContext)
+			applyChangeSetEntry(&turns[i], &entry)
+			newEntries = append(newEntries, entry)
+			indexByTurn[turnIndex] = entry
+		}
+		ds.saveTurnSnapshot(sessionID, &turns[i])
+	}
+
+	if len(newEntries) > 0 {
+		allEntries := make([]changeSetEntry, 0, len(indexByTurn))
+		for _, entry := range indexByTurn {
+			allEntries = append(allEntries, entry)
+		}
+		sort.SliceStable(allEntries, func(i, j int) bool {
+			return allEntries[i].TurnIndex < allEntries[j].TurnIndex
+		})
+		ds.saveChangeSets(sessionID, allEntries)
+	}
+}
+
+// turnMatchesHistoryRecord 把 turn 快照与 rewind 后当前 user 消息进行匹配。
+// Python: DiffService.turn_matches_history_record
+func turnMatchesHistoryRecord(turn *TurnDiff, record *historyRecord) bool {
+	if record == nil {
+		return false
+	}
+	turnRID := turn.RequestID
+	recordRID := record.RequestID
+	if turnRID != "" || recordRID != "" {
+		return turnRID != "" && recordRID != "" && turnRID == recordRID
+	}
+	turnUID := turn.UserMessageID
+	recordID := record.ID
+	if turnUID != "" || recordID != "" {
+		return turnUID != "" && recordID != "" && turnUID == recordID
+	}
+	if turn.StartTimestamp == nil {
+		return false
+	}
+	return *turn.StartTimestamp == record.Timestamp
+}
+
+// randomHex 生成 nBytes 字节随机数据的十六进制字符串。
+func randomHex(nBytes int) string {
+	b := make([]byte, nBytes)
+	if _, err := rand.Read(b); err != nil {
+		now := uint64(time.Now().UnixNano())
+		for i := range b {
+			b[i] = byte(now >> ((uint(i) % 8) * 8))
+		}
+	}
+	return hex.EncodeToString(b)
+}
+
+// ──────────────────────────── 历史目录与 worktree 路径 ────────────────────────────
+
+// pathKeyForHistory 规范化历史文件路径作为去重键（对齐 os.path.normcase(resolve)）。
+func pathKeyForHistory(p string) string {
+	key := normalizePath(p)
+	if filepath.Separator == '\\' {
+		key = strings.ToLower(key)
+	}
+	return key
+}
+
+// expandUserHome 展开开头的 ~ / ~/（对齐 Path.expanduser 常见场景）。
+func expandUserHome(p string) string {
+	if p == "~" || strings.HasPrefix(p, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			if p == "~" {
+				return home
+			}
+			return filepath.Join(home, p[2:])
+		}
+	}
+	return p
+}
+
+// defaultWorktreeHistoryRoots 返回项目根下已知的本地 worktree 容器目录。
+// Python: _default_worktree_history_roots
+func defaultWorktreeHistoryRoots(projectDir string) []string {
+	if projectDir == "" {
+		return nil
+	}
+	return []string{
+		filepath.Join(projectDir, ".worktrees"),
+		filepath.Join(projectDir, ".jiuwen", "worktrees"),
+	}
+}
+
+// historyRootsWithWorktreeContainers 返回显式 roots 及每个 root 下的 worktree 容器。
+// Python: _history_roots_with_worktree_containers
+func historyRootsWithWorktreeContainers(projectDir string, extraHistoryRoots []string) []string {
+	var roots []string
+	seen := make(map[string]bool)
+
+	addRoot := func(value string) {
+		raw := strings.TrimSpace(value)
+		if raw == "" {
+			return
+		}
+		key := pathKeyForHistory(expandUserHome(raw))
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		roots = append(roots, raw)
+	}
+
+	for _, root := range defaultWorktreeHistoryRoots(projectDir) {
+		addRoot(root)
+	}
+	for _, root := range extraHistoryRoots {
+		raw := strings.TrimSpace(root)
+		if raw == "" {
+			continue
+		}
+		addRoot(raw)
+		for _, childRoot := range defaultWorktreeHistoryRoots(raw) {
+			addRoot(childRoot)
+		}
+	}
+	return roots
+}
+
+// agentHistoryDirsForRoots 返回 roots 及可选一级子 workspace 的 .agent_history 目录。
+// Python: _agent_history_dirs_for_roots
+func agentHistoryDirsForRoots(historyRoots []string, includeChildWorkspaces bool) []string {
+	result := make([]string, 0, len(historyRoots))
+	seen := make(map[string]bool)
+
+	addHistoryDir := func(histDir string) {
+		key := resolvePath(histDir)
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		result = append(result, histDir)
+	}
+
+	for _, historyRoot := range historyRoots {
+		addHistoryDir(filepath.Join(historyRoot, ".agent_history"))
+		if !includeChildWorkspaces {
+			continue
+		}
+		if info, err := os.Stat(historyRoot); err != nil || !info.IsDir() {
+			continue
+		}
+		children, err := os.ReadDir(historyRoot)
+		if err != nil {
+			continue
+		}
+		for _, child := range children {
+			childPath := filepath.Join(historyRoot, child.Name())
+			if info, err := os.Stat(childPath); err == nil && info.IsDir() {
+				addHistoryDir(filepath.Join(childPath, ".agent_history"))
+			}
+		}
+	}
+	return result
+}
+
+// getGitCommonWorktreeRoot 返回 linked git worktree 对应的 canonical 仓库根。
+// Python: _get_git_common_worktree_root
+func getGitCommonWorktreeRoot(worktreeRoot string) *string {
+	if info, err := os.Stat(worktreeRoot); err != nil || !info.IsDir() {
+		return nil
+	}
+	commonDir, ok := runGitCommand(worktreeRoot, []string{"rev-parse", "--git-common-dir"})
+	if !ok || strings.TrimSpace(commonDir) == "" {
+		return nil
+	}
+	commonPath := strings.TrimSpace(commonDir)
+	if !filepath.IsAbs(commonPath) {
+		commonPath = filepath.Join(worktreeRoot, commonPath)
+	}
+	commonPath = resolvePath(commonPath)
+	if filepath.Base(commonPath) != ".git" {
+		return nil
+	}
+	canonicalRoot := filepath.Dir(commonPath)
+	worktreeResolved := resolvePath(worktreeRoot)
+	canonicalResolved := resolvePath(canonicalRoot)
+	if worktreeResolved == canonicalResolved {
+		return nil
+	}
+	return &canonicalResolved
+}
+
+// mapWorktreeFilePath 将 linked worktree 中的 file_op 路径映射回 canonical 仓库。
+// Python: _map_worktree_file_path
+func mapWorktreeFilePath(filePath, sourceRoot string, targetRoot *string) string {
+	if targetRoot == nil {
+		return filePath
+	}
+	path := resolvePath(expandUserHome(filePath))
+	source := resolvePath(expandUserHome(sourceRoot))
+	rel, err := filepath.Rel(source, path)
+	if err != nil {
+		return filePath
+	}
+	if rel == "." {
+		return *targetRoot
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return filePath
+	}
+	return filepath.Join(*targetRoot, rel)
+}
+
+// collectSessionFileOpsPaths 收集所有 session-specific file_ops 文件路径。
+// Python: _collect_session_file_ops_paths
+func (ds *DiffService) collectSessionFileOpsPaths(sessionID, projectDir string, extraHistoryRoots []string) []string {
+	var fileOpsPaths []string
+	addIfNew := func(p string) {
+		clean := filepath.Clean(p)
+		for _, existing := range fileOpsPaths {
+			if filepath.Clean(existing) == clean {
+				return
+			}
+		}
+		fileOpsPaths = append(fileOpsPaths, p)
+	}
+
+	for _, baseDir := range []string{workspace.AgentWorkspaceDir(), workspace.WorkspaceDir()} {
+		histDir := filepath.Join(baseDir, ".agent_history")
+		if info, err := os.Stat(histDir); err != nil || !info.IsDir() {
+			continue
+		}
+		entries, err := os.ReadDir(histDir)
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			if ds.isValidFileOpsFile(entry.Name(), sessionID, true) {
+				fileOpsPaths = append(fileOpsPaths, filepath.Join(histDir, entry.Name()))
+			}
+		}
+	}
+
+	resolvedProjectDir := projectDir
+	if resolvedProjectDir == "" {
+		resolvedProjectDir = ds.GetProjectDirFromMetadata(sessionID)
+	}
+	if resolvedProjectDir != "" {
+		projectHistDir := filepath.Join(resolvedProjectDir, ".agent_history")
+		if info, err := os.Stat(projectHistDir); err == nil && info.IsDir() {
+			entries, err := os.ReadDir(projectHistDir)
+			if err == nil {
+				for _, entry := range entries {
+					if ds.isValidFileOpsFile(entry.Name(), sessionID, true) {
+						addIfNew(filepath.Join(projectHistDir, entry.Name()))
+					}
+				}
+			}
+		}
+	}
+
+	extraRoots := historyRootsWithWorktreeContainers(resolvedProjectDir, extraHistoryRoots)
+	for _, histDir := range agentHistoryDirsForRoots(extraRoots, true) {
+		if info, err := os.Stat(histDir); err != nil || !info.IsDir() {
+			continue
+		}
+		entries, err := os.ReadDir(histDir)
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			if ds.isValidFileOpsFile(entry.Name(), sessionID, true) {
+				addIfNew(filepath.Join(histDir, entry.Name()))
+			}
+		}
+	}
+	return fileOpsPaths
+}
+
+// ──────────────────────────── 通用解析与文件 JSON 辅助 ────────────────────────────
+
+// anyToFloatOK 将 JSON 值转为 float64（支持数值与可解析字符串）。
+func anyToFloatOK(v any) (float64, bool) {
+	switch x := v.(type) {
+	case float64:
+		return x, true
+	case float32:
+		return float64(x), true
+	case int:
+		return float64(x), true
+	case int64:
+		return float64(x), true
+	case int32:
+		return float64(x), true
+	case uint64:
+		return float64(x), true
+	case json.Number:
+		f, err := x.Float64()
+		if err != nil {
+			return 0, false
+		}
+		return f, true
+	case string:
+		s := strings.TrimSpace(x)
+		if s == "" {
+			return 0, false
+		}
+		f, err := strconv.ParseFloat(s, 64)
+		if err != nil {
+			return 0, false
+		}
+		return f, true
+	}
+	return 0, false
+}
+
+// anyToFloat 将 JSON 值转为 float64，失败返回 0。
+func anyToFloat(v any) float64 {
+	f, _ := anyToFloatOK(v)
+	return f
+}
+
+// anyToString 将 JSON 值转为字符串（字符串原样返回，nil 返回空串）。
+func anyToString(v any) string {
+	if v == nil {
+		return ""
+	}
+	if s, ok := v.(string); ok {
+		return s
+	}
+	return fmt.Sprint(v)
+}
+
+// truthyAny 对齐 Python 真值语义（nil/false/0/空串/空容器为 false）。
+func truthyAny(v any) bool {
+	switch x := v.(type) {
+	case nil:
+		return false
+	case bool:
+		return x
+	case float64:
+		return x != 0
+	case float32:
+		return x != 0
+	case int:
+		return x != 0
+	case int64:
+		return x != 0
+	case int32:
+		return x != 0
+	case uint64:
+		return x != 0
+	case json.Number:
+		f, err := x.Float64()
+		return err == nil && f != 0
+	case string:
+		return x != ""
+	case []any:
+		return len(x) > 0
+	case map[string]any:
+		return len(x) > 0
+	}
+	return true
+}
+
+// parseTimestampStrict 严格解析 ISO 8601 时间戳（失败返回 ok=false）。
+// Python: _iso_to_timestamp（datetime.fromisoformat 抛异常）
+func parseTimestampStrict(isoStr string) (float64, bool) {
+	if isoStr == "" {
+		return 0, false
+	}
+	if t, err := time.Parse(time.RFC3339Nano, isoStr); err == nil {
+		return float64(t.Unix()) + float64(t.Nanosecond())/1e9, true
+	}
+	if t, err := time.Parse(time.RFC3339, isoStr); err == nil {
+		return float64(t.Unix()) + float64(t.Nanosecond())/1e9, true
+	}
+	naiveLayouts := []string{
+		"2006-01-02T15:04:05.999999999",
+		"2006-01-02T15:04:05",
+		"2006-01-02 15:04:05.999999999",
+		"2006-01-02 15:04:05",
+		"2006-01-02",
+	}
+	for _, layout := range naiveLayouts {
+		if t, err := time.ParseInLocation(layout, isoStr, time.Local); err == nil {
+			return float64(t.Unix()) + float64(t.Nanosecond())/1e9, true
+		}
+	}
+	return 0, false
+}
+
+// readJSONMapFile 读取 JSON 对象文件（非 dict 或不存在返回 nil, nil/err）。
+func readJSONMapFile(path string) (map[string]any, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var raw any
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return nil, err
+	}
+	m, ok := raw.(map[string]any)
+	if !ok {
+		return nil, nil
+	}
+	return m, nil
+}
+
+// encodeJSONIndent 序列化为 ensure_ascii=False, indent=2 风格 JSON（不转义 HTML）。
+func encodeJSONIndent(data any) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(data); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
+}
+
+// writeJSONIndentFile 直接写回缩进 JSON（用于 file_ops 清理/恢复写盘）。
+func writeJSONIndentFile(path string, data any) error {
+	payload, err := encodeJSONIndent(data)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, payload, 0o644)
+}
+
+// writeJSONFileAtomic 同目录临时文件 + rename 原子写入缩进 JSON。
+func writeJSONFileAtomic(path string, data any) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	payload, err := encodeJSONIndent(data)
+	if err != nil {
+		return err
+	}
+	tmpPath := fmt.Sprintf("%s.%s.tmp", path, randomHex(16))
+	if err := os.WriteFile(tmpPath, payload, 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	return nil
+}
+
+// computeHunks 计算结构化 diff hunks（与 git diff --unified=3 对齐）。
+// Python: DiffService._compute_hunks
+//
+// 返回 (hunks, linesAdded, linesRemoved, diffBytes, isLarge)。
+// maxDiffBytes 不为 nil 时超过额度立即停止构造 hunk；行数统计仍按完整改动返回。
+func computeHunks(oldContent, newContent *string, maxDiffBytes *int) ([]Hunk, int, int, int, bool) {
 	// 处理删除文件的情况：newContent 为 nil
 	if newContent == nil {
 		if oldContent == nil {
-			return nil
+			return nil, 0, 0, 0, false
+		}
+		if maxDiffBytes != nil && utf8.RuneCountInString(*oldContent) > *maxDiffBytes {
+			return nil, 0, countTextLines(*oldContent), *maxDiffBytes + 1, true
 		}
 		lines := splitLines(*oldContent)
+		diffBytes := 0
+		for _, line := range lines {
+			diffBytes += len("-" + line)
+		}
+		if maxDiffBytes != nil && diffBytes > *maxDiffBytes {
+			return nil, 0, len(lines), *maxDiffBytes + 1, true
+		}
 		hunkLines := make([]string, len(lines))
 		for i, line := range lines {
 			hunkLines[i] = "-" + line
 		}
-		return []Hunk{
-			{
-				OldStart: 1,
-				OldLines: len(lines),
-				NewStart: 0,
-				NewLines: 0,
-				Lines:    hunkLines,
-			},
-		}
+		return []Hunk{{
+			OldStart: 1,
+			OldLines: len(lines),
+			NewStart: 0,
+			NewLines: 0,
+			Lines:    hunkLines,
+		}}, 0, len(lines), diffBytes, false
 	}
 
 	// 处理新建文件的情况：oldContent 为 nil
 	if oldContent == nil {
+		if maxDiffBytes != nil && utf8.RuneCountInString(*newContent) > *maxDiffBytes {
+			return nil, countTextLines(*newContent), 0, *maxDiffBytes + 1, true
+		}
 		lines := splitLines(*newContent)
+		diffBytes := 0
+		for _, line := range lines {
+			diffBytes += len("+" + line)
+		}
+		if maxDiffBytes != nil && diffBytes > *maxDiffBytes {
+			return nil, len(lines), 0, *maxDiffBytes + 1, true
+		}
 		hunkLines := make([]string, len(lines))
 		for i, line := range lines {
 			hunkLines[i] = "+" + line
 		}
-		return []Hunk{
-			{
-				OldStart: 0,
-				OldLines: 0,
-				NewStart: 1,
-				NewLines: len(lines),
-				Lines:    hunkLines,
-			},
-		}
+		return []Hunk{{
+			OldStart: 0,
+			OldLines: 0,
+			NewStart: 1,
+			NewLines: len(lines),
+			Lines:    hunkLines,
+		}}, len(lines), 0, diffBytes, false
 	}
 
-	// 行级 diff：对齐 Python difflib.SequenceMatcher(None, old_lines, new_lines)
+	if *oldContent == *newContent {
+		return nil, 0, 0, 0, false
+	}
+
 	oldLines := splitLinesKeepEnds(*oldContent)
 	newLines := splitLinesKeepEnds(*newContent)
-
 	if len(oldLines) == 0 && len(newLines) == 0 {
-		return nil
+		return nil, 0, 0, 0, false
 	}
 
-	// 使用 LCS（最长公共子序列）计算 line-level opcodes
+	contextLines := 3
 	opcodes := computeLineOpCodes(oldLines, newLines)
+	nOld := len(oldLines)
+	nNew := len(newLines)
 
-	var hunks []Hunk
-	var currentHunk *Hunk
-
+	hunks := make([]Hunk, 0)
+	linesAdded := 0
+	linesRemoved := 0
 	for _, op := range opcodes {
-		switch op.tag {
-		case "equal":
-			if currentHunk != nil {
-				hunks = append(hunks, *currentHunk)
-				currentHunk = nil
-			}
-
-		case "delete":
-			if currentHunk == nil {
-				currentHunk = &Hunk{
-					OldStart: op.i1 + 1,
-					NewStart: op.j1 + 1,
-				}
-			}
-			for k := op.i1; k < op.i2; k++ {
-				// Python: line.rstrip() 去除行尾符
-				currentHunk.Lines = append(currentHunk.Lines, "-"+strings.TrimRight(oldLines[k], "\r\n"))
-			}
-			currentHunk.OldLines += op.i2 - op.i1
-
-		case "insert":
-			if currentHunk == nil {
-				currentHunk = &Hunk{
-					OldStart: op.i1 + 1,
-					NewStart: op.j1 + 1,
-				}
-			}
-			for k := op.j1; k < op.j2; k++ {
-				// Python: line.rstrip() 去除行尾符
-				currentHunk.Lines = append(currentHunk.Lines, "+"+strings.TrimRight(newLines[k], "\r\n"))
-			}
-			currentHunk.NewLines += op.j2 - op.j1
-
-		case "replace":
-			if currentHunk == nil {
-				currentHunk = &Hunk{
-					OldStart: op.i1 + 1,
-					NewStart: op.j1 + 1,
-				}
-			}
-			for k := op.i1; k < op.i2; k++ {
-				// Python: line.rstrip() 去除行尾符
-				currentHunk.Lines = append(currentHunk.Lines, "-"+strings.TrimRight(oldLines[k], "\r\n"))
-			}
-			currentHunk.OldLines += op.i2 - op.i1
-			for k := op.j1; k < op.j2; k++ {
-				// Python: line.rstrip() 去除行尾符
-				currentHunk.Lines = append(currentHunk.Lines, "+"+strings.TrimRight(newLines[k], "\r\n"))
-			}
-			currentHunk.NewLines += op.j2 - op.j1
+		if op.tag == "insert" || op.tag == "replace" {
+			linesAdded += op.j2 - op.j1
+		}
+		if op.tag == "delete" || op.tag == "replace" {
+			linesRemoved += op.i2 - op.i1
 		}
 	}
+	diffBytes := 0
 
-	if currentHunk != nil {
-		hunks = append(hunks, *currentHunk)
+	rendered := func(prefix, line string) string {
+		return prefix + strings.TrimRightFunc(line, unicode.IsSpace)
+	}
+	addLine := func(dst *[]string, s string) bool {
+		diffBytes += len(s)
+		if maxDiffBytes != nil && diffBytes > *maxDiffBytes {
+			return false
+		}
+		*dst = append(*dst, s)
+		return true
 	}
 
-	return hunks
+	i := 0
+	for i < len(opcodes) {
+		op := opcodes[i]
+		if op.tag == "equal" {
+			i++
+			continue
+		}
+
+		// 该 hunk 的第一个变更是 opcodes[i]；吸收后续变更，只要它们之间
+		// 的 equal 段长度不超过 2*contextLines（两侧上下文可桥接）。
+		oLo := max(0, op.i1-contextLines)
+		nLo := max(0, op.j1-contextLines)
+		lastI2 := op.i2
+		lastJ2 := op.j2
+		k := i + 1
+		for k < len(opcodes) {
+			nop := opcodes[k]
+			if nop.tag == "equal" {
+				if nop.i2-nop.i1 > 2*contextLines {
+					break
+				}
+				k++
+				continue
+			}
+			lastI2 = nop.i2
+			lastJ2 = nop.j2
+			k++
+		}
+		oHi := min(nOld, lastI2+contextLines)
+		nHi := min(nNew, lastJ2+contextLines)
+
+		// 包含前导 equal（i-1）与尾随 equal（k 存在时）以输出上下文行。
+		startIdx := i
+		if i-1 >= 0 && opcodes[i-1].tag == "equal" {
+			startIdx = i - 1
+		}
+		endIdx := k
+		if k < len(opcodes) && opcodes[k].tag == "equal" {
+			endIdx = k + 1
+		}
+
+		lines := make([]string, 0)
+		tooLarge := false
+		for idx := startIdx; idx < endIdx && !tooLarge; idx++ {
+			op2 := opcodes[idx]
+			switch op2.tag {
+			case "equal":
+				for m := max(op2.i1, oLo); m < min(op2.i2, oHi); m++ {
+					if !addLine(&lines, rendered(" ", oldLines[m])) {
+						tooLarge = true
+						break
+					}
+				}
+			case "delete":
+				for m := max(op2.i1, oLo); m < min(op2.i2, oHi); m++ {
+					if !addLine(&lines, rendered("-", oldLines[m])) {
+						tooLarge = true
+						break
+					}
+				}
+			case "insert":
+				for m := max(op2.j1, nLo); m < min(op2.j2, nHi); m++ {
+					if !addLine(&lines, rendered("+", newLines[m])) {
+						tooLarge = true
+						break
+					}
+				}
+			default: // replace
+				for m := max(op2.i1, oLo); m < min(op2.i2, oHi); m++ {
+					if !addLine(&lines, rendered("-", oldLines[m])) {
+						tooLarge = true
+						break
+					}
+				}
+				if tooLarge {
+					break
+				}
+				for m := max(op2.j1, nLo); m < min(op2.j2, nHi); m++ {
+					if !addLine(&lines, rendered("+", newLines[m])) {
+						tooLarge = true
+						break
+					}
+				}
+			}
+		}
+		if tooLarge {
+			return nil, linesAdded, linesRemoved, *maxDiffBytes + 1, true
+		}
+
+		hunks = append(hunks, Hunk{
+			OldStart: oLo + 1,
+			OldLines: oHi - oLo,
+			NewStart: nLo + 1,
+			NewLines: nHi - nLo,
+			Lines:    lines,
+		})
+		i = k
+	}
+
+	return hunks, linesAdded, linesRemoved, diffBytes, false
 }
 
 // isoToTimestamp 将 ISO 8601 字符串转换为 Unix timestamp。
@@ -1139,33 +2869,52 @@ func parseOpEntry(m map[string]any) *filesystem.OpHistoryEntry {
 	}
 
 	return &filesystem.OpHistoryEntry{
-		Action:     action,
-		Timestamp:  timestamp,
-		OldContent: oldContent,
-		NewContent: newContent,
+		Action:       action,
+		Timestamp:    timestamp,
+		OldContent:   oldContent,
+		NewContent:   newContent,
+		RewoundOut:   truthyAny(m[rewoundKey]),
+		DiscardedOut: truthyAny(m[discardedKey]),
 	}
 }
 
-// isDuplicateEntry 检查是否是重复条目（时间戳相近 ±2秒，相同操作）
-func isDuplicateEntry(existing []filesystem.OpHistoryEntry, newEntry *filesystem.OpHistoryEntry) bool {
-	for _, e := range existing {
-		if e.Action == newEntry.Action {
-			t1 := isoToTimestamp(e.Timestamp)
-			t2 := isoToTimestamp(newEntry.Timestamp)
-			if abs(t1-t2) < 2 {
-				return true
-			}
-		}
+// opEntriesDuplicate 检查两条操作记录是否属于「时间戳相近（<2 秒）的同一操作」。
+// Python: _read_agent_history 内重复判定（同 action + 同 old/new_content + 同秒内）
+//
+// 任一 timestamp 无法按 ISO 解析时不判重（Python 捕获 ValueError 后跳过该条比较）。
+func opEntriesDuplicate(existing, newEntry filesystem.OpHistoryEntry) bool {
+	if existing.Action != newEntry.Action {
+		return false
 	}
-	return false
+	if !stringPtrEqual(existing.OldContent, newEntry.OldContent) {
+		return false
+	}
+	if !stringPtrEqual(existing.NewContent, newEntry.NewContent) {
+		return false
+	}
+	t1, ok1 := parseTimestampStrict(existing.Timestamp)
+	t2, ok2 := parseTimestampStrict(newEntry.Timestamp)
+	if !ok1 || !ok2 {
+		return false
+	}
+	return abs(t1-t2) < 2
 }
 
-// truncate 截断字符串到指定长度
+// stringPtrEqual 比较两个字符串指针的内容是否相等（nil 与 nil 相等）。
+func stringPtrEqual(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
+}
+
+// truncate 截断字符串到指定字符数（rune 语义，对齐 Python s[:maxLen]）
 func truncate(s string, maxLen int) string {
-	if len(s) <= maxLen {
+	runes := []rune(s)
+	if len(runes) <= maxLen {
 		return s
 	}
-	return s[:maxLen]
+	return string(runes[:maxLen])
 }
 
 // abs 浮点绝对值

@@ -333,7 +333,7 @@ func (s *AgentServer) handleCommandDiff(_ context.Context, request *schema.Agent
 
 	// 调用 DiffService 获取 turn diffs
 	ds := utils.GetDiffService()
-	turnDiffs := ds.GetTurnDiffs(params.SessionID, params.ProjectDir)
+	turnDiffs := ds.GetTurnDiffs(params.SessionID, params.ProjectDir, nil, nil)
 
 	// 转换为前端可用的格式
 	diffs := make([]any, len(turnDiffs))

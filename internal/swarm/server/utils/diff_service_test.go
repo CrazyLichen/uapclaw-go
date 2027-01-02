@@ -13,9 +13,15 @@ import (
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 
+// mustComputeHunks 测试辅助：仅取 hunk 列表（丢弃行数/字节统计）。
+func mustComputeHunks(oldContent, newContent *string) []Hunk {
+	hunks, _, _, _, _ := computeHunks(oldContent, newContent, nil)
+	return hunks
+}
+
 func TestComputeHunks_删除文件(t *testing.T) {
 	old := "line1\nline2\nline3"
-	hunks := computeHunks(&old, nil)
+	hunks := mustComputeHunks(&old, nil)
 	if len(hunks) != 1 {
 		t.Fatalf("期望 1 个 hunk，实际 %d", len(hunks))
 	}
@@ -38,7 +44,7 @@ func TestComputeHunks_删除文件(t *testing.T) {
 
 func TestComputeHunks_新建文件(t *testing.T) {
 	newContent := "line1\nline2"
-	hunks := computeHunks(nil, &newContent)
+	hunks := mustComputeHunks(nil, &newContent)
 	if len(hunks) != 1 {
 		t.Fatalf("期望 1 个 hunk，实际 %d", len(hunks))
 	}
@@ -57,7 +63,7 @@ func TestComputeHunks_新建文件(t *testing.T) {
 }
 
 func TestComputeHunks_两者都nil(t *testing.T) {
-	hunks := computeHunks(nil, nil)
+	hunks := mustComputeHunks(nil, nil)
 	if hunks != nil {
 		t.Errorf("期望 nil")
 	}
@@ -66,7 +72,7 @@ func TestComputeHunks_两者都nil(t *testing.T) {
 func TestComputeHunks_修改文件(t *testing.T) {
 	old := "line1\nline2\nline3"
 	newContent := "line1\nmodified\nline3"
-	hunks := computeHunks(&old, &newContent)
+	hunks := mustComputeHunks(&old, &newContent)
 	if len(hunks) == 0 {
 		t.Fatal("期望至少 1 个 hunk")
 	}
@@ -94,7 +100,7 @@ func TestComputeHunks_修改文件(t *testing.T) {
 func TestComputeHunks_空文件到有内容(t *testing.T) {
 	old := ""
 	newContent := "hello"
-	hunks := computeHunks(&old, &newContent)
+	hunks := mustComputeHunks(&old, &newContent)
 	if len(hunks) == 0 {
 		t.Fatal("期望至少 1 个 hunk")
 	}
@@ -103,7 +109,7 @@ func TestComputeHunks_空文件到有内容(t *testing.T) {
 func TestComputeHunks_纯插入(t *testing.T) {
 	old := "a\nb"
 	newContent := "a\nc\nb"
-	hunks := computeHunks(&old, &newContent)
+	hunks := mustComputeHunks(&old, &newContent)
 	if len(hunks) == 0 {
 		t.Fatal("期望至少 1 个 hunk")
 	}
@@ -124,7 +130,7 @@ func TestComputeHunks_纯插入(t *testing.T) {
 func TestComputeHunks_纯删除(t *testing.T) {
 	old := "a\nb\nc"
 	newContent := "a\nc"
-	hunks := computeHunks(&old, &newContent)
+	hunks := mustComputeHunks(&old, &newContent)
 	if len(hunks) == 0 {
 		t.Fatal("期望至少 1 个 hunk")
 	}
@@ -144,7 +150,7 @@ func TestComputeHunks_纯删除(t *testing.T) {
 func TestComputeHunks_多行替换(t *testing.T) {
 	old := "line1\nline2\nline3\nline4"
 	newContent := "line1\nreplace_a\nreplace_b\nline4"
-	hunks := computeHunks(&old, &newContent)
+	hunks := mustComputeHunks(&old, &newContent)
 	if len(hunks) == 0 {
 		t.Fatal("期望至少 1 个 hunk")
 	}
@@ -252,29 +258,46 @@ func TestNormalizePath(t *testing.T) {
 	}
 }
 
-func TestIsDuplicateEntry(t *testing.T) {
-	existing := []filesystem.OpHistoryEntry{
-		{Action: "write", Timestamp: "2025-01-15T10:30:00Z"},
+func TestOpEntriesDuplicate(t *testing.T) {
+	oldContent := "old"
+	newContent := "new"
+	existing := filesystem.OpHistoryEntry{
+		Action: "write", Timestamp: "2025-01-15T10:30:00Z",
+		OldContent: &oldContent, NewContent: &newContent,
 	}
-	newEntry := &filesystem.OpHistoryEntry{Action: "write", Timestamp: "2025-01-15T10:30:01Z"} // 1秒差
-	if !isDuplicateEntry(existing, newEntry) {
-		t.Error("相近时间戳（1秒）应判定为重复")
+	newEntry := filesystem.OpHistoryEntry{
+		Action: "write", Timestamp: "2025-01-15T10:30:01Z", // 1秒差
+		OldContent: &oldContent, NewContent: &newContent,
+	}
+	if !opEntriesDuplicate(existing, newEntry) {
+		t.Error("相近时间戳（1秒）且内容相同应判定为重复")
 	}
 
-	farEntry := &filesystem.OpHistoryEntry{Action: "write", Timestamp: "2025-01-15T11:30:00Z"} // 1小时差
-	if isDuplicateEntry(existing, farEntry) {
+	farEntry := filesystem.OpHistoryEntry{
+		Action: "write", Timestamp: "2025-01-15T11:30:00Z", // 1小时差
+		OldContent: &oldContent, NewContent: &newContent,
+	}
+	if opEntriesDuplicate(existing, farEntry) {
 		t.Error("远时间戳不应判定为重复")
 	}
 
 	// 不同 action 不应判定为重复
-	diffActionEntry := &filesystem.OpHistoryEntry{Action: "edit", Timestamp: "2025-01-15T10:30:01Z"}
-	if isDuplicateEntry(existing, diffActionEntry) {
+	diffActionEntry := filesystem.OpHistoryEntry{
+		Action: "edit", Timestamp: "2025-01-15T10:30:01Z",
+		OldContent: &oldContent, NewContent: &newContent,
+	}
+	if opEntriesDuplicate(existing, diffActionEntry) {
 		t.Error("不同 action 不应判定为重复")
 	}
 
-	// 空 existing 不应判定为重复
-	if isDuplicateEntry(nil, newEntry) {
-		t.Error("空 existing 不应判定为重复")
+	// 内容不同不应判定为重复
+	otherContent := "other"
+	diffContentEntry := filesystem.OpHistoryEntry{
+		Action: "write", Timestamp: "2025-01-15T10:30:01Z",
+		OldContent: &oldContent, NewContent: &otherContent,
+	}
+	if opEntriesDuplicate(existing, diffContentEntry) {
+		t.Error("内容不同不应判定为重复")
 	}
 }
 
@@ -394,11 +417,10 @@ func TestIsValidFileOpsFile(t *testing.T) {
 		t.Error("空 sessionID 且 requireSession=true 应失败")
 	}
 
-	// 空 sessionID（requireSession=false）— 全局文件不含 sessionID 后缀
-	// 但 isValidFileOpsFile 的 prefix 检查要求 "file_ops_<agentID>_" 前缀
-	// 所以 "file_ops_jiuwenswarm.json" 不匹配 "file_ops_jiuwenswarm_" 前缀
-	if ds.isValidFileOpsFile("file_ops_jiuwenswarm.json", "", false) {
-		t.Error("全局 file_ops 文件名不匹配 _ 前缀要求，应失败")
+	// 空 sessionID（requireSession=false）— Python 语义：不要求 session 后缀时任一
+	// file_ops_*.json（含全局 file_ops_<agentID>.json）都合法
+	if !ds.isValidFileOpsFile("file_ops_jiuwenswarm.json", "", false) {
+		t.Error("空 sessionID 且 requireSession=false 应通过")
 	}
 
 	// 空 sessionID（requireSession=false）— 匹配含 _ 的名称
@@ -633,8 +655,8 @@ func TestReadHistory_空目录(t *testing.T) {
 
 	ds := GetDiffService()
 	result := ds.readHistory("nonexistent-session")
-	if result != nil {
-		t.Error("不存在的 session 应返回 nil")
+	if len(result) != 0 {
+		t.Error("不存在的 session 应返回空列表")
 	}
 }
 
@@ -686,14 +708,14 @@ func TestFindNextUserTime(t *testing.T) {
 
 	// 从第一个 user（index 0）查找下一个 user
 	result := ds.findNextUserTime(history, 0)
-	if result != 120.0 {
-		t.Errorf("期望 120.0，实际 %f", result)
+	if result == nil || *result != 120.0 {
+		t.Errorf("期望 120.0，实际 %v", result)
 	}
 
 	// 从最后一个 user（index 2）查找 — 没有下一个
 	result2 := ds.findNextUserTime(history, 2)
-	if result2 != 0 {
-		t.Errorf("没有下一个 user 期望 0，实际 %f", result2)
+	if result2 != nil {
+		t.Errorf("没有下一个 user 期望 nil，实际 %v", *result2)
 	}
 }
 
@@ -732,7 +754,7 @@ func TestComputeTurnDiffs_有文件编辑(t *testing.T) {
 		"file_ops_jiuwenswarm_diff-session.json", agentHistory)
 
 	ds := GetDiffService()
-	turns := ds.computeTurnDiffs("diff-session", projectDir)
+	turns := ds.computeTurnDiffs("diff-session", projectDir, nil)
 
 	// 应有至少 1 个 turn（第一个 user turn）
 	if len(turns) == 0 {
@@ -758,7 +780,7 @@ func TestComputeTurnDiffs_无history(t *testing.T) {
 	defer cleanup()
 
 	ds := GetDiffService()
-	turns := ds.computeTurnDiffs("nonexistent-session", "")
+	turns := ds.computeTurnDiffs("nonexistent-session", "", nil)
 	if turns != nil {
 		t.Error("无 history 应返回 nil")
 	}
@@ -798,7 +820,7 @@ func TestGetTurnDiffs_完整流程(t *testing.T) {
 		"file_ops_jiuwenswarm_turn-session.json", agentHistory)
 
 	ds := GetDiffService()
-	turns := ds.GetTurnDiffs("turn-session", "")
+	turns := ds.GetTurnDiffs("turn-session", "", nil, nil)
 
 	// 应倒序排列（most recent first）
 	if len(turns) < 1 {
@@ -848,7 +870,7 @@ func TestGetFilesToRestore_基本流程(t *testing.T) {
 
 	ds := GetDiffService()
 	// 恢复到 turn 2（第二个 user message 开始前）
-	filesToRestore := ds.GetFilesToRestore("restore-session", 2, "")
+	filesToRestore := ds.GetFilesToRestore("restore-session", 2, "", nil)
 
 	if filesToRestore == nil {
 		t.Fatal("期望非 nil result")
@@ -875,7 +897,7 @@ func TestGetFilesToRestore_无history(t *testing.T) {
 	defer cleanup()
 
 	ds := GetDiffService()
-	result := ds.GetFilesToRestore("nonexistent-session", 1, "")
+	result := ds.GetFilesToRestore("nonexistent-session", 1, "", nil)
 	if result != nil {
 		t.Error("无 history 应返回 nil")
 	}
@@ -891,7 +913,7 @@ func TestGetFilesToRestore_turnIndex超出范围(t *testing.T) {
 	writeSessionHistory(t, "short-session", records)
 
 	ds := GetDiffService()
-	result := ds.GetFilesToRestore("short-session", 99, "")
+	result := ds.GetFilesToRestore("short-session", 99, "", nil)
 	if result != nil {
 		t.Error("超出范围的 turnIndex 应返回 nil")
 	}
@@ -908,15 +930,16 @@ func TestFindFileEditsByTimeRange(t *testing.T) {
 	}
 
 	// 时间范围 [100, 200)
-	edits := ds.findFileEditsByTimeRange(agentHistory, 100.0, 200.0)
-	if len(edits["file.txt"]) != 2 {
-		t.Errorf("期望 2 条编辑（100 和 150），实际 %d", len(edits["file.txt"]))
+	end200 := 200.0
+	edits := ds.findFileEditsByTimeRange(agentHistory, 100.0, &end200)
+	if len(edits["file.txt"].Operations) != 2 {
+		t.Errorf("期望 2 条编辑（100 和 150），实际 %d", len(edits["file.txt"].Operations))
 	}
 
-	// 时间范围 [100, 0)（endTime=0 表示不限）
-	edits2 := ds.findFileEditsByTimeRange(agentHistory, 100.0, 0)
-	if len(edits2["file.txt"]) != 3 {
-		t.Errorf("期望 3 条编辑（不限 endTime），实际 %d", len(edits2["file.txt"]))
+	// 时间范围 [100, 不设上界)
+	edits2 := ds.findFileEditsByTimeRange(agentHistory, 100.0, nil)
+	if len(edits2["file.txt"].Operations) != 3 {
+		t.Errorf("期望 3 条编辑（不限 endTime），实际 %d", len(edits2["file.txt"].Operations))
 	}
 }
 
@@ -1025,7 +1048,7 @@ func TestReadAgentHistory_合并多个文件(t *testing.T) {
 		"file_ops_jiuwenswarm_merge-session.json", agentHist2)
 
 	ds := GetDiffService()
-	result := ds.readAgentHistory("merge-session", projectDir)
+	result := ds.readAgentHistory("merge-session", projectDir, nil, false)
 
 	// 应合并两个文件的条目
 	if len(result) < 1 {
@@ -1060,7 +1083,7 @@ func TestReadAgentHistory_去重(t *testing.T) {
 		"file_ops_jiuwenswarm_dedup-session.json", agentHist)
 
 	ds := GetDiffService()
-	result := ds.readAgentHistory("dedup-session", "")
+	result := ds.readAgentHistory("dedup-session", "", nil, false)
 
 	// 重复条目应被去重
 	// 注意：normalizePath 会将文件路径转为绝对路径
@@ -1106,7 +1129,7 @@ func TestGetFilesToRestore_删除文件恢复(t *testing.T) {
 		"file_ops_jiuwenswarm_delete-restore-session.json", agentHistory)
 
 	ds := GetDiffService()
-	filesToRestore := ds.GetFilesToRestore("delete-restore-session", 2, "")
+	filesToRestore := ds.GetFilesToRestore("delete-restore-session", 2, "", nil)
 
 	if filesToRestore == nil {
 		t.Fatal("期望非 nil result")

@@ -730,7 +730,7 @@ func ListSessionTurns(sessionID string) *ListSessionTurnsResult {
 	ds := utils.GetDiffService()
 	// 勘误 E2: 使用 DiffService.GetProjectDirFromMetadata
 	projectDir := ds.GetProjectDirFromMetadata(sessionID)
-	turnDiffs := ds.GetTurnDiffs(sessionID, projectDir)
+	turnDiffs := ds.GetTurnDiffs(sessionID, projectDir, nil, nil)
 	for _, td := range turnDiffs {
 		ti := td.TurnIndex
 		if ti > 0 {
@@ -806,7 +806,7 @@ func RestoreSessionFiles(sessionID string, turnIndex int) *RestoreSessionFilesRe
 	ds := utils.GetDiffService()
 	// 勘误 E2: 使用 DiffService.GetProjectDirFromMetadata
 	projectDir := ds.GetProjectDirFromMetadata(sessionID)
-	filesToRestore := ds.GetFilesToRestore(sessionID, turnIndex, projectDir)
+	filesToRestore := ds.GetFilesToRestore(sessionID, turnIndex, projectDir, nil)
 
 	result := &RestoreSessionFilesResult{
 		SessionID:     sessionID,
