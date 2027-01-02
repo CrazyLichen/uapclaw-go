@@ -9,6 +9,9 @@ import (
 	swarmsession "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
 )
 
+// testAgentRoot 测试隔离的 Agent 根目录（与该包测试助手共享）。
+var testAgentRoot string
+
 // newStoreTestEnv 隔离数据根：UAPCLAW_DATA_DIR 在 WorkspaceDir 槽初始化前设置，
 // projects.json 与 sessions/ 都落在临时目录（对齐 Python monkeypatch 风格）。
 func newStoreTestEnv(t *testing.T) string {
@@ -23,34 +26,75 @@ func newStoreTestEnv(t *testing.T) string {
 	t.Cleanup(func() { _ = os.RemoveAll(dataDir) })
 	t.Setenv("UAPCLAW_DATA_DIR", dataDir)
 	agentRoot := filepath.Join(dataDir, "agent")
-	agentRootOverride = agentRoot
+	testAgentRoot = agentRoot
+	swarmsession.SetAgentRootOverride(agentRoot)
 	sessionsDir := filepath.Join(agentRoot, "sessions")
 	sessionsDirOverride = sessionsDir
-	t.Cleanup(func() { agentRootOverride = ""; sessionsDirOverride = "" })
+	t.Cleanup(func() {
+		testAgentRoot = ""
+		swarmsession.SetAgentRootOverride("")
+		sessionsDirOverride = ""
+	})
 	if err := os.MkdirAll(sessionsDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	projectsCache = nil
-	t.Cleanup(func() { projectsCache = nil })
+	swarmsession.InvalidateProjectCache()
+	t.Cleanup(swarmsession.InvalidateProjectCache)
 	return agentRoot
+}
+
+// testReadDiskProjects 读取 projects.json 项目列表（测试直读磁盘用）。
+func testReadDiskProjects(path string) []map[string]any {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return []map[string]any{}
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return []map[string]any{}
+	}
+	items, _ := doc["projects"].([]any)
+	out := []map[string]any{}
+	for _, item := range items {
+		if m, ok := item.(map[string]any); ok {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// testWriteDiskProjects 原子写回 projects.json（测试造数用）。
+func testWriteDiskProjects(path string, projects []map[string]any) error {
+	data, err := json.MarshalIndent(map[string]any{"version": 1, "projects": projects}, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	tmp := path + ".tmp-test"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
 }
 
 // writeProject 写入一条项目记录到 projects.json。
 func writeProject(t *testing.T, rec map[string]any) {
 	t.Helper()
-	path := filepath.Join(agentRootOverride, "projects.json")
-	raw := readDiskProjects(path)
+	path := filepath.Join(testAgentRoot, "projects.json")
+	raw := testReadDiskProjects(path)
 	raw = append(raw, rec)
-	if err := writeDiskProjects(path, raw); err != nil {
+	if err := testWriteDiskProjects(path, raw); err != nil {
 		t.Fatal(err)
 	}
-	projectsCache = nil
+	swarmsession.InvalidateProjectCache()
 }
 
 // writeSessionMeta 写入一条会话 metadata.json。
 func writeSessionMeta(t *testing.T, sessionID string, meta map[string]any) {
 	t.Helper()
-	dir := filepath.Join(agentRootOverride, "sessions", sessionID)
+	dir := filepath.Join(testAgentRoot, "sessions", sessionID)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -64,22 +108,22 @@ func writeSessionMeta(t *testing.T, sessionID string, meta map[string]any) {
 }
 
 func TestWorkModeHelpers(t *testing.T) {
-	if !IsDefaultProjectID("") || !IsDefaultProjectID("default") || !IsDefaultProjectID("default_code") {
+	if !swarmsession.IsDefaultProjectID("") || !swarmsession.IsDefaultProjectID("default") || !swarmsession.IsDefaultProjectID("default_code") {
 		t.Fatal("默认项目判定失败")
 	}
-	if IsDefaultProjectID("proj_abc") {
+	if swarmsession.IsDefaultProjectID("proj_abc") {
 		t.Fatal("真实项目不应判为默认")
 	}
-	if ResolveDefaultProjectID("code") != DefaultProjectIDCode || ResolveDefaultProjectID("work") != DefaultProjectIDWork {
+	if swarmsession.ResolveDefaultProjectID("code") != swarmsession.DefaultProjectIDCode || swarmsession.ResolveDefaultProjectID("work") != swarmsession.DefaultProjectIDWork {
 		t.Fatal("resolve_default_project_id 失败")
 	}
-	if got, _ := ResolveRequestWorkMode(map[string]any{"work_mode": " code "}, "web"); got != "code" {
+	if got, _ := swarmsession.ResolveRequestWorkMode(map[string]any{"work_mode": " code "}, "web"); got != "code" {
 		t.Fatalf("strip+lower 失败: %q", got)
 	}
-	if _, code := ResolveRequestWorkMode(map[string]any{"work_mode": "bogus"}, "web"); code != "BAD_REQUEST" {
+	if _, code := swarmsession.ResolveRequestWorkMode(map[string]any{"work_mode": "bogus"}, "web"); code != "BAD_REQUEST" {
 		t.Fatalf("非法 work_mode 应 BAD_REQUEST: %q", code)
 	}
-	if got, _ := ResolveRequestWorkMode(map[string]any{}, "web"); got != WorkModeWeb {
+	if got, _ := swarmsession.ResolveRequestWorkMode(map[string]any{}, "web"); got != swarmsession.WorkModeWeb {
 		t.Fatalf("缺省应通道默认: %q", got)
 	}
 }
@@ -89,20 +133,20 @@ func TestProjectStore_读取与惰性迁移(t *testing.T) {
 	writeProject(t, map[string]any{
 		"project_id": "proj_1", "name": "旧项目", "project_dir": "/tmp/p1", "hidden": false,
 	})
-	projects := ListProjects(true, true)
+	projects := swarmsession.ListProjects(true, true)
 	if len(projects) != 1 {
 		t.Fatalf("want 1 project got %d", len(projects))
 	}
-	if projects[0].WorkMode != WorkModeWeb {
+	if projects[0].WorkMode != swarmsession.WorkModeWeb {
 		t.Fatalf("旧数据应推断 work: %q", projects[0].WorkMode)
 	}
 	// 惰性迁移写回磁盘
-	path := filepath.Join(agentRootOverride, "projects.json")
-	disk := readDiskProjects(path)
-	if disk[0]["work_mode"] != WorkModeWeb {
+	path := filepath.Join(testAgentRoot, "projects.json")
+	disk := testReadDiskProjects(path)
+	if disk[0]["work_mode"] != swarmsession.WorkModeWeb {
 		t.Fatalf("惰性迁移未写回: %+v", disk[0])
 	}
-	if GetProjectByID("proj_1", true) == nil || GetProjectByID("nope", true) != nil {
+	if swarmsession.GetProjectByID("proj_1", true) == nil || swarmsession.GetProjectByID("nope", true) != nil {
 		t.Fatal("get_project_by_id 失败")
 	}
 }
@@ -117,8 +161,8 @@ func TestAttributeSessionProject(t *testing.T) {
 	}{
 		{map[string]any{"project_id": "proj_v"}, "proj_v", "可见"},
 		{map[string]any{"project_id": "proj_r"}, "", "已移除"},
-		{map[string]any{"work_mode": "code"}, DefaultProjectIDCode, "code 兜底"},
-		{map[string]any{}, DefaultProjectIDWork, "无归属兜底"},
+		{map[string]any{"work_mode": "code"}, swarmsession.DefaultProjectIDCode, "code 兜底"},
+		{map[string]any{}, swarmsession.DefaultProjectIDWork, "无归属兜底"},
 	}
 	for _, c := range cases {
 		if got := AttributeSessionProject(c.meta, visible, removed); got != c.want {
@@ -259,7 +303,7 @@ func TestLoadPinnedSessions(t *testing.T) {
 func TestResolveCronBindingControl(t *testing.T) {
 	newStoreTestEnv(t)
 	got := ResolveCronBindingControl(map[string]any{"project_id": "default"}, "web")
-	if got.Error != "" || got.Payload["project_id"] != "default" || got.Payload["work_mode"] != WorkModeWeb {
+	if got.Error != "" || got.Payload["project_id"] != "default" || got.Payload["work_mode"] != swarmsession.WorkModeWeb {
 		t.Fatalf("显式默认项目直映射失败: %+v", got)
 	}
 	bad := ResolveCronBindingControl(map[string]any{"work_mode": "design"}, "web")

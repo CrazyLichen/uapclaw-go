@@ -1,11 +1,4 @@
-// Package store Front Control 的项目磁盘查询层（只读）。
-//
-// 对齐 Python jiuwenswarm/server/control/store/project_queries.py（491 行）
-// 及其依赖 project_store.py 的读路径子集、gateway/common/work_mode.py、
-// jiuwenswarm/common/cron_session.py、server/runtime/session/session_info.py。
-// Phase 1 Control 只拥有轻量项目读（list/info/sessions）；
-// create/rename/pin 与全部 git 操作留在执行平面（Python project_adapter.py，⤴️ 挂账）。
-package store
+package session
 
 import "strings"
 
@@ -22,7 +15,13 @@ const (
 	DefaultProjectIDWork = "default"
 	// DefaultProjectIDCode code 模式默认项目标识（DEFAULT_PROJECT_ID_CODE）
 	DefaultProjectIDCode = "default_code"
+	// DefaultWebWorkMode Web 默认工作模式
+	DefaultWebWorkMode = WorkModeWeb
+	// DefaultTuiWorkMode TUI 默认工作模式
+	DefaultTuiWorkMode = WorkModeCode
 )
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 
 // supportedWorkModes 合法工作模式集合（对齐 SUPPORTED_WORK_MODES）
 var supportedWorkModes = map[string]bool{"code": true, "design": true, "work": true}
@@ -31,6 +30,16 @@ var supportedWorkModes = map[string]bool{"code": true, "design": true, "work": t
 var executionWorkModes = map[string]bool{"code": true, "work": true}
 
 // ──────────────────────────── 导出函数 ────────────────────────────
+
+// IsSupportedWorkMode 判断是否为受支持的 work_mode。
+func IsSupportedWorkMode(mode string) bool {
+	return supportedWorkModes[trimLower(mode)]
+}
+
+// IsExecutionWorkMode 判断是否为支持执行（cron）的 work_mode。
+func IsExecutionWorkMode(mode string) bool {
+	return executionWorkModes[trimLower(mode)]
+}
 
 // IsDefaultProjectID 是否为虚拟默认项目 ID（含空串，归默认项目）。
 // Python: gateway/common/work_mode.py is_default_project_id。
@@ -44,7 +53,7 @@ func IsDefaultProjectID(projectID string) bool {
 // ResolveDefaultProjectID 按 work_mode 返回默认项目 ID。
 // Python: gateway/common/work_mode.py resolve_default_project_id。
 func ResolveDefaultProjectID(workMode string) string {
-	if workMode == WorkModeCode {
+	if trimLower(workMode) == WorkModeCode {
 		return DefaultProjectIDCode
 	}
 	return DefaultProjectIDWork
@@ -96,6 +105,17 @@ func ResolveRequestWorkMode(params map[string]any, channelID string) (string, st
 	}
 	return "", "BAD_REQUEST"
 }
+
+// InferLegacyProjectWorkMode 旧项目记录推断 work_mode：有合法字段用之，否则回退 "work"。
+// Python: work_mode.py infer_legacy_project_work_mode。
+func InferLegacyProjectWorkMode(rawProject map[string]any) string {
+	if rawProject == nil {
+		return DefaultWebWorkMode
+	}
+	return NormalizeWorkMode(rawProject["work_mode"], DefaultWebWorkMode)
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 
 // trimLower 空格裁剪 + 小写（ASCII 语义，对齐 Python str.strip().lower() 的常用面）。
 func trimLower(s string) string {

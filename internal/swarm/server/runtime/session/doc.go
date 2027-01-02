@@ -15,9 +15,14 @@
 //	├── session_manager.go          # 会话任务队列（同会话串行 LIFO、跨会话并发）+ GetSessionID
 //	├── session_token_usage.go      # 产品会话 token 用量持久台账（request_id 幂等 + main/others 归类）
 //	├── session_token_usage_test.go # 台账单测
-//	├── history_cursor_unix.go      # fileIdentity 平台实现：Unix 取 syscall.Stat_t 的 Dev/Ino
-//	├── history_cursor_windows.go   # fileIdentity 平台实现：Windows 无标准 dev/ino → 恒 0，
-//	└── session_pin.go              # pinnedItem 收集态（对齐 Python pinned_list 元组）
+//	├── history_cursor_unix.go     # fileIdentity 平台实现：Unix 取 syscall.Stat_t 的 Dev/Ino
+//	├── history_cursor_windows.go  # fileIdentity 平台实现：Windows 无标准 dev/ino → 恒 0，
+//	├── session_pin.go             # pinnedItem 收集态（对齐 Python pinned_list 元组）
+//	├── work_mode.go               # 工作模式常量/归一/请求解析/旧项目兜底（对齐 gateway/common/work_mode.py + server/runtime/session/work_mode.py）
+//	├── project_store.go           # projects.json 文件锁/原子写/缓存/CRUD/TUI 项目解析（对齐 project_store.py）
+//	├── project_store_lock_unix.go # 项目文件锁 Unix flock 与父目录 fsync
+//	├── project_store_lock_windows.go # 项目文件锁 Windows LockFileEx
+//	└── project_git.go             # 项目 Git 探测/状态/初始化与操作服务（对齐 project_git.py）
 //
 // 对应 Python 代码：jiuwenswarm/server/runtime/session/
 package session

@@ -4,6 +4,7 @@ import (
 	"sort"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	swarmsession "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -58,10 +59,10 @@ func AttributeSessionProject(metadata map[string]any, visibleProjectIDs, removed
 			return ""
 		}
 	}
-	if stringFromAny(metadata["work_mode"]) == WorkModeCode {
-		return DefaultProjectIDCode
+	if stringFromAny(metadata["work_mode"]) == swarmsession.WorkModeCode {
+		return swarmsession.DefaultProjectIDCode
 	}
-	return DefaultProjectIDWork
+	return swarmsession.DefaultProjectIDWork
 }
 
 // LoadProjectList 构造 Web 项目列表视图（含默认项目与统计，已排序）。
@@ -75,16 +76,16 @@ func LoadProjectList(params map[string]any) triple {
 	var workMode string
 	if wm, isStr := params["work_mode"].(string); isStr && trimLower(wm) != "" {
 		candidate := trimLower(wm)
-		if !supportedWorkModes[candidate] {
+		if !swarmsession.IsSupportedWorkMode(candidate) {
 			return triple{Error: quotedInvalidWorkMode(candidate), Code: "BAD_REQUEST"}
 		}
 		workMode = candidate
 	}
 
-	allProjects := ListProjects(true, true)
-	var projects []Project
+	allProjects := swarmsession.ListProjects(true, true)
+	var projects []swarmsession.Project
 	for _, p := range allProjects {
-		if workMode != "" && orDefault(p.WorkMode, WorkModeWeb) != workMode {
+		if workMode != "" && orDefault(p.WorkMode, swarmsession.WorkModeWeb) != workMode {
 			continue
 		}
 		projects = append(projects, p)
@@ -117,7 +118,7 @@ func LoadProjectList(params map[string]any) triple {
 
 	zero := &projectStats{}
 
-	item := func(project *Project, defaultID string) map[string]any {
+	item := func(project *swarmsession.Project, defaultID string) map[string]any {
 		if defaultID != "" {
 			return ProjectInfoPayload(nil, WithDefaultID(defaultID), WithStats(statsValue(stats, defaultID, zero)))
 		}
@@ -135,15 +136,15 @@ func LoadProjectList(params map[string]any) triple {
 	appendDefault := func(defaultID string) {
 		defaultItems = append(defaultItems, item(nil, defaultID))
 	}
-	if workMode == "" || workMode == WorkModeWeb || workMode == WorkModeDesign {
-		appendDefault(DefaultProjectIDWork)
+	if workMode == "" || workMode == swarmsession.WorkModeWeb || workMode == swarmsession.WorkModeDesign {
+		appendDefault(swarmsession.DefaultProjectIDWork)
 	}
-	if workMode == "" || workMode == WorkModeCode {
-		appendDefault(DefaultProjectIDCode)
+	if workMode == "" || workMode == swarmsession.WorkModeCode {
+		appendDefault(swarmsession.DefaultProjectIDCode)
 	}
 
-	projectAt := func(i int) *Project { return &projects[i] }
-	pickVisible := func(p Project) bool { return includeHidden || !p.Hidden }
+	projectAt := func(i int) *swarmsession.Project { return &projects[i] }
+	pickVisible := func(p swarmsession.Project) bool { return includeHidden || !p.Hidden }
 
 	var result []map[string]any
 	switch filterValue {
@@ -188,7 +189,7 @@ func LoadProjectInfo(params map[string]any) triple {
 	if stringFromAny(params["project_id"]) == "" {
 		return triple{Error: "project_id is required", Code: "BAD_REQUEST"}
 	}
-	allProjects := ListProjects(true, true)
+	allProjects := swarmsession.ListProjects(true, true)
 	visibleProjectIDs, removedProjectIDs := splitProjectIDs(allProjects)
 	stats := &projectStats{}
 	for _, session := range CollectAllSessionsMetadata() {
@@ -202,12 +203,12 @@ func LoadProjectInfo(params map[string]any) triple {
 		stats.SessionCount++
 		absorbTimestamps(stats, session)
 	}
-	if IsDefaultProjectID(stringFromAny(params["project_id"])) {
+	if swarmsession.IsDefaultProjectID(stringFromAny(params["project_id"])) {
 		info := ProjectInfoPayload(nil, WithDefaultID(stringFromAny(params["project_id"])), WithStats(statsToAny(stats)))
 		return triple{Payload: mergeProjectTopLevel(info)}
 	}
 	includeHidden := boolFromAny(params["include_hidden"])
-	project := GetProjectByID(stringFromAny(params["project_id"]), true)
+	project := swarmsession.GetProjectByID(stringFromAny(params["project_id"]), true)
 	if project == nil || (project.Hidden && !includeHidden) {
 		return triple{Error: "project not found", Code: "NOT_FOUND"}
 	}
@@ -218,7 +219,7 @@ func LoadProjectInfo(params map[string]any) triple {
 // LoadPinnedSessions 置顶会话列表（Web 投影）。
 // Python: project_queries.py load_pinned_sessions（:202-225）。
 func LoadPinnedSessions() triple {
-	allProjects := ListProjects(true, true)
+	allProjects := swarmsession.ListProjects(true, true)
 	_, removedProjectIDs := splitProjectIDs(allProjects)
 	var pinned []map[string]any
 	for _, session := range CollectAllSessionsMetadata() {
@@ -252,10 +253,10 @@ func LoadProjectSessions(params map[string]any, _userID string) triple {
 		return triple{Error: "project_id is required", Code: "BAD_REQUEST"}
 	}
 	limit, offset := parsePage(params)
-	allProjects := ListProjects(true, true)
+	allProjects := swarmsession.ListProjects(true, true)
 	visibleProjectIDs, removedProjectIDs := splitProjectIDs(allProjects)
-	if !IsDefaultProjectID(projectID) {
-		project := GetProjectByID(projectID, true)
+	if !swarmsession.IsDefaultProjectID(projectID) {
+		project := swarmsession.GetProjectByID(projectID, true)
 		if project == nil || project.Hidden {
 			return triple{Error: "project not found", Code: "NOT_FOUND"}
 		}
@@ -294,10 +295,10 @@ func LoadProjectCronSessions(params map[string]any, _userID string) triple {
 	}
 	cronID := stringFromAny(params["cron_id"])
 	limit, offset := parsePage(params)
-	allProjects := ListProjects(true, true)
+	allProjects := swarmsession.ListProjects(true, true)
 	visibleProjectIDs, removedProjectIDs := splitProjectIDs(allProjects)
-	if !IsDefaultProjectID(projectID) {
-		project := GetProjectByID(projectID, true)
+	if !swarmsession.IsDefaultProjectID(projectID) {
+		project := swarmsession.GetProjectByID(projectID, true)
 		if project == nil || project.Hidden {
 			return triple{Error: "project not found", Code: "NOT_FOUND"}
 		}
@@ -346,11 +347,11 @@ func LoadProjectCronSessions(params map[string]any, _userID string) triple {
 // ResolveCronBindingControl 控制面 cron 项目绑定解析。
 // Python: project_queries.py resolve_cron_binding（:227-243）。
 func ResolveCronBindingControl(params map[string]any, channelID string) triple {
-	workMode, errCode := ResolveRequestWorkMode(params, orDefault(channelID, "web"))
+	workMode, errCode := swarmsession.ResolveRequestWorkMode(params, orDefault(channelID, "web"))
 	if errCode != "" {
 		return triple{Error: quotedInvalidWorkModeRaw(params["work_mode"]), Code: "BAD_REQUEST"}
 	}
-	binding := ResolveCronProjectBinding(params["project_id"], params["project_dir"], workMode)
+	binding := swarmsession.ResolveCronProjectBinding(params["project_id"], params["project_dir"], workMode)
 	if binding.Error != "" {
 		code := orDefault(binding.Code, "BAD_REQUEST")
 		return triple{Error: binding.Error, Code: code}
@@ -360,7 +361,7 @@ func ResolveCronBindingControl(params map[string]any, channelID string) triple {
 
 // ProjectInfoPayload 项目 info 序列化（对齐 Web 契约）。
 // Python: project_queries.py project_info_payload（:88-155）。
-func ProjectInfoPayload(project *Project, opts ...ProjectInfoOption) map[string]any {
+func ProjectInfoPayload(project *swarmsession.Project, opts ...ProjectInfoOption) map[string]any {
 	cfg := projectInfoConfig{}
 	for _, opt := range opts {
 		opt(&cfg)
@@ -392,9 +393,9 @@ func ProjectInfoPayload(project *Project, opts ...ProjectInfoOption) map[string]
 		}
 	}
 	if cfg.defaultID != "" {
-		wm := WorkModeWeb
-		if cfg.defaultID == DefaultProjectIDCode {
-			wm = WorkModeCode
+		wm := swarmsession.WorkModeWeb
+		if cfg.defaultID == swarmsession.DefaultProjectIDCode {
+			wm = swarmsession.WorkModeCode
 		}
 		return map[string]any{
 			"project_id": cfg.defaultID, "name": "默认项目", "project_dir": "",
@@ -408,7 +409,7 @@ func ProjectInfoPayload(project *Project, opts ...ProjectInfoOption) map[string]
 		}
 	}
 	projection, _ := LifecycleProjectionForProject(project.ProjectID)
-	workMode := orDefault(project.WorkMode, WorkModeWeb)
+	workMode := orDefault(project.WorkMode, swarmsession.WorkModeWeb)
 	return map[string]any{
 		"project_id": project.ProjectID, "name": project.Name,
 		"project_dir": project.ProjectDir, "pinned": project.Pinned,
@@ -437,7 +438,7 @@ func WithStats(stats map[string]any) ProjectInfoOption {
 // ──────────────────────────── 非导出函数 ────────────────────────────
 // splitProjectIds拆分 (visible, removed) 项目 ID 集合。
 // Python: project_queries.py split_project_ids（:157-162）。
-func splitProjectIDs(projects []Project) (map[string]bool, map[string]bool) {
+func splitProjectIDs(projects []swarmsession.Project) (map[string]bool, map[string]bool) {
 	visible := map[string]bool{}
 	removed := map[string]bool{}
 	for _, p := range projects {
@@ -459,8 +460,8 @@ func cronSessionProjectMatches(session map[string]any, projectID string,
 	if actual == projectID {
 		return true
 	}
-	return cronID != "" && IsDefaultProjectID(projectID) &&
-		(actual == DefaultProjectIDWork || actual == DefaultProjectIDCode)
+	return cronID != "" && swarmsession.IsDefaultProjectID(projectID) &&
+		(actual == swarmsession.DefaultProjectIDWork || actual == swarmsession.DefaultProjectIDCode)
 }
 
 // parsePage 宽松分页解析（Python _parse_page :245-267）。
@@ -511,10 +512,10 @@ func sessionMatchesRequestedWorkMode(session map[string]any, rawWorkMode any) bo
 		return true
 	}
 	requested := trimLower(raw)
-	if !supportedWorkModes[requested] {
+	if !swarmsession.IsSupportedWorkMode(requested) {
 		return true
 	}
-	actual := trimLower(orDefault(stringFromAny(session["work_mode"]), WorkModeWeb))
+	actual := trimLower(orDefault(stringFromAny(session["work_mode"]), swarmsession.WorkModeWeb))
 	return actual == requested
 }
 

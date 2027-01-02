@@ -41,7 +41,7 @@ func ToSessionInfo(meta map[string]any) map[string]any {
 		"model":                stringFromAny(meta["model"]),
 		"model_selection":      meta["model_selection"],
 		"moa_enabled":          boolFromAny(meta["moa_enabled"]),
-		"work_mode":            orDefault(stringFromAny(meta["work_mode"]), WorkModeWeb),
+		"work_mode":            orDefault(stringFromAny(meta["work_mode"]), swarmsession.WorkModeWeb),
 		"history_path":         stringFromAny(meta["history_path"]),
 		"lifecycle_operation":  meta["lifecycle_operation"],
 		"execution_blocked":    boolFromAny(meta["execution_blocked"]),
@@ -140,4 +140,54 @@ func orDefault(s, fallback string) string {
 		return fallback
 	}
 	return s
+}
+
+// stringFromAny any → string（nil 安全）。
+func stringFromAny(v any) string {
+	s, _ := v.(string)
+	return s
+}
+
+// boolFromAny any → bool（nil 安全）。
+func boolFromAny(v any) bool {
+	b, _ := v.(bool)
+	return b
+}
+
+// intFromAny any → int（float64/int 兼容，JSON 解码值为 float64）。
+func intFromAny(v any) int {
+	switch n := v.(type) {
+	case float64:
+		return int(n)
+	case int:
+		return n
+	}
+	return 0
+}
+
+// floatFromAny any → float64（nil 安全）。
+func floatFromAny(v any) float64 {
+	switch n := v.(type) {
+	case float64:
+		return n
+	case int:
+		return float64(n)
+	}
+	return 0
+}
+
+// trimLower 空格裁剪 + 小写（ASCII 语义，对齐 Python str.strip().lower() 的常用面）。
+func trimLower(s string) string {
+	return asciiLower(strings.TrimSpace(s))
+}
+
+// asciiLower 仅小写化 ASCII 字母（work_mode 取值均为 ASCII）。
+func asciiLower(s string) string {
+	b := []byte(s)
+	for i := range b {
+		if b[i] >= 'A' && b[i] <= 'Z' {
+			b[i] += 'a' - 'A'
+		}
+	}
+	return string(b)
 }
