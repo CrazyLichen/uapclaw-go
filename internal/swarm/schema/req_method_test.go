@@ -16,7 +16,7 @@ import (
 func TestAllReqMethods(t *testing.T) {
 	methods := AllReqMethods()
 	if len(methods) != 362 {
-		t.Fatalf("AllReqMethods() 返回 %d 个方法，want 362", len(methods))
+		t.Fatalf("AllReqMethods() 返回 %d 个方法，want 374", len(methods))
 	}
 
 	// 验证无重复
