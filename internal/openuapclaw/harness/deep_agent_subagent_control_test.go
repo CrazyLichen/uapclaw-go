@@ -1,10 +1,16 @@
 package harness
 
 import (
+	"context"
 	"testing"
+	"time"
 
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
+	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/state"
+	agentinterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
+	hschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/subagent_runtime"
 )
 
@@ -137,4 +143,90 @@ func TestDeepAgent_SubagentControl_ActiveSession与Nil安全(t *testing.T) {
 
 	// 清理：释放控制表避免后台发射器泄漏
 	_ = agent.ReleaseSubagentControl("s-active", "test")
+}
+
+// hasSubagentControlEntry 读取控制表是否含指定会话（测试辅助）。
+func hasSubagentControlEntry(agent *DeepAgent, sessionID string) bool {
+	agent.subagentControlsMu.Lock()
+	defer agent.subagentControlsMu.Unlock()
+	_, ok := agent.subagentControls[sessionID]
+	return ok
+}
+
+// TestDeepAgent_Abort_释放会话控制表 验证 Abort 释放 loopSession 的控制表且幂等、无会话安全。
+func TestDeepAgent_Abort_释放会话控制表(t *testing.T) {
+	agent := newTestDeepAgent()
+	sess := session.NewSession(session.WithSessionID("abort-sess"))
+	agent.configMu.Lock()
+	agent.loopSession = sess
+	agent.configMu.Unlock()
+
+	control := agent.GetSubagentControl("abort-sess")
+	if control == nil {
+		t.Fatal("前置条件失败：控制表未创建")
+	}
+	agent.Abort(context.Background())
+	if hasSubagentControlEntry(agent, "abort-sess") {
+		t.Fatal("Abort 后控制表应被摘除")
+	}
+	// 重复调用幂等
+	agent.Abort(context.Background())
+
+	// 无 loopSession 时不 panic
+	emptyAgent := newTestDeepAgent()
+	emptyAgent.Abort(context.Background())
+}
+
+// TestDeepAgent_releaseSessionSubagentControls_nil与无控制表安全 验证 nil 会话与不存在控制表安全。
+func TestDeepAgent_releaseSessionSubagentControls_nil与无控制表安全(t *testing.T) {
+	agent := newTestDeepAgent()
+	agent.releaseSessionSubagentControls(nil, "test")
+	var typedNil *session.Session
+	agent.releaseSessionSubagentControls(typedNil, "test")
+	agent.releaseSessionSubagentControls(session.NewSession(session.WithSessionID("no-control")), "test")
+}
+
+// TestDeepAgent_runTaskLoopStream_取消时释放控制表 验证流式取消时释放会话子代理控制表。
+func TestDeepAgent_runTaskLoopStream_取消时释放控制表(t *testing.T) {
+	model, err := llm.NewModel(&llmschema.ModelClientConfig{
+		ClientID: "test-client", ClientProvider: "OpenAI", APIKey: "test-key",
+		APIBase: "http://localhost:0/v1", Timeout: 30, MaxRetries: 1,
+	}, &llmschema.ModelRequestConfig{ModelName: "test-model"})
+	if err != nil {
+		t.Fatalf("创建模型失败: %v", err)
+	}
+	agent := NewDeepAgent(makeTestCard("deep-stream-release", "test-deep-stream-release"))
+	cfg := hschema.NewDeepAgentConfig()
+	cfg.Model = model
+	cfg.EnableTaskLoop = true
+	if err := agent.ConfigureDeepConfig(context.Background(), cfg); err != nil {
+		t.Fatalf("ConfigureDeepConfig 失败: %v", err)
+	}
+
+	sess := session.NewSession(session.WithSessionID("stream-cancel"))
+	if agent.GetSubagentControl("stream-cancel") == nil {
+		t.Fatal("前置条件失败：控制表未创建")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	invokeInputs := &agentinterfaces.InvokeInputs{Query: agentinterfaces.InvokeQueryString("test")}
+	ch, err := agent.runTaskLoopStream(ctx, invokeInputs, sess, nil)
+	if err != nil {
+		t.Fatalf("runTaskLoopStream 失败: %v", err)
+	}
+	cancel()
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case _, ok := <-ch:
+			if !ok {
+				goto drained
+			}
+		case <-deadline:
+			t.Fatal("等待流关闭超时")
+		}
+	}
+drained:
+	if hasSubagentControlEntry(agent, "stream-cancel") {
+		t.Fatal("流式取消后控制表应被摘除")
+	}
 }

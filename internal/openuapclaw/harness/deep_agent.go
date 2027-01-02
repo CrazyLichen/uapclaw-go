@@ -2590,6 +2590,23 @@ func (d *DeepAgent) Abort(ctx context.Context) {
 	}
 
 	d.cancelStreamProcess()
+	// Python: abort 末尾释放会话子代理控制表（reason="aborted"）
+	d.releaseSessionSubagentControls(d.LoopSession(), "aborted")
+}
+
+// releaseSessionSubagentControls 取消父会话持有的持久化 runtime 子代理。
+// Python: DeepAgent._release_session_subagent_controls(session, reason) (deep_agent.py:3628-3644)
+func (d *DeepAgent) releaseSessionSubagentControls(sess sessioninterfaces.SessionFacade, reason string) {
+	if sessionFacadeIsNil(sess) {
+		return
+	}
+	sessionID := sess.GetSessionID()
+	if err := d.ReleaseSubagentControl(sessionID, reason); err != nil {
+		logger.Warn(logComponent).Err(err).
+			Str("session_id", sessionID).
+			Str("reason", reason).
+			Msg("Failed to release subagent controls for session")
+	}
 }
 
 // EnqueueHarnessConfig 排队一个 harness_config.yaml 在下次 Stream() 时加载。
@@ -4059,6 +4076,8 @@ func (d *DeepAgent) runTaskLoopStream(ctx context.Context, invokeInputs *agentin
 	d.streamMu.Unlock()
 
 	outCh := make(chan stream.Schema, 64)
+	// processDone 标记后台任务循环是否已结束（等价 Python task.done()）
+	processDone := make(chan struct{})
 
 	// 后台 goroutine: 运行任务循环，每轮结果写入session流
 	// Python: _stream_process() (line 2182-2194)
@@ -4068,6 +4087,7 @@ func (d *DeepAgent) runTaskLoopStream(ctx context.Context, invokeInputs *agentin
 			d.streamMu.Lock()
 			d.streamCancel = nil
 			d.streamMu.Unlock()
+			close(processDone)
 			_ = sessConcrete.CloseStream()
 		}()
 
@@ -4091,13 +4111,37 @@ func (d *DeepAgent) runTaskLoopStream(ctx context.Context, invokeInputs *agentin
 	// 前台: 从 session.StreamIterator() 读取chunk转发到 outCh
 	// Python: line 2199-2200: async for chunk in session.stream_iterator(): yield chunk
 	go func() {
+		cancelled := false
 		defer close(outCh)
-		defer d.cancelStreamProcess() // 前台退出时取消后台
-		for chunk := range sessConcrete.StreamIterator() {
+		defer func() {
+			// Python: CancelledError 分支与 finally 的 task 未完成分支 → 释放会话子代理控制表
+			if cancelled {
+				d.releaseSessionSubagentControls(sess, "stream_cancelled")
+			} else {
+				select {
+				case <-processDone:
+				default:
+					d.releaseSessionSubagentControls(sess, "stream_cancelled")
+				}
+			}
+			d.cancelStreamProcess() // 前台退出时取消后台
+		}()
+		iter := sessConcrete.StreamIterator()
+		for {
 			select {
-			case outCh <- chunk:
 			case <-ctx.Done():
+				cancelled = true
 				return
+			case chunk, ok := <-iter:
+				if !ok {
+					return
+				}
+				select {
+				case outCh <- chunk:
+				case <-ctx.Done():
+					cancelled = true
+					return
+				}
 			}
 		}
 	}()
