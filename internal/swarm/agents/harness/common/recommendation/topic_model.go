@@ -174,8 +174,6 @@ var _THINKING_DISABLED_EXTRA_BODY = map[string]any{
 // ⤴️ 10.3.31b：topic_pool.go 落地后替换为真实实现并删占位。
 var currentBackgroundGenerationAttemptID = func() string { return "" }
 
-var _ = structuredOutputMode
-
 // ──────────────────────────── 导出函数 ────────────────────────────
 // BackgroundConfigurationStatus 不暴露凭据地快照当前生效配置。
 // 对齐 Python topic_model.py:118-162 background_configuration_status。

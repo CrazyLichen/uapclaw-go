@@ -1119,6 +1119,7 @@ func buildDiagnosisInputJSON(
 	priorCandidateFeedback map[string]any,
 	harnessContext map[string]any,
 ) string {
+	// 汇总评测元数据中的质量缺口，最多列出 8 条。
 	judgeBreakdown := summarizeEvaluationMetadata(caseInput.EvaluationMetadata)
 	evidenceSummaryText := ""
 	if evidenceSummaryAvailable {
@@ -1264,6 +1265,7 @@ func buildEvidenceSummary(caseInput *CaseAnalysisInput) string {
 	verifierDir := filepath.Join(caseDir, "verifier")
 	normalizedTracePath := filepath.Join(caseDir, "judge", "normalized_trace.json")
 
+	// 组装分析证据摘要：先写任务契约与基准测试契约，再追加用例事实。
 	lines := []string{
 		"# Analyzer Evidence Summary",
 		"",

@@ -159,6 +159,7 @@ var (
 	categoryMu     sync.Mutex
 )
 
+// cachedStatic 静态提示词的缓存内容（系统提示、用户前缀、前缀 token 哈希与缓存 ID）。
 type cachedStatic struct {
 	systemPrompt    string
 	userPrefix      string

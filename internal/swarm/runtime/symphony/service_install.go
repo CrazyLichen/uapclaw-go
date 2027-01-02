@@ -25,6 +25,7 @@ type SkillInstallManager interface {
 	InstallSymphonySkillArtifact(artifactDir string, expectedRoot string, packageID string, integrity string) (map[string]any, error)
 }
 
+// codedInstallError 带业务错误码的安装错误（可取出码值返回给调用方）。
 type codedInstallError interface {
 	error
 	ErrorCode() string
@@ -195,6 +196,7 @@ func (s *SwarmSymphonyService) InstallCandidate(
 	integrity string,
 	skillManager SkillInstallManager,
 ) InstallCandidateResult {
+	// 校验请求 ID 与服务配置，关闭演进流程时直接拒绝。
 	_ = ctx
 	expectedRequestID := ExperienceRequestID(recipeID, recipeVersion)
 	if requestID != expectedRequestID {
@@ -211,6 +213,7 @@ func (s *SwarmSymphonyService) InstallCandidate(
 	s.installMu.Lock()
 	defer s.installMu.Unlock()
 
+	// 已安装过的请求直接重放结果（内存回执优先，其次读盘上的持久化回执）。
 	if previous, ok := s.installReceipts[requestID]; ok {
 		if previous.Installed {
 			runtime, runtimeErr := s.runtimeFor(config, nil)
@@ -224,6 +227,7 @@ func (s *SwarmSymphonyService) InstallCandidate(
 		}
 	}
 	delete(s.installReceipts, requestID)
+	// 取得运行时与流程根目录，准备安装技能包。
 	runtime, runtimeErr := s.runtimeFor(config, nil)
 	if runtimeErr != nil || runtime == nil {
 		return InstallCandidateResult{Installed: false, Reason: "flow_disabled"}
@@ -246,6 +250,7 @@ func (s *SwarmSymphonyService) InstallCandidate(
 			return replay.toResult()
 		}
 	}
+	// 让流程引擎评审并准备安装，拒绝或未通过时返回对应原因。
 	preparation := flowEngine.ReviewAndPrepareInstall(recipeID, recipeVersion, flow.TargetKindSkill)
 	if preparation == nil {
 		newly, replayed := false, false
@@ -266,6 +271,7 @@ func (s *SwarmSymphonyService) InstallCandidate(
 			RecipeID: recipeID, RecipeVersion: recipeVersion, RequestID: requestID,
 		}
 	}
+	// 校验包 ID 与完整性，确认安装产物目录位于流程包目录内。
 	if strings.TrimSpace(packageID) != "" && strings.TrimSpace(packageID) != actualPackageID {
 		return InstallCandidateResult{Installed: false, Reason: "package_id_mismatch"}
 	}
@@ -292,6 +298,7 @@ func (s *SwarmSymphonyService) InstallCandidate(
 		return InstallCandidateResult{Installed: false, Reason: "invalid_artifact"}
 	}
 
+	// 先尝试恢复上次安装产物，恢复失败再走正常安装流程。
 	var installed map[string]any
 	if skillManager != nil {
 		recovered, recoverErr := skillManager.RecoverSymphonySkillInstall(artifactAbs, actualPackageID, actualIntegrity)
@@ -325,6 +332,7 @@ func (s *SwarmSymphonyService) InstallCandidate(
 			success = value
 		}
 	}
+	// 写入安装回执，记录成功状态并推进流程候选。
 	receipt := InstallReceipt{
 		Installed:      success,
 		NewlyInstalled: success,

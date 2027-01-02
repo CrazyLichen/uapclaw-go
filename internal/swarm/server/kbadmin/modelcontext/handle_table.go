@@ -23,6 +23,7 @@ type handleTable[M any] struct {
 	entryByHandle map[string]*handleEntry[M]
 }
 
+// handleEntry 一个句柄对应的条目（持久值、原始值及词边界匹配正则）。
 type handleEntry[M any] struct {
 	value       string // 句柄解码回的持久值
 	meta        M

@@ -33,6 +33,7 @@ type classifyRequest struct {
 	Text string `json:"text"`
 }
 
+// classifyResponse 意图分类的结构化响应（意图、置信度、原因与补充信息）。
 type classifyResponse struct {
 	Intent     string  `json:"intent"`
 	Confidence float64 `json:"confidence"`

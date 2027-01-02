@@ -62,6 +62,7 @@ type lruCache struct {
 	max   int
 }
 
+// inventoryFlight 一次在途技能清单加载（完成信号、结果与错误）。
 type inventoryFlight struct {
 	done   chan struct{}
 	result SkillInventory
@@ -80,6 +81,7 @@ type preparedRecord struct {
 	Record      SkillRecord
 }
 
+// fileCacheEntry 一个技能文件解析结果的缓存条目（签名 + 元数据 + 正文 + 内容哈希）。
 type fileCacheEntry struct {
 	signature   string
 	metadata    map[string]any

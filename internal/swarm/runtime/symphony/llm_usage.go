@@ -10,7 +10,6 @@ import (
 	"strings"
 	"sync"
 
-	corellm "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
 	swarmcommon "github.com/uapclaw/uapclaw-go/internal/swarm/common"
 )
@@ -361,5 +360,3 @@ func wrapProbeError(err error) error {
 	}
 	return fmt.Errorf("%s", reason)
 }
-
-var _ = corellm.Model{} // 保留 import（CreateModel 链）

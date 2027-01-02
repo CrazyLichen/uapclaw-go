@@ -25,7 +25,6 @@ import (
 	"regexp"
 	"strings"
 
-	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	agentinterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/rails/permissions"
 )
@@ -78,8 +77,6 @@ var (
 
 // 编译期断言：确保 ToolCallInputs 可用于副作用还原
 var _ = (*agentinterfaces.ToolCallInputs)(nil)
-
-var _ = (*llmschema.ToolCall)(nil)
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 // resultFromBaseSideEffect 从父类的副作用里还原判定结果。

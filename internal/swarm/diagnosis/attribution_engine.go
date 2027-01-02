@@ -485,6 +485,7 @@ func diagnosisModelRoute(model *ResolvedDiagnosisModel) attribution.RewardModelR
 	return &resolvedModelRoute{resolved: model.ResolvedSelection()}
 }
 
+// resolvedModelRoute 把诊断解析出的模型路由适配为归因奖励模型路由（携带已解析的模型选择）。
 type resolvedModelRoute struct{ resolved common.ResolvedSelection }
 
 // Build 编译为模型客户端（RewardModelBuilder 兼用面）。

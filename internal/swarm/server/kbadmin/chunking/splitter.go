@@ -68,6 +68,7 @@ type SplitterConfig struct {
 	Languages []string
 }
 
+// span 原文中的一段区间（起止偏移）。
 type span struct {
 	start, end int
 }
@@ -78,6 +79,7 @@ type splitUnit struct {
 	start, end int
 }
 
+// semanticOverlapBoundary 语义重叠边界候选（区间与优先级）。
 type semanticOverlapBoundary struct {
 	start    int
 	end      int

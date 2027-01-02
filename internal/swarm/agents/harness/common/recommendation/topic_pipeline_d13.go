@@ -10,14 +10,11 @@ package recommendation
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
-var _ = strings.TrimSpace
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 // LoadExactGlobalPool 按 manifest ID 读取仍有效的全局池

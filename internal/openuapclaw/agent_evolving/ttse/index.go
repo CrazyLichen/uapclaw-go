@@ -673,22 +673,19 @@ func (idx *TTSEIndex) Retrieve(
 // Python: index.py:400-417 _load_bm25 / _load_bm25_key
 func (idx *TTSEIndex) loadBM25(category, track string) *bm25Index {
 	key := idx.key(category, track)
-	for {
-		idx.mu.RLock()
-		if cached := idx.bm25[key]; cached != nil {
-			idx.mu.RUnlock()
-			return cached
-		}
+	// 先读锁查缓存，未命中再加写锁复核并加载。
+	idx.mu.RLock()
+	if cached := idx.bm25[key]; cached != nil {
 		idx.mu.RUnlock()
-		idx.mu.Lock()
-		if cached := idx.bm25[key]; cached != nil {
-			idx.mu.Unlock()
-			return cached
-		}
-		loaded := idx.loadBM25KeyLocked(key)
-		idx.mu.Unlock()
-		return loaded
+		return cached
 	}
+	idx.mu.RUnlock()
+	idx.mu.Lock()
+	defer idx.mu.Unlock()
+	if cached := idx.bm25[key]; cached != nil {
+		return cached
+	}
+	return idx.loadBM25KeyLocked(key)
 }
 
 // loadBM25KeyLocked 在已持有 idx.mu 写锁时按 key 读取缓存或磁盘 sidecar。

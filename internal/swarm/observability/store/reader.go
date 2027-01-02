@@ -4,8 +4,6 @@
 package store
 
 import (
-	"bufio"
-	"container/list"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
@@ -16,7 +14,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/uapclaw/uapclaw-go/internal/common/config"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 )
 
@@ -1574,8 +1571,3 @@ func trajectoryScopeParams() []any {
 	}
 	return args
 }
-
-// _ 保留 bufio 引用（行流写侧由 host 使用）。
-var _ = bufio.NewReader
-var _ = config.LoadTrajectoryStoreSettings
-var _ = list.New

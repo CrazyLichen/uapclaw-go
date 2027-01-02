@@ -49,12 +49,14 @@ type FetchTasks struct {
 	tasks map[string]*fetchTaskEntry
 }
 
+// fetchTaskEntry 一个共享抓取任务：审计引用、结果通知通道与取消句柄。
 type fetchTaskEntry struct {
 	ref    map[string]string
 	done   chan fetchOutcome
 	cancel context.CancelFunc
 }
 
+// fetchOutcome 一次抓取的产出：页面数据或错误。
 type fetchOutcome struct {
 	page map[string]any
 	err  error
