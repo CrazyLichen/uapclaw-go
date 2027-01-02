@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	"github.com/uapclaw/uapclaw-go/internal/common/utils"
 	"github.com/uapclaw/uapclaw-go/internal/common/workspace"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 )
@@ -68,6 +69,11 @@ type MetadataWriteOptions struct {
 	OwnsMoaEnabled bool
 	// ReplaceHarnessCheckpoint 允许覆盖磁盘 session_harness_checkpoint
 	ReplaceHarnessCheckpoint bool
+	// RebindGenAtEnqueue 入队时的 project 重绑版本号（nil=不参与陈旧检查）。
+	// worker 处理时若小于当前版本，说明该快照早于一次 rebind，需从磁盘保留
+	// project_id/project_dir/work_mode/channel_metadata。
+	// Python: _MetadataWriteOptions.rebind_gen_at_enqueue
+	RebindGenAtEnqueue *int
 }
 
 // metadataWriteItem 异步写入队列条目
@@ -118,6 +124,13 @@ var (
 	// metadataWorkerMu 保护队列指针与 Once 的读写；
 	// worker goroutine 也持锁读取队列指针，重置（ResetMetadataWorker）不会与它竞争
 	metadataWorkerMu sync.RWMutex
+	// sessionRebindGenMu 保护 sessionRebindGen
+	sessionRebindGenMu sync.Mutex
+	// sessionRebindGen 会话级 project 重绑版本号。
+	// 每次 rebind_session_project 自增；异步写入入队时捕获当前值，
+	// worker 处理时若发现入队值 < 当前值，则从磁盘保留 rebind 写入的 project 字段。
+	// Python: _SESSION_REBIND_GEN
+	sessionRebindGen = make(map[string]int)
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
@@ -431,12 +444,68 @@ func IncrementSessionRoundCount(sessionID string) (int, error) {
 	return IncrementSessionRoundCountWithDir(GetSessionsDir(), sessionID)
 }
 
+// RebindSessionProject 强制重绑 session 的 project_id / project_dir / work_mode。
+// 打破 sync_session_request_metadata / update_session_metadata 的"首次锁定不可改"
+// 约束，专供 TUI /workspace set 切换工作目录时同步迁移当前会话的 project 归属。
+// 语义：
+//   - 三字段全部覆盖式写入；
+//   - pinned/pin_order 通过 PreservePinFields 保留；
+//   - last_message_at 不刷新（重绑不是消息）；
+//   - 同步写盘并在写前自增 rebind 版本号，使已入队的陈旧异步快照失效。
+//
+// 返回会话是否存在（metadata 缺失返回 false）。
+// Python: session_metadata.py:1949-2019 rebind_session_project。
+func RebindSessionProject(sessionID, projectID, projectDir, workMode string) bool {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return false
+	}
+	sessionsDir := GetSessionsDir()
+	metadata := ReadSessionMetadata(sessionsDir, sessionID)
+	if len(metadata) == 0 {
+		return false
+	}
+	cleanDir := strings.TrimSpace(projectDir)
+	metadata["project_id"] = strings.TrimSpace(projectID)
+	metadata["project_dir"] = cleanDir
+	metadata["work_mode"] = NormalizeWorkMode(workMode, "")
+	// 同步 channel_metadata.project_dir / cwd：/resume 的 current-dir 过滤
+	// 优先读 channel_metadata，只改顶层 project_dir 会导致会话仍被归到旧目录。
+	if cleanDir != "" {
+		chMeta, ok := metadata["channel_metadata"].(map[string]any)
+		if !ok {
+			chMeta = map[string]any{}
+		}
+		chMeta["project_dir"] = cleanDir
+		chMeta["cwd"] = cleanDir
+		// Python: try: resolve_git_branch(clean_dir) except: debug（Go 侧
+		// ResolveGitBranch 自身不返回 error，异常路径已内部回退 "HEAD"）
+		chMeta["git_branch"] = utils.ResolveGitBranch(cleanDir)
+		metadata["channel_metadata"] = chMeta
+	}
+	// 自增 rebind 版本号，使此前已入队但尚未处理的陈旧异步快照失效；
+	// 必须在写入之前 bump，否则写入窗口内被 worker 处理的陈旧快照无法识别。
+	bumpSessionRebindGen(sessionID)
+	// Python: _enqueue_write(sync_write=True, preserve_pin_fields=True,
+	//   merge_fields=frozenset({"project_id","project_dir","work_mode","channel_metadata"}))
+	EnqueueMetadataWrite(sessionID, metadata, MetadataWriteOptions{
+		PreservePinFields: true,
+		MergeFields:       []string{"project_id", "project_dir", "work_mode", "channel_metadata"},
+	})
+	// sync_write=True 语义：返回前必须落盘
+	FlushMetadataQueue(10)
+	return true
+}
+
 // RemoveSessionMetadataCache 清除指定会话的内存缓存。
 // Python: remove_session_metadata_cache(session_id)
 func RemoveSessionMetadataCache(sessionID string) {
 	deliveryContextMu.Lock()
 	delete(deliveryContextCache, sessionID)
 	deliveryContextMu.Unlock()
+	sessionRebindGenMu.Lock()
+	delete(sessionRebindGen, sessionID)
+	sessionRebindGenMu.Unlock()
 }
 
 // ClearAllSessionMetadataCache 清除所有会话的内存缓存（供测试使用）。
@@ -621,7 +690,7 @@ func WriteSessionMetadata(sessionsDir, sessionID string, meta map[string]any, op
 	defer metadataFileMu.Unlock()
 	toWrite := meta
 	if current := readSessionMetadataNoLock(sessionsDir, sessionID); current != nil {
-		toWrite = mergeProtectedMetadataFields(meta, current, opt)
+		toWrite = mergeProtectedMetadataFields(meta, current, opt, sessionID)
 	}
 	sessionDir := filepath.Join(sessionsDir, sessionID)
 	if err := os.MkdirAll(sessionDir, 0o755); err != nil {
@@ -659,7 +728,7 @@ func defaultMetadataWriteOptions() MetadataWriteOptions {
 //   - model_selection / moa_enabled 磁盘权威（除非写方拥有）
 //   - pinned/pin_order 磁盘权威（PreservePinFields 时）
 //   - session_equipment 磁盘补齐（payload 未携带时）
-func mergeProtectedMetadataFields(meta, current map[string]any, opt MetadataWriteOptions) map[string]any {
+func mergeProtectedMetadataFields(meta, current map[string]any, opt MetadataWriteOptions, sessionID string) map[string]any {
 	toWrite := meta
 	if len(opt.MergeFields) > 0 {
 		// Python: to_write = current.copy(); 仅合并 merge_fields 中的字段
@@ -725,6 +794,15 @@ func mergeProtectedMetadataFields(meta, current map[string]any, opt MetadataWrit
 		if _, ok := toWrite["session_equipment"]; !ok {
 			if equipment, ok := current["session_equipment"].(map[string]any); ok {
 				toWrite["session_equipment"] = DeepCopyMap(equipment)
+			}
+		}
+	}
+	// Python: 权威 rebind 版本检查 —— 持锁后重比 gen，判定入队快照是否已陈旧；
+	// 若早于一次 rebind，则以磁盘当前值为准保留 project 字段，其余字段仍用快照值。
+	if opt.RebindGenAtEnqueue != nil && *opt.RebindGenAtEnqueue < getSessionRebindGen(sessionID) {
+		for _, field := range []string{"project_id", "project_dir", "work_mode", "channel_metadata"} {
+			if value, ok := current[field]; ok {
+				toWrite[field] = value
 			}
 		}
 	}
@@ -830,6 +908,11 @@ func EnqueueMetadataWrite(sessionID string, metadata map[string]any, options ...
 	if len(options) > 0 {
 		opt = options[0]
 	}
+	// Python: 入队前捕获 rebind 版本号，供 worker 判断快照是否早于一次重绑
+	if opt.RebindGenAtEnqueue == nil {
+		gen := getSessionRebindGen(sessionID)
+		opt.RebindGenAtEnqueue = &gen
+	}
 	// 先更新缓存，确保后续读取能看到最新状态
 	deliveryContextMu.Lock()
 	deliveryContextCache[sessionID] = DeepCopyMap(metadata)
@@ -849,6 +932,22 @@ func EnqueueMetadataWrite(sessionID string, metadata map[string]any, options ...
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+
+// getSessionRebindGen 读取会话当前的重绑版本号（无重绑时为 0）。
+// Python: _get_rebind_gen
+func getSessionRebindGen(sessionID string) int {
+	sessionRebindGenMu.Lock()
+	defer sessionRebindGenMu.Unlock()
+	return sessionRebindGen[sessionID]
+}
+
+// bumpSessionRebindGen 自增会话的重绑版本号，使此前已入队的陈旧快照失效。
+// Python: _bump_rebind_gen
+func bumpSessionRebindGen(sessionID string) {
+	sessionRebindGenMu.Lock()
+	defer sessionRebindGenMu.Unlock()
+	sessionRebindGen[sessionID]++
+}
 
 // metadataWorkerQueue 启动（如尚未启动）并返回当前写入队列。
 func metadataWorkerQueue() chan *metadataWriteItem {

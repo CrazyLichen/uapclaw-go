@@ -23,6 +23,7 @@
 //	├── pystr.go          # 文本化：PyText（展示用紧凑 JSON）+ PyStr/PyFloatStr（Python str() 标量语义）
 //	├── pyint.go          # Python int() 语义转换：PyInt（兼容 float64/字符串/JSON Number）
 //	├── copy_file.go      # 文件复制：CopyFile（shutil.copy2 等价：内容+权限+mtime）
+//	├── git_branch.go     # 当前 git 分支解析：ResolveGitBranch（TTL 5s 缓存，失败回退 HEAD）
 //	└── mask_sensitive.go # Python 源：jiuwenswarm/common/utils.py:2541-2717 + :2846-2861（G1 缺口，用户 1
 //
 // 对应 Python 代码：

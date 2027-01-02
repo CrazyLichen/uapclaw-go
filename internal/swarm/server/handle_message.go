@@ -174,6 +174,8 @@ func (s *AgentServer) handleMessage(ctx context.Context, envelope *e2a.E2AEnvelo
 		resp, err = s.handleSessionRestoreFiles(ctx, request)
 	case schema.ReqMethodSessionMessageContinueQueued:
 		resp, err = s.handleSessionMessageContinueQueued(ctx, request)
+	case schema.ReqMethodSessionRebindProject:
+		resp, err = s.handleSessionRebindProject(ctx, request)
 	// 模型目录（23.4d，27.4 回填闭环）
 	case schema.ReqMethodModelsGet:
 		resp, err = s.HandleModelsGet(ctx, request)

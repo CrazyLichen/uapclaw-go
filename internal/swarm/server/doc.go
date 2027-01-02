@@ -18,6 +18,7 @@
 //	├── handle_lifecycle.go             # lifecycle method 独占分发（session.archive 族/project.lifecycle/cron.sessions.delete）
 //	├── handle_session_metadata.go      # session.get_metadata（元数据直读 + 邮箱队列状态补充）
 //	├── handle_session_message.go       # session.message.continue_queued（目标用户显式继续排队消息）
+//	├── handle_session_rebind.go        # session.rebind_project（TUI 切换目录时重绑会话所属项目）
 //	├── archive_wiring.go               # archive.Service 装配（11 注入缝 adapter + StartRecovery/Close）
 //	├── handle_command.go               # Command 系列 handler（add_dir/chrome/compact/context/recap/diff/model/mcp/sandbox/resume/session/status）
 //	├── handle_team.go                  # Team handler（delete/snapshot/history_get）
