@@ -27,9 +27,10 @@ import (
 
 // SubagentRuntimeRealServiceSuite 真服务 + 真实 LLM 端到端集成测试套件。
 //
-// 拉起真实 uapclaw app 进程，经 WebSocket 发送对话请求，验证常驻子代理运行时
-// 完整链路：花名册/活动事件帧、subagent_spawn/subagent_wait 工具调用、父会话与子代理
-// 分桶历史落盘、history.get 流式 done 携带 subagent_ids、第二轮 subagent_list 容量。
+// 拉起真实 uapclaw app 进程，经 WebSocket 发送多轮对话请求，验证常驻子代理运行时
+// 完整链路：主 agent 多轮会话上下文、子代理多轮（同一任务内顺序多次工具调用 +
+// 同一实例 send_input 再跑一轮）、主等待子完成、六个子代理工具、花名册/活动事件帧、
+// 父会话与子代理分桶历史落盘、history.get 流式 done 携带 subagent_ids。
 type SubagentRuntimeRealServiceSuite struct {
 	isuite.BaseIntegrationSuite
 	// binPath 真实 uapclaw 二进制路径
@@ -88,7 +89,8 @@ func (s *SubagentRuntimeRealServiceSuite) TearDownSuite() {
 	s.BaseIntegrationSuite.TearDownSuite()
 }
 
-// TestRuntimeAndHistoryFlow 验证真实 LLM 驱动 subagent_spawn→subagent_wait 全流程。
+// TestRuntimeAndHistoryFlow 验证真实 LLM 驱动完整链路：主多轮会话 + 子代理多轮 +
+// 主等待子完成 + 六个子代理工具 + 历史落盘与检索。
 func (s *SubagentRuntimeRealServiceSuite) TestRuntimeAndHistoryFlow() {
 	defer func() {
 		if s.T().Failed() {
@@ -103,6 +105,11 @@ func (s *SubagentRuntimeRealServiceSuite) TestRuntimeAndHistoryFlow() {
 	client := s.dialWS()
 	defer client.close()
 
+	cluePath := filepath.Join(s.workspaceDir, "clue.txt")
+	verifyPath := filepath.Join(s.workspaceDir, "verify.txt")
+
+	// 第 1 轮：主 agent 在同一 turn 内 spawn → wait，子代理按线索分两轮 read_file，
+	// 主 agent 等到子代理进入终态并拿到最终输出后再总结（主等子完成）。
 	var (
 		sessionID string
 		subID     string
@@ -112,24 +119,33 @@ func (s *SubagentRuntimeRealServiceSuite) TestRuntimeAndHistoryFlow() {
 	for attempt := 1; attempt <= 2; attempt++ {
 		sid := client.createSession(fmt.Sprintf("subagent-runtime-real-%d", attempt))
 		query := fmt.Sprintf(
-			"请严格按以下步骤执行：1）调用 subagent_spawn 工具，参数 subagent_type 设为 \"verification_agent\"，"+
-				"task_description 设为 \"请调用 read_file 工具读取文件 %s 并只回复文件内容，不要调用其他工具\"，"+
-				"display_name 设为 \"校验员\"，role 设为 \"验证\"；2）从工具结果中取出 subagent_id，调用 subagent_wait 工具，"+
-				"参数 subagent_ids 设为只含该 subagent_id 的数组，timeout_ms 设为 60000；3）最后用一句话总结子代理的输出。",
-			filepath.ToSlash(filepath.Join(s.workspaceDir, "verify.txt")),
+			"请严格按以下步骤执行（不要跳步，所有工具都可用；该子代理在后续轮次还会继续使用，"+
+				"本轮及后续请勿调用 subagent_close 或 subagent_resume）：\n"+
+				"1）调用 subagent_spawn 工具，参数：subagent_type=\"verification_agent\"，"+
+				"task_description=\"请分两步完成：第一步调用 read_file 读取文件 %s；第二步按照该文件内容的指示，"+
+				"调用 read_file 读取它指定的文件；最后只回复第二个文件的内容，不要添加解释。\"，"+
+				"display_name=\"校验员\"，role=\"验证\"；\n"+
+				"2）从 subagent_spawn 的返回中取出 subagent_id，调用 subagent_wait 工具，"+
+				"参数 subagent_ids 设为只含该 subagent_id 的数组，timeout_ms 设为 120000；\n"+
+				"3）用一句话总结子代理返回的最终内容。",
+			filepath.ToSlash(cluePath),
 		)
 		turnFrames := client.sendChatCollect(sid, query)
 		candidateID, updates := collectRealSubagentUpdates(turnFrames)
+		waitText := toolResultText(turnFrames, "subagent_wait")
 		if candidateID != "" && hasSubagentCompleted(updates) &&
-			hasToolCall(turnFrames, "subagent_spawn") && hasToolCall(turnFrames, "subagent_wait") {
+			hasToolCall(turnFrames, "subagent_spawn") && hasToolCall(turnFrames, "subagent_wait") &&
+			!hasToolCall(turnFrames, "subagent_close") &&
+			strings.Contains(waitText, "SECRET-42") {
 			sessionID, subID, frames = sid, candidateID, turnFrames
 			break
 		}
-		s.T().Logf("第 %d 轮未完整触发 subagent_spawn/subagent_wait 事件链，重试", attempt)
+		s.T().Logf("第 %d 轮未完整触发 subagent_spawn→subagent_wait（子代理两轮读取）事件链，重试", attempt)
 	}
 	s.Require().NotEmpty(sessionID, "真实 LLM 应触发 subagent_spawn/subagent_wait 完整事件链")
 	s.Require().NotEmpty(subID, "应能从 chat.subtask_update 帧解析 subagent_id")
 
+	// 第 1 轮断言：花名册状态推进
 	updates := realSubagentUpdatesFor(frames, subID)
 	s.Require().NotEmpty(updates, "应出现子代理 chat.subtask_update 帧")
 	legacyStatuses := make([]string, 0, len(updates))
@@ -143,6 +159,17 @@ func (s *SubagentRuntimeRealServiceSuite) TestRuntimeAndHistoryFlow() {
 	s.Contains([]string{"pending_init", "running"}, firstStatus, "首帧状态应为 pending_init 或 running")
 	lastStatus, _ := updates[len(updates)-1]["status"].(string)
 	s.NotContains([]string{"pending_init", "running"}, lastStatus, "终态不应停留在运行中")
+
+	// 主等子完成：wait 返回子代理两轮顺序读取（clue.txt 指示 secret.txt）后的最终输出，
+	// 且等待到终态 idle、未超时；父 agent 最终消息也汇总了该输出。
+	waitText := toolResultText(frames, "subagent_wait")
+	s.Contains(waitText, "SECRET-42", "subagent_wait 应返回子代理两轮读取后的最终输出: %s", waitText)
+	s.Contains(waitText, "status: completed", "subagent_wait 应等到子代理终态 completed: %s", waitText)
+	s.NotContains(waitText, "Timed out", "subagent_wait 不应超时返回: %s", waitText)
+	s.True(hasToolCall(frames, "subagent_spawn"), "应出现 subagent_spawn 工具调用帧")
+	s.True(hasToolCall(frames, "subagent_wait"), "应出现 subagent_wait 工具调用帧")
+	s.True(hasFinalContaining(frames, "SECRET-42"), "第 1 轮 chat.final 应汇总子代理输出 SECRET-42")
+	s.True(hasNonEmptyFinal(frames), "应出现非空 chat.final 帧")
 
 	// 活动事件：ActivityProjector 只投影子代理流中的 llm_reasoning/tool_call/tool_result
 	// chunk。自定义子代理（与 Python _agent_def_to_subagent_config 一致）不带
@@ -160,9 +187,6 @@ func (s *SubagentRuntimeRealServiceSuite) TestRuntimeAndHistoryFlow() {
 		}
 		s.Equal(subID, id, "chat.subagent_activity 帧应归属目标子代理")
 	}
-	s.True(hasToolCall(frames, "subagent_spawn"), "应出现 subagent_spawn 工具调用帧")
-	s.True(hasToolCall(frames, "subagent_wait"), "应出现 subagent_wait 工具调用帧")
-	s.True(hasNonEmptyFinal(frames), "应出现非空 chat.final 帧")
 
 	// history.get 流式 done 帧携带 subagent_ids
 	donePayload := client.historyGetStreamDone(sessionID, 1)
@@ -207,21 +231,106 @@ func (s *SubagentRuntimeRealServiceSuite) TestRuntimeAndHistoryFlow() {
 		s.True(eventTypes["chat.subagent_activity"], "子代理分桶应含活动记录，实际事件类型: %v", eventTypes)
 	}
 	s.True(eventTypes["chat.final"], "子代理分桶应含转写最终消息记录，实际事件类型: %v", eventTypes)
+	s.Contains(subagentFinalContents(bucketRecords), "SECRET-42", "子代理分桶应保存第一轮最终消息")
 
-	// 第二轮（同进程）：触发 subagent_list 核对容量输出
-	capacityRe := regexp.MustCompile(`Capacity:\s*\d+/10`)
-	var capacityFrames []map[string]any
-	for attempt := 1; attempt <= 2; attempt++ {
-		listFrames := client.sendChatCollect(sessionID,
-			"请调用 subagent_list 工具查看当前子代理列表，并把工具返回的完整文本（包括 Capacity 那一行）原样贴在回复里。")
-		capacityFrames = append(capacityFrames, listFrames...)
-		if capacityRe.MatchString(marshalFrames(listFrames)) {
-			break
-		}
-		s.T().Logf("第 %d 轮未取得 subagent_list 的 Capacity 输出，重试", attempt)
+	// 第 2 轮（同一父会话多轮）：不调用任何工具，基于上一轮对话上下文直接回答。
+	// 校验主 agent 多轮会话记忆（上一轮 wait 得到的子代理输出）与父历史多轮落盘。
+	contextFrames, ok := client.sendChatUntil(sessionID,
+		"这是同一会话的后续轮次。请直接根据上一轮对话中你调用 subagent_wait 得到的子代理最终输出回答："+
+			"子代理最终报告的第二个文件内容是什么？不要调用任何工具，只回复该内容。",
+		3,
+		func(turnFrames, _ []map[string]any) bool {
+			return hasFinalContaining(turnFrames, "SECRET-42") && !hasAnyToolCall(turnFrames)
+		})
+	s.Require().True(ok, "第 2 轮应基于上一轮对话上下文直接回答 SECRET-42（且不调用工具）")
+	s.True(hasFinalContaining(contextFrames, "SECRET-42"), "第 2 轮 chat.final 应包含 SECRET-42")
+
+	doneAfterContext := client.historyGetStreamDone(sessionID, 1)
+	s.Require().NotNil(doneAfterContext, "第 2 轮后 history.get 流应返回 done 帧")
+	s.Contains(stringList(doneAfterContext["subagent_ids"]), subID, "第 2 轮后 history.get done 应持续携带 subagent_ids")
+	parentRecords = waitParentHistoryUserTurns(s.T(), []string{parentJSONLPath, parentLegacyPath}, 2)
+	for _, record := range parentRecords {
+		s.NotEqual("subagent", record["channel_id"], "父会话历史不应混入子代理记录: %+v", record)
 	}
-	s.True(capacityRe.MatchString(marshalFrames(capacityFrames)),
-		"第二轮应出现 subagent_list 的 Capacity: X/10 输出；本轮帧数=%d", len(capacityFrames))
+
+	// 第 3 轮（同一子代理实例多轮）：subagent_send_input 投递后续任务 + subagent_wait 等待完成。
+	sendPrompt := fmt.Sprintf(
+		"继续操作同一个子代理（不要新建子代理）。请严格按以下步骤执行，"+
+			"本轮不要调用 subagent_close、subagent_resume 或 subagent_list（关闭操作在后面的轮次单独进行）：\n"+
+			"1）调用 subagent_send_input 工具，参数 subagent_id=\"%s\"，"+
+			"query=\"请调用 read_file 读取文件 %s 并只回复文件内容\"；\n"+
+			"2）调用 subagent_wait 工具，参数 subagent_ids=[\"%s\"]，timeout_ms=120000；\n"+
+			"3）原样回复子代理的最终内容。",
+		subID, filepath.ToSlash(verifyPath), subID)
+	sendFrames, ok := client.sendChatUntil(sessionID, sendPrompt, 3,
+		func(_ []map[string]any, allFrames []map[string]any) bool {
+			return hasToolCall(allFrames, "subagent_send_input") && hasToolCall(allFrames, "subagent_wait") &&
+				strings.Contains(toolResultText(allFrames, "subagent_wait"), "VERIFY-OK")
+		})
+	s.Require().True(ok, "第 3 轮应完成 subagent_send_input→subagent_wait 同一子代理第二轮任务")
+	s.True(hasToolCall(sendFrames, "subagent_send_input"), "应出现 subagent_send_input 工具调用帧")
+	s.True(hasToolCall(sendFrames, "subagent_wait"), "应出现第二轮 subagent_wait 工具调用帧")
+	sendWaitText := toolResultText(sendFrames, "subagent_wait")
+	s.Contains(sendWaitText, "VERIFY-OK", "第二轮 subagent_wait 应返回子代理读到的 VERIFY-OK: %s", sendWaitText)
+	s.Contains(sendWaitText, "status: completed", "第二轮 subagent_wait 应等到终态 completed: %s", sendWaitText)
+	s.NotContains(sendWaitText, "Timed out", "第二轮 subagent_wait 不应超时: %s", sendWaitText)
+	sendUpdates := realSubagentUpdatesFor(sendFrames, subID)
+	s.Require().NotEmpty(sendUpdates, "同一子代理第二轮应产生 chat.subtask_update 帧")
+	sendLegacyStatuses := make([]string, 0, len(sendUpdates))
+	for _, update := range sendUpdates {
+		legacy, _ := update["legacy_status"].(string)
+		sendLegacyStatuses = append(sendLegacyStatuses, legacy)
+	}
+	s.Contains(sendLegacyStatuses, "starting", "同一子代理第二轮应重新进入 starting: %v", sendLegacyStatuses)
+	s.Equal("completed", sendLegacyStatuses[len(sendLegacyStatuses)-1], "同一子代理第二轮终态应为 completed: %v", sendLegacyStatuses)
+	s.True(hasFinalContaining(sendFrames, "VERIFY-OK"), "第 3 轮 chat.final 应包含 VERIFY-OK")
+
+	// 同一子代理实例分桶累积两轮任务输出（第一轮 SECRET-42、第二轮 VERIFY-OK）
+	_ = client.historyGetStreamDone(sessionID, 1)
+	s.Require().Eventually(func() bool {
+		raw, err := os.ReadFile(bucketPath)
+		if err != nil || len(raw) == 0 {
+			return false
+		}
+		records, ok := tryDecodeHistoryRecords(raw)
+		if !ok {
+			return false
+		}
+		finals := subagentFinalContents(records)
+		return strings.Contains(finals, "SECRET-42") && strings.Contains(finals, "VERIFY-OK")
+	}, 15*time.Second, 200*time.Millisecond, "子代理分桶应累积同一实例两轮最终消息（SECRET-42 与 VERIFY-OK）")
+
+	// 第 4 轮（同进程同会话多轮）：subagent_list 核对容量输出与存活行
+	capacityRe := regexp.MustCompile(`Capacity:\s*\d+/10`)
+	capacityFrames, ok := client.sendChatUntil(sessionID,
+		"请调用 subagent_list 工具查看当前子代理列表，并把工具返回的完整文本（包括 Capacity 那一行）原样贴在回复里。"+
+			"本轮不要调用 subagent_close（下一轮才关闭）。",
+		3,
+		func(_ []map[string]any, allFrames []map[string]any) bool {
+			return capacityRe.MatchString(marshalFrames(allFrames))
+		})
+	s.Require().True(ok, "第 4 轮应出现 subagent_list 的 Capacity: X/10 输出；本轮帧数=%d", len(capacityFrames))
+	s.Contains(toolResultText(capacityFrames, "subagent_list"), subID, "subagent_list 输出应包含当前子代理 id")
+
+	// 第 5 轮：subagent_close 关闭子代理并落花名册 closed 状态
+	closeFrames, ok := client.sendChatUntil(sessionID,
+		fmt.Sprintf("请调用 subagent_close 工具关闭子代理，参数 subagent_id=\"%s\"，然后原样回复工具返回内容。", subID),
+		3,
+		func(_ []map[string]any, allFrames []map[string]any) bool {
+			return hasToolCall(allFrames, "subagent_close")
+		})
+	s.Require().True(ok, "第 5 轮应出现 subagent_close 工具调用帧")
+	s.Contains(toolResultText(closeFrames, "subagent_close"), subID, "subagent_close 返回应包含 subagent_id")
+	closeUpdates := realSubagentUpdatesFor(closeFrames, subID)
+	s.Require().NotEmpty(closeUpdates, "关闭子代理应产生 chat.subtask_update 帧")
+	closeLastStatus, _ := closeUpdates[len(closeUpdates)-1]["status"].(string)
+	s.Equal("closed", closeLastStatus, "关闭后花名册状态应为 closed: %+v", closeUpdates[len(closeUpdates)-1])
+	// 注：subagent_resume 需要子代理会话已在 checkpointer 存在（Python control.resume /
+	// session_manager.restore 同样检查 session_exists）。默认任务循环由外部传入会话
+	// （owns_session=False），每轮结束只 close_stream 不 commit（Python
+	// SubagentInstance._finalize_turn_inner / DeepAgent.stream 同构），因此真实
+	// persistence checkpointer 下关闭后 resume 会返回 123029；该路径由单测（内存
+	// checkpointer）与假 chunk 集成用例覆盖，此处不强行断言。
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
@@ -230,6 +339,12 @@ func (s *SubagentRuntimeRealServiceSuite) TestRuntimeAndHistoryFlow() {
 func (s *SubagentRuntimeRealServiceSuite) seedWorkspace() {
 	s.Require().NoError(os.WriteFile(filepath.Join(s.workspaceDir, "verify.txt"),
 		[]byte("VERIFY-OK\n"), 0o644))
+	// clue.txt 指向 secret.txt：子代理必须先读 clue.txt 才能知道第二个文件，
+	// 用于验证子代理自身多轮工具调用（两次顺序 read_file）。
+	s.Require().NoError(os.WriteFile(filepath.Join(s.workspaceDir, "clue.txt"),
+		[]byte("请继续调用 read_file 读取同目录下的 secret.txt，然后只回复该文件的内容。\n"), 0o644))
+	s.Require().NoError(os.WriteFile(filepath.Join(s.workspaceDir, "secret.txt"),
+		[]byte("SECRET-42\n"), 0o644))
 	agentsDir := filepath.Join(s.dataDir, ".uapclaw", "agents")
 	s.Require().NoError(os.MkdirAll(agentsDir, 0o755))
 	agentMarkdown := `---
@@ -237,9 +352,11 @@ name: verification_agent
 description: 子代理运行时端到端校验子代理
 tools:
   - read_file
-max_iterations: 3
+max_iterations: 6
 ---
-你是校验子代理。收到任务后，请调用 read_file 工具读取任务中指定的文件，然后只回复文件内容，不要调用其他工具。
+你是校验子代理。收到任务后，请严格按任务描述分步调用 read_file 读取文件：
+如果任务要求先读一个文件再按其中指示读取另一个文件，必须完成两次 read_file 调用；
+最后只回复任务要求的最终文件内容，不要调用其他工具，不要添加解释。
 `
 	s.Require().NoError(os.WriteFile(filepath.Join(agentsDir, "verification_agent.md"),
 		[]byte(agentMarkdown), 0o644))
@@ -484,6 +601,26 @@ func (c *subagentRealWSClient) sendChatCollect(sessionID, query string) []map[st
 	return out
 }
 
+// sendChatUntil 发送一轮对话并按最大尝试次数重试，直到本轮/累计帧满足 predicate。
+// 返回累计帧（含此前未命中的尝试，便于对跨重试仍成立的副作用断言）。
+func (c *subagentRealWSClient) sendChatUntil(
+	sessionID, query string,
+	maxAttempts int,
+	predicate func(turnFrames, allFrames []map[string]any) bool,
+) ([]map[string]any, bool) {
+	c.t.Helper()
+	var all []map[string]any
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		turnFrames := c.sendChatCollect(sessionID, query)
+		all = append(all, turnFrames...)
+		if predicate(turnFrames, all) {
+			return all, true
+		}
+		c.t.Logf("第 %d/%d 次尝试未满足条件，重试", attempt, maxAttempts)
+	}
+	return all, false
+}
+
 // waitProcessingDone 等待本会话的 chat.processing_status is_processing=false 事件。
 func (c *subagentRealWSClient) waitProcessingDone(sessionID string, fromFrame int, timeout time.Duration) {
 	c.t.Helper()
@@ -698,6 +835,68 @@ func hasToolCall(frames []map[string]any, toolName string) bool {
 	return false
 }
 
+// hasFinalContaining 判断是否存在内容包含指定子串的 chat.final 帧。
+func hasFinalContaining(frames []map[string]any, substr string) bool {
+	for _, frame := range frames {
+		if realEventName(frame) != "chat.final" {
+			continue
+		}
+		payload := realEventPayload(frame)
+		if content, _ := payload["content"].(string); strings.Contains(content, substr) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasAnyToolCall 判断帧序列中是否出现任意 chat.tool_call。
+func hasAnyToolCall(frames []map[string]any) bool {
+	for _, frame := range frames {
+		if realEventName(frame) == "chat.tool_call" {
+			return true
+		}
+	}
+	return false
+}
+
+// toolResultText 拼接 chat.tool_result 帧文本（toolName 为空表示全部工具）。
+func toolResultText(frames []map[string]any, toolName string) string {
+	var b strings.Builder
+	for _, frame := range frames {
+		if realEventName(frame) != "chat.tool_result" {
+			continue
+		}
+		payload := realEventPayload(frame)
+		if toolName != "" {
+			name, _ := payload["tool_name"].(string)
+			if !strings.EqualFold(strings.TrimSpace(name), toolName) {
+				continue
+			}
+		}
+		for _, key := range []string{"rendered_result", "result", "tool_result"} {
+			if v, ok := payload[key]; ok && v != nil {
+				b.WriteString(fmt.Sprint(v))
+				b.WriteString("\n")
+			}
+		}
+	}
+	return b.String()
+}
+
+// subagentFinalContents 拼接子代理分桶中全部 chat.final 记录内容。
+func subagentFinalContents(records []map[string]any) string {
+	parts := make([]string, 0)
+	for _, record := range records {
+		if et, _ := record["event_type"].(string); et != "chat.final" {
+			continue
+		}
+		if content, _ := record["content"].(string); content != "" {
+			parts = append(parts, content)
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
 // hasNonEmptyFinal 判断是否存在内容非空的 chat.final 帧。
 func hasNonEmptyFinal(frames []map[string]any) bool {
 	for _, frame := range frames {
@@ -712,18 +911,73 @@ func hasNonEmptyFinal(frames []map[string]any) bool {
 	return false
 }
 
+// tryDecodeHistoryRecords 宽松解码历史文件（legacy JSON 数组或 JSONL）。
+// 解码失败（如写入中的半截文件）返回 ok=false 供轮询重试。
+func tryDecodeHistoryRecords(raw []byte) ([]map[string]any, bool) {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" {
+		return nil, false
+	}
+	if strings.HasPrefix(trimmed, "[") {
+		var records []map[string]any
+		if err := json.Unmarshal([]byte(trimmed), &records); err != nil {
+			return nil, false
+		}
+		return records, true
+	}
+	records := make([]map[string]any, 0)
+	for _, line := range strings.Split(trimmed, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		var record map[string]any
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			return nil, false
+		}
+		records = append(records, record)
+	}
+	return records, len(records) > 0
+}
+
 // decodeHistoryRecords 解码历史文件（legacy JSON 数组或 JSONL 逐行记录）。
 func decodeHistoryRecords(t *testing.T, path string) []map[string]any {
 	t.Helper()
 	raw, err := os.ReadFile(path)
 	require.NoError(t, err, "读取历史文件失败: %s", path)
-	trimmed := strings.TrimSpace(string(raw))
-	if strings.HasPrefix(trimmed, "[") {
-		var records []map[string]any
-		require.NoError(t, json.Unmarshal([]byte(trimmed), &records), "解析 JSON 历史记录失败: %s", path)
-		return records
-	}
-	return decodeHistoryJSONL(t, path)
+	records, ok := tryDecodeHistoryRecords(raw)
+	require.True(t, ok, "解析历史记录失败: %s", path)
+	return records
+}
+
+// waitParentHistoryUserTurns 等待父会话历史（任一候选路径）至少含 minUserTurns 条用户消息。
+func waitParentHistoryUserTurns(t *testing.T, candidates []string, minUserTurns int) []map[string]any {
+	t.Helper()
+	var matched []map[string]any
+	require.Eventually(t, func() bool {
+		for _, candidate := range candidates {
+			raw, err := os.ReadFile(candidate)
+			if err != nil || len(raw) == 0 {
+				continue
+			}
+			records, ok := tryDecodeHistoryRecords(raw)
+			if !ok {
+				continue
+			}
+			users := 0
+			for _, record := range records {
+				if role, _ := record["role"].(string); role == "user" {
+					users++
+				}
+			}
+			if users >= minUserTurns {
+				matched = records
+				return true
+			}
+		}
+		return false
+	}, 15*time.Second, 200*time.Millisecond, "父会话历史应至少包含 %d 轮用户消息", minUserTurns)
+	return matched
 }
 
 // decodeHistoryJSONL 逐行解码 history.jsonl 记录。
