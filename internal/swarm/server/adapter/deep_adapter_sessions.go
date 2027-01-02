@@ -296,6 +296,14 @@ func (d *DeepAdapter) newSessionScopedAdapter(sessionID string) (AgentAdapter, e
 			setter.SetSessionMessageServiceProvider(d.sessionMessageServiceProvider)
 		}
 	}
+	// 25.8a：Go 侧 AgentConfigService 经 configLister 依赖注入（Python 在
+	// _load_custom_subagents 内按 workspace_dir 直接构造），子适配器必须继承，
+	// 否则会话级实例构建配置时读不到自定义子代理。
+	if d.configLister != nil {
+		if setter, ok := child.(interface{ SetConfigLister(AgentConfigLister) }); ok {
+			setter.SetConfigLister(d.configLister)
+		}
+	}
 
 	logger.Info(logComponent).
 		Str("session_id", sessionID).

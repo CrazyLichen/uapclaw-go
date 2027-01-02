@@ -206,6 +206,21 @@ func TestNewSessionScopedAdapter_继承skillManager(t *testing.T) {
 	}
 }
 
+// TestNewSessionScopedAdapter_继承configLister 父的自定义 agent 列表器传给 child。
+func TestNewSessionScopedAdapter_继承configLister(t *testing.T) {
+	root := NewDeepAdapter()
+	lister := &fakeConfigLister{}
+	root.SetConfigLister(lister)
+
+	child, err := root.newSessionScopedAdapter("s1")
+	if err != nil {
+		t.Fatalf("newSessionScopedAdapter 失败: %v", err)
+	}
+	if got := child.(*DeepAdapter).configLister; got != lister {
+		t.Error("child 应继承父的 configLister")
+	}
+}
+
 // TestNewSessionScopedAdapter_工厂未注入 报错而非静默返回 nil。
 func TestNewSessionScopedAdapter_工厂未注入(t *testing.T) {
 	root := NewDeepAdapter()
