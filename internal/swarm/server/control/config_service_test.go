@@ -63,6 +63,8 @@ react:
     enabled: true
   evolution:
     skill_evolution: true
+  ttse:
+    enabled: true
 experimental:
   team_organization_ui_enabled: true
   comfyui_workflow_enabled: true
@@ -98,6 +100,7 @@ progressive_tool_optimize: true
 	checks := map[string]string{
 		"context_engine_enabled":           "true",
 		"skill_evolution":                  "true",
+		"ttse_enabled":                     "true",
 		"team_organization_ui_enabled":     "true",
 		"comfyui_workflow_enabled":         "true",
 		"permissions_enabled":              "true",
@@ -168,6 +171,7 @@ func TestGetPanel_DefaultsAndVersion(t *testing.T) {
 		"permissions_enabled":             "false",
 		"setup_guide_enabled":             "true",
 		"skill_evolution":                 "false",
+		"ttse_enabled":                    "false",
 		"a2ui_enabled":                    "false",
 		"team_scheduled_dispatch_enabled": "false",
 		"team_member_subtasks_enabled":    "false",
