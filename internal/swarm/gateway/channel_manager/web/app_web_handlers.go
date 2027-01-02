@@ -511,6 +511,10 @@ func RegisterWebHandlers(bind *WebHandlersBindParams) *WebChannel {
 	// E2A 转发 AgentServer 控制面 session_repository handle_pin）───
 	wc.registerMethod("session.pin", configForwardToAgent(wc, agentClient, "session.pin"), false)
 
+	// ─── session.fork 转发（Python _FORWARD_REQ_METHODS / _FORWARD_NO_LOCAL_HANDLER_METHODS）───
+	// 保留 AgentResponse 失败 payload 的 {code,error}（proxy_unary_request 同款语义）。
+	wc.registerMethod("session.fork", sessionProxyForward(wc, agentClient, "session.fork"), false)
+
 	// ─── 扩展设备管理 20 方法（Python app_web_handlers.py 注册段——
 	// E2A 转发 AgentServer 控制面 handle_equipment_catalog）───
 	for _, m := range []string{
