@@ -580,7 +580,7 @@ func TestProjectGit_GitToRepoStatus_字段映射(t *testing.T) {
 	t.Run("upstream与远端分支", func(t *testing.T) {
 		repo := newGitTestRepo(t, true)
 		remote := t.TempDir()
-		runGitTest(t, remote, "init", "--bare")
+		runGitTest(t, remote, "init", "--bare", "-b", "main")
 		runGitTest(t, repo, "remote", "add", "origin", remote)
 		runGitTest(t, repo, "push", "-u", "origin", "main")
 		proj := &Project{ProjectID: "proj_1", ProjectDir: repo, WorkMode: WorkModeCode}
@@ -873,4 +873,605 @@ func TestProjectGit_Init(t *testing.T) {
 	if st.Error == nil || st.Error.Code != "GIT_NOT_FOUND" || st.Error.Hint != "请安装 Git 后重试" {
 		t.Fatalf("git 缺失 Init = %+v", st)
 	}
+}
+
+// newGitTestProject 在隔离 store 中登记一个 code 项目并返回实体。
+func newGitTestProject(t *testing.T, projectID string, dir string) *Project {
+	t.Helper()
+	proj := &Project{
+		ProjectID:  projectID,
+		Name:       "git-test",
+		ProjectDir: dir,
+		WorkMode:   WorkModeCode,
+		Git:        map[string]any{},
+	}
+	if _, err := SaveProject(*proj); err != nil {
+		t.Fatalf("SaveProject: %v", err)
+	}
+	loaded := GetProjectByID(projectID, true)
+	if loaded == nil {
+		t.Fatalf("项目未加载: %s", projectID)
+	}
+	return loaded
+}
+
+// TestProjectGit_SwitchBranch 验证 switch_branch 成功/不存在/非法/脏工作区/
+// transient/worktree 占用/detached 场景。
+func TestProjectGit_SwitchBranch(t *testing.T) {
+	newProjectStoreTestEnv(t)
+	t.Run("切换已有分支并持久化", func(t *testing.T) {
+		repo := newGitTestRepo(t, true)
+		runGitTest(t, repo, "branch", "feature")
+		proj := newGitTestProject(t, "proj_sw1", repo)
+		res := GetProjectGitService().SwitchBranch(proj, "feature", false)
+		if !res.Success || res.Error != nil {
+			t.Fatalf("SwitchBranch = %+v", res)
+		}
+		if res.PreviousBranch == nil || *res.PreviousBranch != "main" {
+			t.Fatalf("PreviousBranch = %v, want main", res.PreviousBranch)
+		}
+		if res.RepoStatus.Branch == nil || *res.RepoStatus.Branch != "feature" {
+			t.Fatalf("Branch = %v, want feature", res.RepoStatus.Branch)
+		}
+		refreshed := GetProjectByID("proj_sw1", true)
+		if refreshed.Git["branch"] != "feature" || refreshed.Git["status"] != "ready" {
+			t.Fatalf("持久化快照不符: %+v", refreshed.Git)
+		}
+	})
+	t.Run("分支不存在", func(t *testing.T) {
+		repo := newGitTestRepo(t, true)
+		proj := newGitTestProject(t, "proj_sw2", repo)
+		res := GetProjectGitService().SwitchBranch(proj, "nope", false)
+		if res.Success || res.Error == nil || res.Error.Code != "BRANCH_NOT_FOUND" {
+			t.Fatalf("SwitchBranch(nope) = %+v", res)
+		}
+		if res.Error.Command != "git show-ref --verify refs/heads/nope" || res.Error.ExitCode == nil {
+			t.Fatalf("错误字段不符: %+v", res.Error)
+		}
+		if !strings.Contains(res.Error.Hint, "nope") || !strings.Contains(res.Error.Hint, "不存在") {
+			t.Fatalf("hint = %q", res.Error.Hint)
+		}
+		if res.RepoStatus.Error != nil || res.RepoStatus.Branch == nil || *res.RepoStatus.Branch != "main" {
+			t.Fatalf("RepoStatus 应为 pre_status: %+v", res.RepoStatus)
+		}
+	})
+	t.Run("非法分支名", func(t *testing.T) {
+		repo := newGitTestRepo(t, true)
+		proj := newGitTestProject(t, "proj_sw3", repo)
+		res := GetProjectGitService().SwitchBranch(proj, "bad..name", false)
+		if res.Success || res.Error == nil || res.Error.Code != "BRANCH_INVALID" {
+			t.Fatalf("SwitchBranch(bad..name) = %+v", res)
+		}
+		if res.RepoStatus.Error == nil || res.RepoStatus.Error.Code != "BRANCH_INVALID" {
+			t.Fatalf("RepoStatus 应携带 BRANCH_INVALID: %+v", res.RepoStatus)
+		}
+	})
+	t.Run("要求干净工作区", func(t *testing.T) {
+		repo := newGitTestRepo(t, true)
+		runGitTest(t, repo, "branch", "feature")
+		writeGitTestFile(t, filepath.Join(repo, "a.txt"), "one\nchanged\n")
+		proj := newGitTestProject(t, "proj_sw4", repo)
+		res := GetProjectGitService().SwitchBranch(proj, "feature", true)
+		if res.Success || res.Error == nil || res.Error.Code != "WORKTREE_DIRTY" {
+			t.Fatalf("脏工作区 SwitchBranch = %+v", res)
+		}
+		if res.Error.Hint != "请先提交或 stash 改动" || res.Error.Retryable {
+			t.Fatalf("错误字段不符: %+v", res.Error)
+		}
+		// 仅未跟踪文件不阻止切换。
+		repo2 := newGitTestRepo(t, true)
+		runGitTest(t, repo2, "branch", "feature")
+		writeGitTestFile(t, filepath.Join(repo2, "u.txt"), "u\n")
+		proj2 := newGitTestProject(t, "proj_sw5", repo2)
+		res = GetProjectGitService().SwitchBranch(proj2, "feature", true)
+		if !res.Success || res.Error != nil {
+			t.Fatalf("仅未跟踪文件应允许切换: %+v", res)
+		}
+	})
+	t.Run("transient状态拒绝", func(t *testing.T) {
+		repo := newGitTestRepo(t, true)
+		runGitTest(t, repo, "branch", "feature")
+		head := runGitTest(t, repo, "rev-parse", "HEAD")
+		writeGitTestFile(t, filepath.Join(repo, ".git", "MERGE_HEAD"), head+"\n")
+		proj := newGitTestProject(t, "proj_sw6", repo)
+		res := GetProjectGitService().SwitchBranch(proj, "feature", false)
+		if res.Success || res.Error == nil || res.Error.Code != "GIT_TRANSIENT_STATE" {
+			t.Fatalf("transient SwitchBranch = %+v", res)
+		}
+		if res.Error.Repo["transient"] != true || !strings.Contains(res.Error.Hint, "cherry-pick") {
+			t.Fatalf("transient 错误字段不符: %+v", res.Error)
+		}
+	})
+	t.Run("live worktree占用分支", func(t *testing.T) {
+		repo := newGitTestRepo(t, true)
+		runGitTest(t, repo, "branch", "feature")
+		wtBase := t.TempDir()
+		wtPath := filepath.Join(wtBase, "wt-feature")
+		runGitTest(t, repo, "worktree", "add", wtPath, "feature")
+		t.Cleanup(func() {
+			_ = exec.Command("git", "-C", repo, "worktree", "remove", "--force", wtPath).Run()
+		})
+		proj := newGitTestProject(t, "proj_sw7", repo)
+		res := GetProjectGitService().SwitchBranch(proj, "feature", false)
+		if res.Success || res.Error == nil || res.Error.Code != "GIT_COMMAND_FAILED" {
+			t.Fatalf("worktree 占用 SwitchBranch = %+v", res)
+		}
+		if res.Error.Message != "分支被其他 worktree 占用" {
+			t.Fatalf("message = %q", res.Error.Message)
+		}
+		if !strings.Contains(res.Error.Hint, "wt-feature") || !strings.Contains(res.Error.Hint, "git checkout --detach") {
+			t.Fatalf("hint = %q", res.Error.Hint)
+		}
+		if res.PreviousBranch == nil || *res.PreviousBranch != "main" {
+			t.Fatalf("PreviousBranch = %v, want main", res.PreviousBranch)
+		}
+	})
+	t.Run("detached切换到分支", func(t *testing.T) {
+		repo := newGitTestRepo(t, true)
+		runGitTest(t, repo, "checkout", "--detach", "HEAD")
+		head := runGitTest(t, repo, "rev-parse", "--short", "HEAD")
+		proj := newGitTestProject(t, "proj_sw8", repo)
+		res := GetProjectGitService().SwitchBranch(proj, "main", false)
+		if !res.Success || res.Error != nil {
+			t.Fatalf("detached SwitchBranch = %+v", res)
+		}
+		if res.PreviousBranch == nil || *res.PreviousBranch != head {
+			t.Fatalf("PreviousBranch = %v, want %s", res.PreviousBranch, head)
+		}
+		if res.RepoStatus.Detached || res.RepoStatus.Branch == nil || *res.RepoStatus.Branch != "main" {
+			t.Fatalf("RepoStatus = %+v", res.RepoStatus)
+		}
+	})
+}
+
+// TestProjectGit_CreateBranch 验证 create_branch 创建并切换/不切换/起点/重复/非法名。
+func TestProjectGit_CreateBranch(t *testing.T) {
+	newProjectStoreTestEnv(t)
+	t.Run("创建并切换", func(t *testing.T) {
+		repo := newGitTestRepo(t, true)
+		proj := newGitTestProject(t, "proj_cb1", repo)
+		res := GetProjectGitService().CreateBranch(proj, "feature/x", true, nil)
+		if !res.Success || res.Error != nil {
+			t.Fatalf("CreateBranch = %+v", res)
+		}
+		if res.PreviousBranch == nil || *res.PreviousBranch != "main" {
+			t.Fatalf("PreviousBranch = %v, want main", res.PreviousBranch)
+		}
+		if res.RepoStatus.Branch == nil || *res.RepoStatus.Branch != "feature/x" {
+			t.Fatalf("Branch = %v, want feature/x", res.RepoStatus.Branch)
+		}
+		hasMain, hasFeature := false, false
+		for _, b := range res.RepoStatus.LocalBranches {
+			if b == "main" {
+				hasMain = true
+			}
+			if b == "feature/x" {
+				hasFeature = true
+			}
+		}
+		if !hasMain || !hasFeature {
+			t.Fatalf("LocalBranches = %v", res.RepoStatus.LocalBranches)
+		}
+		refreshed := GetProjectByID("proj_cb1", true)
+		if refreshed.Git["branch"] != "feature/x" {
+			t.Fatalf("持久化 branch = %v, want feature/x", refreshed.Git["branch"])
+		}
+	})
+	t.Run("创建不切换", func(t *testing.T) {
+		repo := newGitTestRepo(t, true)
+		proj := newGitTestProject(t, "proj_cb2", repo)
+		res := GetProjectGitService().CreateBranch(proj, "no-checkout", false, nil)
+		if !res.Success || res.Error != nil {
+			t.Fatalf("CreateBranch(checkout=false) = %+v", res)
+		}
+		if res.RepoStatus.Branch == nil || *res.RepoStatus.Branch != "main" {
+			t.Fatalf("Branch = %v, want main", res.RepoStatus.Branch)
+		}
+		found := false
+		for _, b := range res.RepoStatus.LocalBranches {
+			if b == "no-checkout" {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("LocalBranches 未包含 no-checkout: %v", res.RepoStatus.LocalBranches)
+		}
+	})
+	t.Run("指定start_point", func(t *testing.T) {
+		repo := newGitTestRepo(t, true)
+		mainHead := runGitTest(t, repo, "rev-parse", "HEAD")
+		runGitTest(t, repo, "checkout", "-b", "other")
+		writeGitTestFile(t, filepath.Join(repo, "other.txt"), "o\n")
+		runGitTest(t, repo, "add", "other.txt")
+		runGitTest(t, repo, "commit", "-m", "other")
+		proj := newGitTestProject(t, "proj_cb3", repo)
+		start := "main"
+		res := GetProjectGitService().CreateBranch(proj, "from-main", true, &start)
+		if !res.Success || res.Error != nil {
+			t.Fatalf("CreateBranch(start_point=main) = %+v", res)
+		}
+		if res.RepoStatus.Branch == nil || *res.RepoStatus.Branch != "from-main" {
+			t.Fatalf("Branch = %v", res.RepoStatus.Branch)
+		}
+		gotHead := runGitTest(t, repo, "rev-parse", "HEAD")
+		if gotHead != mainHead {
+			t.Fatalf("from-main HEAD = %s, want main HEAD %s", gotHead, mainHead)
+		}
+	})
+	t.Run("start_point选项注入拒绝", func(t *testing.T) {
+		repo := newGitTestRepo(t, true)
+		proj := newGitTestProject(t, "proj_cb4", repo)
+		bad := "--orphan"
+		res := GetProjectGitService().CreateBranch(proj, "evil", true, &bad)
+		if res.Success || res.Error == nil || res.Error.Code != "BRANCH_INVALID" {
+			t.Fatalf("CreateBranch(bad start_point) = %+v", res)
+		}
+		if res.Error.Message != "invalid start_point: --orphan" || res.Error.Hint != "start_point 不能以 '-' 开头" {
+			t.Fatalf("错误文案不符: %+v", res.Error)
+		}
+	})
+	t.Run("分支已存在", func(t *testing.T) {
+		repo := newGitTestRepo(t, true)
+		proj := newGitTestProject(t, "proj_cb5", repo)
+		res := GetProjectGitService().CreateBranch(proj, "main", true, nil)
+		if res.Success || res.Error == nil || res.Error.Code != "BRANCH_ALREADY_EXISTS" {
+			t.Fatalf("CreateBranch(main) = %+v", res)
+		}
+		if res.Error.Hint != "分支 main 已存在" || res.Error.Retryable {
+			t.Fatalf("错误字段不符: %+v", res.Error)
+		}
+	})
+	t.Run("非法分支名与transient", func(t *testing.T) {
+		repo := newGitTestRepo(t, true)
+		proj := newGitTestProject(t, "proj_cb6", repo)
+		res := GetProjectGitService().CreateBranch(proj, "bad..name", true, nil)
+		if res.Success || res.Error == nil || res.Error.Code != "BRANCH_INVALID" {
+			t.Fatalf("CreateBranch(bad..name) = %+v", res)
+		}
+		head := runGitTest(t, repo, "rev-parse", "HEAD")
+		writeGitTestFile(t, filepath.Join(repo, ".git", "MERGE_HEAD"), head+"\n")
+		res = GetProjectGitService().CreateBranch(proj, "feature", true, nil)
+		if res.Success || res.Error == nil || res.Error.Code != "GIT_TRANSIENT_STATE" {
+			t.Fatalf("transient CreateBranch = %+v", res)
+		}
+		if res.Error.Hint != "请先解决中间状态后重试" {
+			t.Fatalf("transient hint = %q", res.Error.Hint)
+		}
+	})
+}
+
+// TestProjectGit_Commit 验证 commit 参数校验/空提交/暂存规则/amend/no_verify/多行消息。
+func TestProjectGit_Commit(t *testing.T) {
+	newProjectStoreTestEnv(t)
+	t.Run("参数校验", func(t *testing.T) {
+		repo := newGitTestRepo(t, true)
+		proj := newGitTestProject(t, "proj_cm1", repo)
+		res := GetProjectGitService().Commit(proj, "   ", false, nil, false, false)
+		if res.Success || res.Error == nil || res.Error.Code != "BAD_REQUEST" || res.Error.Message != "commit message is required" {
+			t.Fatalf("空 message = %+v", res)
+		}
+		if res.RepoStatus.Error == nil {
+			t.Fatalf("空 message RepoStatus 应携带 error")
+		}
+		res = GetProjectGitService().Commit(proj, "msg", true, []string{"a.txt"}, false, false)
+		if res.Success || res.Error == nil || res.Error.Code != "BAD_REQUEST" ||
+			res.Error.Message != "stage_all and paths are mutually exclusive" {
+			t.Fatalf("stage_all+paths = %+v", res)
+		}
+		res = GetProjectGitService().Commit(proj, "msg", false, []string{}, false, false)
+		if res.Success || res.Error == nil || res.Error.Code != "BAD_REQUEST" ||
+			!strings.Contains(res.Error.Message, "paths is empty") {
+			t.Fatalf("空 paths = %+v", res)
+		}
+		res = GetProjectGitService().Commit(proj, "msg", false, []string{"-evil"}, false, false)
+		if res.Success || res.Error == nil || res.Error.Code != "BAD_REQUEST" || res.Error.Message != "invalid path: -evil" {
+			t.Fatalf("选项路径 = %+v", res)
+		}
+		res = GetProjectGitService().Commit(proj, "msg", false, []string{"  ", "\t"}, false, false)
+		if res.Success || res.Error == nil || res.Error.Code != "BAD_REQUEST" ||
+			res.Error.Message != "paths is empty after filtering" {
+			t.Fatalf("过滤后空 paths = %+v", res)
+		}
+	})
+	t.Run("无可提交内容", func(t *testing.T) {
+		repo := newGitTestRepo(t, true)
+		proj := newGitTestProject(t, "proj_cm2", repo)
+		res := GetProjectGitService().Commit(proj, "empty", false, nil, false, false)
+		if res.Success || res.Error == nil || res.Error.Code != "NOTHING_TO_COMMIT" {
+			t.Fatalf("空提交 = %+v", res)
+		}
+		if res.Error.Message != "nothing to commit, staged area is empty" {
+			t.Fatalf("message = %q", res.Error.Message)
+		}
+		if res.Error.ExitCode == nil || *res.Error.ExitCode != 0 {
+			t.Fatalf("exit_code = %v, want 0", res.Error.ExitCode)
+		}
+		if !strings.Contains(res.Error.Hint, "stage_all=true") {
+			t.Fatalf("hint = %q", res.Error.Hint)
+		}
+	})
+	t.Run("stage_all提交全部改动", func(t *testing.T) {
+		repo := newGitTestRepo(t, true)
+		proj := newGitTestProject(t, "proj_cm3", repo)
+		writeGitTestFile(t, filepath.Join(repo, "a.txt"), "one\nchanged\n")
+		writeGitTestFile(t, filepath.Join(repo, "u.txt"), "u\n")
+		res := GetProjectGitService().Commit(proj, "feat: add u\n\nbody line", true, nil, false, false)
+		if !res.Success || res.Error != nil {
+			t.Fatalf("Commit = %+v", res)
+		}
+		if res.CommitHash == nil || *res.CommitHash == "" {
+			t.Fatalf("CommitHash 为空")
+		}
+		wantHash := runGitTest(t, repo, "rev-parse", "--short", "HEAD")
+		if *res.CommitHash != wantHash {
+			t.Fatalf("CommitHash = %q, want %q", *res.CommitHash, wantHash)
+		}
+		if res.RepoStatus.IsDirty || res.RepoStatus.Staged != 0 || res.RepoStatus.Unstaged != 0 || res.RepoStatus.Untracked != 0 {
+			t.Fatalf("提交后状态不干净: %+v", res.RepoStatus)
+		}
+		if res.PreviousBranch != nil {
+			t.Fatalf("PreviousBranch 应为 nil: %v", *res.PreviousBranch)
+		}
+		if msg := runGitTest(t, repo, "log", "-1", "--format=%B"); !strings.Contains(msg, "body line") {
+			t.Fatalf("多行 commit message 未保留: %q", msg)
+		}
+		files := runGitTest(t, repo, "show", "--name-only", "--format=", "HEAD")
+		if !strings.Contains(files, "a.txt") || !strings.Contains(files, "u.txt") {
+			t.Fatalf("提交文件清单不符: %q", files)
+		}
+		refreshed := GetProjectByID("proj_cm3", true)
+		if refreshed.Git["is_dirty"] != false || refreshed.Git["status"] != "ready" {
+			t.Fatalf("持久化快照不符: %+v", refreshed.Git)
+		}
+	})
+	t.Run("paths指定暂存", func(t *testing.T) {
+		repo := newGitTestRepo(t, true)
+		proj := newGitTestProject(t, "proj_cm4", repo)
+		writeGitTestFile(t, filepath.Join(repo, "x.txt"), "x\n")
+		writeGitTestFile(t, filepath.Join(repo, "y.txt"), "y\n")
+		res := GetProjectGitService().Commit(proj, "only x", false, []string{" x.txt "}, false, false)
+		if !res.Success || res.Error != nil {
+			t.Fatalf("Commit(paths) = %+v", res)
+		}
+		files := runGitTest(t, repo, "show", "--name-only", "--format=", "HEAD")
+		if !strings.Contains(files, "x.txt") || strings.Contains(files, "y.txt") {
+			t.Fatalf("提交文件清单不符: %q", files)
+		}
+		if res.RepoStatus.Untracked != 1 || !res.RepoStatus.IsDirty {
+			t.Fatalf("未包含的 y.txt 应保持 untracked: %+v", res.RepoStatus)
+		}
+	})
+	t.Run("使用预先暂存内容", func(t *testing.T) {
+		repo := newGitTestRepo(t, true)
+		proj := newGitTestProject(t, "proj_cm5", repo)
+		writeGitTestFile(t, filepath.Join(repo, "a.txt"), "one\nchanged\n")
+		runGitTest(t, repo, "add", "a.txt")
+		res := GetProjectGitService().Commit(proj, "staged only", false, nil, false, false)
+		if !res.Success || res.Error != nil {
+			t.Fatalf("Commit(staged) = %+v", res)
+		}
+		if res.RepoStatus.IsDirty {
+			t.Fatalf("提交后应干净: %+v", res.RepoStatus)
+		}
+	})
+	t.Run("amend覆盖与仅改message", func(t *testing.T) {
+		repo := newGitTestRepo(t, true)
+		proj := newGitTestProject(t, "proj_cm6", repo)
+		writeGitTestFile(t, filepath.Join(repo, "a.txt"), "one\nv2\n")
+		res := GetProjectGitService().Commit(proj, "first", true, nil, false, false)
+		if !res.Success {
+			t.Fatalf("首次提交失败: %+v", res)
+		}
+		if count := runGitTest(t, repo, "rev-list", "--count", "HEAD"); count != "2" {
+			t.Fatalf("提交数 = %s, want 2", count)
+		}
+		res = GetProjectGitService().Commit(proj, "amended message", false, nil, true, false)
+		if !res.Success || res.Error != nil {
+			t.Fatalf("amend 仅改 message = %+v", res)
+		}
+		if count := runGitTest(t, repo, "rev-list", "--count", "HEAD"); count != "2" {
+			t.Fatalf("amend 后提交数 = %s, want 2", count)
+		}
+		if msg := runGitTest(t, repo, "log", "-1", "--format=%s"); msg != "amended message" {
+			t.Fatalf("amend 后 message = %q", msg)
+		}
+	})
+	t.Run("no_verify跳过hook", func(t *testing.T) {
+		repo := newGitTestRepo(t, true)
+		proj := newGitTestProject(t, "proj_cm7", repo)
+		hook := filepath.Join(repo, ".git", "hooks", "pre-commit")
+		writeGitTestFile(t, hook, "#!/bin/sh\nexit 1\n")
+		if err := os.Chmod(hook, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeGitTestFile(t, filepath.Join(repo, "a.txt"), "one\nchanged\n")
+		res := GetProjectGitService().Commit(proj, "hooked", true, nil, false, false)
+		if res.Success || res.Error == nil || res.Error.Code != "GIT_COMMAND_FAILED" {
+			t.Fatalf("hook 拒绝提交 = %+v", res)
+		}
+		if res.Error.Message != "git commit failed" || !strings.Contains(res.Error.Hint, "hooks") {
+			t.Fatalf("错误字段不符: %+v", res.Error)
+		}
+		res = GetProjectGitService().Commit(proj, "bypass", true, nil, false, true)
+		if !res.Success || res.Error != nil {
+			t.Fatalf("no_verify 提交 = %+v", res)
+		}
+	})
+	t.Run("transient拒绝", func(t *testing.T) {
+		repo := newGitTestRepo(t, true)
+		proj := newGitTestProject(t, "proj_cm8", repo)
+		head := runGitTest(t, repo, "rev-parse", "HEAD")
+		writeGitTestFile(t, filepath.Join(repo, ".git", "MERGE_HEAD"), head+"\n")
+		res := GetProjectGitService().Commit(proj, "x", true, nil, false, false)
+		if res.Success || res.Error == nil || res.Error.Code != "GIT_TRANSIENT_STATE" {
+			t.Fatalf("transient commit = %+v", res)
+		}
+	})
+}
+
+// TestProjectGit_Push 验证 push 成功/upstream/显式分支/删除远端分支/参数校验/
+// remote 不存在/detached/非法分支/非快进拒绝与 force-with-lease。
+func TestProjectGit_Push(t *testing.T) {
+	newProjectStoreTestEnv(t)
+	t.Run("首个push设置upstream", func(t *testing.T) {
+		repo := newGitTestRepo(t, true)
+		remote := t.TempDir()
+		runGitTest(t, remote, "init", "--bare", "-b", "main")
+		runGitTest(t, repo, "remote", "add", "origin", remote)
+		proj := newGitTestProject(t, "proj_ps1", repo)
+		res := GetProjectGitService().Push(proj, "origin", nil, true, false, false)
+		if !res.Success || res.Error != nil {
+			t.Fatalf("Push = %+v", res)
+		}
+		if res.PushedRemote == nil || *res.PushedRemote != "origin" {
+			t.Fatalf("PushedRemote = %v, want origin", res.PushedRemote)
+		}
+		if res.RepoStatus.Upstream == nil || *res.RepoStatus.Upstream != "origin/main" {
+			t.Fatalf("Upstream = %v, want origin/main", res.RepoStatus.Upstream)
+		}
+		head := runGitTest(t, repo, "rev-parse", "HEAD")
+		if got := runGitTest(t, remote, "rev-parse", "refs/heads/main"); got != head {
+			t.Fatalf("远端 main = %s, want %s", got, head)
+		}
+		refreshed := GetProjectByID("proj_ps1", true)
+		if refreshed.Git["status"] != "ready" || refreshed.Git["branch"] != "main" {
+			t.Fatalf("持久化快照不符: %+v", refreshed.Git)
+		}
+	})
+	t.Run("显式分支与删除远端分支", func(t *testing.T) {
+		repo := newGitTestRepo(t, true)
+		remote := t.TempDir()
+		runGitTest(t, remote, "init", "--bare", "-b", "main")
+		runGitTest(t, repo, "remote", "add", "origin", remote)
+		runGitTest(t, repo, "branch", "feature")
+		proj := newGitTestProject(t, "proj_ps2", repo)
+		feature := "feature"
+		res := GetProjectGitService().Push(proj, "origin", &feature, false, false, false)
+		if !res.Success || res.Error != nil {
+			t.Fatalf("Push(feature) = %+v", res)
+		}
+		if got := runGitTest(t, remote, "rev-parse", "refs/heads/feature"); got == "" {
+			t.Fatalf("远端 feature 未创建")
+		}
+		res = GetProjectGitService().Push(proj, "origin", &feature, false, false, true)
+		if !res.Success || res.Error != nil {
+			t.Fatalf("Push(delete feature) = %+v", res)
+		}
+		cmd := exec.Command("git", "rev-parse", "--verify", "refs/heads/feature")
+		cmd.Dir = remote
+		cmd.Env = gitTestEnv()
+		if err := cmd.Run(); err == nil {
+			t.Fatalf("远端 feature 应已删除")
+		}
+	})
+	t.Run("参数与分支校验", func(t *testing.T) {
+		repo := newGitTestRepo(t, true)
+		proj := newGitTestProject(t, "proj_ps3", repo)
+		res := GetProjectGitService().Push(proj, "origin", nil, true, false, true)
+		if res.Success || res.Error == nil || res.Error.Code != "BAD_REQUEST" || !strings.Contains(res.Error.Message, "delete is mutually exclusive") {
+			t.Fatalf("delete+set_upstream = %+v", res)
+		}
+		res = GetProjectGitService().Push(proj, "origin", nil, false, true, true)
+		if res.Success || res.Error == nil || res.Error.Code != "BAD_REQUEST" {
+			t.Fatalf("delete+force = %+v", res)
+		}
+		res = GetProjectGitService().Push(proj, "", nil, false, false, false)
+		if res.Success || res.Error == nil || res.Error.Code != "BAD_REQUEST" || res.Error.Message != "invalid remote: " {
+			t.Fatalf("空 remote = %+v", res)
+		}
+		res = GetProjectGitService().Push(proj, "-oops", nil, false, false, false)
+		if res.Success || res.Error == nil || res.Error.Code != "BAD_REQUEST" || res.Error.Message != "invalid remote: -oops" {
+			t.Fatalf("负数 remote = %+v", res)
+		}
+		bad := "bad..name"
+		res = GetProjectGitService().Push(proj, "origin", &bad, false, false, false)
+		if res.Success || res.Error == nil || res.Error.Code != "BRANCH_INVALID" {
+			t.Fatalf("非法分支 push = %+v", res)
+		}
+		if res.RepoStatus.Error != nil || res.RepoStatus.Branch == nil || *res.RepoStatus.Branch != "main" {
+			t.Fatalf("非法分支 push RepoStatus 应为 pre_status: %+v", res.RepoStatus)
+		}
+	})
+	t.Run("remote不存在", func(t *testing.T) {
+		repo := newGitTestRepo(t, true)
+		proj := newGitTestProject(t, "proj_ps4", repo)
+		res := GetProjectGitService().Push(proj, "missing", nil, false, false, false)
+		if res.Success || res.Error == nil || res.Error.Code != "REMOTE_NOT_FOUND" {
+			t.Fatalf("Push(missing) = %+v", res)
+		}
+		if res.Error.Message != "remote not found: missing" {
+			t.Fatalf("message = %q", res.Error.Message)
+		}
+		if res.Error.Hint != "请先添加远程: git remote add missing <url>" || res.Error.Retryable {
+			t.Fatalf("错误字段不符: %+v", res.Error)
+		}
+		if res.Error.Command != "git remote get-url missing" {
+			t.Fatalf("command = %q", res.Error.Command)
+		}
+	})
+	t.Run("detached HEAD拒绝", func(t *testing.T) {
+		repo := newGitTestRepo(t, true)
+		runGitTest(t, repo, "checkout", "--detach", "HEAD")
+		proj := newGitTestProject(t, "proj_ps5", repo)
+		res := GetProjectGitService().Push(proj, "origin", nil, false, false, false)
+		if res.Success || res.Error == nil || res.Error.Code != "DETACHED_HEAD" {
+			t.Fatalf("detached push = %+v", res)
+		}
+		if res.Error.Hint != "请先切换到分支或显式传 branch 参数" {
+			t.Fatalf("hint = %q", res.Error.Hint)
+		}
+	})
+	t.Run("非快进拒绝与force-with-lease", func(t *testing.T) {
+		bare := t.TempDir()
+		runGitTest(t, bare, "init", "--bare", "-b", "main")
+		repoA := newGitTestRepo(t, true)
+		runGitTest(t, repoA, "remote", "add", "origin", bare)
+		runGitTest(t, repoA, "push", "-u", "origin", "main")
+		cloneParent := t.TempDir()
+		runGitTest(t, cloneParent, "clone", bare, filepath.Join(cloneParent, "repoB"))
+		repoB := filepath.Join(cloneParent, "repoB")
+		runGitTest(t, repoB, "config", "user.email", "tester@example.com")
+		runGitTest(t, repoB, "config", "user.name", "Tester")
+		writeGitTestFile(t, filepath.Join(repoB, "b.txt"), "from b\n")
+		runGitTest(t, repoB, "add", "b.txt")
+		runGitTest(t, repoB, "commit", "-m", "from b")
+		runGitTest(t, repoB, "push", "origin", "main")
+		// A 同步远端跟踪引用后制造分叉提交。
+		runGitTest(t, repoA, "fetch", "origin")
+		writeGitTestFile(t, filepath.Join(repoA, "a2.txt"), "from a\n")
+		projA := newGitTestProject(t, "proj_ps6", repoA)
+		res := GetProjectGitService().Commit(projA, "from a", true, nil, false, false)
+		if !res.Success {
+			t.Fatalf("A 提交失败: %+v", res)
+		}
+		res = GetProjectGitService().Push(projA, "origin", nil, false, false, false)
+		if res.Success || res.Error == nil || res.Error.Code != "PUSH_REJECTED" {
+			t.Fatalf("非快进 push = %+v", res)
+		}
+		if res.Error.Command != "git push origin main" || res.Error.Retryable {
+			t.Fatalf("错误字段不符: %+v", res.Error)
+		}
+		if !strings.Contains(res.Error.Hint, "non-fast-forward") {
+			t.Fatalf("hint = %q", res.Error.Hint)
+		}
+		res = GetProjectGitService().Push(projA, "origin", nil, false, true, false)
+		if !res.Success || res.Error != nil {
+			t.Fatalf("force-with-lease push = %+v", res)
+		}
+		headA := runGitTest(t, repoA, "rev-parse", "HEAD")
+		if got := runGitTest(t, bare, "rev-parse", "refs/heads/main"); got != headA {
+			t.Fatalf("强推后远端 main = %s, want %s", got, headA)
+		}
+	})
+	t.Run("空仓库push拒绝", func(t *testing.T) {
+		repo := newGitTestRepo(t, false)
+		remote := t.TempDir()
+		runGitTest(t, remote, "init", "--bare", "-b", "main")
+		runGitTest(t, repo, "remote", "add", "origin", remote)
+		proj := newGitTestProject(t, "proj_ps7", repo)
+		res := GetProjectGitService().Push(proj, "origin", nil, false, false, false)
+		if res.Success || res.Error == nil || res.Error.Code != "PUSH_REJECTED" {
+			t.Fatalf("空仓库 push = %+v", res)
+		}
+	})
 }

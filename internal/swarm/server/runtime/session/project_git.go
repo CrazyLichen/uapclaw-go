@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -352,6 +353,646 @@ func (s *ProjectGitService) Init(project *Project, initialBranch string) GitRepo
 	}
 	project.Git["initialized_by_jiuwenswarm"] = true
 	return gitToRepoStatus(project, true)
+}
+
+// SwitchBranch 切换分支；requireClean 为 true 时已跟踪文件有未提交修改则拒绝。
+// Python: project_git.py switch_branch（:1069-1323）。
+func (s *ProjectGitService) SwitchBranch(project *Project, branch string, requireClean bool) GitOperationResult {
+	validated, vErr := validateBranchName(branch, project)
+	if vErr != nil {
+		return GitOperationResult{
+			Success:    false,
+			RepoStatus: GitRepoStatus{Error: vErr.GitError},
+			Error:      vErr.GitError,
+		}
+	}
+	branch = validated
+	preStatus := gitToRepoStatus(project, false)
+	if preStatus.Error != nil {
+		return GitOperationResult{Success: false, RepoStatus: preStatus, Error: preStatus.Error}
+	}
+	if preStatus.Transient {
+		err := makeRepoError("GIT_TRANSIENT_STATE", "git is in transient state (merge/rebase)", project, makeErrorOpts{
+			branch:    gitStringOrEmpty(preStatus.Branch),
+			transient: true,
+			hint:      "请先解决中间状态(merge/rebase/cherry-pick)后重试",
+			retryable: false,
+		})
+		return GitOperationResult{Success: false, RepoStatus: preStatus, Error: err}
+	}
+	// is_dirty 也包含 untracked 文件，但未跟踪文件本身不会被 git checkout/switch
+	// 改写；保护性切换只阻止已跟踪文件的暂存、未暂存或冲突修改。
+	hasTrackedChanges := preStatus.Staged > 0 || preStatus.Unstaged > 0 || preStatus.Conflicted > 0
+	if requireClean && hasTrackedChanges {
+		err := makeRepoError("WORKTREE_DIRTY", "tracked files have uncommitted changes", project, makeErrorOpts{
+			branch:    gitStringOrEmpty(preStatus.Branch),
+			hint:      "请先提交或 stash 改动",
+			retryable: false,
+		})
+		return GitOperationResult{Success: false, RepoStatus: preStatus, Error: err}
+	}
+	showCommand := "git show-ref --verify refs/heads/" + branch
+	cpShow, runErr := runGit([]string{"show-ref", "--verify", "refs/heads/" + branch}, project.ProjectDir, gitCommandTimeoutSec, "")
+	if runErr != nil {
+		if errors.Is(runErr, errGitTimeout) {
+			err := makeRepoError("GIT_COMMAND_TIMEOUT", "git command timed out", project, makeErrorOpts{
+				command:   showCommand,
+				branch:    gitStringOrEmpty(preStatus.Branch),
+				retryable: true,
+			})
+			return GitOperationResult{Success: false, RepoStatus: preStatus, Error: err}
+		}
+		err := fileNotFoundError(project, project.ProjectDir, gitStringOrEmpty(preStatus.Branch), showCommand)
+		return GitOperationResult{Success: false, RepoStatus: preStatus, Error: err}
+	}
+	if cpShow.ReturnCode != 0 {
+		err := makeRepoError("BRANCH_NOT_FOUND", "branch not found", project, makeErrorOpts{
+			command:   showCommand,
+			exitCode:  intPtr(cpShow.ReturnCode),
+			stderr:    cpShow.Stderr,
+			branch:    gitStringOrEmpty(preStatus.Branch),
+			hint:      "分支 " + branch + " 不存在,请先创建",
+			retryable: false,
+		})
+		return GitOperationResult{Success: false, RepoStatus: preStatus, Error: err}
+	}
+	previousBranch := preStatus.Branch
+	checkoutCommand := "git checkout " + branch
+	cpCo, runErr := runGit([]string{"checkout", branch}, project.ProjectDir, gitCommandTimeoutSec, "")
+	if runErr != nil {
+		if errors.Is(runErr, errGitTimeout) {
+			err := makeRepoError("GIT_COMMAND_TIMEOUT", "git command timed out", project, makeErrorOpts{
+				command:   checkoutCommand,
+				branch:    gitStringOrEmpty(previousBranch),
+				retryable: true,
+			})
+			return GitOperationResult{Success: false, RepoStatus: preStatus, PreviousBranch: previousBranch, Error: err}
+		}
+		err := fileNotFoundError(project, project.ProjectDir, gitStringOrEmpty(previousBranch), checkoutCommand)
+		return GitOperationResult{Success: false, RepoStatus: preStatus, PreviousBranch: previousBranch, Error: err}
+	}
+	if cpCo.ReturnCode != 0 {
+		// Stale worktree admin entries（worktree 目录已删但管理条目残留）会让
+		// checkout 报 already used by worktree；prune 后重试一次，live worktree 不动。
+		var pruneCo *gitCmdResult
+		if isBranchHeldByWorktree(cpCo.Stderr) {
+			logger.Info(logComponent).Str("branch", branch).Str("cwd", project.ProjectDir).
+				Msg("ProjectGit checkout blocked by worktree; pruning stale admin and retrying")
+			pruneResult, pruneErr := runGit([]string{"-c", "safe.directory=*", "worktree", "prune"},
+				project.ProjectDir, gitCommandTimeoutSec, "")
+			if pruneErr != nil {
+				if errors.Is(pruneErr, errGitTimeout) {
+					err := makeRepoError("GIT_COMMAND_TIMEOUT", "git command timed out", project, makeErrorOpts{
+						command:   checkoutCommand,
+						branch:    gitStringOrEmpty(previousBranch),
+						retryable: true,
+					})
+					return GitOperationResult{Success: false, RepoStatus: preStatus, PreviousBranch: previousBranch, Error: err}
+				}
+				err := fileNotFoundError(project, project.ProjectDir, gitStringOrEmpty(previousBranch), checkoutCommand)
+				return GitOperationResult{Success: false, RepoStatus: preStatus, PreviousBranch: previousBranch, Error: err}
+			}
+			var retryErr error
+			cpCo, retryErr = runGit([]string{"checkout", branch}, project.ProjectDir, gitCommandTimeoutSec, "")
+			if retryErr != nil {
+				if errors.Is(retryErr, errGitTimeout) {
+					err := makeRepoError("GIT_COMMAND_TIMEOUT", "git command timed out", project, makeErrorOpts{
+						command:   checkoutCommand,
+						branch:    gitStringOrEmpty(previousBranch),
+						retryable: true,
+					})
+					return GitOperationResult{Success: false, RepoStatus: preStatus, PreviousBranch: previousBranch, Error: err}
+				}
+				err := fileNotFoundError(project, project.ProjectDir, gitStringOrEmpty(previousBranch), checkoutCommand)
+				return GitOperationResult{Success: false, RepoStatus: preStatus, PreviousBranch: previousBranch, Error: err}
+			}
+			pruneCo = &pruneResult
+			if cpCo.ReturnCode == 0 {
+				postStatus := gitToRepoStatus(project, true)
+				return GitOperationResult{Success: true, RepoStatus: postStatus, PreviousBranch: previousBranch}
+			}
+		}
+		// LIVE worktree 占用目标分支时不自动 detach 占用者。
+		var holding []string
+		if isBranchHeldByWorktree(cpCo.Stderr) {
+			holding = findWorktreesHoldingBranch(project.ProjectDir, branch)
+			if len(holding) > 0 {
+				logger.Info(logComponent).Str("branch", branch).Interface("worktrees", holding).
+					Str("cwd", project.ProjectDir).
+					Msg("ProjectGit checkout blocked by live worktrees; refusing automatic detach")
+			}
+		}
+		held := isBranchHeldByWorktree(cpCo.Stderr)
+		var msg, hint string
+		if held && pruneCo != nil && pruneCo.ReturnCode != 0 {
+			msg = "清理 stale worktree 失败,无法切换分支"
+			stderrText := pruneCo.Stderr
+			if runes := []rune(stderrText); len(runes) > 300 {
+				stderrText = string(runes[:300])
+			}
+			hint = fmt.Sprintf("git worktree prune 执行失败(rc=%d): %s。请手动在仓库目录执行: git -c safe.directory=* worktree prune",
+				pruneCo.ReturnCode, stderrText)
+		} else if held && len(holding) > 0 {
+			msg = "分支被其他 worktree 占用"
+			paths := holding
+			if len(paths) > 3 {
+				paths = paths[:3]
+			}
+			hint = fmt.Sprintf("占用 %s 的 worktree: %s。请先解散对应团队,或手动在占用 worktree 执行 git checkout --detach 后重试",
+				branch, strings.Join(paths, ", "))
+		} else if held {
+			msg = "分支被其他 worktree 占用"
+			hint = "请先解散占用该分支的团队,或手动处理对应 worktree 后重试"
+		} else if strings.Contains(cpCo.Stderr, "would be overwritten") {
+			msg = "切换分支失败:本地改动阻止切换"
+			hint = "请先提交或 stash 改动后重试"
+		} else {
+			msg = "git command failed"
+			hint = "请先提交或 stash 改动后重试"
+		}
+		err := makeRepoError("GIT_COMMAND_FAILED", msg, project, makeErrorOpts{
+			command:   checkoutCommand,
+			exitCode:  intPtr(cpCo.ReturnCode),
+			stdout:    cpCo.Stdout,
+			stderr:    cpCo.Stderr,
+			branch:    gitStringOrEmpty(previousBranch),
+			hint:      hint,
+			retryable: true,
+		})
+		return GitOperationResult{Success: false, RepoStatus: preStatus, PreviousBranch: previousBranch, Error: err}
+	}
+	postStatus := gitToRepoStatus(project, true)
+	return GitOperationResult{Success: true, RepoStatus: postStatus, PreviousBranch: previousBranch}
+}
+
+// CreateBranch 新建分支，checkout 为 true 时创建后切换；startPoint 为 nil 时从当前 HEAD。
+// Python: project_git.py create_branch（:1325-1558）。
+func (s *ProjectGitService) CreateBranch(project *Project, branch string, checkout bool, startPoint *string) GitOperationResult {
+	validated, vErr := validateBranchName(branch, project)
+	if vErr != nil {
+		return GitOperationResult{
+			Success:    false,
+			RepoStatus: GitRepoStatus{Error: vErr.GitError},
+			Error:      vErr.GitError,
+		}
+	}
+	branch = validated
+	preStatus := gitToRepoStatus(project, false)
+	if preStatus.Error != nil {
+		return GitOperationResult{Success: false, RepoStatus: preStatus, Error: preStatus.Error}
+	}
+	if preStatus.Transient {
+		err := makeRepoError("GIT_TRANSIENT_STATE", "git is in transient state (merge/rebase)", project, makeErrorOpts{
+			branch:    gitStringOrEmpty(preStatus.Branch),
+			transient: true,
+			hint:      "请先解决中间状态后重试",
+			retryable: false,
+		})
+		return GitOperationResult{Success: false, RepoStatus: preStatus, Error: err}
+	}
+	showCommand := "git show-ref --verify refs/heads/" + branch
+	cpShow, runErr := runGit([]string{"show-ref", "--verify", "refs/heads/" + branch}, project.ProjectDir, gitCommandTimeoutSec, "")
+	if runErr != nil {
+		if errors.Is(runErr, errGitTimeout) {
+			err := makeRepoError("GIT_COMMAND_TIMEOUT", "git command timed out", project, makeErrorOpts{
+				command:   showCommand,
+				branch:    gitStringOrEmpty(preStatus.Branch),
+				retryable: true,
+			})
+			return GitOperationResult{Success: false, RepoStatus: preStatus, Error: err}
+		}
+		err := fileNotFoundError(project, project.ProjectDir, gitStringOrEmpty(preStatus.Branch), showCommand)
+		return GitOperationResult{Success: false, RepoStatus: preStatus, Error: err}
+	}
+	if cpShow.ReturnCode == 0 {
+		err := makeRepoError("BRANCH_ALREADY_EXISTS", "branch already exists", project, makeErrorOpts{
+			command:   showCommand,
+			branch:    gitStringOrEmpty(preStatus.Branch),
+			hint:      "分支 " + branch + " 已存在",
+			retryable: false,
+		})
+		return GitOperationResult{Success: false, RepoStatus: preStatus, Error: err}
+	}
+	previousBranch := preStatus.Branch
+	// start_point 以 "-" 开头会被 git 解析为选项（选项注入），显式拒绝。
+	if startPoint != nil && *startPoint != "" && strings.HasPrefix(*startPoint, "-") {
+		err := makeRepoError("BRANCH_INVALID", "invalid start_point: "+*startPoint, project, makeErrorOpts{
+			branch:    gitStringOrEmpty(previousBranch),
+			hint:      "start_point 不能以 '-' 开头",
+			retryable: false,
+		})
+		return GitOperationResult{Success: false, RepoStatus: preStatus, Error: err}
+	}
+	branchArgs := []string{"branch", branch}
+	if startPoint != nil && *startPoint != "" {
+		branchArgs = append(branchArgs, *startPoint)
+	}
+	cpB, runErr := runGit(branchArgs, project.ProjectDir, gitCommandTimeoutSec, "")
+	if runErr != nil {
+		if errors.Is(runErr, errGitTimeout) {
+			err := makeRepoError("GIT_COMMAND_TIMEOUT", "git command timed out", project, makeErrorOpts{
+				command:   "git branch",
+				branch:    gitStringOrEmpty(previousBranch),
+				retryable: true,
+			})
+			return GitOperationResult{Success: false, RepoStatus: preStatus, Error: err}
+		}
+		err := fileNotFoundError(project, project.ProjectDir, gitStringOrEmpty(previousBranch), "git branch")
+		return GitOperationResult{Success: false, RepoStatus: preStatus, Error: err}
+	}
+	if cpB.ReturnCode != 0 {
+		err := makeRepoError("GIT_COMMAND_FAILED", "git command failed", project, makeErrorOpts{
+			command:   "git " + strings.Join(branchArgs, " "),
+			exitCode:  intPtr(cpB.ReturnCode),
+			stdout:    cpB.Stdout,
+			stderr:    cpB.Stderr,
+			branch:    gitStringOrEmpty(previousBranch),
+			hint:      "请检查 start_point 是否存在",
+			retryable: true,
+		})
+		return GitOperationResult{Success: false, RepoStatus: preStatus, Error: err}
+	}
+	if checkout {
+		checkoutCommand := "git checkout " + branch
+		cpCo, coErr := runGit([]string{"checkout", branch}, project.ProjectDir, gitCommandTimeoutSec, "")
+		if coErr != nil {
+			if errors.Is(coErr, errGitTimeout) {
+				err := makeRepoError("GIT_COMMAND_TIMEOUT", "git command timed out", project, makeErrorOpts{
+					command:   checkoutCommand,
+					branch:    gitStringOrEmpty(previousBranch),
+					retryable: true,
+				})
+				return GitOperationResult{Success: false, RepoStatus: preStatus, PreviousBranch: previousBranch, Error: err}
+			}
+			err := fileNotFoundError(project, project.ProjectDir, gitStringOrEmpty(previousBranch), checkoutCommand)
+			return GitOperationResult{Success: false, RepoStatus: preStatus, PreviousBranch: previousBranch, Error: err}
+		}
+		if cpCo.ReturnCode != 0 {
+			// git 仍可用但 checkout 失败（如本地改动阻止切换）：重新探测以让
+			// local_branches 包含新创建的分支。
+			postStatus := gitToRepoStatus(project, true)
+			err := makeRepoError("GIT_COMMAND_FAILED", "git command failed", project, makeErrorOpts{
+				command:   checkoutCommand,
+				exitCode:  intPtr(cpCo.ReturnCode),
+				stdout:    cpCo.Stdout,
+				stderr:    cpCo.Stderr,
+				branch:    gitStringOrEmpty(previousBranch),
+				hint:      "分支已创建但切换失败,请手动切换",
+				retryable: true,
+			})
+			return GitOperationResult{Success: false, RepoStatus: postStatus, PreviousBranch: previousBranch, Error: err}
+		}
+	}
+	postStatus := gitToRepoStatus(project, true)
+	return GitOperationResult{Success: true, RepoStatus: postStatus, PreviousBranch: previousBranch}
+}
+
+// Commit 提交当前工作区改动到当前分支。
+// Python: project_git.py commit（:1559-1917）。
+// paths 为 nil 表示未指定（跳过 add），非 nil 空切片表示显式传了空列表（拒绝）。
+func (s *ProjectGitService) Commit(project *Project, message string, stageAll bool, paths []string, amend bool, noVerify bool) GitOperationResult {
+	// message 校验：空串/纯空白拒绝。
+	if strings.TrimSpace(message) == "" {
+		err := makeRepoError("BAD_REQUEST", "commit message is required", project, makeErrorOpts{
+			hint:      "请提供非空的 commit message",
+			retryable: false,
+		})
+		return GitOperationResult{Success: false, RepoStatus: GitRepoStatus{Error: err}, Error: err}
+	}
+	// 互斥校验：stage_all 与 paths 不能同时传。
+	if stageAll && len(paths) > 0 {
+		err := makeRepoError("BAD_REQUEST", "stage_all and paths are mutually exclusive", project, makeErrorOpts{
+			hint:      "请只传 stage_all 或 paths 之一",
+			retryable: false,
+		})
+		return GitOperationResult{Success: false, RepoStatus: GitRepoStatus{Error: err}, Error: err}
+	}
+	preStatus := gitToRepoStatus(project, false)
+	if preStatus.Error != nil {
+		return GitOperationResult{Success: false, RepoStatus: preStatus, Error: preStatus.Error}
+	}
+	if preStatus.Transient {
+		err := makeRepoError("GIT_TRANSIENT_STATE", "git is in transient state (merge/rebase)", project, makeErrorOpts{
+			branch:    gitStringOrEmpty(preStatus.Branch),
+			transient: true,
+			hint:      "请先解决中间状态(merge/rebase/cherry-pick)后重试",
+			retryable: false,
+		})
+		return GitOperationResult{Success: false, RepoStatus: preStatus, Error: err}
+	}
+	projectDir := project.ProjectDir
+	// 防御性校验：paths 显式传了空切片时拒绝（None 表示不指定路径）。
+	if paths != nil && len(paths) == 0 {
+		err := makeRepoError("BAD_REQUEST", "paths is empty; pass None to skip staging, or non-empty list", project, makeErrorOpts{
+			branch:    gitStringOrEmpty(preStatus.Branch),
+			hint:      "请传非空 paths,或不传 paths 以使用已暂存内容",
+			retryable: false,
+		})
+		return GitOperationResult{Success: false, RepoStatus: preStatus, Error: err}
+	}
+	// staging 之后的失败路径应返回暂存后的状态；未 staging 时保持 pre_status。
+	statusAfterStage := preStatus
+	if stageAll || len(paths) > 0 {
+		var addArgs []string
+		if stageAll {
+			addArgs = []string{"add", "-A"}
+		} else {
+			safePaths := make([]string, 0, len(paths))
+			for _, item := range paths {
+				if strings.TrimSpace(item) == "" {
+					continue
+				}
+				if strings.HasPrefix(item, "-") {
+					err := makeRepoError("BAD_REQUEST", "invalid path: "+item, project, makeErrorOpts{
+						branch:    gitStringOrEmpty(preStatus.Branch),
+						hint:      "path 不能以 '-' 开头",
+						retryable: false,
+					})
+					return GitOperationResult{Success: false, RepoStatus: preStatus, Error: err}
+				}
+				safePaths = append(safePaths, strings.TrimSpace(item))
+			}
+			if len(safePaths) == 0 {
+				err := makeRepoError("BAD_REQUEST", "paths is empty after filtering", project, makeErrorOpts{
+					branch:    gitStringOrEmpty(preStatus.Branch),
+					hint:      "请提供至少一个有效路径",
+					retryable: false,
+				})
+				return GitOperationResult{Success: false, RepoStatus: preStatus, Error: err}
+			}
+			addArgs = append([]string{"add", "--"}, safePaths...)
+		}
+		addCommand := "git " + strings.Join(addArgs, " ")
+		cpAdd, addErr := runGit(addArgs, projectDir, gitCommandTimeoutSec, "")
+		if addErr != nil {
+			if errors.Is(addErr, errGitTimeout) {
+				err := makeRepoError("GIT_COMMAND_TIMEOUT", "git add timed out", project, makeErrorOpts{
+					command:   addCommand,
+					branch:    gitStringOrEmpty(preStatus.Branch),
+					retryable: true,
+				})
+				return GitOperationResult{Success: false, RepoStatus: preStatus, Error: err}
+			}
+			err := fileNotFoundError(project, projectDir, gitStringOrEmpty(preStatus.Branch), addCommand)
+			return GitOperationResult{Success: false, RepoStatus: preStatus, Error: err}
+		}
+		if cpAdd.ReturnCode != 0 {
+			err := makeRepoError("GIT_COMMAND_FAILED", "git add failed", project, makeErrorOpts{
+				command:   addCommand,
+				exitCode:  intPtr(cpAdd.ReturnCode),
+				stdout:    cpAdd.Stdout,
+				stderr:    cpAdd.Stderr,
+				branch:    gitStringOrEmpty(preStatus.Branch),
+				hint:      "请检查路径是否存在或权限是否正确",
+				retryable: false,
+			})
+			return GitOperationResult{Success: false, RepoStatus: preStatus, Error: err}
+		}
+		// add 成功：index 已变，读一次最新状态供后续失败路径返回。
+		statusAfterStage = gitToRepoStatus(project, false)
+	}
+	// 空提交预判（amend=false 时）：git diff --cached --quiet 退出码 0 = staged 区为空。
+	if !amend {
+		cpStaged, stagedErr := runGit([]string{"diff", "--cached", "--quiet"}, projectDir, gitCommandTimeoutSec, "")
+		if stagedErr != nil {
+			if errors.Is(stagedErr, errGitTimeout) {
+				err := makeRepoError("GIT_COMMAND_TIMEOUT", "git diff --cached timed out", project, makeErrorOpts{
+					command:   "git diff --cached --quiet",
+					branch:    gitStringOrEmpty(preStatus.Branch),
+					retryable: true,
+				})
+				return GitOperationResult{Success: false, RepoStatus: statusAfterStage, Error: err}
+			}
+			err := fileNotFoundError(project, projectDir, gitStringOrEmpty(preStatus.Branch), "git diff --cached --quiet")
+			return GitOperationResult{Success: false, RepoStatus: statusAfterStage, Error: err}
+		}
+		if cpStaged.ReturnCode == 0 {
+			err := makeRepoError("NOTHING_TO_COMMIT", "nothing to commit, staged area is empty", project, makeErrorOpts{
+				command:   "git diff --cached --quiet",
+				exitCode:  intPtr(0),
+				branch:    gitStringOrEmpty(preStatus.Branch),
+				hint:      "请先暂存改动(stage_all=true 或指定 paths);若改动仅未 track,需 git add 后再提交",
+				retryable: false,
+			})
+			return GitOperationResult{Success: false, RepoStatus: statusAfterStage, Error: err}
+		}
+	}
+	// 提交阶段：message 经 stdin 传入（-F -），避免命令行长度限制与转义问题。
+	commitArgs := []string{"commit", "-F", "-"}
+	if amend {
+		commitArgs = append(commitArgs, "--amend")
+	}
+	if noVerify {
+		commitArgs = append(commitArgs, "--no-verify")
+	}
+	commitCommand := "git " + strings.Join(commitArgs, " ")
+	cpCommit, commitErr := runGit(commitArgs, projectDir, gitCommandTimeoutSec, message)
+	if commitErr != nil {
+		if errors.Is(commitErr, errGitTimeout) {
+			err := makeRepoError("GIT_COMMAND_TIMEOUT", "git commit timed out", project, makeErrorOpts{
+				command:   commitCommand,
+				branch:    gitStringOrEmpty(preStatus.Branch),
+				hint:      "hooks 可能耗时过长,可尝试 no_verify=true 或检查仓库大小",
+				retryable: true,
+			})
+			return GitOperationResult{Success: false, RepoStatus: statusAfterStage, Error: err}
+		}
+		err := fileNotFoundError(project, projectDir, gitStringOrEmpty(preStatus.Branch), commitCommand)
+		return GitOperationResult{Success: false, RepoStatus: statusAfterStage, Error: err}
+	}
+	if cpCommit.ReturnCode != 0 {
+		combined := strings.ToLower(cpCommit.Stdout + "\n" + cpCommit.Stderr)
+		nothingMarkers := []string{"nothing to commit", "no changes added to commit", "nothing added to commit"}
+		nothing := false
+		for _, marker := range nothingMarkers {
+			if strings.Contains(combined, marker) {
+				nothing = true
+				break
+			}
+		}
+		if nothing {
+			err := makeRepoError("NOTHING_TO_COMMIT", "nothing to commit, working tree clean", project, makeErrorOpts{
+				command:   commitCommand,
+				exitCode:  intPtr(cpCommit.ReturnCode),
+				stdout:    cpCommit.Stdout,
+				stderr:    cpCommit.Stderr,
+				branch:    gitStringOrEmpty(preStatus.Branch),
+				hint:      "请先暂存改动(stage_all=true 或指定 paths)",
+				retryable: false,
+			})
+			return GitOperationResult{Success: false, RepoStatus: statusAfterStage, Error: err}
+		}
+		err := makeRepoError("GIT_COMMAND_FAILED", "git commit failed", project, makeErrorOpts{
+			command:   commitCommand,
+			exitCode:  intPtr(cpCommit.ReturnCode),
+			stdout:    cpCommit.Stdout,
+			stderr:    cpCommit.Stderr,
+			branch:    gitStringOrEmpty(preStatus.Branch),
+			hint:      "请检查 hooks 输出或 commit message 是否合法",
+			retryable: false,
+		})
+		return GitOperationResult{Success: false, RepoStatus: statusAfterStage, Error: err}
+	}
+	// 读取新提交的短 hash。
+	var commitHash *string
+	if cpH, hashErr := runGit([]string{"rev-parse", "--short", "HEAD"}, projectDir, gitCommandTimeoutSec, ""); hashErr == nil && cpH.ReturnCode == 0 {
+		if value := strings.TrimSpace(cpH.Stdout); value != "" {
+			commitHash = &value
+		}
+	}
+	postStatus := gitToRepoStatus(project, true)
+	return GitOperationResult{Success: true, RepoStatus: postStatus, CommitHash: commitHash}
+}
+
+// Push 推送本地分支到远程。
+// Python: project_git.py push（:1918-2205）。
+func (s *ProjectGitService) Push(project *Project, remote string, branch *string, setUpstream bool, force bool, delete bool) GitOperationResult {
+	// 参数互斥校验。
+	if delete && (setUpstream || force) {
+		err := makeRepoError("BAD_REQUEST", "delete is mutually exclusive with set_upstream and force", project, makeErrorOpts{
+			hint:      "删除远程分支时不能同时 set_upstream 或 force",
+			retryable: false,
+		})
+		return GitOperationResult{Success: false, RepoStatus: GitRepoStatus{Error: err}, Error: err}
+	}
+	// remote 校验：以 "-" 开头会被 git 解析为选项（选项注入）。
+	if remote == "" || strings.HasPrefix(remote, "-") {
+		err := makeRepoError("BAD_REQUEST", "invalid remote: "+remote, project, makeErrorOpts{
+			hint:      "remote 不能为空且不能以 '-' 开头",
+			retryable: false,
+		})
+		return GitOperationResult{Success: false, RepoStatus: GitRepoStatus{Error: err}, Error: err}
+	}
+	preStatus := gitToRepoStatus(project, false)
+	if preStatus.Error != nil {
+		return GitOperationResult{Success: false, RepoStatus: preStatus, Error: preStatus.Error}
+	}
+	if preStatus.Transient {
+		err := makeRepoError("GIT_TRANSIENT_STATE", "git is in transient state (merge/rebase)", project, makeErrorOpts{
+			branch:    gitStringOrEmpty(preStatus.Branch),
+			transient: true,
+			hint:      "请先解决中间状态(merge/rebase/cherry-pick)后重试",
+			retryable: false,
+		})
+		return GitOperationResult{Success: false, RepoStatus: preStatus, Error: err}
+	}
+	projectDir := project.ProjectDir
+	// 确定要推送的分支。
+	effectiveBranch := ""
+	if branch != nil && *branch != "" {
+		validated, vErr := validateBranchName(*branch, project)
+		if vErr != nil {
+			return GitOperationResult{Success: false, RepoStatus: preStatus, Error: vErr.GitError}
+		}
+		effectiveBranch = validated
+	} else {
+		if preStatus.Detached {
+			err := makeRepoError("DETACHED_HEAD", "detached HEAD, cannot push without explicit branch", project, makeErrorOpts{
+				branch:    gitStringOrEmpty(preStatus.Branch),
+				hint:      "请先切换到分支或显式传 branch 参数",
+				retryable: false,
+			})
+			return GitOperationResult{Success: false, RepoStatus: preStatus, Error: err}
+		}
+		effectiveBranch = gitStringOrEmpty(preStatus.Branch)
+		if effectiveBranch == "" {
+			err := makeRepoError("PUSH_NO_UPSTREAM", "no current branch and no branch specified", project, makeErrorOpts{
+				hint:      "请显式传 branch 参数",
+				retryable: false,
+			})
+			return GitOperationResult{Success: false, RepoStatus: preStatus, Error: err}
+		}
+	}
+	// 远程存在性校验：git remote get-url <remote>。
+	remoteCommand := "git remote get-url " + remote
+	cpRemote, remoteErr := runGit([]string{"remote", "get-url", remote}, projectDir, gitCommandTimeoutSec, "")
+	if remoteErr != nil {
+		if errors.Is(remoteErr, errGitTimeout) {
+			err := makeRepoError("GIT_COMMAND_TIMEOUT", "git remote get-url timed out", project, makeErrorOpts{
+				command:   remoteCommand,
+				branch:    effectiveBranch,
+				retryable: true,
+			})
+			return GitOperationResult{Success: false, RepoStatus: preStatus, Error: err}
+		}
+		err := fileNotFoundError(project, projectDir, effectiveBranch, remoteCommand)
+		return GitOperationResult{Success: false, RepoStatus: preStatus, Error: err}
+	}
+	if cpRemote.ReturnCode != 0 {
+		err := makeRepoError("REMOTE_NOT_FOUND", "remote not found: "+remote, project, makeErrorOpts{
+			command:   remoteCommand,
+			exitCode:  intPtr(cpRemote.ReturnCode),
+			stderr:    cpRemote.Stderr,
+			branch:    effectiveBranch,
+			hint:      "请先添加远程: git remote add " + remote + " <url>",
+			retryable: false,
+		})
+		return GitOperationResult{Success: false, RepoStatus: preStatus, Error: err}
+	}
+	// 构造 push 命令。
+	var pushArgs []string
+	if delete {
+		pushArgs = []string{"push", remote, "--delete", effectiveBranch}
+	} else {
+		pushArgs = []string{"push"}
+		if setUpstream {
+			pushArgs = append(pushArgs, "-u")
+		}
+		if force {
+			// --force-with-lease 比 --force 更安全：远程有他人新提交会拒绝，避免误覆盖。
+			pushArgs = append(pushArgs, "--force-with-lease")
+		}
+		pushArgs = append(pushArgs, remote, effectiveBranch)
+	}
+	pushCommand := "git " + strings.Join(pushArgs, " ")
+	cpPush, pushErr := runGit(pushArgs, projectDir, gitPushTimeoutSec, "")
+	if pushErr != nil {
+		if errors.Is(pushErr, errGitTimeout) {
+			err := makeRepoError("GIT_COMMAND_TIMEOUT", "git push timed out", project, makeErrorOpts{
+				command:   pushCommand,
+				branch:    effectiveBranch,
+				hint:      "网络可能较慢,请检查远程仓库连通性或增大 JIUWEN_GIT_PUSH_TIMEOUT_SEC",
+				retryable: true,
+			})
+			return GitOperationResult{Success: false, RepoStatus: preStatus, Error: err}
+		}
+		err := fileNotFoundError(project, projectDir, effectiveBranch, pushCommand)
+		return GitOperationResult{Success: false, RepoStatus: preStatus, Error: err}
+	}
+	if cpPush.ReturnCode != 0 {
+		stderrLower := strings.ToLower(cpPush.Stderr)
+		rejected := false
+		for _, token := range []string{"rejected", "denied", "non-fast-forward", "failed to push"} {
+			if strings.Contains(stderrLower, token) {
+				rejected = true
+				break
+			}
+		}
+		if rejected {
+			err := makeRepoError("PUSH_REJECTED", "git push rejected by remote", project, makeErrorOpts{
+				command:   pushCommand,
+				exitCode:  intPtr(cpPush.ReturnCode),
+				stdout:    cpPush.Stdout,
+				stderr:    cpPush.Stderr,
+				branch:    effectiveBranch,
+				hint:      "远程拒绝推送:可能是 non-fast-forward(需先 pull)或分支受保护或权限不足",
+				retryable: false,
+			})
+			return GitOperationResult{Success: false, RepoStatus: preStatus, Error: err}
+		}
+		err := makeRepoError("GIT_COMMAND_FAILED", "git push failed", project, makeErrorOpts{
+			command:   pushCommand,
+			exitCode:  intPtr(cpPush.ReturnCode),
+			stdout:    cpPush.Stdout,
+			stderr:    cpPush.Stderr,
+			branch:    effectiveBranch,
+			hint:      "请检查远程仓库配置与网络连通性",
+			retryable: false,
+		})
+		return GitOperationResult{Success: false, RepoStatus: preStatus, Error: err}
+	}
+	postStatus := gitToRepoStatus(project, true)
+	return GitOperationResult{Success: true, RepoStatus: postStatus, PushedRemote: &remote}
 }
 
 // ResolveGitProject 校验并加载可用于 Git 操作的 code 项目（共享 helper）。
