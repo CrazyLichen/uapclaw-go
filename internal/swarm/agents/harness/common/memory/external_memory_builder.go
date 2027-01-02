@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/common/workspace"
@@ -24,19 +25,13 @@ const (
 
 // ──────────────────────────── 全局变量 ────────────────────────────
 
-// builtinProviders 内置 provider 名称集合
-// Python: _BUILTIN_PROVIDERS = {"openjiuwen", "mem0", "openviking"} (builder.py L26)
-var builtinProviders = map[string]struct{}{
-	"openjiuwen": {}, "mem0": {}, "openviking": {},
-}
-
 // ──────────────────────────── 导出函数 ────────────────────────────
 
 // BuildExternalMemoryRail 从配置构建 ExternalMemoryRail，禁用/失败返回 nil。
 // 对齐 Python build_external_memory_rail (builder.py L29-78)：
 // 任何失败返回 nil——主流程永不阻断。
-// provider 分发：openjiuwen / mem0 / openviking / 其他（插件，当前不可用）。
-// 注意：Go 侧不包含 agentarts 分支（严格对齐 jiuwenswarm builder 四路分发，
+// provider 分发：openjiuwen / mem0 / openviking / lakebase / jiuwenmemory / 其他（插件，当前不可用）。
+// 注意：Go 侧不包含 agentarts 分支（严格对齐 jiuwenswarm builder 分发链，
 // agentarts provider 保留在 agentcore 但不经此 builder 接线）。
 // workspaceDir 为签名占位（Python builder 签名带它但函数体未用，
 // LTM 目录用 get_user_workspace_dir 即 workspace.WorkspaceDir）。
@@ -52,15 +47,16 @@ func BuildExternalMemoryRail(cfg map[string]any, workspaceDir string) agentinter
 	}
 
 	var provider ext.MemoryProvider
-	if _, ok := builtinProviders[extCfg.Provider]; ok {
-		switch extCfg.Provider {
-		case "openjiuwen":
-			provider = buildOpenJiuwenProvider(extCfg)
-		case "mem0":
-			provider = buildMem0Provider(extCfg)
-		case "openviking":
-			provider = buildOpenVikingProvider(extCfg)
-		}
+	if extCfg.Provider == "openjiuwen" {
+		provider = buildOpenJiuwenProvider(extCfg)
+	} else if extCfg.Provider == "mem0" {
+		provider = buildMem0Provider(extCfg)
+	} else if extCfg.Provider == "openviking" {
+		provider = buildOpenVikingProvider(extCfg)
+	} else if extCfg.Provider == "lakebase" {
+		provider = buildLakebaseProvider(extCfg)
+	} else if extCfg.Provider == "jiuwenmemory" {
+		provider = buildJiuwenProvider(extCfg, cfg)
 	} else {
 		provider = loadPluginProvider(extCfg.Provider, extCfg.AllowedPlugins)
 	}
@@ -447,4 +443,152 @@ func jiuwenSeconds(v1, v2 any, def, floor float64) float64 {
 		sec = floor
 	}
 	return sec
+}
+
+// buildLakebaseProvider 构建 LakeBase（DBay）外部记忆 provider。
+// 对齐 Python _build_lakebase_provider。
+func buildLakebaseProvider(extCfg ExternalMemoryConfig) ext.MemoryProvider {
+	lbCfg := extCfg.Lakebase
+	strOr := func(key string) string {
+		if s, ok := lbCfg[key].(string); ok && s != "" {
+			return s
+		}
+		return ""
+	}
+	apiKey := strOrEnv(strOr("api_key"), "LAKEBASE_API_KEY")
+	baseURL := strOrEnv(strOr("base_url"), "LAKEBASE_API_URL")
+	if baseURL == "" {
+		baseURL = "http://localhost:8080/api/v1"
+	}
+	baseID := strOrEnv(strOr("base_id"), "LAKEBASE_MEM_BASE_ID")
+	if baseID == "" {
+		baseID = "mem_default"
+	}
+	databaseID := strOrEnv(strOr("database_id"), "LAKEBASE_DATABASE_ID")
+	if databaseID == "" {
+		databaseID = "db_agent_memory"
+	}
+	timeout := 60.0
+	if v, ok := lbCfg["timeout"]; ok && v != nil {
+		if f, ok := anyToFloat(v); ok && f != 0 {
+			timeout = f
+		}
+	}
+	if apiKey == "" {
+		logger.Warn(logComponent).Str("event_type", "external_memory_builder").Str("provider", "lakebase").Msg("LakeBase unavailable (no api_key)")
+		return nil
+	}
+	provider := ext.NewLakeBaseProvider(apiKey, baseURL, baseID, databaseID, timeout)
+	if !provider.IsAvailable() {
+		logger.Warn(logComponent).Str("event_type", "external_memory_builder").Str("provider", "lakebase").Msg("LakeBase unavailable (config incomplete)")
+		return nil
+	}
+	logger.Info(logComponent).Str("event_type", "external_memory_builder").Str("provider", "lakebase").Str("base_url", baseURL).Str("base_id", baseID).Msg("LakeBase provider built")
+	return provider
+}
+
+// buildJiuwenProvider 构建 Jiuwen（agent-memory）外部记忆 provider。
+// 对齐 Python _build_jiuwen_provider；Go 无 SDK 内核，sdk 模式 fail-closed（D-24.6-1）。
+func buildJiuwenProvider(extCfg ExternalMemoryConfig, fullConfig map[string]any) ext.MemoryProvider {
+	jCfg := extCfg.Jiuwen
+	if jCfg == nil {
+		jCfg = map[string]any{}
+	}
+	strCfg := func(key string) string {
+		if s, ok := jCfg[key].(string); ok && s != "" {
+			return s
+		}
+		return ""
+	}
+	mode := strings.ToLower(strings.TrimSpace(strCfg("mode")))
+	if mode == "" {
+		mode = strings.ToLower(strings.TrimSpace(os.Getenv("JIUWEN_MEMORY_MODE")))
+	}
+	if mode == "" {
+		mode = "server"
+	}
+	tenantID := strOrEnv(strCfg("tenant_id"), "JIUWEN_MEMORY_TENANT_ID")
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	userID := strOrEnv(strCfg("user_id"), "JIUWEN_MEMORY_USER_ID")
+	inferTurns := true
+	if b, ok := jCfg["infer_turns"].(bool); ok {
+		inferTurns = b
+	}
+	saveAssistantTurns := false
+	if b, ok := jCfg["save_assistant_turns"].(bool); ok {
+		saveAssistantTurns = b
+	}
+
+	if mode == "sdk" {
+		sdkCfg, _ := jCfg["sdk"].(map[string]any)
+		configDict := buildJiuwenSDKConfigDict(sdkCfg, fullConfig)
+		provider, err := ext.NewJiuwenMemoryProvider(ext.JiuwenMemoryOptions{
+			Mode: "sdk", TenantID: tenantID, UserID: userID, ConfigDict: configDict,
+			InferTurns: &inferTurns, SaveAssistantTurns: &saveAssistantTurns,
+		})
+		if err != nil {
+			logger.Warn(logComponent).Str("event_type", "external_memory_builder").Str("provider", "jiuwenmemory").Err(err).Msg("build provider failed")
+			return nil
+		}
+		if !provider.IsAvailable() {
+			logger.Warn(logComponent).Str("event_type", "external_memory_builder").Str("provider", "jiuwenmemory").Str("mode", "sdk").Msg("Jiuwen unavailable (sdk mode not supported in Go: jiuwen_memory kernel unavailable)")
+			return nil
+		}
+		logger.Info(logComponent).Str("event_type", "external_memory_builder").Str("provider", "jiuwenmemory").Str("mode", "sdk").Str("tenant", tenantID).Msg("Jiuwen provider built")
+		return provider
+	}
+
+	serverCfg, _ := jCfg["server"].(map[string]any)
+	if serverCfg == nil {
+		serverCfg = map[string]any{}
+	}
+	serverStr := func(key string) string {
+		if s, ok := serverCfg[key].(string); ok && s != "" {
+			return s
+		}
+		return ""
+	}
+	baseURL := serverStr("base_url")
+	if baseURL == "" {
+		baseURL = strCfg("base_url")
+	}
+	if baseURL == "" {
+		baseURL = lookupEnvDefault("JIUWEN_MEMORY_BASE_URL", "http://127.0.0.1:8137")
+	}
+	apiKey := serverStr("api_key")
+	if apiKey == "" {
+		apiKey = strCfg("api_key")
+	}
+	if apiKey == "" {
+		apiKey = os.Getenv("JIUWEN_MEMORY_API_KEY")
+	}
+	readSec := jiuwenSeconds(serverCfg["read_timeout"], jCfg["read_timeout"], 30.0, 30.0)
+	writeSec := jiuwenSeconds(serverCfg["write_timeout"], jCfg["write_timeout"], 120.0, 120.0)
+	provider, err := ext.NewJiuwenMemoryProvider(ext.JiuwenMemoryOptions{
+		Mode: "server", BaseURL: baseURL, APIKey: apiKey, TenantID: tenantID, UserID: userID,
+		ReadTimeout:  time.Duration(readSec * float64(time.Second)),
+		WriteTimeout: time.Duration(writeSec * float64(time.Second)),
+		InferTurns:   &inferTurns, SaveAssistantTurns: &saveAssistantTurns,
+	})
+	if err != nil {
+		logger.Warn(logComponent).Str("event_type", "external_memory_builder").Str("provider", "jiuwenmemory").Err(err).Msg("build provider failed")
+		return nil
+	}
+	if !provider.IsAvailable() {
+		logger.Warn(logComponent).Str("event_type", "external_memory_builder").Str("provider", "jiuwenmemory").Msg("Jiuwen unavailable (no base_url)")
+		return nil
+	}
+	logger.Info(logComponent).Str("event_type", "external_memory_builder").Str("provider", "jiuwenmemory").Str("mode", "server").Str("base_url", baseURL).Str("tenant", tenantID).Msg("Jiuwen provider built")
+	return provider
+}
+
+// lookupEnvDefault 环境变量存在则取值（含空串），不存在返回默认值。
+// 对齐 Python os.environ.get(key, default) 语义。
+func lookupEnvDefault(key, def string) string {
+	if v, ok := os.LookupEnv(key); ok {
+		return v
+	}
+	return def
 }

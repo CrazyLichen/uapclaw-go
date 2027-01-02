@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/workspace"
+	ext "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/memory/external"
 	memrail "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/memory"
 )
 
@@ -384,5 +385,118 @@ func TestStripEmbeddingsSuffix(t *testing.T) {
 		if got := stripEmbeddingsSuffix(in); got != want {
 			t.Errorf("strip(%q)=%q, want %q", in, got, want)
 		}
+	}
+}
+
+func unsetEnv(t *testing.T, key string) {
+	t.Helper()
+	if v, ok := os.LookupEnv(key); ok {
+		_ = os.Unsetenv(key)
+		t.Cleanup(func() { _ = os.Setenv(key, v) })
+	}
+}
+
+func TestBuildLakebaseProvider_配置与回退(t *testing.T) {
+	for _, k := range []string{"LAKEBASE_API_KEY", "LAKEBASE_API_URL", "LAKEBASE_MEM_BASE_ID", "LAKEBASE_DATABASE_ID"} {
+		unsetEnv(t, k)
+	}
+	t.Setenv("LAKEBASE_API_KEY", "")
+	p := buildLakebaseProvider(ExternalMemoryConfig{})
+	if p != nil {
+		t.Error("无 api_key 应返回 nil")
+	}
+	p = buildLakebaseProvider(ExternalMemoryConfig{Lakebase: map[string]any{
+		"api_key": "lb-key", "base_url": "http://lb/api/v1", "base_id": "b1", "database_id": "d1", "timeout": 30.0,
+	}})
+	if p == nil || !p.IsAvailable() {
+		t.Fatal("配置完整应构建成功")
+	}
+	lb, ok := p.(*ext.LakeBaseProvider)
+	if !ok || lb.CurrentBaseID() != "b1" {
+		t.Fatalf("类型/baseID 错误: %T", p)
+	}
+	// env 回退 + 默认
+	t.Setenv("LAKEBASE_API_KEY", "env-key")
+	t.Setenv("LAKEBASE_API_URL", "http://env-lb/api/v1")
+	t.Setenv("LAKEBASE_MEM_BASE_ID", "env-base")
+	t.Setenv("LAKEBASE_DATABASE_ID", "env-db")
+	p2 := buildLakebaseProvider(ExternalMemoryConfig{Lakebase: map[string]any{}})
+	lb2 := p2.(*ext.LakeBaseProvider)
+	if lb2 == nil || !lb2.IsAvailable() {
+		t.Fatal("env 回退应可用")
+	}
+	// 默认 base_url/base_id/database_id（仅 api_key，env 置空视同缺失）
+	t.Setenv("LAKEBASE_API_URL", "")
+	t.Setenv("LAKEBASE_MEM_BASE_ID", "")
+	t.Setenv("LAKEBASE_DATABASE_ID", "")
+	p3 := buildLakebaseProvider(ExternalMemoryConfig{Lakebase: map[string]any{"api_key": "k"}})
+	if p3 == nil {
+		t.Fatal("默认值应可构建")
+	}
+}
+
+func TestBuildJiuwenProvider_Server分支(t *testing.T) {
+	for _, k := range []string{"JIUWEN_MEMORY_MODE", "JIUWEN_MEMORY_TENANT_ID", "JIUWEN_MEMORY_USER_ID", "JIUWEN_MEMORY_BASE_URL", "JIUWEN_MEMORY_API_KEY"} {
+		unsetEnv(t, k)
+	}
+	p := buildJiuwenProvider(ExternalMemoryConfig{Jiuwen: map[string]any{
+		"mode": "server", "tenant_id": "org1",
+		"server": map[string]any{"base_url": "http://mem2:8137", "api_key": "k", "read_timeout": 0, "write_timeout": 10.0},
+	}}, nil)
+	if p == nil {
+		t.Fatal("server 配置完整应构建成功")
+	}
+	jp, ok := p.(*ext.JiuwenMemoryProvider)
+	if !ok || jp.Mode() != "server" || jp.Name() != "jiuwen_memory" {
+		t.Fatalf("类型/模式错误: %T", p)
+	}
+	// 显式空 env 覆盖默认 URL → unavailable 返回 nil（Python os.environ.get 语义）
+	t.Setenv("JIUWEN_MEMORY_BASE_URL", "")
+	p2 := buildJiuwenProvider(ExternalMemoryConfig{Jiuwen: map[string]any{"mode": "server", "server": map[string]any{"base_url": ""}}}, nil)
+	if p2 != nil {
+		t.Errorf("base_url 为空且 env 显式为空应返回 nil, got %T", p2)
+	}
+	// 顶层兼容 base_url + env
+	t.Setenv("JIUWEN_MEMORY_BASE_URL", "http://env-mem2:8137")
+	t.Setenv("JIUWEN_MEMORY_API_KEY", "ek")
+	t.Setenv("JIUWEN_MEMORY_TENANT_ID", "env-tenant")
+	p3 := buildJiuwenProvider(ExternalMemoryConfig{Jiuwen: map[string]any{"mode": "server"}}, nil)
+	if p3 == nil {
+		t.Fatal("env base_url 应构建成功")
+	}
+	// infer_turns/save_assistant_turns 传参
+	p4 := buildJiuwenProvider(ExternalMemoryConfig{Jiuwen: map[string]any{
+		"mode": "server", "infer_turns": false, "save_assistant_turns": true,
+		"server": map[string]any{"base_url": "http://x"},
+	}}, nil)
+	if p4 == nil {
+		t.Fatal("infer/save 配置应构建成功")
+	}
+}
+
+func TestBuildJiuwenProvider_SDK分支failClosed(t *testing.T) {
+	unsetEnv(t, "JIUWEN_MEMORY_MODE")
+	p := buildJiuwenProvider(ExternalMemoryConfig{Jiuwen: map[string]any{
+		"mode": "sdk", "sdk": map[string]any{"kv_type": "memory"},
+	}}, map[string]any{})
+	if p != nil {
+		t.Errorf("Go 无 SDK 内核应 fail-closed 返回 nil, got %T", p)
+	}
+}
+
+func TestBuildExternalMemoryRail_新增两路分支(t *testing.T) {
+	cfgLB := map[string]any{"memory": map[string]any{
+		"engine": "both", "external": map[string]any{"provider": "lakebase", "lakebase": map[string]any{"api_key": "k", "base_url": "http://lb"}},
+	}}
+	if rail := BuildExternalMemoryRail(cfgLB, "."); rail == nil {
+		t.Error("lakebase 分支应构建成功")
+	}
+	cfgJM := map[string]any{"memory": map[string]any{
+		"engine": "both", "external": map[string]any{"provider": "jiuwenmemory", "jiuwen": map[string]any{
+			"mode": "server", "server": map[string]any{"base_url": "http://mem2"},
+		}},
+	}}
+	if rail := BuildExternalMemoryRail(cfgJM, "."); rail == nil {
+		t.Error("jiuwenmemory 分支应构建成功")
 	}
 }
