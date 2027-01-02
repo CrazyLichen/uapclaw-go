@@ -486,7 +486,8 @@ func RegisterWebHandlers(bind *WebHandlersBindParams) *WebChannel {
 	// ─── 项目控制面 5 方法（Python app_web_handlers.py:5701-5709
 	// _project_list/_project_info/_project_get_sessions/_project_get_cron_sessions
 	// + lifecycle_handlers _project_pinned_sessions——全部 E2A 转发
-	// AgentServer 控制面 project_repository；git.* 在执行平面，⤴️ 挂账）───
+	// AgentServer 控制面 project_repository；project.git.* 10 方法由
+	// registerProjectGitProxies 薄代理，watch/discard/redo 走 /ws/git）───
 	for _, m := range []string{
 		"project.list",
 		"project.info",

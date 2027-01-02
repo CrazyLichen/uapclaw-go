@@ -19,6 +19,8 @@
 //	├── handle_session_metadata.go      # session.get_metadata（元数据直读 + 邮箱队列状态补充）
 //	├── handle_session_message.go       # session.message.continue_queued（目标用户显式继续排队消息）
 //	├── handle_session_rebind.go        # session.rebind_project（TUI 切换目录时重绑会话所属项目）
+//	├── handle_project.go               # project.create/rename/pin/remove/restore 执行平面 handler（27.6）
+//	├── handle_project_git.go           # project.git.* 执行平面 handler（status/probe/init/分支/commit/push/diff/turn diff/discard/redo，27.6）
 //	├── archive_wiring.go               # archive.Service 装配（11 注入缝 adapter + StartRecovery/Close）
 //	├── handle_command.go               # Command 系列 handler（add_dir/chrome/compact/context/recap/diff/model/mcp/sandbox/resume/session/status）
 //	├── handle_team.go                  # Team handler（delete/snapshot/history_get）

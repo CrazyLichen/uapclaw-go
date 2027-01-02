@@ -3,7 +3,7 @@
 // 对齐 Python jiuwenswarm/server/control/repositories/project_repository.py。
 // 把控制面项目方法（list/info/pinned/get_sessions/get_cron_sessions/
 // cron resolve binding）分派到 store 查询层；
-// create/rename/pin 与全部 git 操作留在执行平面（挂账）。
+// 写方法与全部 git 操作在执行平面（server/handle_project*.go，27.6 已交付）。
 //
 // 文件目录：
 //

@@ -24,6 +24,8 @@
 //	├── route_binding.go       # RouteBinding 多路径 WS 路由绑定
 //	├── session_map.go         # SessionMap 企业通道会话映射（11.7）
 //	├── interaction_context.go # PendingInteraction 追问上下文（11.8）
+//	├── e2a_proxy.go            # 27.6：Gateway→AgentServer 统一薄代理（ProxyUnaryRequest/FetchAgentUnary/FetchGitDiffStatus）
+//	├── agent_request_timeout.go # 27.6：一元请求超时策略（AgentRequestTimeoutError）
 //	└── forward_methods.go     # 22.11 D-22.11-2：Web 网关三层路由的转发方法集合（单一事实源）
 //
 // 对应 Python 代码：jiuwenswarm/gateway/routing/

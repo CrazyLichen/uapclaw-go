@@ -1,7 +1,8 @@
 // Package store Front Control 的项目磁盘查询层（只读）。
 //
 // Phase 1 Control 只拥有轻量项目读（list/info/sessions）；
-// create/rename/pin 与全部 git 操作留在执行平面（Python project_adapter.py，挂账）。
+// create/rename/pin/remove/restore 与全部 git 操作在执行平面
+// （server/handle_project*.go 与 runtime/session/project_git.go，27.6 已交付）。
 //
 // 文件目录：
 //
