@@ -25,6 +25,9 @@ const (
 	SectionMemory = "memory"
 	// SectionSessionTools 会话工具节名称
 	SectionSessionTools = "session_tools"
+	// SectionSubagentTools 常驻子代理工具节名称
+	// Python: SectionName.SUBAGENT_TOOLS = "subagent_tools" (sections/__init__.py L20)
+	SectionSubagentTools = "subagent_tools"
 	// SectionModeInstructions 模式指令节名称
 	SectionModeInstructions = "mode_instructions"
 	// SectionWorkspace 工作空间节名称

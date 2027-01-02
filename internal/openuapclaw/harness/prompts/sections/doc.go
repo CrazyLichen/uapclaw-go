@@ -18,6 +18,7 @@
 //	├── heartbeat.go             # 心跳节
 //	├── coding_memory.go         # 编码记忆节
 //	├── session_tools.go         # 会话工具节
+//	├── subagent_tools.go        # 常驻子代理工具节
 //	├── agent_mode.go            # Agent 模式节（Plan 模式）
 //	├── task_tool.go             # 任务工具节
 //	├── task_completion.go       # 完成信号节
