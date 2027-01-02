@@ -9,19 +9,107 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 
+	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	"github.com/uapclaw/uapclaw-go/internal/common/pythonsem"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
+	controlstore "github.com/uapclaw/uapclaw-go/internal/swarm/server/control/store"
 	swarmsession "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
 )
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
 // handleProjectCreate 处理 project.create。
-// Python: project_adapter.py _create_project（:113-171）。
+// Python: project_adapter.py _create_project（:95-157）。
 func (s *AgentServer) handleProjectCreate(_ context.Context, request *schema.AgentRequest) (*schema.AgentResponse, error) {
-	_ = projectParams(request)
-	return projectErrorResponse(request, errMsgNotImplemented, errCodeNotImplemented), nil
+	params := projectParams(request)
+	name := projectStringParam(params, "name")
+	if name == "" {
+		return projectErrorResponse(request, "name is required", "BAD_REQUEST"), nil
+	}
+	projectDir := projectStringParam(params, "project_dir")
+	if projectDir != "" && !filepath.IsAbs(projectDir) {
+		return projectErrorResponse(request, "project_dir must be an absolute path", "BAD_REQUEST"), nil
+	}
+	if projectDir != "" {
+		info, statErr := os.Stat(projectDir)
+		if statErr != nil || !info.IsDir() {
+			return projectErrorResponse(request, "project directory does not exist", "PROJECT_DIR_MISSING"), nil
+		}
+	}
+	workMode, modeError := swarmsession.ResolveRequestWorkMode(params, request.ChannelID)
+	if modeError != "" {
+		message := "invalid work_mode: " + pythonsem.PyRepr(params["work_mode"])
+		return projectErrorResponse(request, message, modeError), nil
+	}
+	if projectDir == "" {
+		resolved, resolveErr := swarmsession.ResolveDefaultProjectDir(name, workMode)
+		if resolveErr != nil {
+			var validation *swarmsession.ProjectValidationError
+			if errors.As(resolveErr, &validation) {
+				return projectErrorResponse(request, validation.Error(), "BAD_REQUEST"), nil
+			}
+			return projectErrorResponse(request, resolveErr.Error(), "INTERNAL_ERROR"), nil
+		}
+		projectDir = resolved
+		if mkErr := os.MkdirAll(projectDir, 0o755); mkErr != nil {
+			return projectErrorResponse(request,
+				"failed to create project directory: "+mkErr.Error(), "INTERNAL_ERROR"), nil
+		}
+	}
+	project, restored, createErr := swarmsession.CreateProjectChecked(name, projectDir, workMode)
+	if createErr != nil {
+		var dirConflict *swarmsession.ProjectDirConflict
+		var nameConflict *swarmsession.ProjectNameConflict
+		var validation *swarmsession.ProjectValidationError
+		switch {
+		case errors.As(createErr, &dirConflict):
+			return projectErrorResponse(request, "project_dir already exists", "CONFLICT"), nil
+		case errors.As(createErr, &nameConflict):
+			return projectErrorResponse(request, "project name already exists", "CONFLICT"), nil
+		case errors.As(createErr, &validation):
+			return projectErrorResponse(request, validation.Error(), "BAD_REQUEST"), nil
+		default:
+			logger.Warn(logComponent).Err(createErr).
+				Str("name", name).Str("project_dir", projectDir).
+				Msg("project.create failed")
+			return projectErrorResponse(request, createErr.Error(), "INTERNAL_ERROR"), nil
+		}
+	}
+	if !restored && project.WorkMode == swarmsession.WorkModeCode {
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					logger.Warn(logComponent).
+						Str("project_id", project.ProjectID).
+						Str("project_dir", project.ProjectDir).
+						Interface("panic", r).
+						Msg("git probe failed on project create")
+				}
+			}()
+			swarmsession.GetProjectGitService().EnsureOnProjectCreate(&project)
+			refreshed := swarmsession.GetProjectByID(project.ProjectID, true)
+			if refreshed != nil {
+				project = *refreshed
+			}
+		}()
+	}
+	info := controlstore.ProjectInfoPayload(&project)
+	workModeOut := project.WorkMode
+	if workModeOut == "" {
+		workModeOut = swarmsession.DefaultWebWorkMode
+	}
+	return projectOKResponse(request, map[string]any{
+		"project_id":  project.ProjectID,
+		"project_dir": project.ProjectDir,
+		"restored":    restored,
+		"work_mode":   workModeOut,
+		"git":         info["git"],
+		"project":     info,
+	}), nil
 }
 
 // handleProjectRename 处理 project.rename。

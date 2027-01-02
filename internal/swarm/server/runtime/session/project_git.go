@@ -850,23 +850,15 @@ func persistGitSnapshot(project *Project, status GitRepoStatus) {
 			initialized = v
 		}
 	}
-	var detectedAt any
-	if project.Git != nil {
-		if v, ok := project.Git["detected_at"]; ok && v != nil {
-			detectedAt = v
-		}
-	}
-	if detectedAt == nil {
-		detectedAt = projectNow()
-	}
+	detectedAt := gitDetectedAtOrNow(project)
 	var snapshot map[string]any
 	if status.Error != nil {
 		snapshot = map[string]any{
 			"enabled":                    false,
-			"repo_root":                  nullableStringValue(status.RepoRoot),
+			"repo_root":                  gitStringOrEmpty(status.RepoRoot),
 			"initialized_by_jiuwenswarm": initialized,
 			"detected_at":                detectedAt,
-			"branch":                     nullableStringValue(status.Branch),
+			"branch":                     gitStringOrEmpty(status.Branch),
 			"status":                     mapStatusString(status),
 			"error":                      status.Error.Message,
 			"error_code":                 status.Error.Code,
@@ -880,10 +872,10 @@ func persistGitSnapshot(project *Project, status GitRepoStatus) {
 		}
 		snapshot = map[string]any{
 			"enabled":                    true,
-			"repo_root":                  nullableStringValue(status.RepoRoot),
+			"repo_root":                  gitStringOrEmpty(status.RepoRoot),
 			"initialized_by_jiuwenswarm": initialized,
 			"detected_at":                detectedAt,
-			"branch":                     nullableStringValue(status.Branch),
+			"branch":                     gitStringOrEmpty(status.Branch),
 			"status":                     statusText,
 			"error":                      "",
 			"error_code":                 "",
@@ -901,15 +893,7 @@ func persistGitSnapshot(project *Project, status GitRepoStatus) {
 // persistProbeResult 将 GitProbeResult 写回 Project.git 子对象并持久化。
 // Python: project_git.py _persist_probe_result（:716-744）。
 func persistProbeResult(project *Project, result GitProbeResult) {
-	var detectedAt any
-	if project.Git != nil {
-		if v, ok := project.Git["detected_at"]; ok && v != nil {
-			detectedAt = v
-		}
-	}
-	if detectedAt == nil {
-		detectedAt = projectNow()
-	}
+	detectedAt := gitDetectedAtOrNow(project)
 	isDirty := false
 	if project.Git != nil {
 		if v, ok := project.Git["is_dirty"].(bool); ok {
@@ -926,10 +910,10 @@ func persistProbeResult(project *Project, result GitProbeResult) {
 	}
 	snapshot := map[string]any{
 		"enabled":                    result.Status == "ready" || result.Status == "transient",
-		"repo_root":                  nullableStringValue(result.RepoRoot),
+		"repo_root":                  gitStringOrEmpty(result.RepoRoot),
 		"initialized_by_jiuwenswarm": result.InitializedByJiuwenswarm,
 		"detected_at":                detectedAt,
-		"branch":                     nullableStringValue(result.Branch),
+		"branch":                     gitStringOrEmpty(result.Branch),
 		"status":                     result.Status,
 		"error":                      errorMessage,
 		"error_code":                 errorCode,
@@ -1026,10 +1010,7 @@ func (s *ProjectGitService) probeOnProjectCreate(project *Project) GitProbeResul
 	if cp.ReturnCode == 0 {
 		isTransient, _ := isTransientState(projectDir)
 		root := strings.TrimSpace(cp.Stdout)
-		var rootPtr *string
-		if root != "" {
-			rootPtr = &root
-		}
+		rootPtr := &root
 		if isTransient {
 			return GitProbeResult{Status: "transient", RepoRoot: rootPtr}
 		}
@@ -1077,6 +1058,45 @@ func (s *ProjectGitService) readBranch(projectDir string) *string {
 		return nil
 	}
 	return &value
+}
+
+// gitStringOrEmpty 指针字符串 → string（nil 视为空串，对齐 Python `or ""`）。
+func gitStringOrEmpty(v *string) string {
+	if v == nil {
+		return ""
+	}
+	return *v
+}
+
+// gitDetectedAtOrNow 读取已有 detected_at，假值（nil/0/""）回退当前时间。
+// Python: `project.git.get("detected_at") or time.time()`。
+func gitDetectedAtOrNow(project *Project) any {
+	if project.Git != nil {
+		if v, ok := project.Git["detected_at"]; ok && pyTruthyAny(v) {
+			return v
+		}
+	}
+	return projectNow()
+}
+
+// pyTruthyAny Python 真值判定（仅用于 detected_at 等标量）。
+func pyTruthyAny(v any) bool {
+	switch t := v.(type) {
+	case nil:
+		return false
+	case bool:
+		return t
+	case string:
+		return t != ""
+	case float64:
+		return t != 0
+	case int:
+		return t != 0
+	case int64:
+		return t != 0
+	default:
+		return true
+	}
 }
 
 // nullableStringValue 指针字符串 → any（nil 保持 nil）。

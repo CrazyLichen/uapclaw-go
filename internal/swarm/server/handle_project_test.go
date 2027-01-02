@@ -3,6 +3,8 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -298,4 +300,183 @@ func TestHandleProjectPin_置顶重排与取消(t *testing.T) {
 	gotP2 = swarmsession.GetProjectByID(p2.ProjectID, true)
 	require.NotNil(t, gotP2)
 	require.Equal(t, 1, gotP2.PinOrder)
+}
+
+// TestHandleProjectCreate_参数校验 验证 project.create 参数错误码与顺序。
+func TestHandleProjectCreate_参数校验(t *testing.T) {
+	_, s := setupRebindTestEnv(t)
+
+	t.Run("缺 name", func(t *testing.T) {
+		resp, err := s.handleProjectCreate(context.Background(), projectReq(schema.ReqMethodProjectCreate, map[string]any{"project_dir": "/tmp/x"}))
+		require.NoError(t, err)
+		require.False(t, resp.OK)
+		require.Equal(t, "BAD_REQUEST", resp.Payload["code"])
+		require.Equal(t, "name is required", resp.Payload["error"])
+	})
+	t.Run("相对路径", func(t *testing.T) {
+		resp, err := s.handleProjectCreate(context.Background(), projectReq(schema.ReqMethodProjectCreate, map[string]any{"name": "相对", "project_dir": "relative/dir"}))
+		require.NoError(t, err)
+		require.False(t, resp.OK)
+		require.Equal(t, "BAD_REQUEST", resp.Payload["code"])
+		require.Equal(t, "project_dir must be an absolute path", resp.Payload["error"])
+	})
+	t.Run("目录不存在", func(t *testing.T) {
+		resp, err := s.handleProjectCreate(context.Background(), projectReq(schema.ReqMethodProjectCreate, map[string]any{"name": "缺失目录", "project_dir": filepath.Join(t.TempDir(), "nope")}))
+		require.NoError(t, err)
+		require.False(t, resp.OK)
+		require.Equal(t, "PROJECT_DIR_MISSING", resp.Payload["code"])
+		require.Equal(t, "project directory does not exist", resp.Payload["error"])
+	})
+	t.Run("非法 work_mode", func(t *testing.T) {
+		resp, err := s.handleProjectCreate(context.Background(), projectReq(schema.ReqMethodProjectCreate, map[string]any{"name": "坏模式", "work_mode": "bogus"}))
+		require.NoError(t, err)
+		require.False(t, resp.OK)
+		require.Equal(t, "BAD_REQUEST", resp.Payload["code"])
+		require.Equal(t, "invalid work_mode: 'bogus'", resp.Payload["error"])
+	})
+	t.Run("目录冲突", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "dup")
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+		p, _, err := swarmsession.CreateProjectChecked("已有目录项目", dir, swarmsession.WorkModeWeb)
+		require.NoError(t, err)
+		require.NotEmpty(t, p.ProjectID)
+		resp, err := s.handleProjectCreate(context.Background(), projectReq(schema.ReqMethodProjectCreate, map[string]any{"name": "另一个名字", "project_dir": dir, "work_mode": "work"}))
+		require.NoError(t, err)
+		require.False(t, resp.OK)
+		require.Equal(t, "CONFLICT", resp.Payload["code"])
+		require.Equal(t, "project_dir already exists", resp.Payload["error"])
+	})
+	t.Run("重名冲突", func(t *testing.T) {
+		dir1 := filepath.Join(t.TempDir(), "n1")
+		dir2 := filepath.Join(t.TempDir(), "n2")
+		require.NoError(t, os.MkdirAll(dir1, 0o755))
+		require.NoError(t, os.MkdirAll(dir2, 0o755))
+		_, _, err := swarmsession.CreateProjectChecked("唯一名", dir1, swarmsession.WorkModeWeb)
+		require.NoError(t, err)
+		resp, err := s.handleProjectCreate(context.Background(), projectReq(schema.ReqMethodProjectCreate, map[string]any{"name": "唯一名", "project_dir": dir2, "work_mode": "work"}))
+		require.NoError(t, err)
+		require.False(t, resp.OK)
+		require.Equal(t, "CONFLICT", resp.Payload["code"])
+		require.Equal(t, "project name already exists", resp.Payload["error"])
+	})
+}
+
+// TestHandleProjectCreate_成功与Git探测 验证 code 模式创建响应字段、.git 初始化、
+// 快照落盘与 list/info 一致性；work 模式不做 git 探测。
+func TestHandleProjectCreate_成功与Git探测(t *testing.T) {
+	_, s := setupRebindTestEnv(t)
+
+	t.Run("code 模式空目录", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "code-new")
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+		req := projectReq(schema.ReqMethodProjectCreate, map[string]any{
+			"name": "代码新项目", "project_dir": dir, "work_mode": "code",
+		})
+		req.Metadata = map[string]any{"trace": "tr"}
+		resp, err := s.handleProjectCreate(context.Background(), req)
+		require.NoError(t, err)
+		require.True(t, resp.OK, "payload=%v", resp.Payload)
+		require.Equal(t, "tr", resp.Metadata["trace"])
+		require.Equal(t, false, resp.Payload["restored"])
+		require.Equal(t, "code", resp.Payload["work_mode"])
+		require.Equal(t, dir, resp.Payload["project_dir"])
+		projectID, _ := resp.Payload["project_id"].(string)
+		require.NotEmpty(t, projectID)
+		if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
+			t.Fatalf("code 模式空目录应初始化 .git: %v", err)
+		}
+		gitInfo, ok := resp.Payload["git"].(map[string]any)
+		require.True(t, ok, "响应缺少 git 字段: %v", resp.Payload)
+		require.Equal(t, "ready", gitInfo["status"])
+		require.Equal(t, true, gitInfo["initialized_by_jiuwenswarm"])
+		info, ok := resp.Payload["project"].(map[string]any)
+		require.True(t, ok, "响应缺少 project 字段: %v", resp.Payload)
+		require.Equal(t, projectID, info["project_id"])
+		require.Equal(t, "代码新项目", info["name"])
+		require.Equal(t, "code", info["work_mode"])
+		require.Equal(t, gitInfo, info["git"])
+		// projects.json 落盘快照可读回
+		refreshed := swarmsession.GetProjectByID(projectID, true)
+		require.NotNil(t, refreshed)
+		require.Equal(t, "ready", refreshed.Git["status"])
+		require.Equal(t, true, refreshed.Git["initialized_by_jiuwenswarm"])
+	})
+
+	t.Run("work 模式不做 git 探测", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "work-new")
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+		resp, err := s.handleProjectCreate(context.Background(), projectReq(schema.ReqMethodProjectCreate, map[string]any{
+			"name": "工作新项目", "project_dir": dir, "work_mode": "work",
+		}))
+		require.NoError(t, err)
+		require.True(t, resp.OK, "payload=%v", resp.Payload)
+		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+			t.Fatalf("work 模式不应创建 .git")
+		}
+		gitInfo, _ := resp.Payload["git"].(map[string]any)
+		require.Equal(t, "disabled", gitInfo["status"])
+		require.Equal(t, false, gitInfo["enabled"])
+		projectID, _ := resp.Payload["project_id"].(string)
+		refreshed := swarmsession.GetProjectByID(projectID, true)
+		require.NotNil(t, refreshed)
+		require.Empty(t, refreshed.Git)
+	})
+
+	t.Run("默认目录自动创建", func(t *testing.T) {
+		resp, err := s.handleProjectCreate(context.Background(), projectReq(schema.ReqMethodProjectCreate, map[string]any{
+			"name": "默认目录项目", "work_mode": "work",
+		}))
+		require.NoError(t, err)
+		require.True(t, resp.OK, "payload=%v", resp.Payload)
+		dir, _ := resp.Payload["project_dir"].(string)
+		require.NotEmpty(t, dir)
+		info, err := os.Stat(dir)
+		require.NoError(t, err)
+		require.True(t, info.IsDir())
+	})
+}
+
+// TestHandleProjectCreate_恢复隐藏同名项目 验证同目录隐藏项目经 create 触发
+// restored=true，复用原 project_id 且跳过 git 探测（保留既有快照）。
+func TestHandleProjectCreate_恢复隐藏同名项目(t *testing.T) {
+	_, s := setupRebindTestEnv(t)
+	dir := filepath.Join(t.TempDir(), "restore-create")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	first := projectReq(schema.ReqMethodProjectCreate, map[string]any{
+		"name": "可恢复项目", "project_dir": dir, "work_mode": "code",
+	})
+	resp1, err := s.handleProjectCreate(context.Background(), first)
+	require.NoError(t, err)
+	require.True(t, resp1.OK, "payload=%v", resp1.Payload)
+	projectID, _ := resp1.Payload["project_id"].(string)
+	_, err = swarmsession.HideProject(projectID)
+	require.NoError(t, err)
+
+	restoreReq := projectReq(schema.ReqMethodProjectCreate, map[string]any{
+		"name": "可恢复项目", "project_dir": dir, "work_mode": "code",
+	})
+	resp2, err := s.handleProjectCreate(context.Background(), restoreReq)
+	require.NoError(t, err)
+	require.True(t, resp2.OK, "payload=%v", resp2.Payload)
+	require.Equal(t, true, resp2.Payload["restored"])
+	require.Equal(t, projectID, resp2.Payload["project_id"])
+	info, _ := resp2.Payload["project"].(map[string]any)
+	require.Equal(t, false, info["hidden"])
+}
+
+// TestHandleProjectCreate_git缺失不阻断 验证 PATH 无 git 时创建仍成功并返回
+// git_missing 快照。
+func TestHandleProjectCreate_git缺失不阻断(t *testing.T) {
+	_, s := setupRebindTestEnv(t)
+	dir := filepath.Join(t.TempDir(), "no-git-create")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	t.Setenv("PATH", t.TempDir())
+	resp, err := s.handleProjectCreate(context.Background(), projectReq(schema.ReqMethodProjectCreate, map[string]any{
+		"name": "无Git创建", "project_dir": dir, "work_mode": "code",
+	}))
+	require.NoError(t, err)
+	require.True(t, resp.OK, "payload=%v", resp.Payload)
+	gitInfo, _ := resp.Payload["git"].(map[string]any)
+	require.Equal(t, "git_missing", gitInfo["status"])
+	require.Equal(t, "GIT_NOT_FOUND", gitInfo["error_code"])
 }
