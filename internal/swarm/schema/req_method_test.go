@@ -15,7 +15,7 @@ import (
 // 领域十七 B2 +18：rsi.* 十八方法补登记（E2A→AgentRequest 转换曾报「不合法的 ReqMethod 值」）// 2026-12-12 自定义 MCP 连接器批 +8：mcp.* 八方法（Python MCP_* 自定义子集）→ 334；2026-12-21 22.9 批 +6：diagnosis.* 六方法 → 340）；2026-12-26 16.11a +8：skills.graph/experience 六方法 + Go-only symphony.graph_status/graph 补登记 → 348
 func TestAllReqMethods(t *testing.T) {
 	methods := AllReqMethods()
-	if len(methods) != 362 {
+	if len(methods) != 374 {
 		t.Fatalf("AllReqMethods() 返回 %d 个方法，want 374", len(methods))
 	}
 
