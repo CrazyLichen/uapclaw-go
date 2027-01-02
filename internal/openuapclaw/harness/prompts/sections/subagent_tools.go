@@ -12,6 +12,8 @@ import (
 const (
 	// subagentSystemPromptCN 常驻子代理工具系统提示（中文，逐字节对齐 Python）
 	// Python: SUBAGENT_SYSTEM_PROMPT_CN (sections/subagent_tools.py:14)
+	// 注：下方"默认 timeout_ms 1800000（30 分钟）"为上游文案笔误，逐字保留
+	// （偏差 D-25.8a-3）；函数实际默认值为 2400000。
 	subagentSystemPromptCN = `## 常驻子代理工具
 （subagent_spawn / subagent_wait / subagent_list / subagent_send_input / subagent_close / subagent_resume）
 
@@ -51,6 +53,8 @@ const (
 
 	// subagentSystemPromptEN 常驻子代理工具系统提示（英文，逐字节对齐 Python）
 	// Python: SUBAGENT_SYSTEM_PROMPT_EN (sections/subagent_tools.py:60)
+	// 注：下方"default timeout_ms 1800000 (30 min)"为上游文案笔误，逐字保留
+	// （偏差 D-25.8a-3）；函数实际默认值为 2400000。
 	subagentSystemPromptEN = `## Persistent subagent tools
 (subagent_spawn / subagent_wait / subagent_list / subagent_send_input / subagent_close / subagent_resume)
 

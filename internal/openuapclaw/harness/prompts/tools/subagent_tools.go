@@ -60,6 +60,9 @@ var subagentSpawnDescription = map[string]string{
 
 // subagentWaitDescription subagent_wait 工具双语描述。
 // Python: SUBAGENT_WAIT_DESCRIPTION (prompts/tools/subagent_tools.py:35)
+// 注：下方"1800000（30 分钟）"为上游文案笔误，逐字保留（偏差 D-25.8a-3）；
+// 实际默认值为 2400000。
+
 var subagentWaitDescription = map[string]string{
 	"cn": "阻塞等待一个或多个 subagent_id 达到终态，返回 statuses、results、output_files 与 timed_out。" +
 		"output_files[subagent_id] 是该子代理本轮回答的完整文件路径；" +
