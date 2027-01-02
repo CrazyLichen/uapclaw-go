@@ -1,9 +1,8 @@
 // Package ttse 实现 Two-Track Self-Evolution（TTSE）经验引擎内核。
 //
 // 本包按 Python openjiuwen/agent_evolving/ttse/ 一比一移植：维护跨会话
-// 共享的 FACT/TIP 经验库、BM25/Chroma 检索、逐步诱导、失败归因淘汰与
-// Auto-dream 维护。24.5a 交付引擎核心与 BM25 consult（不含 rail 装配、
-// Chroma/embedding 语义路径与 dream，分别归 24.5b/24.5c）。
+// 共享的 FACT/TIP 经验库、BM25 + 本地 Chroma 语义检索、逐步诱导、
+// 失败归因淘汰与 Auto-dream 维护。
 //
 // 文件目录：
 //
@@ -23,7 +22,8 @@
 //	├── induction.go          # induce/blame/synthesize/dedup LLM 调用与解析
 //	├── success.go            # 任务结果判分（显式分/信号/门限/Judge）
 //	├── stores.go             # 共享 JSON 经验库、去重、时钟与分类回写
-//	└── index.go              # BM25 sidecar 索引与 consult 检索编排
+//	├── index.go              # BM25/本地 Chroma 语义索引与 consult 检索编排
+//	└── dream.go              # Auto-dream 状态/解析/prune/merge/purge 与 pass 编排
 //
 // 对应 Python 代码：openjiuwen/agent_evolving/ttse/
 package ttse

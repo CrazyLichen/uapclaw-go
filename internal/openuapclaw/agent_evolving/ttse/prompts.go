@@ -2,6 +2,7 @@ package ttse
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -362,4 +363,194 @@ func DedupJudgePrompt(kind, existingBlock, newText string) string {
 		"MATCH: <index>\n"+
 		"or\n"+
 		"MATCH: NONE\n", kind, existingBlock, newText)
+}
+
+// ──────────────────────────── Dream prompts ────────────────────────────
+
+// DreamMergeSystem Auto-dream 单簇合并系统提示词。
+// Python: prompts.py:251 DREAM_MERGE_SYSTEM
+const DreamMergeSystem = "You consolidate near-duplicate rules in a single track of an experience bank. " +
+	"Reduce redundancy without dropping mutually exclusive conditions. " +
+	"Always write a multi-line THINKING chain of thought first, then REASON, then the verdict. " +
+	"Output the structured verdict format exactly."
+
+// DreamClusterSystem Auto-dream Phase1 分组系统提示词。
+// Python: prompts.py:259 DREAM_CLUSTER_SYSTEM
+const DreamClusterSystem = "You partition near-duplicate rules within ONE business-scenario category of an " +
+	"agent experience bank. You only ASSIGN indices into clusters. Do NOT merge, " +
+	"rewrite, or invent rule text. Always write THINKING first, then REASON, then " +
+	"GROUPS (and ATTACH when existing clusters are listed). Output the format exactly."
+
+// DreamCategoryMergeSystem Auto-dream Phase2 类目合并系统提示词。
+// Python: prompts.py:267 DREAM_CATEGORY_MERGE_SYSTEM
+const DreamCategoryMergeSystem = "You consolidate near-duplicate rule clusters within ONE business-scenario " +
+	"category of an agent experience bank. Reduce redundancy without dropping " +
+	"mutually exclusive conditions. Clusters were proposed by a prior step; decide " +
+	"MERGE, KEEP_DISTINCT, or REWRITE inside each cluster only. Do not merge across " +
+	"clusters. Always write THINKING first, then REASON, then DECISIONS. Output the " +
+	"format exactly."
+
+// DreamPurgeSystem Auto-dream TIP 质量清理系统提示词。
+// Python: prompts.py:497 DREAM_PURGE_SYSTEM
+const DreamPurgeSystem = "You quality-check TIP rules in an agent experience bank. " +
+	"Judge format validity and over-genericity only. " +
+	"Do not require capabilities to appear on any whitelist. " +
+	"Output one structured line per tip index exactly."
+
+// DreamMergePrompt 构造单簇合并提示词。
+// Python: prompts.py:277 dream_merge_prompt
+func DreamMergePrompt(track, rulesBlock, simTable, capabilities string) string {
+	trackU := strings.ToUpper(track)
+	if trackU == "" {
+		trackU = "FACT"
+	}
+	tipExtra := "\nFACT constraints:\n- CANONICAL must remain a DECLARATIVE environment statement (no \"you should\", no TIP form).\n- Never convert a FACT into a TIP.\n"
+	if trackU == "TIP" {
+		caps := capabilities
+		if caps == "" {
+			caps = "(none)"
+		}
+		tipExtra = "\nTIP constraints:\n- CANONICAL (for MERGE/REWRITE) MUST be exactly: When <condition>: use <capability> to <action>\n- <capability> MUST be ONE name from Available Capabilities below.\n- If conditions are mutually exclusive or meaningfully different, choose KEEP_DISTINCT\n  (or MERGE a subset and KEEP the rest via MERGE_INDICES/KEEP_INDICES).\n- Do NOT invent capabilities not listed.\n\nAvailable Capabilities:\n" + caps + "\n"
+	}
+	if simTable == "" {
+		simTable = "(none)"
+	}
+	return "You are consolidating a cluster of near-duplicate " + trackU + " rules from an agent experience bank.\n\n" +
+		"These rules already share the same business-scenario category. Goal: reduce redundancy while\n" +
+		"preserving distinct conditions. Prefer MERGE or REWRITE when rules are paraphrases of the\n" +
+		"same idea; KEEP_DISTINCT when conditions conflict or cover different cases. The count field\n" +
+		"is only an importance hint — never override \"different conditions\" just because one count\n" +
+		"is higher.\n\n" +
+		"At most ONE merge per reply: fold one subset into a single CANONICAL; leave the rest\n" +
+		"unchanged. Do not emit multiple canonicals.\n\n" +
+		"Cluster rules (0-based index, text, count):\n" + rulesBlock + "\n\n" +
+		"Pairwise cosine similarities (i, j, sim):\n" + simTable + "\n" + tipExtra +
+		"\nReply in EXACTLY this format (field order mandatory):\n" +
+		"THINKING:\n<multi-line chain of thought: compare members, similarities, and conditions; justify MERGE vs KEEP_DISTINCT vs REWRITE>\n" +
+		"REASON: <one-sentence decision summary>\n" +
+		"VERDICT: MERGE | KEEP_DISTINCT | REWRITE\n" +
+		"CANONICAL: <single retained or rewritten text; empty allowed for KEEP_DISTINCT>\n" +
+		"MERGE_INDICES: <comma-separated 0-based indices folded into CANONICAL when MERGE/REWRITE; empty = all>\n" +
+		"KEEP_INDICES: <comma-separated 0-based indices left unchanged; for KEEP_DISTINCT audit-only; for MERGE/REWRITE empty = complement of MERGE_INDICES>\n\n" +
+		"THINKING is the comparison/trade-off process (required, non-empty). REASON is the final conclusion sentence (required, non-empty).\n" +
+		"For full-cluster MERGE/REWRITE leave MERGE_INDICES and KEEP_INDICES empty.\n" +
+		"For subset MERGE (e.g. merge 0,1 keep 2): MERGE_INDICES: 0,1 and KEEP_INDICES: 2.\n"
+}
+
+// DreamClusterPrompt 构造 Phase1 类目内分组提示词。
+// Python: prompts.py:337 dream_cluster_prompt
+func DreamClusterPrompt(track, categoryID, rulesBlock string, minSize int, existingClustersBlock string) string {
+	trackU := strings.ToUpper(track)
+	if trackU == "" {
+		trackU = "FACT"
+	}
+	trackExtra := "FACT note: cluster only declarative paraphrases; do not mix unrelated environment claims."
+	if trackU == "TIP" {
+		trackExtra = "TIP note: different capabilities or mutually exclusive When-conditions must NOT share a cluster."
+	}
+	attachSection := ""
+	if strings.TrimSpace(existingClustersBlock) != "" {
+		attachSection = "\nExisting clusters in this category (id + description only; members already clustered):\n" +
+			strings.TrimSpace(existingClustersBlock) +
+			"\n\nYou MAY attach new rule indices to an existing cluster when they clearly belong:\nATTACH:\n- cluster=<id> | ids=3,5\nOmit ATTACH (or write ATTACH:\\nNONE) when no attachment applies.\n"
+	}
+	return "You are clustering " + trackU + " rules that already share business-scenario category `" + categoryID + "`.\n\n" +
+		"Goal: group rules that are paraphrases / near-duplicates of the SAME idea.\n" +
+		"Each numbered rule is a separate stored record, even when its text is identical\n" +
+		"to another rule. Group identical records by their distinct indices as well.\n" +
+		"Do NOT put mutually exclusive conditions, different capabilities, or clearly\n" +
+		"different cases in the same cluster.\n\n" +
+		"Rules (0-based index, count, text):\n" + rulesBlock + "\n" + attachSection +
+		"\nClustering rules:\n" +
+		"- A cluster means \"these might be the same knowledge item\" (paraphrase,\n  subsumption, or trivial wording difference).\n" +
+		"- Prefer SMALL, high-precision clusters over large mixed bags.\n" +
+		"- Singleton rules may be omitted (recommended) or listed as size-1; the\n  server ignores groups with size < " + strconv.Itoa(minSize) + ".\n" +
+		"- Every index appears in at most ONE group (or one ATTACH). Do not reuse an index.\n" +
+		"- Do not invent indices. Only use indices present above.\n" +
+		"- The count field is an importance hint only; do not cluster solely because\n  counts are high.\n" +
+		"- Do NOT output CANONICAL, MERGE, REWRITE, or rewritten rule text.\n\n" +
+		trackExtra + "\n\nReply in EXACTLY this format (field order mandatory):\n" +
+		"THINKING:\n<multi-line: compare conditions/capabilities/scope; justify groups vs kept apart>\n" +
+		"REASON: <one-sentence summary of the partition>\nGROUPS:\n- 0,3,5\n- 1,4\n\n" +
+		"Each GROUPS line is one cluster: comma-separated 0-based indices.\nIf there are no near-duplicate groups, output:\nGROUPS:\nNONE\n"
+}
+
+// dreamTipOrFactMergeConstraints 构造 Phase2 轨约束段。
+// Python: prompts.py:406 _tip_or_fact_merge_constraints
+func dreamTipOrFactMergeConstraints(track, capabilities string) string {
+	trackU := strings.ToUpper(track)
+	if trackU == "TIP" {
+		caps := capabilities
+		if caps == "" {
+			caps = "(none)"
+		}
+		return "\nTIP constraints:\n- CANONICAL (for MERGE/REWRITE) MUST be exactly: When <condition>: use <capability> to <action>\n" +
+			"- <capability> MUST be ONE name from Available Capabilities below.\n" +
+			"- If conditions are mutually exclusive or meaningfully different, choose KEEP_DISTINCT\n  or MERGE only the paraphrase subset (MERGE_INDICES) and KEEP the rest.\n" +
+			"- Do NOT invent capabilities not listed.\n- KEEP_DISTINCT leaves all members in the bank unchanged; KEEP_INDICES is audit-only then.\n" +
+			"- For MERGE/REWRITE: MERGE_INDICES lists members folded into CANONICAL (empty = all);\n  KEEP_INDICES lists members left unchanged (empty = complement of MERGE_INDICES).\n" +
+			"  At most one merge subset per group (one CANONICAL).\n\nAvailable Capabilities:\n" + caps + "\n"
+	}
+	return "\nFACT constraints:\n- CANONICAL must remain a DECLARATIVE environment statement (no \"you should\", no TIP form).\n" +
+		"- Never convert a FACT into a TIP.\n- KEEP_DISTINCT leaves all members in the bank unchanged; KEEP_INDICES is audit-only then.\n" +
+		"- For MERGE/REWRITE: MERGE_INDICES lists members folded into CANONICAL (empty = all);\n  KEEP_INDICES lists members left unchanged (empty = complement of MERGE_INDICES).\n" +
+		"  At most one merge subset per group (one CANONICAL).\n"
+}
+
+// DreamCategoryMergePrompt 构造 Phase2 类目合并提示词。
+// Python: prompts.py:435 dream_category_merge_prompt
+func DreamCategoryMergePrompt(track, categoryID, rulesBlock, clustersBlock, capabilities string, invalidTipHint bool) string {
+	trackU := strings.ToUpper(track)
+	if trackU == "" {
+		trackU = "FACT"
+	}
+	retryHint := ""
+	if invalidTipHint {
+		retryHint = "\nPrevious CANONICAL was invalid for TIP shape; rewrite as a valid TIP\n(When <condition>: use <capability> to <action>) or KEEP_DISTINCT.\n"
+	}
+	return "You are consolidating " + trackU + " rules in category `" + categoryID + "`.\n\n" +
+		"These rules already share the same business-scenario category. A prior clustering\n" +
+		"step proposed the near-duplicate groups below. Your job:\n" +
+		"- For EACH proposed group with 2+ members: choose MERGE | KEEP_DISTINCT | REWRITE.\n" +
+		"- Different indices represent separate stored records, including identical text.\n" +
+		"  Identical text at different indices is redundancy, not a repeated reference.\n" +
+		"- Do NOT move indices across groups.\n" +
+		"- Do NOT create new groups that mix indices from different proposed groups.\n" +
+		"- You MAY KEEP_DISTINCT when a proposed group was over-merged.\n" +
+		"- You MAY MERGE a subset: set MERGE_INDICES to the paraphrase members and\n" +
+		"  KEEP_INDICES to the rest (at most one subset → one CANONICAL per group).\n" +
+		"- Prefer MERGE or REWRITE when members are paraphrases of the same idea.\n" +
+		"- The count field is only an importance hint — never override \"different\n" +
+		"  conditions\" just because one count is higher.\n" + retryHint +
+		"\nAll rules (0-based index, count, text):\n" + rulesBlock + "\n\n" +
+		"Proposed clusters (0-based group id → member indices):\n" + clustersBlock + "\n" +
+		dreamTipOrFactMergeConstraints(track, capabilities) +
+		"\nReply in EXACTLY this format (field order mandatory):\n" +
+		"THINKING:\n<multi-line: per group, compare members and justify verdict>\n" +
+		"REASON: <one-sentence category-level summary>\nDECISIONS:\n" +
+		"- group=0 | ids=0,3,5 | VERDICT: MERGE | CANONICAL: <text> | MERGE_INDICES: 0,3 | KEEP_INDICES: 5\n" +
+		"- group=1 | ids=1,4 | VERDICT: KEEP_DISTINCT | CANONICAL: | MERGE_INDICES: | KEEP_INDICES: 1,4\n" +
+		"- group=2 | ids=2,7 | VERDICT: REWRITE | CANONICAL: <text> | MERGE_INDICES: | KEEP_INDICES:\n\n" +
+		"Field rules:\n- Include exactly one DECISIONS line per proposed group (same group ids as above).\n" +
+		"- ids MUST equal the proposed member set for that group (order may differ).\n" +
+		"- VERDICT is one of MERGE | KEEP_DISTINCT | REWRITE.\n" +
+		"- CANONICAL required for MERGE/REWRITE (single retained or rewritten text);\n  empty allowed for KEEP_DISTINCT.\n" +
+		"- MERGE_INDICES: members folded into CANONICAL for MERGE/REWRITE (subset of ids;\n  empty = merge all ids). Empty for KEEP_DISTINCT.\n" +
+		"- KEEP_INDICES: members left unchanged. For KEEP_DISTINCT may list all ids\n  (audit). For MERGE/REWRITE must be a subset of ids disjoint from MERGE_INDICES;\n  empty = complement of MERGE_INDICES (or empty when merging all).\n" +
+		"- THINKING and REASON are required and non-empty.\n"
+}
+
+// DreamPurgePrompt 构造 TIP 质量清理提示词。
+// Python: prompts.py:505 dream_purge_prompt
+func DreamPurgePrompt(tipsBlock string) string {
+	return "You are reviewing TIP rules from an agent experience bank.\n\n" +
+		"For each tip, decide KEEP or PURGE using ONLY these criteria:\n" +
+		"1. Format: a valid TIP is shaped like\n   When <condition>: use <capability> to <action>\n" +
+		"   Fullwidth colon (：) is acceptable. Declarative statements without this shape\n   are tip_fact_shaped. Broken When/use/to structure is tip_malformed.\n" +
+		"2. Over-generic: purge when the condition is empty/vacuous (e.g. \"any task\",\n   \"always\", \"in general\") — tip_too_generic_condition — or the action is empty\n" +
+		"   / vague with no concrete object (e.g. \"check\", \"handle it\") — tip_too_generic_action.\n" +
+		"3. Do NOT purge merely because <capability> is unfamiliar or not on a list.\n\n" +
+		"Tips (0-based index):\n" + tipsBlock + "\n\n" +
+		"Reply with EXACTLY one line per tip, in index order, no other text:\n" +
+		"INDEX: <i> | VERDICT: KEEP|PURGE | REASON: tip_malformed|tip_fact_shaped|tip_too_generic_condition|tip_too_generic_action|ok\n"
 }

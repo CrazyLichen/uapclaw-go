@@ -1,10 +1,13 @@
 package ttse
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"sort"
 	"strconv"
@@ -61,7 +64,34 @@ type TTSERecordStore struct {
 	injectTimer *time.Timer
 	// timerMu 保护 injectTimer
 	timerMu sync.Mutex
+	// embeddingMu 保护 embedding 探针/缓存/节流状态
+	embeddingMu sync.Mutex
+	// embeddingProbe embedding 可用性探针结论（nil 未探测）
+	embeddingProbe *bool
+	// embeddingProbeAt 最近一次探针单调时刻
+	embeddingProbeAt time.Time
+	// embeddingCache 规范化文本到向量的 LRU 缓存
+	embeddingCache map[string][]float64
+	// embeddingCacheOrder LRU 顺序（旧到新）
+	embeddingCacheOrder []string
+	// embeddingLastCall 最近一次 embedding API 调用单调时刻
+	embeddingLastCall time.Time
+	// bankSize 活跃库记录数（facts+tips，供缓存上限无锁读取）
+	bankSize atomic.Int64
 }
+
+// ──────────────────────────── 常量 ────────────────────────────
+
+const (
+	// embeddingProbeText embedding 可用性探针文本（对齐 Python _EMBED_PROBE_TEXT）。
+	embeddingProbeText = "ttse"
+	// embeddingProbeRetrySecs 失败探针重试窗口（秒）。
+	embeddingProbeRetrySecs = 300.0
+	// embeddingCacheSlack 缓存容量超出活跃库规模的余量。
+	embeddingCacheSlack = 100
+	// embeddingDocBatch 批量 embedding 单批文本数。
+	embeddingDocBatch = 32
+)
 
 // ──────────────────────────── 全局变量 ────────────────────────────
 
@@ -89,6 +119,9 @@ func SharedStore(config *TTSEConfig) *TTSERecordStore {
 	sharedStoresGuard.Lock()
 	defer sharedStoresGuard.Unlock()
 	if store, ok := sharedStores[key]; ok {
+		if config.Embedding != nil {
+			store.AttachEmbedding(config.Embedding)
+		}
 		return store
 	}
 	store := NewTTSERecordStore(config)
@@ -123,10 +156,12 @@ func NewTTSERecordStore(config *TTSEConfig) *TTSERecordStore {
 		facts:           []map[string]any{},
 		tips:            []map[string]any{},
 		retired:         []map[string]any{},
+		embeddingCache:  map[string][]float64{},
 		lastPersistMono: time.Now(),
 	}
 	store.config.Store(&cfgCopy)
 	store.loadSync()
+	store.bankSize.Store(int64(len(store.facts) + len(store.tips)))
 	BindTTSEIndex(store)
 	return store
 }
@@ -149,6 +184,363 @@ func (s *TTSERecordStore) SetConfig(cfg TTSEConfig) {
 
 // EvolutionLock 返回跨会话演化锁（调用方自行加锁/解锁）。
 func (s *TTSERecordStore) EvolutionLock() *sync.Mutex { return &s.evolutionLock }
+
+// AttachEmbedding 绑定或替换 embedding provider；指纹变化时重置探针并触发索引重建。
+// Python: stores.py:329-352 attach_embedding
+func (s *TTSERecordStore) AttachEmbedding(provider EmbeddingProvider) {
+	if provider == nil {
+		return
+	}
+	s.embeddingMu.Lock()
+	cfg := s.Config()
+	if cfg == nil {
+		s.embeddingMu.Unlock()
+		return
+	}
+	if cfg.Embedding != nil && sameEmbeddingFingerprint(cfg.Embedding, provider) {
+		s.embeddingMu.Unlock()
+		return
+	}
+	if cfg.Embedding != nil {
+		s.embeddingCache = map[string][]float64{}
+		s.embeddingCacheOrder = nil
+	}
+	s.embeddingProbe = nil
+	s.embeddingProbeAt = time.Time{}
+	cfg.Embedding = provider
+	s.config.Store(cfg)
+	s.embeddingMu.Unlock()
+	if index := s.indexRef(); index != nil {
+		index.NoteEmbedding(provider)
+	}
+}
+
+// HasEmbeddingProvider 返回是否配置 embedding provider。
+// Python: stores.py:718-720 has_embedding_provider
+func (s *TTSERecordStore) HasEmbeddingProvider() bool {
+	cfg := s.Config()
+	return cfg != nil && cfg.Embedding != nil
+}
+
+func sameEmbeddingFingerprint(a, b EmbeddingProvider) bool {
+	return a.ID() == b.ID() && a.Model() == b.Model()
+}
+
+// EmbeddingAvailable 探测 embedding 可用性并缓存结论（失败 300 秒后重试）。
+// Python: stores.py:722-773 embedding_available
+func (s *TTSERecordStore) EmbeddingAvailable(ctx context.Context) bool {
+	s.embeddingMu.Lock()
+	cfg := s.Config()
+	provider := EmbeddingProvider(nil)
+	if cfg != nil {
+		provider = cfg.Embedding
+	}
+	if provider == nil {
+		s.embeddingMu.Unlock()
+		return false
+	}
+	if s.embeddingProbe != nil {
+		if *s.embeddingProbe || time.Since(s.embeddingProbeAt).Seconds() < embeddingProbeRetrySecs {
+			v := *s.embeddingProbe
+			s.embeddingMu.Unlock()
+			return v
+		}
+	}
+	s.embeddingMu.Unlock()
+
+	s.embeddingMu.Lock()
+	defer s.embeddingMu.Unlock()
+	if s.embeddingProbe != nil {
+		if *s.embeddingProbe || time.Since(s.embeddingProbeAt).Seconds() < embeddingProbeRetrySecs {
+			return *s.embeddingProbe
+		}
+	}
+	s.waitEmbeddingSlotLocked()
+	vec, err := provider.EmbedQuery(ctx, embeddingProbeText)
+	verdict := err == nil && len(vec) > 0
+	s.embeddingProbe = &verdict
+	s.embeddingProbeAt = time.Now()
+	if err != nil {
+		logger.Warn(logComponent).Str("error", err.Error()).Msg("[TTSERail] embedding unavailable, skipping semantic index")
+	} else if !verdict {
+		logger.Warn(logComponent).Msg("[TTSERail] embedding unavailable, skipping semantic index: empty embedding")
+	}
+	return verdict
+}
+
+// waitEmbeddingSlotLocked 按 embedding_max_rps 节流 API 调用（summoner 必须持有 embeddingMu）。
+// Python: stores.py:608-620 _wait_embedding_slot
+func (s *TTSERecordStore) waitEmbeddingSlotLocked() {
+	cfg := s.Config()
+	if cfg == nil || cfg.EmbeddingMaxRPS <= 0 {
+		return
+	}
+	interval := time.Duration(float64(time.Second) / cfg.EmbeddingMaxRPS)
+	if !s.embeddingLastCall.IsZero() {
+		if wait := interval - time.Since(s.embeddingLastCall); wait > 0 {
+			time.Sleep(wait)
+		}
+	}
+	s.embeddingLastCall = time.Now()
+}
+
+// EmbeddingOf 返回文本向量（规范化键缓存，探针失败返回 nil）。
+// Python: stores.py:647-714 _embedding_of / embedding_of
+func (s *TTSERecordStore) EmbeddingOf(ctx context.Context, text string) ([]float64, error) {
+	key := normText(text)
+	if key == "" {
+		return nil, nil
+	}
+	s.embeddingMu.Lock()
+	if vec, ok := s.embeddingCache[key]; ok {
+		copyVec := append([]float64(nil), vec...)
+		s.touchEmbeddingCacheLocked(key)
+		s.embeddingMu.Unlock()
+		return copyVec, nil
+	}
+	s.embeddingMu.Unlock()
+	if !s.HasEmbeddingProvider() || !s.EmbeddingAvailable(ctx) {
+		return nil, nil
+	}
+	cfg := s.Config()
+	if cfg == nil || cfg.Embedding == nil {
+		return nil, nil
+	}
+	s.embeddingMu.Lock()
+	s.waitEmbeddingSlotLocked()
+	s.embeddingMu.Unlock()
+	vec, err := cfg.Embedding.EmbedQuery(ctx, text)
+	if err != nil {
+		logger.Warn(logComponent).Str("error", err.Error()).Msg("[TTSERail] embedding failed, falling back to substring dedup")
+		return nil, err
+	}
+	if len(vec) == 0 {
+		return nil, nil
+	}
+	s.embeddingMu.Lock()
+	s.storeEmbeddingLocked(key, vec)
+	s.embeddingMu.Unlock()
+	return append([]float64(nil), vec...), nil
+}
+
+func (s *TTSERecordStore) touchEmbeddingCacheLocked(key string) {
+	for i, k := range s.embeddingCacheOrder {
+		if k == key {
+			s.embeddingCacheOrder = append(append(s.embeddingCacheOrder[:i:i], s.embeddingCacheOrder[i+1:]...), key)
+			return
+		}
+	}
+}
+
+func (s *TTSERecordStore) storeEmbeddingLocked(key string, vec []float64) {
+	if key == "" || len(vec) == 0 {
+		return
+	}
+	if _, exists := s.embeddingCache[key]; !exists {
+		s.embeddingCacheOrder = append(s.embeddingCacheOrder, key)
+	}
+	s.embeddingCache[key] = append([]float64(nil), vec...)
+	s.touchEmbeddingCacheLocked(key)
+	// Python: stores.py:633-640 _store_embedding，上限为活跃 FACT+TIP+slack。
+	limit := int(s.bankSize.Load()) + embeddingCacheSlack
+	for len(s.embeddingCache) > limit && len(s.embeddingCacheOrder) > 0 {
+		old := s.embeddingCacheOrder[0]
+		s.embeddingCacheOrder = s.embeddingCacheOrder[1:]
+		delete(s.embeddingCache, old)
+	}
+}
+
+func (s *TTSERecordStore) fillEmbeddingCache(ctx context.Context, texts []string) {
+	if !s.HasEmbeddingProvider() {
+		return
+	}
+	if !s.EmbeddingAvailable(ctx) {
+		return
+	}
+	missing := make([]string, 0, len(texts))
+	seen := map[string]struct{}{}
+	for _, text := range texts {
+		key := normText(text)
+		if key == "" {
+			continue
+		}
+		s.embeddingMu.Lock()
+		_, cached := s.embeddingCache[key]
+		s.embeddingMu.Unlock()
+		if cached {
+			continue
+		}
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		missing = append(missing, text)
+	}
+	cfg := s.Config()
+	if cfg == nil || cfg.Embedding == nil || len(missing) == 0 {
+		return
+	}
+	for i := 0; i < len(missing); i += embeddingDocBatch {
+		end := i + embeddingDocBatch
+		if end > len(missing) {
+			end = len(missing)
+		}
+		chunk := missing[i:end]
+		s.embeddingMu.Lock()
+		s.waitEmbeddingSlotLocked()
+		s.embeddingMu.Unlock()
+		vecs, err := cfg.Embedding.EmbedDocuments(ctx, chunk)
+		if err != nil {
+			logger.Warn(logComponent).Str("error", err.Error()).Msg("[TTSERail] embedding batch failed, falling back to per-text")
+			for _, text := range chunk {
+				_, _ = s.embeddingOfInternal(ctx, text)
+			}
+			continue
+		}
+		for j, text := range chunk {
+			if j < len(vecs) && len(vecs[j]) > 0 {
+				s.embeddingMu.Lock()
+				s.storeEmbeddingLocked(normText(text), vecs[j])
+				s.embeddingMu.Unlock()
+			}
+		}
+	}
+}
+
+func (s *TTSERecordStore) embeddingOfInternal(ctx context.Context, text string) ([]float64, error) {
+	return s.EmbeddingOf(ctx, text)
+}
+
+// dropStaleEmbeddings 丢弃文本已不在活跃库中的缓存向量。
+// Python: stores.py:642-648 _drop_stale_embeddings
+func (s *TTSERecordStore) dropStaleEmbeddings() {
+	live := map[string]struct{}{}
+	s.mu.Lock()
+	for _, record := range s.facts {
+		if key := normText(getString(record, "text")); key != "" {
+			live[key] = struct{}{}
+		}
+	}
+	for _, record := range s.tips {
+		if key := normText(getString(record, "text")); key != "" {
+			live[key] = struct{}{}
+		}
+	}
+	s.mu.Unlock()
+	s.embeddingMu.Lock()
+	for key := range s.embeddingCache {
+		if _, ok := live[key]; !ok {
+			delete(s.embeddingCache, key)
+			for i, k := range s.embeddingCacheOrder {
+				if k == key {
+					s.embeddingCacheOrder = append(s.embeddingCacheOrder[:i], s.embeddingCacheOrder[i+1:]...)
+					break
+				}
+			}
+		}
+	}
+	s.embeddingMu.Unlock()
+}
+
+// Cosine 计算安全余弦相似度；空/维度不一致返回 0。
+// Python: stores.py:59-61 _cosine
+func Cosine(a, b []float64) float64 {
+	if len(a) == 0 || len(a) != len(b) {
+		return 0
+	}
+	var dot, na, nb float64
+	for i := range a {
+		dot += a[i] * b[i]
+		na += a[i] * a[i]
+		nb += b[i] * b[i]
+	}
+	if na == 0 || nb == 0 {
+		return 0
+	}
+	return dot / (math.Sqrt(na) * math.Sqrt(nb))
+}
+
+// CosineClusters 按两两余弦 >= softLo 并查集聚类，仅返回大小达 minSize 的簇（按大小降序）。
+// Python: stores.py:814-864 soft_cluster
+func (s *TTSERecordStore) CosineClusters(ctx context.Context, records []map[string]any, softLo float64, minSize int) [][]map[string]any {
+	if !s.HasEmbeddingProvider() || len(records) < minSize {
+		return nil
+	}
+	vectors := make([][]float64, len(records))
+	for i, record := range records {
+		vectors[i], _ = s.EmbeddingOf(ctx, getString(record, "text"))
+	}
+	parent := make([]int, len(records))
+	for i := range parent {
+		parent[i] = i
+	}
+	var find func(int) int
+	find = func(i int) int {
+		for parent[i] != i {
+			parent[i] = parent[parent[i]]
+			i = parent[i]
+		}
+		return i
+	}
+	for i := range records {
+		if len(vectors[i]) == 0 {
+			continue
+		}
+		for j := i + 1; j < len(records); j++ {
+			if len(vectors[j]) == 0 {
+				continue
+			}
+			if Cosine(vectors[i], vectors[j]) >= softLo {
+				ri, rj := find(i), find(j)
+				if ri != rj {
+					parent[rj] = ri
+				}
+			}
+		}
+	}
+	buckets := map[int][]map[string]any{}
+	var order []int
+	for i, record := range records {
+		if len(vectors[i]) == 0 {
+			continue
+		}
+		root := find(i)
+		if _, ok := buckets[root]; !ok {
+			order = append(order, root)
+		}
+		buckets[root] = append(buckets[root], record)
+	}
+	var clusters [][]map[string]any
+	for _, root := range order {
+		if len(buckets[root]) >= minSize {
+			clusters = append(clusters, buckets[root])
+		}
+	}
+	sort.SliceStable(clusters, func(i, j int) bool { return len(clusters[i]) > len(clusters[j]) })
+	return clusters
+}
+
+// PairwiseSimilarities 返回 (i,j,cosine)，i<j，仅包含可嵌入记录。
+// Python: stores.py:866-881 pairwise_sims
+func (s *TTSERecordStore) PairwiseSimilarities(ctx context.Context, records []map[string]any) [][3]any {
+	vectors := make([][]float64, len(records))
+	for i, record := range records {
+		vectors[i], _ = s.EmbeddingOf(ctx, getString(record, "text"))
+	}
+	var out [][3]any
+	for i := range records {
+		if len(vectors[i]) == 0 {
+			continue
+		}
+		for j := i + 1; j < len(records); j++ {
+			if len(vectors[j]) == 0 {
+				continue
+			}
+			out = append(out, [3]any{i, j, Cosine(vectors[i], vectors[j])})
+		}
+	}
+	return out
+}
 
 // attachIndex 绑定索引（由 BindTTSEIndex 调用）。
 func (s *TTSERecordStore) attachIndex(index *TTSEIndex) {
@@ -323,6 +715,7 @@ func (s *TTSERecordStore) AddRecordDirect(rtype, text string, count int, categor
 	s.mu.Lock()
 	*store = append(*store, record)
 	sortRecordsByCount(*store)
+	s.bankSize.Store(int64(len(s.facts) + len(s.tips)))
 	s.mu.Unlock()
 	s.notifyIndexAdded(record, track)
 	if index := s.indexRef(); index != nil {
@@ -391,7 +784,11 @@ func (s *TTSERecordStore) Retire(text, rtype, reason, taskID string, save bool) 
 			"text": text, "rtype": rtype, "reason": reason, "retired_at_task": taskID,
 		})
 	}
+	s.bankSize.Store(int64(len(s.facts) + len(s.tips)))
 	s.mu.Unlock()
+	if removed > 0 {
+		s.dropStaleEmbeddings()
+	}
 	if removed > 0 && save {
 		s.Save()
 	}
@@ -423,7 +820,11 @@ func (s *TTSERecordStore) DeleteRecord(text, rtype string, save bool) int {
 	} else {
 		s.tips = kept
 	}
+	s.bankSize.Store(int64(len(s.facts) + len(s.tips)))
 	s.mu.Unlock()
+	if removed > 0 {
+		s.dropStaleEmbeddings()
+	}
 	if removed > 0 && save {
 		s.Save()
 	}
@@ -431,6 +832,36 @@ func (s *TTSERecordStore) DeleteRecord(text, rtype string, save bool) int {
 	if index := s.indexRef(); index != nil {
 		index.Persist()
 	}
+	return removed
+}
+
+// RemoveRecordsByRef 按记录身份移除选中记录，保留同文本未选中的其他记录。
+// Python: dream.py:985 active[:] = [record for record in active if id(record) not in selected_ids]
+func (s *TTSERecordStore) RemoveRecordsByRef(records []map[string]any, rtype string) int {
+	selected := make(map[uintptr]struct{}, len(records))
+	for _, record := range records {
+		if record != nil {
+			selected[recordIdentity(record)] = struct{}{}
+		}
+	}
+	store := s.recordsByTrack(rtype)
+	s.mu.Lock()
+	kept := make([]map[string]any, 0, len(*store))
+	removed := 0
+	for _, record := range *store {
+		if _, ok := selected[recordIdentity(record)]; ok {
+			removed++
+			continue
+		}
+		kept = append(kept, record)
+	}
+	if trackName(rtype) == "fact" {
+		s.facts = kept
+	} else {
+		s.tips = kept
+	}
+	s.bankSize.Store(int64(len(s.facts) + len(s.tips)))
+	s.mu.Unlock()
 	return removed
 }
 
@@ -622,6 +1053,14 @@ func (s *TTSERecordStore) configSnapshot() TTSEConfig {
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
+// recordIdentity 返回记录 map 的身份标识（用于按对象身份比较）。
+func recordIdentity(record map[string]any) uintptr {
+	if record == nil {
+		return 0
+	}
+	return reflect.ValueOf(record).Pointer()
+}
+
 // storeKey 归一化共享库缓存键。
 // Python: stores.py:194-200 _store_key
 func storeKey(storePath string) string {
@@ -711,6 +1150,8 @@ func (s *TTSERecordStore) loadSyncUnlocked() {
 	s.retired = retired
 	s.mu.Unlock()
 	s.loadedMtime = defaultTS
+	s.bankSize.Store(int64(len(facts) + len(tips)))
+	s.dropStaleEmbeddings()
 }
 
 // saveBlocking 原子写 bank.json（tmp + rename），best-effort 不返回错误。
@@ -894,7 +1335,7 @@ func (s *TTSERecordStore) addByTrack(track, text string) (string, map[string]any
 	store := s.recordsByTrack(track)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	matched := s.findDuplicateLocked(text, *store)
+	matched := s.findDuplicateLocked(context.Background(), text, *store)
 	if matched != nil {
 		matched["count"] = getInt(matched, "count") + 1
 		matched["updated_at"] = formatTS(nowEpoch())
@@ -904,12 +1345,13 @@ func (s *TTSERecordStore) addByTrack(track, text string) (string, map[string]any
 	record := newRecord(text, 1)
 	*store = append(*store, record)
 	sortRecordsByCount(*store)
+	s.bankSize.Store(int64(len(s.facts) + len(s.tips)))
 	return "added", record
 }
 
 // findDuplicateLocked 库内去重：精确归一 → 子串包含（无 embedding 路径）。
-// Python: stores.py:772-812 _find_duplicate（24.5a 无余弦分支，24.5c 补）
-func (s *TTSERecordStore) findDuplicateLocked(text string, store []map[string]any) map[string]any {
+// Python: stores.py:772-812 _find_duplicate
+func (s *TTSERecordStore) findDuplicateLocked(ctx context.Context, text string, store []map[string]any) map[string]any {
 	n := normText(text)
 	if n == "" {
 		return nil
@@ -917,6 +1359,39 @@ func (s *TTSERecordStore) findDuplicateLocked(text string, store []map[string]an
 	for _, record := range store {
 		if normText(getString(record, "text")) == n {
 			return record
+		}
+	}
+	if s.HasEmbeddingProvider() {
+		texts := make([]string, 0, len(store)+1)
+		texts = append(texts, text)
+		for _, record := range store {
+			texts = append(texts, getString(record, "text"))
+		}
+		s.fillEmbeddingCache(ctx, texts)
+		s.embeddingMu.Lock()
+		vec := append([]float64(nil), s.embeddingCache[n]...)
+		s.embeddingMu.Unlock()
+		if len(vec) > 0 {
+			cfg := s.Config()
+			threshold := 0.88
+			if cfg != nil {
+				threshold = cfg.DedupThreshold
+			}
+			var best map[string]any
+			bestSim := threshold
+			for _, record := range store {
+				s.embeddingMu.Lock()
+				other := append([]float64(nil), s.embeddingCache[normText(getString(record, "text"))]...)
+				s.embeddingMu.Unlock()
+				if len(other) == 0 {
+					continue
+				}
+				sim := Cosine(vec, other)
+				if sim >= bestSim {
+					best, bestSim = record, sim
+				}
+			}
+			return best
 		}
 	}
 	for _, record := range store {

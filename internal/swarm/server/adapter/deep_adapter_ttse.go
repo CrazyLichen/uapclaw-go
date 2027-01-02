@@ -2,6 +2,8 @@ package adapter
 
 import (
 	"context"
+	"fmt"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -15,12 +17,24 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/tool"
 	agentinterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/evolution"
+	commmem "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/memory"
 )
 
 // deep_adapter_ttse.go DeepAdapter TTSE 装配/热更新/清理/能力枚举面。
 // Python: jiuwenswarm/server/runtime/agent_adapter/interface_deep.py:211-340,10263-10595。
 
 // ──────────────────────────── 结构体 ────────────────────────────
+
+// ttseEmbeddingConfig TTSE embedding 配置（api_key/base_url/model 均已 trim 且非空）。
+// Python: common/config.py get_ttse_embedding_config
+type ttseEmbeddingConfig struct {
+	// APIKey embedding 服务密钥
+	APIKey string
+	// BaseURL embedding 服务基础地址
+	BaseURL string
+	// Model embedding 模型名
+	Model string
+}
 
 // ttseAdapterCapabilitySource 包装真实 BaseAgent + SkillManager 的能力枚举源。
 // 收口 24.5a D-24.5a-1：tools 走 AbilityManager.ListToolInfo，skills 走 SkillManager。
@@ -321,6 +335,67 @@ func ttseFirstNonEmptyString(values ...any) string {
 	return ""
 }
 
+// getTTSEEmbeddingConfig 解析 react.ttse.embedding（其次顶层 ttse.embedding）。
+// Python: common/config.py:397-413 get_ttse_embedding_config
+func getTTSEEmbeddingConfig(config map[string]any) *ttseEmbeddingConfig {
+	if config == nil {
+		return nil
+	}
+	ttse := map[string]any(nil)
+	if react, ok := config["react"].(map[string]any); ok {
+		if section, ok := react["ttse"].(map[string]any); ok {
+			ttse = section
+		}
+	}
+	if ttse == nil {
+		if section, ok := config["ttse"].(map[string]any); ok {
+			ttse = section
+		}
+	}
+	if ttse == nil {
+		return nil
+	}
+	raw, ok := ttse["embedding"].(map[string]any)
+	if !ok || raw == nil {
+		return nil
+	}
+	apiKey := strings.TrimSpace(embeddingFieldString(raw["api_key"]))
+	baseURL := strings.TrimSpace(embeddingFieldString(raw["base_url"]))
+	model := strings.TrimSpace(embeddingFieldString(raw["model"]))
+	if apiKey == "" || baseURL == "" || model == "" {
+		return nil
+	}
+	return &ttseEmbeddingConfig{APIKey: apiKey, BaseURL: baseURL, Model: model}
+}
+
+// embeddingFieldString 把 embedding 配置字段按字符串取值（nil 为空串）。
+func embeddingFieldString(value any) string {
+	if value == nil {
+		return ""
+	}
+	if s, ok := value.(string); ok {
+		return s
+	}
+	return fmt.Sprintf("%v", value)
+}
+
+// ttseDreamKnobs 返回 Host dream 间隔与最小小时数（测试进程变量可覆盖）。
+func ttseDreamKnobs() (int, float64) {
+	if os.Getenv("OPENUAPCLAW_TTSE_TEST_DREAM") == "1" {
+		return 1, 0
+	}
+	return ttseDreamInterval, ttseDreamMinHours
+}
+
+// buildTTSEEmbeddingProvider 按配置构造 OpenAI-compatible embedding provider（缺字段返回 nil）。
+func buildTTSEEmbeddingProvider(merged map[string]any) ttse.EmbeddingProvider {
+	embCfg := getTTSEEmbeddingConfig(map[string]any{"react": map[string]any{"ttse": merged}})
+	if embCfg == nil {
+		return nil
+	}
+	return commmem.NewOpenAICompatibleEmbeddingProvider(embCfg.APIKey, embCfg.Model, embCfg.BaseURL)
+}
+
 // buildTTSERail 为当前 adapter 构造 TTSERail（不注册；失败返回 nil）。
 // Python: interface_deep.py:10301-10409 _build_ttse_rail
 func (d *DeepAdapter) buildTTSERail(configSnapshot map[string]any) *evolution.TTSERail {
@@ -349,13 +424,15 @@ func (d *DeepAdapter) buildTTSERail(configSnapshot map[string]any) *evolution.TT
 	cfg.EvolveEnabled = evolveEnabled
 	cfg.InjectEnabled = injectEnabled
 	cfg.DreamEnabled = dreamEnabled
-	cfg.DreamInterval = ttseDreamInterval
-	cfg.DreamMinHours = ttseDreamMinHours
+	dreamInterval, dreamMinHours := ttseDreamKnobs()
+	cfg.DreamInterval = dreamInterval
+	cfg.DreamMinHours = dreamMinHours
 	cfg.DreamTTLDays = ttseDreamTTLDays
 	cfg.ConsultTopK = consultTopK
 	cfg.ConsultRetrieveMode = string(consultMode)
 	cfg.ConsultRRFK = consultRRFK
-	cfg.Embedding = nil // 24.5c 接入 embedding provider
+	embedding := buildTTSEEmbeddingProvider(merged)
+	cfg.Embedding = embedding
 	policy := cfg.InduceLLMPolicy
 	policy.AttemptTimeoutSecs = ttseInduceAttemptTimeoutSecs
 	policy.TotalBudgetSecs = ttseInduceTotalBudgetSecs
@@ -372,7 +449,7 @@ func (d *DeepAdapter) buildTTSERail(configSnapshot map[string]any) *evolution.TT
 		Str("store_path", storePath).
 		Bool("evolve_enabled", evolveEnabled).
 		Bool("inject_enabled", injectEnabled).
-		Bool("has_embedding", false).
+		Bool("has_embedding", embedding != nil).
 		Msg("[JiuWenSwarmDeepAdapter] TTSERail create success")
 	return rail
 }
@@ -393,13 +470,14 @@ func (d *DeepAdapter) syncTTSERailConfig(configSnapshot map[string]any) {
 	policy.AttemptTimeoutSecs = ttseInduceAttemptTimeoutSecs
 	policy.TotalBudgetSecs = ttseInduceTotalBudgetSecs
 	policy.MaxAttempts = 2
+	dreamInterval, dreamMinHours := ttseDreamKnobs()
 	rc := evolution.TTSERuntimeConfig{
 		StorePath:           d.ttseBankPath(),
 		EvolveEnabled:       evolveEnabled,
 		InjectEnabled:       injectEnabled,
 		DreamEnabled:        dreamEnabled,
-		DreamInterval:       ttseDreamInterval,
-		DreamMinHours:       ttseDreamMinHours,
+		DreamInterval:       dreamInterval,
+		DreamMinHours:       dreamMinHours,
 		DreamTTLDays:        ttseDreamTTLDays,
 		ConsultTopK:         consultTopK,
 		ConsultRetrieveMode: string(consultMode),
@@ -407,10 +485,18 @@ func (d *DeepAdapter) syncTTSERailConfig(configSnapshot map[string]any) {
 		InducePolicy:        policy,
 	}
 	rail.ApplyRuntimeConfig(rc)
+	embedding := buildTTSEEmbeddingProvider(merged)
+	if embedding != nil {
+		current := rail.Config().Embedding
+		if current == nil || current.ID() != embedding.ID() || current.Model() != embedding.Model() {
+			rail.AttachEmbedding(embedding)
+		}
+	}
 	logger.Info(logComponent).
 		Str("store_path", rc.StorePath).
 		Bool("evolve_enabled", evolveEnabled).
 		Bool("inject_enabled", injectEnabled).
+		Bool("has_embedding", embedding != nil || rail.Config().Embedding != nil).
 		Msg("[JiuWenSwarmDeepAdapter] TTSERail config synced")
 }
 

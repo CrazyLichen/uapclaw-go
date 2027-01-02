@@ -8,6 +8,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -83,6 +85,7 @@ func (s *TTSEIntegrationSuite) TestA_Adapter装配读路径与卸载() {
 	require.NotNil(s.T(), rail)
 	require.True(s.T(), rail.EvolveEnabled())
 	require.True(s.T(), rail.Config().InjectEnabled)
+	require.Nil(s.T(), rail.Config().Embedding, "未配置 embedding 时应为 nil")
 	require.NotNil(s.T(), agent.AbilityManager().Get(ttse.TTSEConsultToolName), "ttse_consult 应已注册")
 
 	// 关闭开关后卸载 rail 与工具。
@@ -92,6 +95,72 @@ func (s *TTSEIntegrationSuite) TestA_Adapter装配读路径与卸载() {
 	d.UpdateAgentRails(ctx, "sess-it", "agent.work.normal")
 	require.Nil(s.T(), d.ResolveTTSERail(ctx, "sess-it"))
 	require.Nil(s.T(), agent.AbilityManager().Get(ttse.TTSEConsultToolName))
+}
+
+// TestD_AdapterEmbedding配置与探针 验证 adapter→rail→store 注入真实 embedding provider，
+// 探针与向量请求只打本地 httptest（不打外网），覆盖配置缺字段默认 nil 的边界。
+func (s *TTSEIntegrationSuite) TestD_AdapterEmbedding配置与探针() {
+	ctx := context.Background()
+	ttse.ResetSharedStoresForTest()
+	s.T().Cleanup(ttse.ResetSharedStoresForTest)
+	t := s.T()
+
+	var hits int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/embeddings" {
+			http.NotFound(w, r)
+			return
+		}
+		var body struct {
+			Model string   `json:"model"`
+			Input []string `json:"input"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if body.Model != "embed-itest" {
+			http.Error(w, "unexpected model", http.StatusBadRequest)
+			return
+		}
+		hits++
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": []any{map[string]any{"index": 0, "embedding": []float64{0.5, 0.5}}},
+		})
+	}))
+	defer server.Close()
+
+	d := adapter.NewDeepAdapter()
+	d.SetModelForTest(testUsableModel(), "test-model")
+	agent := harness.NewDeepAgent(agentschema.NewAgentCard(agentschema.WithAgentName("ttse-itest-embed")))
+	d.SetInstanceForTest(agent)
+	d.SetConfigSnapshotsForTest(map[string]any{}, map[string]any{
+		"react": map[string]any{"ttse": map[string]any{
+			"enabled": true,
+			"embedding": map[string]any{
+				"api_key": "sk-embed", "base_url": server.URL, "model": "embed-itest",
+			},
+		}},
+	})
+	d.UpdateAgentRails(ctx, "sess-it-embed", "agent.work.normal")
+	rail := d.ResolveTTSERail(ctx, "sess-it-embed")
+	require.NotNil(t, rail)
+	emb := rail.Config().Embedding
+	require.NotNil(t, emb)
+	require.Equal(t, "openai_compatible", emb.ID())
+	require.Equal(t, "embed-itest", emb.Model())
+
+	// store 探针与向量获取走真实 httptest embedding 边界。
+	cfg := rail.Config()
+	cfg.StorePath = filepath.Join(s.dataDir, ".ttse", "work", "probe-bank.json")
+	store := ttse.NewTTSERecordStore(&cfg)
+	require.True(t, store.HasEmbeddingProvider())
+	require.True(t, store.EmbeddingAvailable(ctx))
+	vec, err := store.EmbeddingOf(ctx, "probe text")
+	require.NoError(t, err)
+	require.Equal(t, []float64{0.5, 0.5}, vec)
+	require.Greater(t, hits, 0)
 }
 
 type ttseSkipDetector struct {
