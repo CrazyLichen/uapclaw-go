@@ -2,8 +2,10 @@ package store
 
 import (
 	"sort"
+	"strconv"
+	"strings"
 
-	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	"github.com/uapclaw/uapclaw-go/internal/common/pythonsem"
 	swarmsession "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
 )
 
@@ -68,7 +70,10 @@ func AttributeSessionProject(metadata map[string]any, visibleProjectIDs, removed
 // LoadProjectList 构造 Web 项目列表视图（含默认项目与统计，已排序）。
 // Python: project_queries.py load_project_list（:415-491）。
 func LoadProjectList(params map[string]any) triple {
-	filterValue := orDefault(stringFromAny(params["filter"]), "all")
+	filterValue := strings.TrimSpace(stringFromAny(params["filter"]))
+	if filterValue == "" {
+		filterValue = "all"
+	}
 	if filterValue != "all" && filterValue != "pinned" && filterValue != "unpinned" {
 		filterValue = "all"
 	}
@@ -77,7 +82,7 @@ func LoadProjectList(params map[string]any) triple {
 	if wm, isStr := params["work_mode"].(string); isStr && trimLower(wm) != "" {
 		candidate := trimLower(wm)
 		if !swarmsession.IsSupportedWorkMode(candidate) {
-			return triple{Error: quotedInvalidWorkMode(candidate), Code: "BAD_REQUEST"}
+			return triple{Error: "invalid work_mode: " + pythonsem.PyRepr(candidate), Code: "BAD_REQUEST"}
 		}
 		workMode = candidate
 	}
@@ -90,6 +95,9 @@ func LoadProjectList(params map[string]any) triple {
 		}
 		projects = append(projects, p)
 	}
+	// 偏差登记（spec §9）：Python 在 work_mode=design 时调用 sync_design_display_names
+	// 用画布标题回填项目/会话显示名；Go 侧 design 子系统（画布图存储）尚未移植，
+	// 此步保持 no-op，design 项目按其已存 name 返回。
 	visibleProjectIDs, removedProjectIDs := splitProjectIDs(allProjects)
 	stats := map[string]*projectStats{}
 
@@ -185,8 +193,8 @@ func LoadProjectList(params map[string]any) triple {
 // LoadProjectInfo 项目详情（含统计）。
 // Python: project_queries.py load_project_info（:164-200）。
 func LoadProjectInfo(params map[string]any) triple {
-	projectID := trimLower(stringFromAny(params["project_id"]))
-	if stringFromAny(params["project_id"]) == "" {
+	projectID := strings.TrimSpace(stringFromAny(params["project_id"]))
+	if projectID == "" {
 		return triple{Error: "project_id is required", Code: "BAD_REQUEST"}
 	}
 	allProjects := swarmsession.ListProjects(true, true)
@@ -203,12 +211,12 @@ func LoadProjectInfo(params map[string]any) triple {
 		stats.SessionCount++
 		absorbTimestamps(stats, session)
 	}
-	if swarmsession.IsDefaultProjectID(stringFromAny(params["project_id"])) {
-		info := ProjectInfoPayload(nil, WithDefaultID(stringFromAny(params["project_id"])), WithStats(statsToAny(stats)))
+	if swarmsession.IsDefaultProjectID(projectID) {
+		info := ProjectInfoPayload(nil, WithDefaultID(projectID), WithStats(statsToAny(stats)))
 		return triple{Payload: mergeProjectTopLevel(info)}
 	}
 	includeHidden := boolFromAny(params["include_hidden"])
-	project := swarmsession.GetProjectByID(stringFromAny(params["project_id"]), true)
+	project := swarmsession.GetProjectByID(projectID, true)
 	if project == nil || (project.Hidden && !includeHidden) {
 		return triple{Error: "project not found", Code: "NOT_FOUND"}
 	}
@@ -248,8 +256,8 @@ func LoadPinnedSessions() triple {
 // LoadProjectSessions 项目下的非置顶普通会话列表。
 // Python: project_queries.py load_project_sessions（:293-325）。
 func LoadProjectSessions(params map[string]any, _userID string) triple {
-	projectID := stringFromAny(params["project_id"])
-	if trimLower(projectID) == "" && projectID == "" {
+	projectID := strings.TrimSpace(stringFromAny(params["project_id"]))
+	if projectID == "" {
 		return triple{Error: "project_id is required", Code: "BAD_REQUEST"}
 	}
 	limit, offset := parsePage(params)
@@ -289,11 +297,11 @@ func LoadProjectSessions(params map[string]any, _userID string) triple {
 // Python: project_queries.py load_project_cron_sessions（:327-413），
 // 含存量 team 会话按目录名回填 cron_id/project_id 的自愈路径。
 func LoadProjectCronSessions(params map[string]any, _userID string) triple {
-	projectID := stringFromAny(params["project_id"])
+	projectID := strings.TrimSpace(stringFromAny(params["project_id"]))
 	if projectID == "" {
 		return triple{Error: "project_id is required", Code: "BAD_REQUEST"}
 	}
-	cronID := stringFromAny(params["cron_id"])
+	cronID := strings.TrimSpace(stringFromAny(params["cron_id"]))
 	limit, offset := parsePage(params)
 	allProjects := swarmsession.ListProjects(true, true)
 	visibleProjectIDs, removedProjectIDs := splitProjectIDs(allProjects)
@@ -349,7 +357,7 @@ func LoadProjectCronSessions(params map[string]any, _userID string) triple {
 func ResolveCronBindingControl(params map[string]any, channelID string) triple {
 	workMode, errCode := swarmsession.ResolveRequestWorkMode(params, orDefault(channelID, "web"))
 	if errCode != "" {
-		return triple{Error: quotedInvalidWorkModeRaw(params["work_mode"]), Code: "BAD_REQUEST"}
+		return triple{Error: "invalid work_mode: " + pythonsem.PyRepr(params["work_mode"]), Code: "BAD_REQUEST"}
 	}
 	binding := swarmsession.ResolveCronProjectBinding(params["project_id"], params["project_dir"], workMode)
 	if binding.Error != "" {
@@ -465,6 +473,7 @@ func cronSessionProjectMatches(session map[string]any, projectID string,
 }
 
 // parsePage 宽松分页解析（Python _parse_page :245-267）。
+// 支持 int（排除 bool）、整数值 float64、去空白后全 ASCII 数字的字符串。
 func parsePage(params map[string]any) (int, int) {
 	limit := 0
 	hasLimit := false
@@ -475,6 +484,13 @@ func parsePage(params map[string]any) (int, int) {
 		}
 	case int:
 		limit, hasLimit = v, true
+	case string:
+		candidate := strings.TrimSpace(v)
+		if isASCIIDigits(candidate) {
+			if n, err := strconv.Atoi(candidate); err == nil {
+				limit, hasLimit = n, true
+			}
+		}
 	}
 	offset := 0
 	switch v := params["offset"].(type) {
@@ -484,6 +500,13 @@ func parsePage(params map[string]any) (int, int) {
 		}
 	case int:
 		offset = v
+	case string:
+		candidate := strings.TrimSpace(v)
+		if isASCIIDigits(candidate) {
+			if n, err := strconv.Atoi(candidate); err == nil {
+				offset = n
+			}
+		}
 	}
 	if hasLimit && limit < 1 {
 		limit = 1
@@ -601,16 +624,16 @@ func cloneMap(src map[string]any) map[string]any {
 	return out
 }
 
-// quotedInvalidWorkMode 非法 work_mode 错误文案。
-func quotedInvalidWorkMode(candidate string) string {
-	return "invalid work_mode: '" + candidate + "'"
-}
-
-// quotedInvalidWorkModeRaw 非法 work_mode 原始值错误文案。
-func quotedInvalidWorkModeRaw(raw any) string {
-	if s, ok := raw.(string); ok {
-		return quotedInvalidWorkMode(s)
+// isASCIIDigits 判断去空白后的字符串是否为非空 ASCII 数字串。
+// Python: str.strip().isdigit() 的常用 ASCII 面（分页参数场景）。
+func isASCIIDigits(s string) bool {
+	if s == "" {
+		return false
 	}
-	logger.Debug(logger.ComponentAgentServer).Msg("invalid work_mode (non-string)")
-	return "invalid work_mode"
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
