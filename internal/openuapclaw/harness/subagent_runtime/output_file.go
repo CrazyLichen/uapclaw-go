@@ -166,10 +166,18 @@ func attrString(obj any, name string) string {
 	return ""
 }
 
-// capitalizeFirst 首字母大写（name → Name）。
+// capitalizeFirst 将 snake_case 名称转为 Go 导出名（deep_config → DeepConfig）。
 func capitalizeFirst(name string) string {
 	if name == "" {
 		return name
 	}
-	return strings.ToUpper(name[:1]) + name[1:]
+	parts := strings.Split(name, "_")
+	var b strings.Builder
+	for _, part := range parts {
+		if part == "" {
+			continue
+		}
+		b.WriteString(strings.ToUpper(part[:1]) + part[1:])
+	}
+	return b.String()
 }
