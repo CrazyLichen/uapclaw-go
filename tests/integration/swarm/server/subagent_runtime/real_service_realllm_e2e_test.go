@@ -1,0 +1,703 @@
+//go:build integration && llm
+
+package subagent_runtime
+
+import (
+	"encoding/json"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
+	"github.com/stretchr/testify/require"
+	"github.com/stretchr/testify/suite"
+
+	sessionruntime "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
+	isuite "github.com/uapclaw/uapclaw-go/tests/integration/suite"
+)
+
+// ──────────────────────────── 结构体 ────────────────────────────
+
+// SubagentRuntimeRealServiceSuite 真服务 + 真实 LLM 端到端集成测试套件。
+//
+// 拉起真实 uapclaw app 进程，经 WebSocket 发送对话请求，验证常驻子代理运行时
+// 完整链路：花名册/活动事件帧、subagent_spawn/subagent_wait 工具调用、父会话与子代理
+// 分桶历史落盘、history.get 流式 done 携带 subagent_ids、第二轮 subagent_list 容量。
+type SubagentRuntimeRealServiceSuite struct {
+	isuite.BaseIntegrationSuite
+	// binPath 真实 uapclaw 二进制路径
+	binPath string
+	// dataDir 隔离数据根目录（UAPCLAW_DATA_DIR）
+	dataDir string
+	// workspaceDir 会话工作区目录（react.workspace_dir）
+	workspaceDir string
+	// configPath 隔离配置文件路径
+	configPath string
+	// diagLogPath 子进程 stdout/stderr 日志路径
+	diagLogPath string
+	// wsPort WebSocket 监听端口
+	wsPort int
+	// stopApp 停止子进程回调
+	stopApp func()
+}
+
+// subagentRealWSClient 真实服务 WebSocket 测试客户端。
+type subagentRealWSClient struct {
+	// t 测试句柄
+	t *testing.T
+	// conn WebSocket 连接
+	conn *websocket.Conn
+	// frames 已读取的全部帧
+	frames []map[string]any
+	// seq 请求序号
+	seq int
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+
+// TestSubagentRuntimeRealService 套件入口；LLM_API_KEY 为空即跳过。
+func TestSubagentRuntimeRealService(t *testing.T) {
+	if strings.TrimSpace(os.Getenv("LLM_API_KEY")) == "" {
+		t.Skip("LLM_API_KEY 未设置：跳过真实 uapclaw 服务 + 真实 LLM 子代理运行时端到端用例")
+	}
+	suite.Run(t, new(SubagentRuntimeRealServiceSuite))
+}
+
+// SetupSuite 准备隔离数据目录、自定义子代理、配置并拉起真实 uapclaw app。
+func (s *SubagentRuntimeRealServiceSuite) SetupSuite() {
+	s.BaseIntegrationSuite.SetupSuite()
+	s.dataDir = s.T().TempDir()
+	s.workspaceDir = filepath.Join(s.dataDir, "workspace")
+	s.Require().NoError(os.MkdirAll(s.workspaceDir, 0o755))
+	s.seedWorkspace()
+	s.binPath = s.buildUapclaw()
+	s.writeConfig()
+	s.startApp()
+}
+
+// TearDownSuite 停止真实服务进程并回收基类资源。
+func (s *SubagentRuntimeRealServiceSuite) TearDownSuite() {
+	s.stopAppProcess()
+	s.BaseIntegrationSuite.TearDownSuite()
+}
+
+// TestRuntimeAndHistoryFlow 验证真实 LLM 驱动 subagent_spawn→subagent_wait 全流程。
+func (s *SubagentRuntimeRealServiceSuite) TestRuntimeAndHistoryFlow() {
+	defer func() {
+		if s.T().Failed() {
+			s.T().Logf("uapclaw app 日志尾部：\n%s", s.readAppLogTail(80))
+		}
+	}()
+
+	client := s.dialWS()
+	defer client.close()
+
+	var (
+		sessionID string
+		subID     string
+		frames    []map[string]any
+	)
+	// 真实 LLM 对工具调用有随机性：最多重试 2 轮（每轮新会话）
+	for attempt := 1; attempt <= 2; attempt++ {
+		sid := client.createSession(fmt.Sprintf("subagent-runtime-real-%d", attempt))
+		query := fmt.Sprintf(
+			"请严格按以下步骤执行：1）调用 subagent_spawn 工具，参数 subagent_type 设为 \"verification_agent\"，"+
+				"task_description 设为 \"请调用 read_file 工具读取文件 %s 并只回复文件内容，不要调用其他工具\"，"+
+				"display_name 设为 \"校验员\"，role 设为 \"验证\"；2）从工具结果中取出 subagent_id，调用 subagent_wait 工具，"+
+				"参数 subagent_ids 设为只含该 subagent_id 的数组，timeout_ms 设为 60000；3）最后用一句话总结子代理的输出。",
+			filepath.ToSlash(filepath.Join(s.workspaceDir, "verify.txt")),
+		)
+		turnFrames := client.sendChatCollect(sid, query)
+		candidateID, updates := collectRealSubagentUpdates(turnFrames)
+		if candidateID != "" && hasSubagentCompleted(updates) &&
+			hasToolCall(turnFrames, "subagent_spawn") && hasToolCall(turnFrames, "subagent_wait") {
+			sessionID, subID, frames = sid, candidateID, turnFrames
+			break
+		}
+		s.T().Logf("第 %d 轮未完整触发 subagent_spawn/subagent_wait 事件链，重试", attempt)
+	}
+	s.Require().NotEmpty(sessionID, "真实 LLM 应触发 subagent_spawn/subagent_wait 完整事件链")
+	s.Require().NotEmpty(subID, "应能从 chat.subtask_update 帧解析 subagent_id")
+
+	updates := realSubagentUpdatesFor(frames, subID)
+	s.Require().NotEmpty(updates, "应出现子代理 chat.subtask_update 帧")
+	legacyStatuses := make([]string, 0, len(updates))
+	for _, update := range updates {
+		legacy, _ := update["legacy_status"].(string)
+		legacyStatuses = append(legacyStatuses, legacy)
+	}
+	s.Contains(legacyStatuses, "starting", "花名册应先出现 starting 状态: %v", legacyStatuses)
+	s.Equal("completed", legacyStatuses[len(legacyStatuses)-1], "终态应为 completed: %v", legacyStatuses)
+	firstStatus, _ := updates[0]["status"].(string)
+	s.Contains([]string{"pending_init", "running"}, firstStatus, "首帧状态应为 pending_init 或 running")
+	lastStatus, _ := updates[len(updates)-1]["status"].(string)
+	s.NotContains([]string{"pending_init", "running"}, lastStatus, "终态不应停留在运行中")
+
+	// 活动事件：子代理调用 read_file 工具应产生至少一条 chat.subagent_activity
+	s.True(hasSubagentActivity(frames, subID), "应出现 subagent_id=%s 的 chat.subagent_activity 帧", subID)
+	s.True(hasToolCall(frames, "subagent_spawn"), "应出现 subagent_spawn 工具调用帧")
+	s.True(hasToolCall(frames, "subagent_wait"), "应出现 subagent_wait 工具调用帧")
+	s.True(hasNonEmptyFinal(frames), "应出现非空 chat.final 帧")
+
+	// 落盘检查：父会话 history.jsonl 与子代理分桶
+	sessionsDir := filepath.Join(s.dataDir, "agent", "sessions")
+	parentHistoryPath := filepath.Join(sessionsDir, sessionID, "history.jsonl")
+	bucketPath := filepath.Join(sessionsDir, sessionID, "subagents",
+		sessionruntime.SubagentHistoryDirName(subID), "history.jsonl")
+	s.Require().Eventually(func() bool {
+		parentRaw, parentErr := os.ReadFile(parentHistoryPath)
+		bucketRaw, bucketErr := os.ReadFile(bucketPath)
+		return parentErr == nil && len(parentRaw) > 0 && bucketErr == nil && len(bucketRaw) > 0
+	}, 15*time.Second, 200*time.Millisecond, "父历史与子代理分桶历史应落盘")
+
+	parentRecords := decodeHistoryJSONL(s.T(), parentHistoryPath)
+	s.Require().NotEmpty(parentRecords, "父会话 history.jsonl 不应为空")
+	for _, record := range parentRecords {
+		s.NotEqual("subagent", record["channel_id"], "父会话历史不应混入子代理记录: %+v", record)
+	}
+	bucketRecords := decodeHistoryJSONL(s.T(), bucketPath)
+	s.Require().NotEmpty(bucketRecords, "子代理分桶 history.jsonl 不应为空")
+	eventTypes := map[string]bool{}
+	for _, record := range bucketRecords {
+		s.Equal("subagent", record["channel_id"], "子代理分桶记录 channel_id 应为 subagent: %+v", record)
+		if et, _ := record["event_type"].(string); et != "" {
+			eventTypes[et] = true
+		}
+	}
+	s.True(eventTypes["chat.subtask_update"], "子代理分桶应含花名册记录，实际事件类型: %v", eventTypes)
+	s.True(eventTypes["chat.subagent_activity"], "子代理分桶应含活动记录，实际事件类型: %v", eventTypes)
+	s.True(eventTypes["chat.final"], "子代理分桶应含转写最终消息记录，实际事件类型: %v", eventTypes)
+
+	// history.get 流式 done 帧携带 subagent_ids
+	donePayload := client.historyGetStreamDone(sessionID, 1)
+	s.Require().NotNil(donePayload, "history.get 流应返回 done 帧")
+	s.Contains(stringList(donePayload["subagent_ids"]), subID, "history.get done 应携带 subagent_ids: %+v", donePayload)
+
+	// 第二轮（同进程）：触发 subagent_list 核对容量输出
+	capacityRe := regexp.MustCompile(`Capacity:\s*\d+/10`)
+	var capacityFrames []map[string]any
+	for attempt := 1; attempt <= 2; attempt++ {
+		listFrames := client.sendChatCollect(sessionID,
+			"请调用 subagent_list 工具查看当前子代理列表，并把工具返回的完整文本（包括 Capacity 那一行）原样贴在回复里。")
+		capacityFrames = append(capacityFrames, listFrames...)
+		if capacityRe.MatchString(marshalFrames(listFrames)) {
+			break
+		}
+		s.T().Logf("第 %d 轮未取得 subagent_list 的 Capacity 输出，重试", attempt)
+	}
+	s.True(capacityRe.MatchString(marshalFrames(capacityFrames)),
+		"第二轮应出现 subagent_list 的 Capacity: X/10 输出；本轮帧数=%d", len(capacityFrames))
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+
+// seedWorkspace 预置子代理要读取的校验文件与自定义子代理定义。
+func (s *SubagentRuntimeRealServiceSuite) seedWorkspace() {
+	s.Require().NoError(os.WriteFile(filepath.Join(s.workspaceDir, "verify.txt"),
+		[]byte("VERIFY-OK\n"), 0o644))
+	agentsDir := filepath.Join(s.dataDir, ".uapclaw", "agents")
+	s.Require().NoError(os.MkdirAll(agentsDir, 0o755))
+	agentMarkdown := `---
+name: verification_agent
+description: 子代理运行时端到端校验子代理
+tools:
+  - read_file
+max_iterations: 3
+---
+你是校验子代理。收到任务后，请调用 read_file 工具读取任务中指定的文件，然后只回复文件内容，不要调用其他工具。
+`
+	s.Require().NoError(os.WriteFile(filepath.Join(agentsDir, "verification_agent.md"),
+		[]byte(agentMarkdown), 0o644))
+}
+
+// repoRoot 定位仓库根目录。
+func (s *SubagentRuntimeRealServiceSuite) repoRoot() string {
+	out, err := exec.Command("go", "env", "GOMOD").Output()
+	s.Require().NoError(err, "定位仓库根失败")
+	return filepath.Dir(strings.TrimSpace(string(out)))
+}
+
+// buildUapclaw 构建真实 uapclaw 二进制（优先使用 UAPCLAW_E2E_BIN）。
+func (s *SubagentRuntimeRealServiceSuite) buildUapclaw() string {
+	if bin := strings.TrimSpace(os.Getenv("UAPCLAW_E2E_BIN")); bin != "" {
+		return bin
+	}
+	binPath := filepath.Join(s.T().TempDir(), "uapclaw")
+	build := func(ldflags string) error {
+		cmd := exec.Command("go", "build", "-o", binPath, "./cmd/uapclaw/")
+		cmd.Dir = s.repoRoot()
+		if ldflags != "" {
+			cmd.Env = append(os.Environ(),
+				"CGO_ENABLED=1",
+				"CGO_LDFLAGS_ALLOW=.*",
+				"CGO_LDFLAGS="+ldflags,
+			)
+		}
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			s.T().Logf("go build 失败（ldflags=%q）: %v\n%s", ldflags, err, out)
+		}
+		return err
+	}
+	if err := build(""); err != nil {
+		s.Require().NoError(build("-lfreetype -lz -ljbig2dec -lopenjp2 -lgumbo -ljpeg -lharfbuzz -lmujs -lm"),
+			"构建真实 uapclaw 二进制失败")
+	}
+	return binPath
+}
+
+// writeConfig 写入隔离配置（模型环境变量占位符由子进程解析）。
+func (s *SubagentRuntimeRealServiceSuite) writeConfig() {
+	configYaml := fmt.Sprintf(`models:
+  defaults:
+    - model_id: "subagent_real_e2e"
+      name: "subagent-real-model"
+      model_client_config:
+        client_id: "subagent-real-llm-model"
+        client_provider: "OpenAI"
+        model_name: "${LLM_MODEL_NAME:-deepseek-v4.1-flash}"
+        api_key: "${LLM_API_KEY}"
+        api_base: "${LLM_API_BASE:-https://ark.cn-beijing.volces.com/api/coding/v3}"
+        timeout: 180
+        max_retries: 2
+        verify_ssl: true
+      model_config_obj:
+        model: "${LLM_MODEL_NAME:-deepseek-v4.1-flash}"
+      is_default: true
+react:
+  workspace_dir: %s
+  subagent_runtime:
+    enabled: true
+  subagents:
+    verification_agent:
+      enabled: true
+`, filepath.ToSlash(s.workspaceDir))
+	cfgDir := filepath.Join(s.dataDir, "config")
+	s.Require().NoError(os.MkdirAll(cfgDir, 0o755))
+	s.configPath = filepath.Join(cfgDir, "config.yaml")
+	s.Require().NoError(os.WriteFile(s.configPath, []byte(configYaml), 0o600))
+	s.diagLogPath = filepath.Join(s.dataDir, "app.log")
+}
+
+// startApp 拉起真实 uapclaw app 并等待端口就绪。
+func (s *SubagentRuntimeRealServiceSuite) startApp() {
+	s.wsPort = realServiceFreePort(s.T())
+	cmd := exec.Command(s.binPath, "app",
+		"--host", "127.0.0.1",
+		"--port", strconv.Itoa(s.wsPort),
+		"--no-browser")
+	cmd.Dir = s.repoRoot()
+	cmd.Env = append(os.Environ(),
+		"UAPCLAW_DATA_DIR="+s.dataDir,
+		"UAPCLAW_CONFIG_YAML="+s.configPath,
+		"UAPCLAW_NO_BROWSER=1",
+	)
+	diag, err := os.Create(s.diagLogPath)
+	s.Require().NoError(err)
+	cmd.Stdout = diag
+	cmd.Stderr = diag
+	s.Require().NoError(cmd.Start(), "拉起真实 uapclaw app 失败")
+	s.T().Logf("uapclaw app pid=%d port=%d log=%s", cmd.Process.Pid, s.wsPort, s.diagLogPath)
+	s.stopApp = func() {
+		_ = cmd.Process.Kill()
+		_, _ = cmd.Process.Wait()
+		_ = diag.Close()
+	}
+	deadline := time.Now().Add(60 * time.Second)
+	for time.Now().Before(deadline) {
+		conn, dialErr := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", s.wsPort), time.Second)
+		if dialErr == nil {
+			_ = conn.Close()
+			return
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	s.T().Fatalf("真实 uapclaw app 60s 内未监听端口 %d（日志 %s）", s.wsPort, s.diagLogPath)
+}
+
+// stopAppProcess 停止真实服务子进程（可重复调用）。
+func (s *SubagentRuntimeRealServiceSuite) stopAppProcess() {
+	if s.stopApp != nil {
+		s.stopApp()
+		s.stopApp = nil
+	}
+}
+
+// readAppLogTail 读取 app 日志末尾 maxLines 行。
+func (s *SubagentRuntimeRealServiceSuite) readAppLogTail(maxLines int) string {
+	raw, err := os.ReadFile(s.diagLogPath)
+	if err != nil {
+		return ""
+	}
+	lines := strings.Split(strings.TrimRight(string(raw), "\n"), "\n")
+	if len(lines) > maxLines {
+		lines = lines[len(lines)-maxLines:]
+	}
+	return strings.Join(lines, "\n")
+}
+
+// realServiceFreePort 申请本机空闲端口。
+func realServiceFreePort(t *testing.T) int {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	addr := ln.Addr().(*net.TCPAddr)
+	_ = ln.Close()
+	return addr.Port
+}
+
+// dialWS 建立 WS 连接并等待 connection.ack。
+func (s *SubagentRuntimeRealServiceSuite) dialWS() *subagentRealWSClient {
+	wsURL := fmt.Sprintf("ws://127.0.0.1:%d/ws", s.wsPort)
+	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	s.Require().NoError(err, "WS 连接失败")
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+		_, data, readErr := conn.ReadMessage()
+		if readErr != nil {
+			break
+		}
+		if strings.Contains(string(data), "connection.ack") {
+			return &subagentRealWSClient{t: s.T(), conn: conn}
+		}
+	}
+	_ = conn.Close()
+	s.T().Fatal("15s 内未收到 connection.ack")
+	return nil
+}
+
+// close 关闭 WS 连接。
+func (c *subagentRealWSClient) close() {
+	if c != nil && c.conn != nil {
+		_ = c.conn.Close()
+	}
+}
+
+// call 发送普通请求并等待对应 res 帧，返回 payload。
+func (c *subagentRealWSClient) call(method, sessionID string, params map[string]any, timeout time.Duration) map[string]any {
+	c.t.Helper()
+	if params == nil {
+		params = map[string]any{}
+	}
+	params["session_id"] = sessionID
+	c.seq++
+	reqID := fmt.Sprintf("subagent-real-%d", c.seq)
+	frame := map[string]any{"type": "req", "id": reqID, "method": method, "params": params}
+	data, err := json.Marshal(frame)
+	require.NoError(c.t, err)
+	require.NoError(c.t, c.conn.WriteMessage(websocket.TextMessage, data))
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		_ = c.conn.SetReadDeadline(deadline)
+		_, raw, readErr := c.conn.ReadMessage()
+		require.NoError(c.t, readErr, "读 WS 帧失败 method=%s", method)
+		var resp map[string]any
+		require.NoError(c.t, json.Unmarshal(raw, &resp))
+		c.frames = append(c.frames, resp)
+		if resp["type"] == "res" && resp["id"] == reqID {
+			require.Equal(c.t, true, resp["ok"], "%s 应成功: %v", method, resp)
+			payload, _ := resp["payload"].(map[string]any)
+			return payload
+		}
+	}
+	c.t.Fatalf("等待 req %s 的 res 帧超时", reqID)
+	return nil
+}
+
+// createSession 新建会话并返回 session_id。
+func (c *subagentRealWSClient) createSession(title string) string {
+	c.t.Helper()
+	payload := c.call("session.create", "", map[string]any{
+		"title":        title,
+		"create_token": fmt.Sprintf("%s-%d", title, time.Now().UnixNano()),
+	}, 60*time.Second)
+	sessionID, _ := payload["session_id"].(string)
+	require.NotEmpty(c.t, sessionID, "session.create 应返回 session_id: %v", payload)
+	return sessionID
+}
+
+// sendChatCollect 发送一轮对话并收集该轮全部帧。
+func (c *subagentRealWSClient) sendChatCollect(sessionID, query string) []map[string]any {
+	c.t.Helper()
+	from := len(c.frames)
+	c.call("chat.send", sessionID, map[string]any{"query": query}, 60*time.Second)
+	c.waitProcessingDone(sessionID, from, 180*time.Second)
+	out := make([]map[string]any, len(c.frames)-from)
+	copy(out, c.frames[from:])
+	return out
+}
+
+// waitProcessingDone 等待本会话的 chat.processing_status is_processing=false 事件。
+func (c *subagentRealWSClient) waitProcessingDone(sessionID string, fromFrame int, timeout time.Duration) {
+	c.t.Helper()
+	checkFrame := func(frame map[string]any) bool {
+		if frame["type"] != "event" || frame["event"] != "chat.processing_status" {
+			return false
+		}
+		payload, _ := frame["payload"].(map[string]any)
+		if payload == nil {
+			return false
+		}
+		if sid, _ := payload["session_id"].(string); sid != "" && sid != sessionID {
+			return false
+		}
+		isProc, _ := payload["is_processing"].(bool)
+		if isProc {
+			return false
+		}
+		complete, hasComplete := payload["is_complete"].(bool)
+		return !hasComplete || complete
+	}
+	for i := fromFrame; i < len(c.frames); i++ {
+		if checkFrame(c.frames[i]) {
+			return
+		}
+	}
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		_ = c.conn.SetReadDeadline(deadline)
+		_, raw, err := c.conn.ReadMessage()
+		require.NoError(c.t, err, "等待 chat.processing_status 读帧失败 session=%s", sessionID)
+		var frame map[string]any
+		require.NoError(c.t, json.Unmarshal(raw, &frame))
+		c.frames = append(c.frames, frame)
+		if checkFrame(frame) {
+			return
+		}
+	}
+	c.t.Fatalf("%s 内未收到 chat.processing_status is_processing=false（%s）；frames=%d", timeout, sessionID, len(c.frames))
+}
+
+// historyGetStreamDone 发送 history.get 流式请求并返回 status=done 的 payload。
+func (c *subagentRealWSClient) historyGetStreamDone(sessionID string, pageIdx int) map[string]any {
+	c.t.Helper()
+	c.seq++
+	reqID := fmt.Sprintf("subagent-real-history-%d", c.seq)
+	frame := map[string]any{
+		"type":      "req",
+		"id":        reqID,
+		"method":    "history.get",
+		"is_stream": true,
+		"params": map[string]any{
+			"session_id": sessionID,
+			"page_idx":   pageIdx,
+		},
+	}
+	data, err := json.Marshal(frame)
+	require.NoError(c.t, err)
+	require.NoError(c.t, c.conn.WriteMessage(websocket.TextMessage, data))
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		_ = c.conn.SetReadDeadline(deadline)
+		_, raw, readErr := c.conn.ReadMessage()
+		require.NoError(c.t, readErr, "等待 history.get 流帧失败")
+		var resp map[string]any
+		require.NoError(c.t, json.Unmarshal(raw, &resp))
+		c.frames = append(c.frames, resp)
+		if resp["type"] == "res" && resp["id"] == reqID {
+			require.Equal(c.t, true, resp["ok"], "history.get ack 应成功: %v", resp)
+			continue
+		}
+		if resp["type"] != "event" {
+			continue
+		}
+		payload, _ := resp["payload"].(map[string]any)
+		if payload == nil {
+			continue
+		}
+		eventName, _ := resp["event"].(string)
+		eventType, _ := payload["event_type"].(string)
+		if eventName != "history.message" && eventType != "history.message" {
+			continue
+		}
+		if status, _ := payload["status"].(string); status == "done" {
+			return payload
+		}
+		if status, _ := payload["status"].(string); status == "error" {
+			c.t.Fatalf("history.get 流返回错误帧: %+v", payload)
+		}
+	}
+	c.t.Fatalf("30s 内未收到 history.get 流 done 帧（session=%s）", sessionID)
+	return nil
+}
+
+// realEventName 提取帧事件名（优先 frame.event，其次 payload.event_type）。
+func realEventName(frame map[string]any) string {
+	if ev, _ := frame["event"].(string); ev != "" {
+		return ev
+	}
+	if payload, ok := frame["payload"].(map[string]any); ok {
+		if et, _ := payload["event_type"].(string); et != "" {
+			return et
+		}
+	}
+	if et, _ := frame["event_type"].(string); et != "" {
+		return et
+	}
+	return ""
+}
+
+// realEventPayload 提取帧 payload（缺失时回退整帧）。
+func realEventPayload(frame map[string]any) map[string]any {
+	if payload, ok := frame["payload"].(map[string]any); ok && payload != nil {
+		return payload
+	}
+	return frame
+}
+
+// collectRealSubagentUpdates 找出本轮首个子代理 ID 及其花名册更新列表。
+func collectRealSubagentUpdates(frames []map[string]any) (string, []map[string]any) {
+	subID := ""
+	for _, frame := range frames {
+		if realEventName(frame) != "chat.subtask_update" {
+			continue
+		}
+		payload := realEventPayload(frame)
+		id, _ := payload["subagent_id"].(string)
+		if id == "" {
+			id, _ = payload["task_id"].(string)
+		}
+		if id != "" {
+			subID = id
+			break
+		}
+	}
+	if subID == "" {
+		return "", nil
+	}
+	return subID, realSubagentUpdatesFor(frames, subID)
+}
+
+// realSubagentUpdatesFor 收集指定子代理的全部 chat.subtask_update payload。
+func realSubagentUpdatesFor(frames []map[string]any, subID string) []map[string]any {
+	var updates []map[string]any
+	for _, frame := range frames {
+		if realEventName(frame) != "chat.subtask_update" {
+			continue
+		}
+		payload := realEventPayload(frame)
+		id, _ := payload["subagent_id"].(string)
+		if id == "" {
+			id, _ = payload["task_id"].(string)
+		}
+		if id != subID {
+			continue
+		}
+		updates = append(updates, payload)
+	}
+	return updates
+}
+
+// hasSubagentCompleted 判断更新序列是否含 starting 且终态为 completed。
+func hasSubagentCompleted(updates []map[string]any) bool {
+	if len(updates) == 0 {
+		return false
+	}
+	seenStarting := false
+	for _, update := range updates {
+		if legacy, _ := update["legacy_status"].(string); legacy == "starting" {
+			seenStarting = true
+		}
+	}
+	lastLegacy, _ := updates[len(updates)-1]["legacy_status"].(string)
+	return seenStarting && lastLegacy == "completed"
+}
+
+// hasSubagentActivity 判断是否存在指定子代理的 chat.subagent_activity 帧。
+func hasSubagentActivity(frames []map[string]any, subID string) bool {
+	for _, frame := range frames {
+		if realEventName(frame) != "chat.subagent_activity" {
+			continue
+		}
+		payload := realEventPayload(frame)
+		id, _ := payload["subagent_id"].(string)
+		if id == "" {
+			id, _ = payload["task_id"].(string)
+		}
+		if id == subID {
+			return true
+		}
+	}
+	return false
+}
+
+// hasToolCall 判断帧序列中是否出现指定名称的 chat.tool_call。
+func hasToolCall(frames []map[string]any, toolName string) bool {
+	for _, frame := range frames {
+		if realEventName(frame) != "chat.tool_call" {
+			continue
+		}
+		payload := realEventPayload(frame)
+		call, _ := payload["tool_call"].(map[string]any)
+		if call == nil {
+			call = payload
+		}
+		for _, key := range []string{"name", "tool_name"} {
+			if name, _ := call[key].(string); strings.EqualFold(strings.TrimSpace(name), toolName) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// hasNonEmptyFinal 判断是否存在内容非空的 chat.final 帧。
+func hasNonEmptyFinal(frames []map[string]any) bool {
+	for _, frame := range frames {
+		if realEventName(frame) != "chat.final" {
+			continue
+		}
+		payload := realEventPayload(frame)
+		if content, _ := payload["content"].(string); strings.TrimSpace(content) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// decodeHistoryJSONL 逐行解码 history.jsonl 记录。
+func decodeHistoryJSONL(t *testing.T, path string) []map[string]any {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err, "读取历史文件失败: %s", path)
+	var records []map[string]any
+	for _, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		var record map[string]any
+		require.NoError(t, json.Unmarshal([]byte(line), &record), "解析历史记录失败: %s", line)
+		records = append(records, record)
+	}
+	return records
+}
+
+// stringList 把 JSON 解码出的任意数组转换为字符串列表。
+func stringList(value any) []string {
+	items, _ := value.([]any)
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		if s, ok := item.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// marshalFrames 将帧序列序列化为字符串供正则匹配。
+func marshalFrames(frames []map[string]any) string {
+	data, err := json.Marshal(frames)
+	if err != nil {
+		return ""
+	}
+	return string(data)
+}
