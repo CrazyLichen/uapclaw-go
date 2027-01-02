@@ -11,7 +11,10 @@ import (
 func TestSessionProxy_注册齐全(t *testing.T) {
 	d := RegisterWebHandlers(nil)
 
-	for _, method := range []string{"session.rename", "session.plan_status", "session.fork"} {
+	for _, method := range []string{
+		"session.rename", "session.plan_status", "session.fork",
+		"session.message.continue_queued",
+	} {
 		_, ok := d.methodHandlers[method]
 		assert.True(t, ok, "方法未注册: %s", method)
 	}
@@ -56,4 +59,25 @@ func TestSessionForkProxy_转发与不可用错误(t *testing.T) {
 	assert.Equal(t, "forked-1", payload["session_id"])
 	assert.Equal(t, "src-1", payload["source_session_id"])
 	assert.Equal(t, true, payload["moa_enabled"])
+}
+
+// TestSessionMessageContinueQueuedProxy_转发与不可用错误 网关注册 session.message.continue_queued：
+// 不可达回 SERVICE_UNAVAILABLE；可达转发并透传 payload。
+func TestSessionMessageContinueQueuedProxy_转发与不可用错误(t *testing.T) {
+	wcNil := RegisterWebHandlers(nil)
+	_, err := dispatch(wcNil, "session.message.continue_queued", map[string]any{"session_id": "sess-1"}, "sess-1")
+	require.Error(t, err)
+	assert.Equal(t, WsErrServiceUnavailable, errorCode(err))
+
+	stub, ac := newLifecycleStubServer(t)
+	stub.setPayload("session.message.continue_queued", map[string]any{
+		"target_session_id": "sess-1", "released_unknown_count": 2, "accepted": true,
+	})
+	wc := RegisterWebHandlers(&WebHandlersBindParams{AgentClient: ac})
+	payload, err := dispatch(wc, "session.message.continue_queued",
+		map[string]any{"session_id": "sess-1"}, "sess-1")
+	require.NoError(t, err)
+	assert.Equal(t, "sess-1", payload["target_session_id"])
+	assert.Equal(t, float64(2), payload["released_unknown_count"])
+	assert.Equal(t, true, payload["accepted"])
 }

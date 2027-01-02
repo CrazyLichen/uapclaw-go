@@ -515,6 +515,11 @@ func RegisterWebHandlers(bind *WebHandlersBindParams) *WebChannel {
 	// 保留 AgentResponse 失败 payload 的 {code,error}（proxy_unary_request 同款语义）。
 	wc.registerMethod("session.fork", sessionProxyForward(wc, agentClient, "session.fork"), false)
 
+	// ─── session.message.continue_queued 转发（Python app_web_handlers.py:5691
+	// _session_message_continue_queued → proxy_unary_request）───
+	wc.registerMethod("session.message.continue_queued",
+		sessionProxyForward(wc, agentClient, "session.message.continue_queued"), false)
+
 	// ─── 扩展设备管理 20 方法（Python app_web_handlers.py 注册段——
 	// E2A 转发 AgentServer 控制面 handle_equipment_catalog）───
 	for _, m := range []string{
