@@ -57,6 +57,9 @@ type SwarmSymphonyService struct {
 	runtimeKey string
 	// closing 关闭中
 	closing bool
+	// stateMu 状态短锁（Python 单事件循环下 notifiedCandidates/recoveredCandidates/
+	// flowStarted/flowStartTask/flowStartRuntime 天然串行，Go 并发模型需显式保护）
+	stateMu sync.Mutex
 	// closeOnce 关闭单次
 	closeOnce sync.Once
 	// statusMu/status* 状态缓存族（对齐 _graph_status_* 字段）
@@ -444,6 +447,8 @@ func (s *SwarmSymphonyService) SubmitEvolutionAndNotify(ctx context.Context, pla
 	if startErr != nil {
 		logger.Warn(logger.ComponentAgentCore).Msgf("Symphony Flow startup recovery failed (%s)", "error")
 	} else {
+		// Python 在 await 返回后同步完成共享留存队列读写；Go 用 stateMu 保证原子
+		s.stateMu.Lock()
 		recovered = append(recovered, s.recoveredCandidates...)
 		recovered = append(recovered, started...)
 		if pyStrOf(executionGraph["outcome"]) == "success" {
@@ -455,6 +460,7 @@ func (s *SwarmSymphonyService) SubmitEvolutionAndNotify(ctx context.Context, pla
 			s.recoveredCandidates = uniqueCandidates(recovered)
 			recovered = nil
 		}
+		s.stateMu.Unlock()
 	}
 	candidates := uniqueCandidates(append(append([]flow.CombinationCandidate{}, recovered...), receiptCandidates...))
 	for i := range candidates {
@@ -468,24 +474,30 @@ func (s *SwarmSymphonyService) SubmitEvolutionAndNotify(ctx context.Context, pla
 // startFlow Flow 启动恢复单飞（对齐 service.py:876 _start_flow；
 // asyncio.create_task→单飞 goroutine + 完成通道承载）。
 func (s *SwarmSymphonyService) startFlow(ctx context.Context, runtime *SymphonyRuntimeType) ([]flow.CombinationCandidate, error) {
+	var task *flowStartTask
+	s.stateMu.Lock()
 	if s.closing {
+		s.stateMu.Unlock()
 		return nil, fmt.Errorf("Symphony service is closing")
 	}
 	if runtime.FlowEngine == nil || s.flowStarted {
+		s.stateMu.Unlock()
 		return nil, nil
 	}
 	retry := false
 	if s.flowStartTask != nil {
+		task = s.flowStartTask
 		if s.flowStartRuntime != runtime {
 			select {
-			case <-s.flowStartTask.done:
+			case <-task.done:
 			default:
+				s.stateMu.Unlock()
 				return nil, fmt.Errorf("Symphony Flow is preparing for another runtime")
 			}
 		}
 		select {
-		case <-s.flowStartTask.done:
-			retry = s.flowStartTask.err != nil
+		case <-task.done:
+			retry = task.err != nil
 		default:
 			retry = true
 		}
@@ -493,31 +505,36 @@ func (s *SwarmSymphonyService) startFlow(ctx context.Context, runtime *SymphonyR
 		retry = true
 	}
 	if retry {
-		task := &flowStartTask{done: make(chan struct{})}
-		go func() {
-			defer close(task.done)
-			candidates, err := runtime.FlowEngine.Start()
-			task.candidates = candidates
-			task.err = err
-		}()
+		task = &flowStartTask{done: make(chan struct{})}
 		s.flowStartTask = task
 		s.flowStartRuntime = runtime
+		go func(t *flowStartTask) {
+			defer close(t.done)
+			candidates, err := runtime.FlowEngine.Start()
+			t.candidates = candidates
+			t.err = err
+		}(task)
 	}
-	task := s.flowStartTask
+	s.stateMu.Unlock()
+	// 等待任务完成期间不持 stateMu（挪出短临界区，避免阻塞其他候选面）
 	select {
 	case <-task.done:
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+	s.stateMu.Lock()
 	if s.closing {
+		s.stateMu.Unlock()
 		return nil, fmt.Errorf("Symphony service is closing")
 	}
 	// Python: 恢复候选只有一个认领方；其余调用方经 submit_evolution_and_notify
 	// 消费共享留存队列
 	if s.flowStarted {
+		s.stateMu.Unlock()
 		return nil, nil
 	}
 	s.flowStarted = true
+	s.stateMu.Unlock()
 	return task.candidates, nil
 }
 
@@ -531,7 +548,10 @@ func (s *SwarmSymphonyService) notifyCandidate(ctx context.Context, candidate *f
 	lock := lockAny.(*sync.Mutex)
 	lock.Lock()
 	defer lock.Unlock()
-	if s.notifiedCandidates[key] {
+	s.stateMu.Lock()
+	notified := s.notifiedCandidates[key]
+	s.stateMu.Unlock()
+	if notified {
 		return nil
 	}
 	requestID := ExperienceRequestID(candidate.RecipeID, candidate.Version)
@@ -552,7 +572,9 @@ func (s *SwarmSymphonyService) notifyCandidate(ctx context.Context, candidate *f
 		return err
 	}
 	// Python: 投递成功即记进程级守卫（用户未应答也不重推）
+	s.stateMu.Lock()
 	s.notifiedCandidates[key] = true
+	s.stateMu.Unlock()
 	return nil
 }
 
@@ -589,10 +611,30 @@ func (s *SwarmSymphonyService) Close() error {
 }
 
 // CloseContext 关闭并取消在途后台构建（ctx 限制等待构建退出的时长）。
+// 对齐 Python service.py:1163 _close_owned 关闭链：等待在途 Flow 启动任务、
+// 清空候选状态、改调 runtime.Aclose() 并复位 closing。
 func (s *SwarmSymphonyService) CloseContext(ctx context.Context) error {
 	var err error
 	s.closeOnce.Do(func() {
+		s.stateMu.Lock()
 		s.closing = true
+		preparation := s.flowStartTask
+		s.flowStartTask = nil
+		s.flowStartRuntime = nil
+		s.stateMu.Unlock()
+		if preparation != nil {
+			select {
+			case <-preparation.done:
+			default:
+				select {
+				case <-preparation.done:
+				case <-ctx.Done():
+					if err == nil {
+						err = ctx.Err()
+					}
+				}
+			}
+		}
 		s.buildGuard.Lock()
 		cancel := s.activeBuildCancel
 		done := s.activeBuildDone
@@ -604,21 +646,43 @@ func (s *SwarmSymphonyService) CloseContext(ctx context.Context) error {
 			select {
 			case <-done:
 			case <-ctx.Done():
-				err = ctx.Err()
+				if err == nil {
+					err = ctx.Err()
+				}
 			}
 		}
-		if s.runtime != nil {
-			if closeErr := s.runtime.Close(); closeErr != nil && err == nil {
+		s.stateMu.Lock()
+		runtime := s.runtime
+		s.runtime = nil
+		s.runtimeKey = ""
+		s.flowStarted = false
+		s.recoveredCandidates = nil
+		s.notifiedCandidates = map[string]bool{}
+		s.candidateLocks.Range(func(key, _ any) bool {
+			s.candidateLocks.Delete(key)
+			return true
+		})
+		s.stateMu.Unlock()
+		if runtime != nil {
+			if closeErr := runtime.Aclose(); closeErr != nil && err == nil {
 				err = closeErr
 			}
-			s.runtime = nil
-			s.runtimeKey = ""
 		}
+		s.stateMu.Lock()
+		s.closing = false
+		s.stateMu.Unlock()
 	})
 	return err
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+
+// isClosing 读取关闭态（stateMu 保护，对齐 Python self._closing 单线程读）。
+func (s *SwarmSymphonyService) isClosing() bool {
+	s.stateMu.Lock()
+	defer s.stateMu.Unlock()
+	return s.closing
+}
 
 // buildGraph 构建主链（对齐 service.py:491 _build_graph，步骤序照搬；
 // probe → service_build_graph → 取消/失败载荷族）。
@@ -773,7 +837,7 @@ func (s *SwarmSymphonyService) buildGraph(ctx context.Context, force bool, progr
 // runtimeFor runtime 获取（对齐 service.py:542 _runtime_for；
 // llm_config 显式 → transient；默认 → 缓存键复用/重建）。
 func (s *SwarmSymphonyService) runtimeFor(config *swarmcommon.SymphonyConfig, llmConfig *LLMConfig) (*SymphonyRuntimeType, error) {
-	if s.closing {
+	if s.isClosing() {
 		return nil, fmt.Errorf("Symphony service is closing")
 	}
 	if llmConfig != nil {

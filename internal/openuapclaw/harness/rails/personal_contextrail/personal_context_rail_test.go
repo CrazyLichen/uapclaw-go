@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -43,7 +44,7 @@ func TestAgentUseEnabled_开关守卫(t *testing.T) {
 
 // TestRenderContent_包装与截断 截断提示与字段渲染。
 func TestRenderContent_包装与截断(t *testing.T) {
-	short := renderContent("/ctx", "/ctx/description.md", "说明")
+	short := renderContent("/ctx", "/ctx/description.md", "说明", int64(len("说明")))
 	if !strings.Contains(short, "# 主动上下文") || !strings.Contains(short, "- context_root: `/ctx`") {
 		t.Fatalf("包装字段缺失: %s", short)
 	}
@@ -51,9 +52,53 @@ func TestRenderContent_包装与截断(t *testing.T) {
 		t.Fatal("未截断不应有提示")
 	}
 	long := strings.Repeat("字", railMaxDescriptionChars+100)
-	truncated := renderContent("/ctx", "/ctx/description.md", long)
+	truncated := renderContent("/ctx", "/ctx/description.md", long, int64(len(long)))
 	if !strings.Contains(truncated, railTruncationNotice) {
 		t.Fatal("截断应有提示")
+	}
+	if !strings.Contains(truncated, "- description_size_bytes: `"+strconv.Itoa(len(long))+"`") {
+		t.Fatalf("size 应为传入文件字节数: %s", truncated[:120])
+	}
+}
+
+// TestReadDescription_按字符截断与严格UTF8 3001 字符探测与非法 UTF-8 报错。
+func TestReadDescription_按字符截断与严格UTF8(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "description.md")
+	// 1500 个汉字（4500 字节）应完整读入，不按字节误截
+	text := strings.Repeat("中", 1500)
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	content, size, err := readDescription(path)
+	if err != nil || content != text || size != int64(len(text)) {
+		t.Fatalf("中文读取: runes=%d size=%d err=%v", len([]rune(content)), size, err)
+	}
+	// 超过 3000 字符：读取 3001 字符供 renderContent 判截断并追加提示
+	over := strings.Repeat("字", railMaxDescriptionChars+10)
+	if err := os.WriteFile(path, []byte(over), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	content, size, err = readDescription(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len([]rune(content)) != railMaxDescriptionChars+1 {
+		t.Fatalf("应读 3001 字符，实际 %d", len([]rune(content)))
+	}
+	rendered := renderContent("/ctx", path, content, size)
+	if !strings.Contains(rendered, railTruncationNotice) {
+		t.Fatal("截断提示应出现")
+	}
+	if strings.Contains(rendered, strings.Repeat("字", railMaxDescriptionChars+1)) {
+		t.Fatal("正文应截到 3000 字符")
+	}
+	// 非法 UTF-8 应报错
+	if err := os.WriteFile(path, []byte{0xff, 0xfe}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := readDescription(path); err == nil {
+		t.Fatal("非法 UTF-8 应返回错误")
 	}
 }
 

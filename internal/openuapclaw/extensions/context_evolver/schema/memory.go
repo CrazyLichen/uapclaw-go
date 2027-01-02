@@ -172,7 +172,7 @@ func NewACEMemoryFromVectorNode(node *coreschema.VectorNode) *ACEMemory {
 	updatedAt := parseTimeField(metadata, "updated_at")
 	section := getStringField(metadata, "section", "")
 	content := getStringField(metadata, "content", "")
-	if getStringField(metadata, "type", "") != "ace_memory" && UseCrossAlgorithmFallback(node, "ACE") {
+	if UseCrossAlgorithmFallback(node, "ACE") {
 		section, content = ACESectionAndContentFromMetadata(metadata, node)
 	}
 	return &ACEMemory{
@@ -198,8 +198,7 @@ func NewReasoningBankMemoryFromVectorNode(node *coreschema.VectorNode) *Reasonin
 		memoryItems = parseMemoryItems(memRaw)
 	}
 	query := getStringField(metadata, "query", "")
-	metaType := getStringField(metadata, "type", "")
-	if metaType != "reasoning_bank_memory" && UseCrossAlgorithmFallback(node, "ReasoningBank") {
+	if UseCrossAlgorithmFallback(node, "ReasoningBank") {
 		items := ReasoningBankItemDictsFromMetadata(metadata, node)
 		memoryItems = make([]ReasoningBankMemoryItem, 0, len(items))
 		for _, it := range items {
@@ -245,7 +244,7 @@ func NewReMeMemoryFromVectorNode(node *coreschema.VectorNode) *ReMeMemory {
 
 	whenToUse := getStringField(metadata, "when_to_use", "")
 	content := getStringField(metadata, "content", "")
-	if getStringField(metadata, "type", "") != "reme_memory" && UseCrossAlgorithmFallback(node, "ReMe") {
+	if UseCrossAlgorithmFallback(node, "ReMe") {
 		whenToUse, content = ReMeWhenAndContentFromMetadata(metadata, node)
 	}
 	// 解析嵌套的 metadata
@@ -345,9 +344,8 @@ func (m PersonalMemory) ToVectorNode() *coreschema.VectorNode {
 	return coreschema.NewVectorNode(nodeID, embeddingContent, nil, metadata)
 }
 
-// VectorNodeToMemory 按 metadata.type 分发，将 VectorNode 转换为对应的 Memory 类型。
-// 对齐 Python vector_node_to_memory(node) 工厂函数（io_schema.py 中无此函数，
-// 但 memory.py 中有，此处提供统一分发能力）。
+// VectorNodeToMemory 按 metadata.type 分发，将 VectorNode 转换为对应的 Memory 类型；
+// exp_memory 按节点 ID 前缀区分 ACE/ReasoningBank/ReMe/Cognition 算法。
 func VectorNodeToMemory(node *coreschema.VectorNode) (MemoryInterface, error) {
 	typeStr := "task_memory"
 	if typeVal, ok := node.Metadata["type"]; ok {
@@ -363,15 +361,24 @@ func VectorNodeToMemory(node *coreschema.VectorNode) (MemoryInterface, error) {
 		return NewTaskMemoryFromVectorNode(node), nil
 	case "personal_memory":
 		return NewPersonalMemoryFromVectorNode(node), nil
-	case "reasoning_bank_memory":
-		return NewReasoningBankMemoryFromVectorNode(node), nil
-	// Go 侧补充的两种（Python 的 ReMe/ACE 走各自模块反序列化，Go 统一走此分派）
-	case "ace_memory":
-		return NewACEMemoryFromVectorNode(node), nil
-	case "reme_memory":
-		return NewReMeMemoryFromVectorNode(node), nil
 	case "exp_memory":
-		return NewCognitionMemoryFromVectorNode(node), nil
+		// Python 四类经验记忆统一写 type=exp_memory，按节点 ID 前缀区分算法
+		stored := InferStoredMemoryAlgorithm(node)
+		if stored == nil {
+			return nil, fmt.Errorf("VectorNodeToMemory: 无法从节点 ID 推断经验记忆算法: %q", node.ID)
+		}
+		switch *stored {
+		case "ACE":
+			return NewACEMemoryFromVectorNode(node), nil
+		case "ReasoningBank":
+			return NewReasoningBankMemoryFromVectorNode(node), nil
+		case "ReMe":
+			return NewReMeMemoryFromVectorNode(node), nil
+		case "Cognition":
+			return NewCognitionMemoryFromVectorNode(node), nil
+		default:
+			return nil, fmt.Errorf("VectorNodeToMemory: 未知的经验记忆算法: %q", *stored)
+		}
 	default:
 		return nil, fmt.Errorf("VectorNodeToMemory: 未知的记忆类型: %q", typeStr)
 	}
@@ -394,7 +401,7 @@ func normalizeWorkspaceID(id string) string {
 
 // ToVectorNode 实现 MemoryInterface 接口。
 // 对齐 Python ACEMemory.to_vector_node()。
-// metadata.type = "ace_memory"，向量嵌入内容 = Content。
+// metadata.type = "exp_memory"，向量嵌入内容 = Content。
 // 使用值接收者：不修改接收者，且值类型需满足 MemoryInterface 约束。
 func (m ACEMemory) ToVectorNode() *coreschema.VectorNode {
 	workspaceID := normalizeWorkspaceID(m.WorkspaceID)
@@ -406,7 +413,7 @@ func (m ACEMemory) ToVectorNode() *coreschema.VectorNode {
 
 	// 对齐 Python: 存储所有字段到 metadata
 	metadata := map[string]any{
-		"type":         "ace_memory",
+		"type":         "exp_memory",
 		"id":           m.ID,
 		"section":      m.Section,
 		"content":      m.Content,
@@ -423,7 +430,7 @@ func (m ACEMemory) ToVectorNode() *coreschema.VectorNode {
 
 // ToVectorNode 实现 MemoryInterface 接口。
 // 对齐 Python ReasoningBankMemory.to_vector_node()。
-// metadata.type = "reasoning_bank_memory"，向量嵌入内容 = Query。
+// metadata.type = "exp_memory"，向量嵌入内容 = Query。
 // 使用值接收者：不修改接收者，且值类型需满足 MemoryInterface 约束。
 func (m ReasoningBankMemory) ToVectorNode() *coreschema.VectorNode {
 	workspaceID := normalizeWorkspaceID(m.WorkspaceID)
@@ -455,7 +462,7 @@ func (m ReasoningBankMemory) ToVectorNode() *coreschema.VectorNode {
 	}
 
 	metadata := map[string]any{
-		"type":         "reasoning_bank_memory",
+		"type":         "exp_memory",
 		"query":        m.Query,
 		"memory":       memoryData,
 		"label":        m.Label,
@@ -467,7 +474,7 @@ func (m ReasoningBankMemory) ToVectorNode() *coreschema.VectorNode {
 
 // ToVectorNode 实现 MemoryInterface 接口。
 // 对齐 Python ReMeMemory.to_vector_node()。
-// metadata.type = "reme_memory"，向量嵌入内容 = WhenToUse。
+// metadata.type = "exp_memory"，向量嵌入内容 = WhenToUse。
 // 使用值接收者：不修改接收者，且值类型需满足 MemoryInterface 约束。
 func (m ReMeMemory) ToVectorNode() *coreschema.VectorNode {
 	workspaceID := normalizeWorkspaceID(m.WorkspaceID)
@@ -480,7 +487,7 @@ func (m ReMeMemory) ToVectorNode() *coreschema.VectorNode {
 
 	// 对齐 Python: 存储所有字段到 metadata
 	metadata := map[string]any{
-		"type":         "reme_memory",
+		"type":         "exp_memory",
 		"when_to_use":  m.WhenToUse,
 		"content":      m.Content,
 		"score":        m.Score,

@@ -92,7 +92,9 @@ func CleanupStaleWorktrees(ctx context.Context, config WorktreeConfig, backend W
 			continue
 		}
 
-		// Python: asyncio.gather — 并行执行安全检查
+		// Python: asyncio.gather — 并行执行安全检查。用 WaitGroup 而非 errgroup：
+		// gather 默认不会因一个失败取消兄弟任务，故两项检查各自独立完成，
+		// 错误在 wg.Wait() 后由下方调用方统一判定。
 		var changes []string
 		var changesErr error
 		var unpushedResult *bool

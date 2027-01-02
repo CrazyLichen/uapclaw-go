@@ -249,10 +249,10 @@ func (r *SymphonyRuntime) Aclose() error {
 		}
 	}
 	if err := r.GraphEngine.Close(); err != nil {
+		// Python runtime.py aclose：Graph 关闭失败仅告警不向上抛
 		logger.Warn(runtimeLogComponent).
 			Str("error_type", fmt.Sprintf("%T", err)).
 			Msg("Symphony graph runtime close failed")
-		return err
 	}
 	return nil
 }

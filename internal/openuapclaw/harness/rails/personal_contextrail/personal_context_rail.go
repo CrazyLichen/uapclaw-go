@@ -12,11 +12,14 @@
 package personal_contextrail
 
 import (
+	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 
@@ -211,7 +214,7 @@ func (r *PersonalContextRail) BeforeModelCall(_ context.Context, cbc *agentinter
 		return nil
 	}
 
-	description, _, err := readDescription(r.descriptionPath)
+	description, sizeBytes, err := readDescription(r.descriptionPath)
 	if err != nil {
 		warnRail("read description", err)
 		return nil
@@ -220,7 +223,7 @@ func (r *PersonalContextRail) BeforeModelCall(_ context.Context, cbc *agentinter
 		return nil
 	}
 
-	content := renderContent(r.contextRoot, r.descriptionPath, description)
+	content := renderContent(r.contextRoot, r.descriptionPath, description, sizeBytes)
 	if _, err := writer.AddSection(railSection, content, prompts.AttachmentRuntime, railSource,
 		prompts.WithAttachmentPriority(railPriority), prompts.WithAttachmentContentKind("text/markdown")); err != nil {
 		warnRail("add attachment section", err)
@@ -364,7 +367,7 @@ func containsString(values []string, target string) bool {
 	return false
 }
 
-// readDescription 读取常规 UTF-8 描述文件（多读一字节用于截断探测）。
+// readDescription 读取常规 UTF-8 描述文件（按字符读最多 3001 个，保留截断探测）。
 // Python: :121-133 _read_description
 func readDescription(path string) (string, int64, error) {
 	stat, err := os.Stat(path)
@@ -378,26 +381,38 @@ func readDescription(path string) (string, int64, error) {
 	if !stat.Mode().IsRegular() {
 		return "", 0, fmt.Errorf("description path is not a regular file")
 	}
-	raw, err := os.ReadFile(path)
+	file, err := os.Open(path)
 	if err != nil {
 		return "", 0, err
 	}
-	limit := railMaxDescriptionChars
-	content := ""
-	if len(raw) < limit {
-		content = string(raw)
-	} else {
-		content = string(raw[:limit])
+	defer file.Close()
+	reader := bufio.NewReader(file)
+	var content strings.Builder
+	readCount := 0
+	for readCount <= railMaxDescriptionChars {
+		r, size, readErr := reader.ReadRune()
+		if readErr == io.EOF {
+			break
+		}
+		if readErr != nil {
+			return "", 0, readErr
+		}
+		if r == utf8.RuneError && size == 1 {
+			return "", 0, fmt.Errorf("description path is not valid UTF-8")
+		}
+		content.WriteRune(r)
+		readCount++
 	}
-	if strings.TrimSpace(content) == "" {
+	text := content.String()
+	if strings.TrimSpace(text) == "" {
 		return "", 0, nil
 	}
-	return content, stat.Size(), nil
+	return text, stat.Size(), nil
 }
 
 // renderContent 渲染固定的非用户请求附件包装。
-// Python: :136-156 _render_content
-func renderContent(contextRoot string, descriptionPath string, description string) string {
+// Python: :134-156 _render_content
+func renderContent(contextRoot string, descriptionPath string, description string, descriptionSizeBytes int64) string {
 	truncated := len([]rune(description)) > railMaxDescriptionChars
 	body := description
 	if truncated {
@@ -410,7 +425,7 @@ func renderContent(contextRoot string, descriptionPath string, description strin
 		"这是当前模型调用的临时运行时附件，不是新的用户请求；仅在与当前任务相关时使用。\n\n" +
 		fmt.Sprintf("- context_root: `%s`\n", contextRoot) +
 		fmt.Sprintf("- description_path: `%s`\n", descriptionPath) +
-		fmt.Sprintf("- description_size_bytes: `%d`\n", len([]byte(description))) +
+		fmt.Sprintf("- description_size_bytes: `%d`\n", descriptionSizeBytes) +
 		"- filesystem access: 从顶层 description.md 开始，按其中相对链接继续读取。\n\n" +
 		"## 当前上下文说明\n\n" +
 		body

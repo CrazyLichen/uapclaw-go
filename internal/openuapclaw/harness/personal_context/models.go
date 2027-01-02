@@ -432,7 +432,11 @@ func (s *PersonalContextStatus) ValidateLastError() error {
 // CopyRawChangeInput 深拷贝输入映射。
 // Python: models.py:253 copy_input（model_validator mode=before）
 func CopyRawChangeInput(value map[string]any) map[string]any {
-	copied := deepCopyJSON(value)
+	// 类型保持深拷贝：保留 raw_snapshot 的 []byte 形态（JSON 往返会转成 base64 字符串）
+	copied, _ := deepCopyAny(value).(map[string]any)
+	if copied == nil {
+		copied = map[string]any{}
+	}
 	if copied["metadata"] != nil {
 		if mapped, err := copyMapping(copied["metadata"], "metadata"); err == nil {
 			copied["metadata"] = mapped
@@ -498,7 +502,12 @@ func (r *RawChangeItem) ValidateOperationPairing() error {
 // CopyFetchBatchInput 深拷贝输入并补齐缺省结果字段。
 // Python: models.py:315 copy_input（model_validator mode=before）
 func CopyFetchBatchInput(value map[string]any) (map[string]any, error) {
-	copied := deepCopyJSON(value)
+	// 类型保持深拷贝：不依赖 JSON 往返，保留 raw_snapshot 的 []byte 形态
+	// （JSON 会把 []byte 编码成 base64 字符串导致下游 raw-snapshot 错形）
+	copied, _ := deepCopyAny(value).(map[string]any)
+	if copied == nil {
+		copied = map[string]any{}
+	}
 	outcomeFields := []string{"attempted_count", "success_offsets", "skipped_offsets", "failures"}
 	hasOutcome := false
 	for _, key := range outcomeFields {

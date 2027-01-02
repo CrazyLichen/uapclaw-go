@@ -259,7 +259,7 @@ func TestInstallRecoverSymphonySkillAndFilesVersionsHandlers(t *testing.T) {
 	if err != nil || result["success"] != true {
 		t.Fatalf("install=%v err=%v", result, err)
 	}
-	if rec, err := sm.RecoverSymphonySkillInstall(moved, "pkg-1", "integrity-1"); err != nil || rec == nil || rec["recovered"] != true {
+	if rec := sm.RecoverSymphonySkillInstall(moved, "pkg-1", "integrity-1"); rec == nil || rec["recovered"] != true {
 		t.Fatalf("recover=%v err=%v", rec, err)
 	}
 	files, err := sm.HandleSkillsFilesList(context.Background(), map[string]any{"name": "symphony-pack"})

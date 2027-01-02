@@ -25,7 +25,7 @@ func TestACERecallMemoryOp_正常检索(t *testing.T) {
 		"test content",
 		[]float64{0.1, 0.2, 0.3},
 		map[string]any{
-			"type":         "ace_memory",
+			"type":         "exp_memory",
 			"workspace_id": "user1",
 			"id":           "sec-00001",
 			"section":      "sec",
@@ -69,7 +69,7 @@ func TestACERecallMemoryOp_默认用户ID(t *testing.T) {
 		"default content",
 		[]float64{0.1, 0.2, 0.3},
 		map[string]any{
-			"type": "ace_memory", "workspace_id": "default",
+			"type": "exp_memory", "workspace_id": "default",
 			"id": "sec-00001", "section": "sec", "content": "default content",
 			"helpful": 0, "harmful": 0, "neutral": 0,
 			"created_at": "2025-01-01T00:00:00Z", "updated_at": "2025-01-01T00:00:00Z",
@@ -139,7 +139,7 @@ func TestACERecallMemoryOp_无效节点跳过(t *testing.T) {
 		"valid content",
 		[]float64{0.1, 0.2, 0.3},
 		map[string]any{
-			"type":         "ace_memory",
+			"type":         "exp_memory",
 			"workspace_id": "user1",
 			"id":           "valid-00001",
 			"section":      "valid",
@@ -151,7 +151,7 @@ func TestACERecallMemoryOp_无效节点跳过(t *testing.T) {
 			"updated_at":   "2025-01-01T00:00:00Z",
 		},
 	))
-	// 加载一个无效节点（type 不是 ace_memory，不会匹配 filter）
+	// 加载一个无效节点（type 不是 exp_memory，不会匹配 filter）
 	// 但直接加载一个 type 不匹配的节点在 MemoryVectorStore 中无法被 Search 返回
 	// 所以这里只测试 Search 成功场景
 	sc.RegisterService("vector_store", vs)

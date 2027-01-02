@@ -152,7 +152,7 @@ func TestLoadPlaybookOp_正常加载(t *testing.T) {
 		"use while True for pagination",
 		[]float64{0.1, 0.2, 0.3},
 		map[string]any{
-			"type":         "ace_memory",
+			"type":         "exp_memory",
 			"workspace_id": "user1",
 			"id":           "strategies-00001",
 			"section":      "strategies",
@@ -224,7 +224,7 @@ func TestLoadPlaybookOp_默认用户ID(t *testing.T) {
 		"default content",
 		[]float64{0.1, 0.2},
 		map[string]any{
-			"type": "ace_memory", "workspace_id": "default",
+			"type": "exp_memory", "workspace_id": "default",
 			"id": "general-00001", "section": "general", "content": "default content",
 			"helpful": 0, "harmful": 0, "neutral": 0,
 			"created_at": "2025-01-01T00:00:00Z", "updated_at": "2025-01-01T00:00:00Z",

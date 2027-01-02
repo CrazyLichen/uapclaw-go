@@ -452,7 +452,7 @@ func TestTaskMemoryService_ClearPlaybook_非ACE(t *testing.T) {
 	require.NoError(t, err)
 	vs.Upsert(context.Background(), schema.NewVectorNode(
 		"reme_user1_1", "content", []float64{0.1},
-		map[string]any{"workspace_id": "user1", "type": "reme_memory"},
+		map[string]any{"workspace_id": "user1", "type": "exp_memory"},
 	))
 
 	result, err := svc.ClearPlaybook(context.Background(), "user1")
@@ -468,7 +468,7 @@ func TestTaskMemoryService_GetPlaybook_ACE(t *testing.T) {
 	vs := vector_store.NewMemoryVectorStore()
 	vs.LoadNode("ace_user1_test1", schema.NewVectorNode(
 		"ace_user1_test1", "content", []float64{0.1},
-		map[string]any{"workspace_id": "user1", "type": "ace_memory"},
+		map[string]any{"workspace_id": "user1", "type": "exp_memory"},
 	))
 
 	svc := &TaskMemoryService{
@@ -484,7 +484,7 @@ func TestTaskMemoryService_GetPlaybook_ACE(t *testing.T) {
 	require.Len(t, result.Memories, 1)
 	assert.Equal(t, "ace_user1_test1", result.Memories[0]["id"])
 	assert.Equal(t, "content", result.Memories[0]["content"])
-	assert.Equal(t, "ace_memory", result.Memories[0]["type"])
+	assert.Equal(t, "exp_memory", result.Memories[0]["type"])
 	assert.Equal(t, "user1", result.Memories[0]["workspace_id"])
 }
 
@@ -508,7 +508,7 @@ func TestTaskMemoryService_ClearPlaybook_ACE(t *testing.T) {
 	vs := vector_store.NewMemoryVectorStore()
 	vs.LoadNode("ace_user1_test1", schema.NewVectorNode(
 		"ace_user1_test1", "content", []float64{0.1},
-		map[string]any{"workspace_id": "user1", "type": "ace_memory"},
+		map[string]any{"workspace_id": "user1", "type": "exp_memory"},
 	))
 
 	svc := &TaskMemoryService{
@@ -869,7 +869,7 @@ func TestAddMemory_ACE节点与Python对齐(t *testing.T) {
 	require.True(t, ok, "未写入预期 node id，实际: %v", vs.nodes)
 	node, ok := raw.(*schema.VectorNode)
 	require.True(t, ok)
-	assert.Equal(t, "ace_memory", node.Metadata["type"])
+	assert.Equal(t, "exp_memory", node.Metadata["type"])
 	_, hasCreated := node.Metadata["created_at"]
 	assert.True(t, hasCreated, "metadata 缺少 created_at")
 	_, hasUpdated := node.Metadata["updated_at"]
@@ -893,7 +893,7 @@ func TestAddMemory_ReMe节点与Python对齐(t *testing.T) {
 	require.True(t, ok, "未写入预期 node id，实际: %v", vs.nodes)
 	node, ok := raw.(*schema.VectorNode)
 	require.True(t, ok)
-	assert.Equal(t, "reme_memory", node.Metadata["type"])
+	assert.Equal(t, "exp_memory", node.Metadata["type"])
 	assert.Equal(t, whenToUse, node.Content, "嵌入文本应为 when_to_use")
 	assert.Equal(t, "use table tests", node.Metadata["content"])
 	_, hasNested := node.Metadata["metadata"]

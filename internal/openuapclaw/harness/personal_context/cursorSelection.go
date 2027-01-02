@@ -676,6 +676,10 @@ func SelectLatestCandidates(candidates []map[string]any, cursor map[string]any, 
 // JSON 往返会把纳秒级时间戳打成 float64 损毁 mtime 比对）。
 func deepCopyAny(value any) any {
 	switch typed := value.(type) {
+	case []byte:
+		copied := make([]byte, len(typed))
+		copy(copied, typed)
+		return copied
 	case map[string]any:
 		copied := make(map[string]any, len(typed))
 		for key, item := range typed {

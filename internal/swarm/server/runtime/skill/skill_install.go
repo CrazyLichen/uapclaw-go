@@ -621,24 +621,24 @@ func (sm *SkillManager) InstallSymphonySkillArtifact(artifactDir string, expecte
 }
 
 // RecoverSymphonySkillInstall 识别已完整复制但回执未写入的 Symphony SkillPack
-func (sm *SkillManager) RecoverSymphonySkillInstall(artifactDir string, packageID string, integrity string) (map[string]any, error) {
+func (sm *SkillManager) RecoverSymphonySkillInstall(artifactDir string, packageID string, integrity string) map[string]any {
 	source, err := filepath.Abs(artifactDir)
 	if err != nil {
-		return nil, nil
+		return nil
 	}
 	if resolved, errEval := filepath.EvalSymlinks(source); errEval == nil {
 		source = resolved
 	}
 	if strings.TrimSpace(packageID) == "" || strings.TrimSpace(integrity) == "" || !dirExists(source) {
-		return nil, nil
+		return nil
 	}
 	meta, err := sm.assertSkillPackageSafe(source, false, true)
 	if err != nil {
-		return nil, nil
+		return nil
 	}
 	definition, err := skillpack.LoadSkillpack(source, "")
 	if err != nil {
-		return nil, nil
+		return nil
 	}
 	status := skillpack.ComputeSkillpackStatus(definition, sm.skillsDir, func(name string) bool {
 		return GetSkillEnabled(sm.state, name)
@@ -646,20 +646,20 @@ func (sm *SkillManager) RecoverSymphonySkillInstall(artifactDir string, packageI
 	for _, blocked := range status.BlockedMembers {
 		reason := toString(blocked["reason"])
 		if reason == "missing" || reason == "invalid" {
-			return nil, nil
+			return nil
 		}
 	}
 	rawName := strings.TrimSpace(toString(meta["name"]))
 	skillName, err := safePathName(rawName, "skill")
 	if err != nil {
-		return nil, nil
+		return nil
 	}
 	dest, err := safeChildPath(sm.skillsDir, skillName, "skill")
 	if err != nil || !dirExists(dest) {
-		return nil, nil
+		return nil
 	}
 	if ComputeContentChecksum(source) != ComputeContentChecksum(dest) {
-		return nil, nil
+		return nil
 	}
 	expectedOrigin := "symphony:" + packageID
 	var record map[string]any
@@ -677,7 +677,7 @@ func (sm *SkillManager) RecoverSymphonySkillInstall(artifactDir string, packageI
 		origin := toString(record["origin"])
 		if origin != expectedOrigin {
 			if origin != "" && origin != "local" && origin != "project" {
-				return nil, nil
+				return nil
 			}
 			sourceVal := toString(record["source"])
 			if sourceVal == "" {
@@ -706,7 +706,7 @@ func (sm *SkillManager) RecoverSymphonySkillInstall(artifactDir string, packageI
 			"workspace_path": dest,
 		},
 		"recovered": true,
-	}, nil
+	}
 }
 
 // resolveDisplaySourceForImport 推导导入技能的展示来源。

@@ -20,7 +20,8 @@ import (
 // 避免 runtime/symphony → server/runtime/skill 包环，D-16.11-6）。
 type SkillInstallManager interface {
 	// RecoverSymphonySkillInstall 识别已完整复制但回执未写入的安装
-	RecoverSymphonySkillInstall(artifactDir string, packageID string, integrity string) (map[string]any, error)
+	// （对齐 Python getattr 可选方法语义：内部吞错，仅返回恢复结果或 nil）
+	RecoverSymphonySkillInstall(artifactDir string, packageID string, integrity string) map[string]any
 	// InstallSymphonySkillArtifact 安装经评审的 Symphony SkillPack 产物
 	InstallSymphonySkillArtifact(artifactDir string, expectedRoot string, packageID string, integrity string) (map[string]any, error)
 }
@@ -167,23 +168,6 @@ func (s InstalledSkill) ToMap() map[string]any {
 	}
 }
 
-// toResult 将持久化回执转为候选安装结果
-func (r InstallReceipt) toResult() InstallCandidateResult {
-	newly := r.NewlyInstalled
-	replayed := r.Replayed
-	return InstallCandidateResult{
-		Installed:      r.Installed,
-		NewlyInstalled: &newly,
-		Replayed:       &replayed,
-		RecipeID:       r.RecipeID,
-		RecipeVersion:  r.RecipeVersion,
-		PackageID:      r.PackageID,
-		Integrity:      r.Integrity,
-		RequestID:      r.RequestID,
-		Skill:          r.Skill,
-	}
-}
-
 // ──────────────────────────── 导出函数 ────────────────────────────
 
 // InstallCandidate 评审并安装一个 Symphony 经验候选为 SkillPack（对齐 service.py:1027 install_candidate）。
@@ -301,14 +285,7 @@ func (s *SwarmSymphonyService) InstallCandidate(
 	// 先尝试恢复上次安装产物，恢复失败再走正常安装流程。
 	var installed map[string]any
 	if skillManager != nil {
-		recovered, recoverErr := skillManager.RecoverSymphonySkillInstall(artifactAbs, actualPackageID, actualIntegrity)
-		if recoverErr != nil {
-			mapped := mapInstallError(recoverErr)
-			if mapped != nil {
-				return *mapped
-			}
-		}
-		if recovered != nil {
+		if recovered := skillManager.RecoverSymphonySkillInstall(artifactAbs, actualPackageID, actualIntegrity); recovered != nil {
 			installed = recovered
 		}
 	}
@@ -535,5 +512,22 @@ func installedSkillFromMap(installed map[string]any) *InstalledSkill {
 		SkillType:     skillType,
 		Source:        source,
 		WorkspacePath: workspacePath,
+	}
+}
+
+// toResult 将持久化回执转为候选安装结果
+func (r InstallReceipt) toResult() InstallCandidateResult {
+	newly := r.NewlyInstalled
+	replayed := r.Replayed
+	return InstallCandidateResult{
+		Installed:      r.Installed,
+		NewlyInstalled: &newly,
+		Replayed:       &replayed,
+		RecipeID:       r.RecipeID,
+		RecipeVersion:  r.RecipeVersion,
+		PackageID:      r.PackageID,
+		Integrity:      r.Integrity,
+		RequestID:      r.RequestID,
+		Skill:          r.Skill,
 	}
 }

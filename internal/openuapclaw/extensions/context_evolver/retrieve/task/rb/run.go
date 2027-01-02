@@ -72,9 +72,9 @@ func (o *RBRecallMemoryOp) Execute(ctx context.Context, rc *cecontext.RuntimeCon
 		Str("query", query).
 		Msg("Successfully generated query embedding")
 
-	// 构建元数据过滤条件，对齐 Python: metadata_filter={"workspace_id": user_id, "type": "reasoning_bank_memory"}
+	// 构建元数据过滤条件，对齐 Python: metadata_filter={"workspace_id": user_id, "type": "exp_memory"}
 	metadataFilter := map[string]any{
-		"type":         "reasoning_bank_memory",
+		"type":         "exp_memory",
 		"workspace_id": userID,
 	}
 

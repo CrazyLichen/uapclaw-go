@@ -705,13 +705,22 @@ func localFilesMaterializeBatch(chunk []map[string]any, root string,
 }
 
 // localFilesItemToMap RawChangeItem 回填为构造 map（批次再校验入口）。
+// 可空指针字段展开为值（对齐 Python model_dump：str | None，而非指针）。
 func localFilesItemToMap(item *RawChangeItem) map[string]any {
+	var title any
+	if item.Title != nil {
+		title = *item.Title
+	}
+	var content any
+	if item.Content != nil {
+		content = *item.Content
+	}
 	return map[string]any{
 		"logical_id":   item.LogicalID,
 		"revision_id":  item.RevisionID,
 		"operation":    item.Operation,
-		"title":        item.Title,
-		"content":      item.Content,
+		"title":        title,
+		"content":      content,
 		"original_ref": item.OriginalRef,
 		"metadata":     item.Metadata,
 		"raw_snapshot": item.RawSnapshot,

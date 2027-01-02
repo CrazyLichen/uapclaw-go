@@ -119,11 +119,11 @@ func (o *RecallMemoryOp) Execute(ctx context.Context, rc *cecontext.RuntimeConte
 		return fmt.Errorf("embedding query failed: %w", err)
 	}
 
-	// 构建元数据过滤条件，对齐 Python: metadata_filter={"workspace_id": user_id, "type": "reme_memory"}
+	// 构建元数据过滤条件，对齐 Python: metadata_filter={"workspace_id": user_id, "type": "exp_memory"}
 	// S-51: userID 兜底后非空，workspace_id 无条件注入（对齐 Python L61）
 	metadataFilter := map[string]any{
 		"workspace_id": userID,
-		"type":         "reme_memory",
+		"type":         "exp_memory",
 	}
 
 	// 向量相似度搜索

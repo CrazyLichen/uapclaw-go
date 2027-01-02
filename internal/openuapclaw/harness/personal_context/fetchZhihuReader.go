@@ -175,6 +175,10 @@ func (s *ZhihuReaderFetchService) Fetch(ctx context.Context, runID string, curso
 			itemRef := zhihuCandidateItemRef(candidate, offset)
 			article, articleID, validErr := zhihuValidatedArticleCandidate(candidate)
 			if validErr != nil {
+				if zhihuIsIsolatableArticleError(validErr) {
+					failures = append(failures, zhihuArticleFailure(offset, itemRef))
+					continue
+				}
 				return validErr
 			}
 			articleBody, rawSnapshot, updatedValue, contentTruncated, bodyErr := zhihuFetchArticleBody(ctx, article)

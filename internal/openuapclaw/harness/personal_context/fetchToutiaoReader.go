@@ -190,6 +190,10 @@ func (s *ToutiaoReaderFetchService) Fetch(ctx context.Context, runID string, cur
 			itemRef := toutiaoCandidateItemRef(candidate, offset)
 			article, articleID, validErr := toutiaoValidatedArticleCandidate(candidate)
 			if validErr != nil {
+				if toutiaoIsIsolatableArticleError(validErr) {
+					failures = append(failures, toutiaoArticleFailure(offset, itemRef))
+					continue
+				}
 				return validErr
 			}
 			articleBody, rawSnapshot, updatedValue, contentTruncated, contentFallback, bodyErr :=

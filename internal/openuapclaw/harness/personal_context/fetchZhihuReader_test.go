@@ -170,6 +170,61 @@ func TestZhihuServicePrepareFetch_全链(t *testing.T) {
 	}
 }
 
+// TestZhihuServiceFetch_坏候选隔离同批 坏候选记失败、好候选照常产出。
+func TestZhihuServiceFetch_坏候选隔离同批(t *testing.T) {
+	svc := &ZhihuReaderFetchService{
+		home: t.TempDir(),
+		config: &PersonalContextFetchServiceConfig{
+			ServiceID: "svc-zh",
+			TimeRange: map[string]any{"mode": "all"},
+			Source:    map[string]any{"column_url": "https://www.zhihu.com/column/c_1"},
+		},
+	}
+	candidates := []map[string]any{
+		{
+			"stable_id": "bad-1", "candidate_time": feishuEpoch,
+			"resource_lane": "article", "locator": "https://zhuanlan.zhihu.com/p/bad-1",
+			"article": map[string]any{"id": "bad-1"},
+		},
+		{
+			"stable_id": "art-1", "revision_id": "rev-1", "candidate_time": feishuEpoch,
+			"resource_lane": "article", "locator": "https://zhuanlan.zhihu.com/p/art-1",
+			"article": map[string]any{
+				"id": "art-1", "title": "文章一", "content": "<p>正文内容</p>",
+				"url": "https://zhuanlan.zhihu.com/p/art-1", "updated": float64(1700000000),
+			},
+		},
+	}
+	var batches []*FetchBatch
+	err := svc.Fetch(context.Background(), "run-1", nil, candidates, func(b *FetchBatch) error {
+		batches = append(batches, b)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(batches) != 1 {
+		t.Fatalf("批次数: %d", len(batches))
+	}
+	batch := batches[0]
+	if batch.AttemptedCount != 2 || len(batch.Items) != 1 || len(batch.Failures) != 1 {
+		t.Fatalf("batch: attempted=%d items=%d failures=%d", batch.AttemptedCount, len(batch.Items), len(batch.Failures))
+	}
+	if batch.Items[0].LogicalID != "zhihu_reader:article:art-1" {
+		t.Fatalf("好候选未产出: %+v", batch.Items[0])
+	}
+	if _, ok := batch.Items[0].RawSnapshot.([]byte); !ok {
+		t.Fatalf("raw_snapshot 应保持 []byte，实际 %T", batch.Items[0].RawSnapshot)
+	}
+	if len(batch.SuccessOffsets) != 1 || batch.SuccessOffsets[0] != 1 {
+		t.Fatalf("success_offsets: %v", batch.SuccessOffsets)
+	}
+	failure := batch.Failures[0]
+	if failure["offset"] != 0 || failure["item_ref"] != "bad-1" {
+		t.Fatalf("failure: %+v", failure)
+	}
+}
+
 // TestZhihuServicePrepare_游标校验 非法游标字段拒绝。
 func TestZhihuServicePrepare_游标校验(t *testing.T) {
 	svc := &ZhihuReaderFetchService{

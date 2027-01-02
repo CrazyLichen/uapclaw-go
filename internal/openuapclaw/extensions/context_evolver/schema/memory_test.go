@@ -89,8 +89,8 @@ func TestACEMemory_ToVectorNode(t *testing.T) {
 		UpdatedAt:  time.Date(2024, 6, 1, 0, 0, 0, 0, time.UTC),
 	}
 	node := mem.ToVectorNode()
-	if node.Metadata["type"] != "ace_memory" {
-		t.Errorf("type = %v, want ace_memory", node.Metadata["type"])
+	if node.Metadata["type"] != "exp_memory" {
+		t.Errorf("type = %v, want exp_memory", node.Metadata["type"])
 	}
 	if node.Content != "Use lru_cache for memoization" {
 		t.Errorf("embedding content = %q, want 原始 content", node.Content)
@@ -181,8 +181,8 @@ func TestReasoningBankMemory_ToVectorNode(t *testing.T) {
 		Label: &label,
 	}
 	node := mem.ToVectorNode()
-	if node.Metadata["type"] != "reasoning_bank_memory" {
-		t.Errorf("type = %v, want reasoning_bank_memory", node.Metadata["type"])
+	if node.Metadata["type"] != "exp_memory" {
+		t.Errorf("type = %v, want exp_memory", node.Metadata["type"])
 	}
 	if node.Content != "How to implement caching?" {
 		t.Errorf("embedding content = %q, want query", node.Content)
@@ -199,8 +199,8 @@ func TestReasoningBankMemory_ToVectorNode_空Memory列表(t *testing.T) {
 		Memory:     []ReasoningBankMemoryItem{},
 	}
 	node := mem.ToVectorNode()
-	if node.Metadata["type"] != "reasoning_bank_memory" {
-		t.Errorf("type = %v, want reasoning_bank_memory", node.Metadata["type"])
+	if node.Metadata["type"] != "exp_memory" {
+		t.Errorf("type = %v, want exp_memory", node.Metadata["type"])
 	}
 }
 
@@ -329,8 +329,8 @@ func TestReMeMemory_ToVectorNode(t *testing.T) {
 		},
 	}
 	node := mem.ToVectorNode()
-	if node.Metadata["type"] != "reme_memory" {
-		t.Errorf("type = %v, want reme_memory", node.Metadata["type"])
+	if node.Metadata["type"] != "exp_memory" {
+		t.Errorf("type = %v, want exp_memory", node.Metadata["type"])
 	}
 	if node.Content != "When implementing caching in Python" {
 		t.Errorf("embedding content = %q, want when_to_use", node.Content)
@@ -448,7 +448,7 @@ func TestReMeMemoryMetadata_JSON往返(t *testing.T) {
 
 func TestVectorNodeToMemory_ACE(t *testing.T) {
 	node := coreschema.NewVectorNode("ace_ws1_001", "content", nil, map[string]any{
-		"type":         "ace_memory",
+		"type":         "exp_memory",
 		"id":           "mem_001",
 		"section":      "python",
 		"content":      "Use lru_cache",
@@ -473,8 +473,8 @@ func TestVectorNodeToMemory_ACE(t *testing.T) {
 }
 
 func TestVectorNodeToMemory_ReasoningBank(t *testing.T) {
-	node := coreschema.NewVectorNode("rb_ws2_001", "query text", nil, map[string]any{
-		"type":         "reasoning_bank_memory",
+	node := coreschema.NewVectorNode("reasoning_bank_ws2_001", "query text", nil, map[string]any{
+		"type":         "exp_memory",
 		"query":        "test query",
 		"memory":       []any{map[string]any{"title": "T", "description": "D", "content": "C"}},
 		"workspace_id": "ws2",
@@ -494,7 +494,7 @@ func TestVectorNodeToMemory_ReasoningBank(t *testing.T) {
 
 func TestVectorNodeToMemory_ReMe(t *testing.T) {
 	node := coreschema.NewVectorNode("reme_ws3_001", "when to use", nil, map[string]any{
-		"type":         "reme_memory",
+		"type":         "exp_memory",
 		"when_to_use":  "test when",
 		"content":      "test content",
 		"workspace_id": "ws3",
@@ -606,7 +606,7 @@ func TestBaseMemory_零值WorkspaceID归一为default(t *testing.T) {
 			t.Errorf("%T nodeID = %q, want 包含 default", m, node.ID)
 		}
 	}
-	node := coreschema.NewVectorNode("n", "c", nil, map[string]any{"type": "reme_memory", "when_to_use": "w"})
+	node := coreschema.NewVectorNode("n", "c", nil, map[string]any{"type": "exp_memory", "when_to_use": "w"})
 	restored := NewReMeMemoryFromVectorNode(node)
 	if restored.GetWorkspaceID() != "default" {
 		t.Fatalf("ReMe from vector workspace = %q, want default", restored.GetWorkspaceID())

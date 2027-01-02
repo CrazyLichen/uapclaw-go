@@ -1,6 +1,11 @@
 package personal_context
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -93,6 +98,37 @@ func TestFetchBatch_物化路径配对(t *testing.T) {
 		"batch_id": "b", "materialized_source_path": "/tmp/other/x", "materialized_revision": "rev1",
 	})
 	require.EqualError(t, err, "materialized_source_path must be an absolute candidate path")
+}
+
+// TestFetchBatch_rawSnapshot字节保持与Agent输入落盘 经 NewFetchBatch 后 []byte 不被 JSON 往返改写。
+func TestFetchBatch_rawSnapshot字节保持与Agent输入落盘(t *testing.T) {
+	raw := []byte{0x00, 0x01, 0xff, 'a', 'b'}
+	batch, err := NewFetchBatch(map[string]any{
+		"batch_id": "batch-0",
+		"items": []any{
+			map[string]any{
+				"logical_id": "local_files:test", "revision_id": "rev-1", "operation": "upsert",
+				"content": "hello", "original_ref": "/tmp/a.txt",
+				"raw_snapshot": raw,
+			},
+		},
+	})
+	require.NoError(t, err)
+	require.Len(t, batch.Items, 1)
+	got, ok := batch.Items[0].RawSnapshot.([]byte)
+	require.True(t, ok, "raw_snapshot 应为 []byte，实际 %T", batch.Items[0].RawSnapshot)
+	require.Equal(t, raw, got)
+
+	sum := sha256.Sum256(raw)
+	require.Equal(t, hex.EncodeToString(sum[:]), latestHash(&batch.Items[0]))
+
+	sandbox := t.TempDir()
+	_, err = prepareAgentInputs(batch, sandbox, nil, false)
+	require.NoError(t, err)
+	entryName := fmt.Sprintf("0000-%s", Digest(batch.Items[0].LogicalID)[:12])
+	data, err := os.ReadFile(filepath.Join(sandbox, "inputs", "records", entryName, "raw-snapshot.bin"))
+	require.NoError(t, err)
+	require.Equal(t, raw, data)
 }
 
 func TestPersonalContextStatus_构造与进度校验(t *testing.T) {

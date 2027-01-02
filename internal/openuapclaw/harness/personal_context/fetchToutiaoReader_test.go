@@ -211,6 +211,78 @@ func TestToutiaoServicePrepareFetch_全链(t *testing.T) {
 	}
 }
 
+// TestToutiaoServiceFetch_坏候选隔离同批 坏候选记失败、好候选照常产出。
+func TestToutiaoServiceFetch_坏候选隔离同批(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/c/user/token/tok/", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("bootstrap"))
+	})
+	mux.HandleFunc("/article/it-3/", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"article": map[string]any{
+			"id": "it-3", "content": "<p>页面正文</p>", "updated": float64(1700000001),
+		}}})
+	})
+	upstream := httptest.NewServer(mux)
+	defer upstream.Close()
+	originalAPIBase := toutiaoAPIBase
+	originalWebBase := toutiaoWebBase
+	toutiaoAPIBase = upstream.URL
+	toutiaoWebBase = upstream.URL
+	defer func() {
+		toutiaoAPIBase = originalAPIBase
+		toutiaoWebBase = originalWebBase
+	}()
+
+	svc, err := NewToutiaoReaderFetchService(&PersonalContextFetchServiceConfig{
+		ServiceID: "svc-tt3",
+		TimeRange: map[string]any{"mode": "all"},
+		Source:    map[string]any{"profile_url": upstream.URL + "/c/user/token/tok/"},
+	}, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidates := []map[string]any{
+		{
+			"stable_id": "bad-1", "candidate_time": feishuEpoch,
+			"resource_lane": "article", "locator": upstream.URL + "/article/bad-1/",
+			"article": map[string]any{"item_id": "bad-1"},
+		},
+		{
+			"stable_id": "it-3", "revision_id": "rev-3", "candidate_time": feishuEpoch,
+			"resource_lane": "article", "locator": upstream.URL + "/article/it-3/",
+			"article": map[string]any{"item_id": "it-3", "title": "好文章"},
+		},
+	}
+	var batches []*FetchBatch
+	err = svc.Fetch(context.Background(), "run-1", nil, candidates, func(b *FetchBatch) error {
+		batches = append(batches, b)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(batches) != 1 {
+		t.Fatalf("批次数: %d", len(batches))
+	}
+	batch := batches[0]
+	if batch.AttemptedCount != 2 || len(batch.Items) != 1 || len(batch.Failures) != 1 {
+		t.Fatalf("batch: attempted=%d items=%d failures=%d", batch.AttemptedCount, len(batch.Items), len(batch.Failures))
+	}
+	if batch.Items[0].LogicalID != "toutiao_reader:article:it-3" {
+		t.Fatalf("好候选未产出: %+v", batch.Items[0])
+	}
+	if _, ok := batch.Items[0].RawSnapshot.([]byte); !ok {
+		t.Fatalf("raw_snapshot 应保持 []byte，实际 %T", batch.Items[0].RawSnapshot)
+	}
+	if len(batch.SuccessOffsets) != 1 || batch.SuccessOffsets[0] != 1 {
+		t.Fatalf("success_offsets: %v", batch.SuccessOffsets)
+	}
+	failure := batch.Failures[0]
+	if failure["offset"] != 0 || failure["item_ref"] != "bad-1" {
+		t.Fatalf("failure: %+v", failure)
+	}
+}
+
 // TestToutiaoServiceFetch_摘要回退 正文页失败 → abstract 回退 + content_fallback。
 func TestToutiaoServiceFetch_摘要回退(t *testing.T) {
 	mux := http.NewServeMux()

@@ -54,7 +54,7 @@ func (o *ACERecallMemoryOp) Execute(ctx context.Context, rc *cecontext.RuntimeCo
 	}
 
 	// 对齐 Python: 用 dummy embedding [0.0]*2560 + top_k=50 搜索
-	// Python: metadata_filter = {"workspace_id": user_id, "type": "ace_memory"}
+	// Python: metadata_filter = {"workspace_id": user_id, "type": "exp_memory"}
 	logger.Debug(logComponent).
 		Str("user_id", userID).
 		Msg("Loading all ACE memories from vector store...")
@@ -63,7 +63,7 @@ func (o *ACERecallMemoryOp) Execute(ctx context.Context, rc *cecontext.RuntimeCo
 	dummyEmbedding := make([]float64, 2560)
 	metadataFilter := map[string]any{
 		"workspace_id": userID,
-		"type":         "ace_memory",
+		"type":         "exp_memory",
 	}
 
 	nodes, err := vectorStore.Search(ctx, dummyEmbedding, 50, metadataFilter)
@@ -78,7 +78,7 @@ func (o *ACERecallMemoryOp) Execute(ctx context.Context, rc *cecontext.RuntimeCo
 	}
 
 	// 对齐 Python: 遍历 VectorNode → NewACEMemoryFromVectorNode → 转为 ACERetrievedMemory → MemoryItem
-	// Python: ace_memory = ACEMemory.from_vector_node(node)
+	// Python: ACE 记忆 = ACEMemory.from_vector_node(node)
 	//         retrieved_memory = ACERetrievedMemory(id=..., section=..., content=..., helpful=..., harmful=..., neutral=...)
 	items := make([]ceschema.MemoryItem, 0, len(nodes))
 	for _, node := range nodes {

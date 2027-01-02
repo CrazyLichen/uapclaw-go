@@ -286,7 +286,7 @@ func TestNewCognitionMemoryFromVectorNode_原生解析(t *testing.T) {
 func TestNewCognitionMemoryFromVectorNode_跨算法回退(t *testing.T) {
 	// ACE 元数据 + id 前缀 ace_ → 推断为 ACE，与 Cognition 不同触发回退
 	node := coreschema.NewVectorNode("ace_u_1", "", nil, map[string]any{
-		"type":         "ace_memory",
+		"type":         "exp_memory",
 		"section":      "py",
 		"content":      "ace content",
 		"workspace_id": "u",
@@ -300,7 +300,7 @@ func TestNewCognitionMemoryFromVectorNode_跨算法回退(t *testing.T) {
 
 	// ReMe 元数据触发回退
 	node2 := coreschema.NewVectorNode("reme_u_1", "", nil, map[string]any{
-		"type": "reme_memory", "when_to_use": "W", "content": "C",
+		"type": "exp_memory", "when_to_use": "W", "content": "C",
 	})
 	got = NewCognitionMemoryFromVectorNode(node2)
 	require.NotNil(t, got)
@@ -309,7 +309,7 @@ func TestNewCognitionMemoryFromVectorNode_跨算法回退(t *testing.T) {
 
 	// 同算法前缀（cognition_）但结构为 ACE → 不触发回退，走原生路径
 	node3 := coreschema.NewVectorNode("cognition_u_1", "", nil, map[string]any{
-		"type": "ace_memory", "section": "py", "content": "ace content",
+		"type": "exp_memory", "section": "py", "content": "ace content",
 	})
 	got = NewCognitionMemoryFromVectorNode(node3)
 	require.NotNil(t, got)
@@ -379,7 +379,7 @@ func TestMemoryFromVectorNode_跨算法回退(t *testing.T) {
 
 	// ACE 原生类型不走回退
 	nativeACE := coreschema.NewVectorNode("ace_u_1", "", nil, map[string]any{
-		"type": "ace_memory", "section": "s", "content": "c", "workspace_id": "u",
+		"type": "exp_memory", "section": "s", "content": "c", "workspace_id": "u",
 	})
 	ace = NewACEMemoryFromVectorNode(nativeACE)
 	assert.Equal(t, "s", ace.Section)
@@ -387,7 +387,7 @@ func TestMemoryFromVectorNode_跨算法回退(t *testing.T) {
 
 	// ReasoningBank ← ACE 元数据
 	rbNode := coreschema.NewVectorNode("ace_u_1", "", nil, map[string]any{
-		"type": "ace_memory", "section": "s", "content": "ace content", "workspace_id": "u",
+		"type": "exp_memory", "section": "s", "content": "ace content", "workspace_id": "u",
 	})
 	rb := NewReasoningBankMemoryFromVectorNode(rbNode)
 	require.NotNil(t, rb)
@@ -398,7 +398,7 @@ func TestMemoryFromVectorNode_跨算法回退(t *testing.T) {
 	// ReasoningBank 原生类型保留 memory / label
 	label := true
 	rbNative := coreschema.NewVectorNode("reasoning_bank_u_1", "", nil, map[string]any{
-		"type":   "reasoning_bank_memory",
+		"type":   "exp_memory",
 		"query":  "q",
 		"memory": []any{map[string]any{"title": "T", "description": "D", "content": "C"}},
 		"label":  true,
@@ -410,7 +410,7 @@ func TestMemoryFromVectorNode_跨算法回退(t *testing.T) {
 	assert.Equal(t, label, *rb.Label)
 	// label *bool 形态
 	rbNative2 := coreschema.NewVectorNode("reasoning_bank_u_2", "", nil, map[string]any{
-		"type": "reasoning_bank_memory", "label": &label,
+		"type": "exp_memory", "label": &label,
 	})
 	rb = NewReasoningBankMemoryFromVectorNode(rbNative2)
 	require.NotNil(t, rb.Label)
@@ -418,7 +418,7 @@ func TestMemoryFromVectorNode_跨算法回退(t *testing.T) {
 
 	// ReMe ← ACE 元数据
 	remeNode := coreschema.NewVectorNode("ace_u_1", "", nil, map[string]any{
-		"type": "ace_memory", "section": "s", "content": "ace content", "workspace_id": "u",
+		"type": "exp_memory", "section": "s", "content": "ace content", "workspace_id": "u",
 	})
 	reme := NewReMeMemoryFromVectorNode(remeNode)
 	require.NotNil(t, reme)
@@ -427,7 +427,7 @@ func TestMemoryFromVectorNode_跨算法回退(t *testing.T) {
 
 	// ReMe 原生保留字段 + 嵌套 metadata
 	remeNative := coreschema.NewVectorNode("reme_u_1", "", nil, map[string]any{
-		"type":        "reme_memory",
+		"type":        "exp_memory",
 		"when_to_use": "W",
 		"content":     "C",
 		"score":       0.8,

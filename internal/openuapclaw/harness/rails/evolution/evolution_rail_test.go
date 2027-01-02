@@ -134,6 +134,20 @@ func TestBeforeInvoke_缺少sessionID返回错误(t *testing.T) {
 	assert.Nil(t, rail.currentCapture, "校验失败前不应创建采集")
 }
 
+// TestBeforeInvoke_回调路径缺少sessionID返回错误 走 GetCallbacks 回调入口验证与直接调用一致。
+func TestBeforeInvoke_回调路径缺少sessionID返回错误(t *testing.T) {
+	rail := NewEvolutionRail(noOpExtension{})
+	cbc := &agentinterfaces.AgentCallbackContext{}
+	cbc.SetInputs(&agentinterfaces.InvokeInputs{})
+
+	callback, ok := rail.GetCallbacks()[agentinterfaces.CallbackBeforeInvoke]
+	require.True(t, ok)
+	err := callback(context.Background(), cbc)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "trajectory session_id is required")
+	assert.Nil(t, rail.currentCapture)
+}
+
 func TestBeforeInvoke_每次invoke新订阅(t *testing.T) {
 	rail := NewEvolutionRail(noOpExtension{})
 	cbc := &agentinterfaces.AgentCallbackContext{}

@@ -17,7 +17,9 @@ import (
 // release 失败 warn 降级照 Python try/except）。
 func (s *SwarmSymphonyService) DeferCandidate(recipeID string, version int) {
 	key := candidateKey(recipeID, version)
+	s.stateMu.Lock()
 	delete(s.notifiedCandidates, key)
+	s.stateMu.Unlock()
 	runtime := s.runtime
 	if runtime == nil || runtime.FlowEngine == nil {
 		return

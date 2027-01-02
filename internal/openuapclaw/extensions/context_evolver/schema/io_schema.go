@@ -593,7 +593,7 @@ func NewCognitionMemoryFromVectorNode(node *coreschema.VectorNode) *CognitionMem
 	var query, description string
 	var experience []string
 	attributes := map[string]any{}
-	if asString(metadata["type"]) != "exp_memory" && UseCrossAlgorithmFallback(node, "Cognition") {
+	if UseCrossAlgorithmFallback(node, "Cognition") {
 		query, description, experience, attributes = CognitionFieldsFromMetadata(metadata, node)
 	} else {
 		expJSON := asString(metadata["experience_json"])

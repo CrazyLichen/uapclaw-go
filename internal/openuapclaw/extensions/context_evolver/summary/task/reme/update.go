@@ -670,10 +670,18 @@ func (op *MemoryDeduplicationOp) Execute(ctx context.Context, rc *cecontext.Runt
 		return nil
 	}
 
-	// 对齐 Python: if not self.embedding_model: raise ValueError(...)
+	// 对齐 Python: 缺 embedding_model 时逐条 _get_memory_embedding 返回 None
+	// → warn + continue，全部丢弃但不中断 Summary 链
 	embeddingModel := op.EmbeddingModel()
 	if embeddingModel == nil {
-		return fmt.Errorf("EmbeddingModel not configured in ServiceContext")
+		for _, memory := range memories {
+			logger.Warn(logComponent).
+				Str("when_to_use", memory.WhenToUse).
+				Msg("No embedding model available; skipping memory during deduplication")
+		}
+		rc.Set("deduplicated_memories", []*ceschema.ReMeMemory{})
+		rc.Set("duplicate_count", 0)
+		return nil
 	}
 	vectorStore := op.VectorStore()
 
@@ -687,7 +695,7 @@ func (op *MemoryDeduplicationOp) Execute(ctx context.Context, rc *cecontext.Runt
 		dummyEmbedding := make([]float64, 2560)
 		existingNodes, existingErr := vectorStore.Search(ctx, dummyEmbedding, 1000, map[string]any{
 			"workspace_id": userID,
-			"type":         "reme_memory",
+			"type":         "exp_memory",
 		})
 		if existingErr != nil {
 			logger.Warn(logComponent).Err(existingErr).Msg("Failed to retrieve existing memory embeddings")
@@ -837,11 +845,11 @@ func (op *PersistMemoryOp) Execute(ctx context.Context, rc *cecontext.RuntimeCon
 		return fmt.Errorf("VectorStore not configured in ServiceContext")
 	}
 
-	allNodes := vectorStore.GetAll(map[string]any{"workspace_id": userID, "type": "reme_memory"})
+	allNodes := vectorStore.GetAll(map[string]any{"workspace_id": userID, "type": "exp_memory"})
 	if len(allNodes) == 0 {
 		logger.Info(logComponent).
 			Str("user_id", userID).
-			Msg("No reme_memory nodes to persist")
+			Msg("No exp_memory nodes to persist")
 		rc.Set("persist_count", 0)
 		return nil
 	}

@@ -631,7 +631,12 @@ func copyTreeMerge(source string, target string) error {
 
 // ReloadTeamSkillViews 重载当前 manager 上活跃 Team Live Agent 的技能视图。
 // 对齐 Python: TeamManager.reload_team_skill_views (team_manager.py:2676-2716)
-func (m *TeamManager) ReloadTeamSkillViews(ctx context.Context, sessionID string) int {
+func (m *TeamManager) ReloadTeamSkillViews(ctx context.Context, sessionID string) (int, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+	}
 	m.mu.Lock()
 	sessions := make([]string, 0)
 	if sessionID == "" {
@@ -652,6 +657,11 @@ func (m *TeamManager) ReloadTeamSkillViews(ctx context.Context, sessionID string
 	reloaded := 0
 	for _, entries := range snapshots {
 		for _, entry := range entries {
+			if ctx != nil {
+				if err := ctx.Err(); err != nil {
+					return reloaded, err
+				}
+			}
 			if entry.Agent == nil || visited[entry.Agent] {
 				continue
 			}
@@ -675,15 +685,19 @@ func (m *TeamManager) ReloadTeamSkillViews(ctx context.Context, sessionID string
 		Str("session_id", sessionID).
 		Int("reload_count", reloaded).
 		Msg("[TeamManager] reloaded team skill views")
-	return reloaded
+	return reloaded, nil
 }
 
 // ReloadTeamSkillViewsAcrossManagers 跨所有 channel TeamManager 重载活跃技能视图。
 // 对齐 Python: reload_team_skill_views_across_managers (team_manager.py:4179-4188)
-func ReloadTeamSkillViewsAcrossManagers(ctx context.Context, sessionID string) int {
+func ReloadTeamSkillViewsAcrossManagers(ctx context.Context, sessionID string) (int, error) {
 	reloaded := 0
 	for _, mgr := range GetAllTeamManagers() {
-		reloaded += mgr.ReloadTeamSkillViews(ctx, sessionID)
+		count, err := mgr.ReloadTeamSkillViews(ctx, sessionID)
+		reloaded += count
+		if err != nil {
+			return reloaded, err
+		}
 	}
-	return reloaded
+	return reloaded, nil
 }

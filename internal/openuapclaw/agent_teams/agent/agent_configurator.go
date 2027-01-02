@@ -592,13 +592,10 @@ func (c *AgentConfigurator) SetupTeamBackend(spec atschema.TeamAgentSpec, ctx at
 		opt(cfg)
 	}
 
-	// Python 步骤 1: team_name
+	// Python 步骤 1: team_name = (ctx.team_spec.team_name if ctx.team_spec else None) or "default"
 	teamName := ""
 	if ctx.TeamSpec != nil {
 		teamName = ctx.TeamSpec.TeamName
-	}
-	if teamName == "" {
-		teamName = spec.TeamName
 	}
 	if teamName == "" {
 		teamName = "default"

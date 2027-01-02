@@ -165,11 +165,11 @@ func (o *LoadPlaybookOp) Execute(ctx context.Context, rc *cecontext.RuntimeConte
 
 	playbook := NewPlaybook()
 
-	// 对齐 Python: 用 dummy embedding + metadata_filter 搜索 ACE memories
+	// 对齐 Python: 用 dummy embedding + metadata_filter 搜索 exp_memory 经验记忆
 	dummyEmbedding := make([]float64, 2560)
 	metadataFilter := map[string]any{
 		"workspace_id": userID,
-		"type":         "ace_memory",
+		"type":         "exp_memory",
 	}
 
 	nodes, err := vectorStore.Search(ctx, dummyEmbedding, 50, metadataFilter)
@@ -800,7 +800,7 @@ func (o *PersistMemoryOp) Execute(ctx context.Context, rc *cecontext.RuntimeCont
 	// 对齐 Python: 获取所有 ACE 记忆节点
 	metadataFilter := map[string]any{
 		"workspace_id": userID,
-		"type":         "ace_memory",
+		"type":         "exp_memory",
 	}
 	allNodes := vectorStore.GetAll(metadataFilter)
 

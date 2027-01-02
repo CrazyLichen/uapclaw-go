@@ -67,7 +67,7 @@ func newTestServiceContext() *cecontext.ServiceContext {
 		"when to use python",
 		[]float64{0.9, 0.1, 0.0},
 		map[string]any{
-			"type":         "reme_memory",
+			"type":         "exp_memory",
 			"workspace_id": "default",
 			"when_to_use":  "when to use python",
 			"content":      "Use Python for data analysis",
@@ -78,7 +78,7 @@ func newTestServiceContext() *cecontext.ServiceContext {
 		"when to use Go",
 		[]float64{0.1, 0.9, 0.0},
 		map[string]any{
-			"type":         "reme_memory",
+			"type":         "exp_memory",
 			"workspace_id": "default",
 			"when_to_use":  "when to use Go",
 			"content":      "Use Go for backend services",
@@ -89,7 +89,7 @@ func newTestServiceContext() *cecontext.ServiceContext {
 		"when to use Rust",
 		[]float64{0.0, 0.1, 0.9},
 		map[string]any{
-			"type":         "reme_memory",
+			"type":         "exp_memory",
 			"workspace_id": "default",
 			"when_to_use":  "when to use Rust",
 			"content":      "Use Rust for system programming",

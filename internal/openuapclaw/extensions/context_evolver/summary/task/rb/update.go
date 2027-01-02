@@ -328,7 +328,7 @@ func (o *PersistMemoryOp) Execute(ctx context.Context, rc *cecontext.RuntimeCont
 		return fmt.Errorf("VectorStore not configured in ServiceContext")
 	}
 
-	allNodes := vectorStore.GetAll(map[string]any{"workspace_id": userID, "type": "reasoning_bank_memory"})
+	allNodes := vectorStore.GetAll(map[string]any{"workspace_id": userID, "type": "exp_memory"})
 
 	// 构建 nodesDict: {node.ID: node.ToDict()}
 	nodesDict := make(map[string]any, len(allNodes))

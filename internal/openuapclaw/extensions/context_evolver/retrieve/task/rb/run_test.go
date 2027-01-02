@@ -57,7 +57,7 @@ func newTestServiceContext() *cecontext.ServiceContext {
 		"test query",
 		[]float64{0.9, 0.1, 0.0},
 		map[string]any{
-			"type":         "reasoning_bank_memory",
+			"type":         "exp_memory",
 			"workspace_id": "default",
 			"query":        "test query",
 			"memory": []any{
@@ -74,7 +74,7 @@ func newTestServiceContext() *cecontext.ServiceContext {
 		"another query",
 		[]float64{0.1, 0.9, 0.0},
 		map[string]any{
-			"type":         "reasoning_bank_memory",
+			"type":         "exp_memory",
 			"workspace_id": "default",
 			"query":        "another query",
 			"memory": []any{
@@ -91,7 +91,7 @@ func newTestServiceContext() *cecontext.ServiceContext {
 		"other query",
 		[]float64{0.0, 0.1, 0.9},
 		map[string]any{
-			"type":         "reasoning_bank_memory",
+			"type":         "exp_memory",
 			"workspace_id": "other_user",
 			"query":        "other query",
 			"memory": []any{
@@ -227,7 +227,7 @@ func TestRBRecallMemoryOp_向量节点转换失败(t *testing.T) {
 		"ok query",
 		[]float64{0.9, 0.1, 0.0},
 		map[string]any{
-			"type":         "reasoning_bank_memory",
+			"type":         "exp_memory",
 			"workspace_id": "default",
 			"query":        "ok query",
 			"memory": []any{
@@ -240,12 +240,12 @@ func TestRBRecallMemoryOp_向量节点转换失败(t *testing.T) {
 		},
 	))
 	// 空 memory 节点（转换后 Memory 为空，应跳过）
-	vs.LoadNode("rb_empty_memory", coreschema.NewVectorNode(
-		"rb_empty_memory",
+	vs.LoadNode("reasoning_bank_empty", coreschema.NewVectorNode(
+		"reasoning_bank_empty",
 		"empty query",
 		[]float64{0.8, 0.2, 0.0},
 		map[string]any{
-			"type":         "reasoning_bank_memory",
+			"type":         "exp_memory",
 			"workspace_id": "default",
 			"query":        "empty query",
 			// 不含 memory 字段
@@ -312,7 +312,7 @@ func TestRBRecallMemoryOp_多记忆条目(t *testing.T) {
 		"multi query",
 		[]float64{0.9, 0.1, 0.0},
 		map[string]any{
-			"type":         "reasoning_bank_memory",
+			"type":         "exp_memory",
 			"workspace_id": "default",
 			"query":        "multi query",
 			"memory": []any{

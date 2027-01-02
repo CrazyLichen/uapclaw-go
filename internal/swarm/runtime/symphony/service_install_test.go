@@ -115,6 +115,11 @@ func TestMapInstallErrorAndHelpers(t *testing.T) {
 func TestInstallResultAndReceiptJSONCompatibility(t *testing.T) {
 	trueVal := true
 	falseVal := false
+	replayReceipt := InstallReceipt{
+		Installed: true, NewlyInstalled: false, Replayed: true,
+		RecipeID: "recipe-1", RecipeVersion: 1, PackageID: "pkg-1", Integrity: "sha-1", RequestID: "req-1",
+		Skill: &InstalledSkill{Name: "pack", Description: "d", Version: nil, SkillType: "skillpack", Source: "local", WorkspacePath: "/w"},
+	}
 	cases := []struct {
 		name   string
 		result InstallCandidateResult
@@ -141,6 +146,11 @@ func TestInstallResultAndReceiptJSONCompatibility(t *testing.T) {
 				Skill: &InstalledSkill{Name: "pack", Description: "d", Version: nil, SkillType: "skillpack", Source: "local", WorkspacePath: "/w"},
 			},
 			want: `{"installed":true,"newly_installed":true,"replayed":false,"recipe_id":"recipe-1","recipe_version":1,"package_id":"pkg-1","integrity":"sha-1","request_id":"req-1","skill":{"name":"pack","description":"d","version":null,"skill_type":"skillpack","source":"local","workspace_path":"/w"}}`,
+		},
+		{
+			name:   "replayed",
+			result: replayReceipt.toResult(),
+			want:   `{"installed":true,"newly_installed":false,"replayed":true,"recipe_id":"recipe-1","recipe_version":1,"package_id":"pkg-1","integrity":"sha-1","request_id":"req-1","skill":{"name":"pack","description":"d","version":null,"skill_type":"skillpack","source":"local","workspace_path":"/w"}}`,
 		},
 		{
 			name:   "install_failed",

@@ -85,8 +85,11 @@ func (d *DeepAdapter) handleSymphonyExperienceAnswer(ctx context.Context, reques
 			refreshWarnings = append(refreshWarnings, "agent_skill_rails")
 			logger.Warn(logComponent).Err(refreshErr).Msg("[JiuWenSwarmDeepAdapter] Agent Skill rail refresh failed")
 		}
-		// team skill views 刷新（Go 无错误返回，按跨 manager 遍历重载）
-		team.ReloadTeamSkillViewsAcrossManagers(ctx, "")
+		// team skill views 刷新（对齐 Python try/except：失败追加 refresh_warnings）
+		if _, refreshErr := team.ReloadTeamSkillViewsAcrossManagers(ctx, ""); refreshErr != nil {
+			refreshWarnings = append(refreshWarnings, "team_skill_views")
+			logger.Warn(logComponent).Err(refreshErr).Msg("[JiuWenSwarmDeepAdapter] Team Skill view refresh failed")
+		}
 		if graphResult := service.StartRefreshGraph(ctx, false); graphResult == nil {
 			refreshWarnings = append(refreshWarnings, "static_skill_graph")
 			logger.Warn(logComponent).Msg("[JiuWenSwarmDeepAdapter] Skill Graph refresh failed")

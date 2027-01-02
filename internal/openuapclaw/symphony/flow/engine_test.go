@@ -1,11 +1,30 @@
 package flow
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
+
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/interfaces"
 )
+
+// blockingNarrativeLLM 在 Invoke 上阻塞直到释放，用于观察 Flush 等待在途蒸馏。
+type blockingNarrativeLLM struct {
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (b *blockingNarrativeLLM) Invoke(_ context.Context, _ interfaces.SymphonyMessages, _ *interfaces.InvokeOptions) (any, error) {
+	b.once.Do(func() { close(b.entered) })
+	<-b.release
+	return narrativeResponse, nil
+}
 
 // newTestEngine fake LLM + t.TempDir 引擎（SkillPackAdapter 形态对齐装配）。
 func newTestEngine(t *testing.T, llm *fakeNarrativeLLM) *SymphonyFlowEngine {
@@ -103,6 +122,87 @@ func TestEngine_Start懒恢复(t *testing.T) {
 	candidates, err := engine2.Start()
 	if err != nil || len(candidates) != 1 {
 		t.Fatalf("start 恢复 = %v %v", candidates, err)
+	}
+}
+
+// TestEngine_Flush等待在途蒸馏 Flush 在在途蒸馏完成前阻塞，完成后返回。
+func TestEngine_Flush等待在途蒸馏(t *testing.T) {
+	llm := &blockingNarrativeLLM{entered: make(chan struct{}), release: make(chan struct{})}
+	cfg := DefaultSymphonyFlowConfig()
+	engine := NewSymphonyFlowEngine(t.TempDir(), &cfg, llm, nil, nil, NewPackageReviewGate(nil), SkillPackAdapter{})
+	submitDone := make(chan error, 1)
+	go func() {
+		_, err := engine.Submit(successPayload("t1"))
+		submitDone <- err
+	}()
+	select {
+	case <-llm.entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("蒸馏未进入 LLM 调用")
+	}
+	flushDone := make(chan error, 1)
+	go func() { flushDone <- engine.Flush() }()
+	select {
+	case err := <-flushDone:
+		t.Fatalf("Flush 应在在途蒸馏完成前阻塞，实际提前返回: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(llm.release)
+	select {
+	case err := <-submitDone:
+		if err != nil {
+			t.Fatalf("submit: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Submit 未返回")
+	}
+	select {
+	case err := <-flushDone:
+		if err != nil {
+			t.Fatalf("flush: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Flush 未返回")
+	}
+}
+
+// TestEngine_Distill失败后再次提交重建worker 失败分支复位 workerActive，后续提交不挂死。
+func TestEngine_Distill失败后再次提交重建worker(t *testing.T) {
+	engine := newTestEngine(t, &fakeNarrativeLLM{Response: narrativeResponse})
+	if _, err := engine.Submit(successPayload("t1")); err != nil {
+		t.Fatalf("首次 submit: %v", err)
+	}
+	// 注入一次蒸馏失败
+	engine.distillFn = func() (*DistillReport, error) {
+		return nil, errors.New("boom")
+	}
+	failDone := make(chan error, 1)
+	go func() {
+		_, err := engine.Submit(successPayload("t2"))
+		failDone <- err
+	}()
+	select {
+	case err := <-failDone:
+		if err == nil {
+			t.Fatal("预期蒸馏失败")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("失败提交未返回")
+	}
+	// 恢复正常后再次提交应重建 worker 并成功
+	engine.distillFn = nil
+	okDone := make(chan error, 1)
+	go func() {
+		_, err := engine.Submit(successPayload("t2"))
+		okDone <- err
+	}()
+	select {
+	case err := <-okDone:
+		if err != nil {
+			t.Fatalf("恢复后提交失败: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Distill 失败后 worker 未重建，提交挂死")
 	}
 }
 

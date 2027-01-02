@@ -539,7 +539,7 @@ func TestMemoryDeduplicationOp_检测重复(t *testing.T) {
 	assert.Equal(t, 1, dupCount)
 }
 
-// TestMemoryDeduplicationOp_EmbeddingModel未注册 测试 EmbeddingModel 未注册时返回错误
+// TestMemoryDeduplicationOp_EmbeddingModel未注册 缺 embedding 时逐条 warn+skip 不炸链。
 func TestMemoryDeduplicationOp_EmbeddingModel未注册(t *testing.T) {
 	sc := cecontext.NewServiceContext()
 	// 不注册 embedding_model
@@ -554,8 +554,11 @@ func TestMemoryDeduplicationOp_EmbeddingModel未注册(t *testing.T) {
 	rc.Set("user_id", "user1")
 
 	err := op.Execute(context.Background(), rc)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "EmbeddingModel not configured")
+	require.NoError(t, err)
+	deduped, _ := cecontext.GetTyped[[]*ceschema.ReMeMemory](rc, "deduplicated_memories")
+	assert.Empty(t, deduped)
+	dupCount, _ := cecontext.GetTyped[int](rc, "duplicate_count")
+	assert.Equal(t, 0, dupCount)
 }
 
 // ──────────────────────────── UpdateVectorStoreOp 测试 ────────────────────────────
@@ -920,7 +923,7 @@ func TestMemoryDeduplicationOp_使用dummy向量检索已有记忆(t *testing.T)
 	}
 	assert.Equal(t, 1000, spy.searchTopK)
 	assert.Equal(t, "user1", spy.searchFilter["workspace_id"])
-	assert.Equal(t, "reme_memory", spy.searchFilter["type"])
+	assert.Equal(t, "exp_memory", spy.searchFilter["type"])
 	deduped, _ := cecontext.GetTyped[[]*ceschema.ReMeMemory](rc, "deduplicated_memories")
 	assert.Empty(t, deduped)
 }

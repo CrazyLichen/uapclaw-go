@@ -46,8 +46,9 @@ var authorizationSteps = map[string]bool{
 
 // authorizationTask 后台授权任务的 goroutine 句柄（asyncio.Task 等价物）。
 type authorizationTask struct {
-	done chan struct{}
-	err  error
+	done   chan struct{}
+	err    error
+	cancel context.CancelFunc
 }
 
 // Done 任务是否完成。
@@ -149,10 +150,12 @@ func (p *PersonalContext) AuthorizeProvider(ctx context.Context, provider string
 			return authorizationResult(requiredScopes, nil, nil, nil, p.authorizationError, nil, &p.authorizationErrorStep), nil
 		}
 		initExpiresAt := githubFormatCandidateTime(now.Add(authorizationConfigInitTimeout * time.Second))
-		initTask := &authorizationTask{done: make(chan struct{})}
+		initCtx, initCancel := context.WithCancel(context.Background())
+		initTask := &authorizationTask{done: make(chan struct{}), cancel: initCancel}
 		go func() {
 			defer close(initTask.done)
-			initTask.err = p.finishConfigInit(initCommand, initStdout, authorizationConfigInitTimeout)
+			defer initCancel()
+			initTask.err = p.finishConfigInit(initCtx, initCommand, initStdout, authorizationConfigInitTimeout)
 		}()
 		p.authorizationTask = initTask
 		p.authorizationChallenge = map[string]any{
@@ -191,10 +194,12 @@ func (p *PersonalContext) AuthorizeProvider(ctx context.Context, provider string
 	if timeoutBudget < time.Second {
 		timeoutBudget = time.Second
 	}
-	authTask := &authorizationTask{done: make(chan struct{})}
+	authCtx, authCancel := context.WithCancel(context.Background())
+	authTask := &authorizationTask{done: make(chan struct{}), cancel: authCancel}
 	go func() {
 		defer close(authTask.done)
-		authErr := feishuFinishAuthorization(ctx, deviceCode, timeoutBudget.Seconds())
+		defer authCancel()
+		authErr := feishuFinishAuthorization(authCtx, deviceCode, timeoutBudget.Seconds())
 		if authErr != nil {
 			authTask.err = authErr
 		}
@@ -287,17 +292,20 @@ func (p *PersonalContext) cancelAuthorization(clearError bool) {
 		p.authorizationErrorStep = ""
 	}
 	p.authorizationLock.Unlock()
-	if task != nil && !task.Done() {
-		// goroutine 任务无协作取消点：feishuFinishAuthorization 内部带超时自终止，
-		// Python task.cancel() 等价语义以「弃用句柄 + 等待自收尾」实现（spec §8 登记）。
+	if task != nil {
+		// Python task.cancel() 等价语义：取消独立任务 ctx 终止在途 CLI 子进程，
+		// 再等待 goroutine 收尾（不再持 stateLockMu 长时间阻塞）
+		if task.cancel != nil {
+			task.cancel()
+		}
 		_ = task.Err()
 	}
 }
 
 // finishConfigInit config init 收尾（错误回写挑战状态）。
 // Python: :786-806 _finish_config_init
-func (p *PersonalContext) finishConfigInit(command *exec.Cmd, stdout io.ReadCloser, timeoutSeconds float64) error {
-	err := waitProcessWithTimeout(command, stdout, timeoutSeconds)
+func (p *PersonalContext) finishConfigInit(ctx context.Context, command *exec.Cmd, stdout io.ReadCloser, timeoutSeconds float64) error {
+	err := waitProcessWithTimeout(ctx, command, stdout, timeoutSeconds)
 	p.authorizationLock.Lock()
 	defer p.authorizationLock.Unlock()
 	if p.authorizationTask != nil {
@@ -429,7 +437,7 @@ func anyString(value string) any {
 }
 
 // waitProcessWithTimeout 带超时的进程等待（asyncio.wait_for(communicate) 等价）。
-func waitProcessWithTimeout(command *exec.Cmd, stdout io.ReadCloser, timeoutSeconds float64) error {
+func waitProcessWithTimeout(ctx context.Context, command *exec.Cmd, stdout io.ReadCloser, timeoutSeconds float64) error {
 	done := make(chan error, 1)
 	go func() {
 		if stdout != nil {
@@ -440,6 +448,9 @@ func waitProcessWithTimeout(command *exec.Cmd, stdout io.ReadCloser, timeoutSeco
 	select {
 	case err := <-done:
 		return err
+	case <-ctx.Done():
+		_ = command.Process.Kill()
+		return ctx.Err()
 	case <-time.After(time.Duration(timeoutSeconds * float64(time.Second))):
 		_ = command.Process.Kill()
 		return feishuFetchError("lark-cli config init timed out", nil)

@@ -85,6 +85,8 @@ type SymphonyFlowEngine struct {
 	workerMux     sync.Mutex
 	artifactMux   sync.Mutex
 	artifactLocks map[string]*sync.Mutex
+	// distillFn 测试注入点：非 nil 时替代 Distill（用于验证蒸馏失败后的 worker 复位路径）
+	distillFn func() (*DistillReport, error)
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
@@ -539,11 +541,18 @@ func (e *SymphonyFlowEngine) drainDistillation() {
 			}
 			continue
 		}
-		report, err := e.Distill()
+		distill := e.Distill
+		if e.distillFn != nil {
+			distill = e.distillFn
+		}
+		report, err := distill()
 		if err != nil {
 			e.workerMux.Lock()
 			e.retryNeeded = true
 			e.lastWorkerErr = err
+			// 失败退出同样要复位 workerActive，否则后续 scheduleDistillation/
+			// Flush 追加 waiter 后无人消费（Python 下次调度会因 task.done() 重建）
+			e.workerActive = false
 			failed := append(append([]chan distillOutcome{}, waiters...), e.pendingWaiter...)
 			e.pendingWaiter = nil
 			e.workerMux.Unlock()
