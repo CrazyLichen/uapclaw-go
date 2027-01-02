@@ -37,11 +37,6 @@ import (
 // tool 表、reactAgent.context_engine）。根只做路由与模板持有；chat 与
 // 会话态 RPC 在入口分流到 child，非会话态 RPC 在根上执行。
 //
-// Go 侧此前只有单个 instance，会话仅作运行参数，后果：
-//   - 25.8 的 stop_subagent_runtimes 没有"该会话的 DeepAgent"可停；
-//   - 会话删除时 CleanupSessionAdapter 只能清一个空的 map；
-//   - 一个会话切模型/切 rail 会改到共享的 ReAct 图，影响其它会话。
-//
 // 对应 Python: server/runtime/agent_adapter/interface_deep.py 的会话分身段，
 // 见 _new_session_scoped_adapter（:2678）起。
 
@@ -636,18 +631,24 @@ func (d *DeepAdapter) evictIdleSessionAdapters(_ context.Context) {
 		if now.Sub(lastUsed) < sessionAdapterIdleTTLSec*time.Second {
 			continue
 		}
-		// 步骤 2c-2d: 有活子代理 / 锁忙 → 跳过
-		// Python: :3602-3616
-		// ⤵️ session_has_live_subagent_runtime（:3320）与
-		// session_has_live_subagents（:3607）依赖 25.8 的 _subagent_controls，
-		// Go 侧本批返回 false（spec §8 D-2）。
-		if d.sessionHasLiveSubagentRuntime(sid) {
+		// 步骤 2c: 会话子适配器仍占用子代理槽位 → 跳过
+		// Python: :3602-3603 adapter = self._session_adapters.get(sid)
+		adapter := d.sessionAdapters.get(sid)
+		if adapter != nil && sessionHasLiveSubagentRuntime(adapter, sid) {
 			continue
 		}
+		// 步骤 2d: 锁被持有或有等待者 → 跳过
+		// Python: :3604-3608
 		if guard, ok := d.sessionAdapters.guardOf(sid); ok {
 			if atomic.LoadInt32(&guard.waiters) > 0 || guard.isLocked() {
 				continue
 			}
+		}
+		// 步骤 2e: 常驻子代理尚在的会话不做 idle 回收（issue #3625：
+		// TTL 淘汰会连带 cancel_all 杀掉 idle/running 子代理）
+		// Python: :3614-3616
+		if d.sessionHasLiveSubagents(sid) {
+			continue
 		}
 		// 步骤 2f: 真淘汰
 		// Python: :3618 if await self.cleanup_session_adapter(sid): evicted += 1
@@ -659,10 +660,37 @@ func (d *DeepAdapter) evictIdleSessionAdapters(_ context.Context) {
 
 // sessionHasLiveSubagentRuntime 该会话是否仍占用子代理槽位。
 // Python: interface_deep.py _session_has_live_subagent_runtime（:3320-3338）
-// ⤵️ 依赖 25.8 的 DeepAgent._subagent_controls（capacity()["used"]），
-// 本批返回 false，见 spec §8 D-2。
-func (d *DeepAdapter) sessionHasLiveSubagentRuntime(_ string) bool {
-	return false
+func sessionHasLiveSubagentRuntime(adapter AgentAdapter, sessionID string) bool {
+	if adapter == nil {
+		return false
+	}
+	deepAgent := adapter.GetLiveSessionInstance(sessionID)
+	if deepAgent == nil {
+		return false
+	}
+	control := deepAgent.GetSubagentControl(sessionID)
+	if control == nil {
+		return false
+	}
+	return control.Capacity()["used"] > 0
+}
+
+// sessionHasLiveSubagents 该会话是否仍有常驻子代理。
+// Python: interface_deep.py _session_has_live_subagents（:3621-3640）
+func (d *DeepAdapter) sessionHasLiveSubagents(sessionID string) bool {
+	adapter := d.sessionAdapters.get(sessionID)
+	if adapter == nil {
+		return false
+	}
+	deepAgent := adapter.GetLiveSessionInstance(sessionID)
+	if deepAgent == nil {
+		return false
+	}
+	control := deepAgent.GetSubagentControl(sessionID)
+	if control == nil {
+		return false
+	}
+	return len(control.ListLive()) > 0
 }
 
 // registerSessionAgentTask 登记该会话的一个在飞请求。
