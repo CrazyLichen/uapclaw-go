@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -16,7 +18,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
-	commonutils "github.com/uapclaw/uapclaw-go/internal/common/utils"
 	"github.com/uapclaw/uapclaw-go/internal/common/workspace"
 	ceinterface "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/interface"
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
@@ -42,6 +43,16 @@ type ForkSessionParams struct {
 	Title string
 	// ChannelID 通道标识
 	ChannelID string
+	// CutoffMessageID 截断消息标识
+	CutoffMessageID string
+	// CutoffRole 截断消息角色
+	CutoffRole string
+	// CutoffContent 截断消息内容
+	CutoffContent string
+	// CutoffTimestamp 截断消息时间戳
+	CutoffTimestamp any
+	// SessionEquipmentOverride 会话设备覆盖
+	SessionEquipmentOverride map[string]any
 }
 
 // ForkSessionResult fork_session 返回值
@@ -52,6 +63,8 @@ type ForkSessionResult struct {
 	SourceSessionID string
 	// Title 最终标题
 	Title string
+	// MoaEnabled 多模型协作开关
+	MoaEnabled bool
 }
 
 // ValueError 业务校验错误（对齐 Python ValueError）。
@@ -205,21 +218,76 @@ var (
 
 	// fileContentRe 剥离 <file-content> 块的正则
 	fileContentRe = regexp.MustCompile(`(?s)<file-content[^>]*>.*?</file-content>`)
+	// forkHistorySessionKeys 分叉复制历史时按目标会话重绑的会话标识键。
+	// Python: session_ops_service.py _FORK_HISTORY_SESSION_KEYS
+	forkHistorySessionKeys = map[string]bool{
+		"session_id":           true,
+		"parent_session_id":    true,
+		"product_session_id":   true,
+		"execution_session_id": true,
+		"sessionId":            true,
+		"parentSessionId":      true,
+		"productSessionId":     true,
+		"executionSessionId":   true,
+	}
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-// ForkSession 分叉会话：复制 history.json + 添加 forked_from 元数据 + 写 metadata。
-// Python: fork_session(*, source_session_id, target_session_id, title, channel_id)
+// ForkSession 分叉会话：复制/截断 history、添加 forked_from 与元数据继承。
+// Python: session_ops_service.py fork_session（:393-578）
 func ForkSession(params ForkSessionParams) (*ForkSessionResult, error) {
 	sessionsDir := workspace.AgentSessionsDir()
 	sourceDir := filepath.Join(sessionsDir, params.SourceSessionID)
 	targetDir := filepath.Join(sessionsDir, params.TargetSessionID)
 
 	if _, err := os.Stat(sourceDir); os.IsNotExist(err) {
-		return nil, fmt.Errorf("source session not found")
+		return nil, &ValueError{Message: "source session not found"}
 	}
 	if _, err := os.Stat(targetDir); !os.IsNotExist(err) {
-		return nil, fmt.Errorf("target session already exists")
+		return nil, &ValueError{Message: "target session already exists"}
+	}
+
+	hasMessageCutoff := strings.TrimSpace(params.CutoffMessageID) != "" ||
+		strings.TrimSpace(params.CutoffRole) != "" ||
+		params.CutoffContent != "" ||
+		params.CutoffTimestamp != nil
+
+	var historyRecords []map[string]any
+	historyPresent := false
+	var selectedRecord map[string]any
+	// Python: flush_history_writes()
+	session.FlushHistoryQueue(5.0)
+	if session.HistoryExists(params.SourceSessionID, "") {
+		data, err := session.ReadHistoryRecordsFor(params.SourceSessionID, "")
+		if err != nil {
+			if hasMessageCutoff {
+				return nil, &ValueError{Message: "fork cutoff message not found"}
+			}
+			logger.Warn(logComponent).Err(err).
+				Str("session_id", params.SourceSessionID).
+				Msg("fork: failed to read source history")
+		} else if data != nil {
+			historyRecords = data
+			historyPresent = true
+		}
+	}
+
+	if hasMessageCutoff {
+		if len(historyRecords) == 0 {
+			return nil, &ValueError{Message: "fork cutoff message not found"}
+		}
+		prefix, selected, prefixErr := forkHistoryPrefix(
+			historyRecords,
+			params.CutoffMessageID,
+			params.CutoffRole,
+			params.CutoffContent,
+			params.CutoffTimestamp,
+		)
+		if prefixErr != nil {
+			return nil, prefixErr
+		}
+		historyRecords = prefix
+		selectedRecord = selected
 	}
 
 	// Python: target_dir.mkdir(parents=True, exist_ok=True)
@@ -227,48 +295,31 @@ func ForkSession(params ForkSessionParams) (*ForkSessionResult, error) {
 		return nil, fmt.Errorf("创建目标目录失败: %w", err)
 	}
 
-	// Python: shutil.copy2(source_history, target_history)
-	sourceHistory := filepath.Join(sourceDir, "history.json")
-	targetHistory := filepath.Join(targetDir, "history.json")
-
-	if _, err := os.Stat(sourceHistory); err == nil {
-		// 复制 history.json
-		if err := copyFile(sourceHistory, targetHistory); err != nil {
-			logger.Warn(logComponent).Err(err).Msg("fork: failed to copy history.json")
-		} else {
-			// Python: 添加 forked_from 元数据到每条记录
-			data, err := os.ReadFile(targetHistory)
-			if err != nil {
-				// M-14: 对齐 Python try/except warning——三层失败分支均须留排查线索
-				logger.Warn(logComponent).Str("file", targetHistory).Err(err).Msg("fork_session: failed to read history file")
-			} else {
-				var records []map[string]any
-				if err := json.Unmarshal(data, &records); err != nil {
-					// M-14: 反序列化失败静默会掩盖损坏的 fork 产物
-					logger.Warn(logComponent).Str("file", targetHistory).Err(err).Msg("fork_session: failed to parse history json")
-				} else {
-					for _, record := range records {
-						// T-01: 对齐 Python record.get("id", "") — 缺失时默认空串而非 nil
-						originalID, _ := record["id"].(string)
-						record["forked_from"] = map[string]any{
-							"session_id":  params.SourceSessionID,
-							"original_id": originalID,
-						}
-					}
-					// Python: json.dumps(data, ensure_ascii=False, indent=2)
-					// M-65: 不转义 &<>——MarshalIndent 默认转义（history 中工具标签
-					// 如 <bash-stdout> 会变 \u003c 转义串），与 Python 产物字节级不一致。
-					// T-04 迁移：utils.MarshalIndentNoEscape 公共助手（尾换行已去）。
-					data, merr := commonutils.MarshalIndentNoEscape(records)
-					if merr != nil {
-						// M-14: 序列化失败静默同上
-						logger.Warn(logComponent).Str("file", targetHistory).Err(merr).Msg("fork_session: failed to marshal history records")
-					} else {
-						if writeErr := os.WriteFile(targetHistory, data, 0o644); writeErr != nil {
-							logger.Warn(logComponent).Str("file", targetHistory).Err(writeErr).Msg("fork_session: failed to write history file")
-						}
-					}
+	if historyPresent {
+		forkedRecords := make([]map[string]any, 0, len(historyRecords))
+		for _, record := range historyRecords {
+			copied, _ := copyForkHistoryValue(record, params.SourceSessionID, params.TargetSessionID).(map[string]any)
+			if copied == nil {
+				copied = map[string]any{}
+			}
+			originalID := any("")
+			if v, ok := record["id"]; ok {
+				originalID = v
+			}
+			copied["forked_from"] = map[string]any{
+				"session_id":  params.SourceSessionID,
+				"original_id": originalID,
+			}
+			forkedRecords = append(forkedRecords, copied)
+		}
+		if len(forkedRecords) > 0 {
+			if writeErr := session.RewriteHistoryRecords(params.TargetSessionID, forkedRecords); writeErr != nil {
+				if hasMessageCutoff {
+					_ = os.RemoveAll(targetDir)
+					return nil, writeErr
 				}
+				logger.Warn(logComponent).Err(writeErr).
+					Msg("fork: failed to add forked_from to history")
 			}
 		}
 	}
@@ -283,51 +334,108 @@ func ForkSession(params ForkSessionParams) (*ForkSessionResult, error) {
 	} else if title, _ := sourceMeta["title"].(string); title != "" {
 		baseName = title
 	}
-	// Python: 不从 first prompt 推导——"(Branch)" alone is cleaner for status bar
 
-	// Python: 获取现有标题集合
+	// Python: existing_titles = {session.get("title","") ...}
 	existingTitles := map[string]bool{}
-	// M-63 勘误：Python 侧 try/except + debug 日志是防御性分支——
-	// get_all_sessions_metadata 内部 _read_metadata 已吞掉单会话 IO 异常
-	// （session_metadata.py L396-437 无抛出路径）；Go 签名
-	// GetAllSessionsMetadata() ([]map[string]any, int) 无 error 返回，
-	// 与 Python 可观察行为（不抛）一致，此处无错误可记。
-	allSessions, _ := session.GetAllSessionsMetadata(500, 0)
-	for _, s := range allSessions {
-		if t, ok := s["title"].(string); ok && t != "" {
-			existingTitles[t] = true
+	allSessions, _ := session.GetAllSessionsMetadata(100000, 0)
+	for _, meta := range allSessions {
+		if title, ok := meta["title"].(string); ok && title != "" {
+			existingTitles[title] = true
 		}
 	}
 
 	finalTitle := getUniqueForkName(baseName, existingTitles)
-	// S-02: 对齐 Python source_mode = source_meta.get("mode", "code.normal")
-	sourceMode, _ := sourceMeta["mode"].(string)
-	if sourceMode == "" {
-		sourceMode = "code.normal"
+
+	// Python: source_mode = source_meta.get("mode", "code.normal")
+	var sourceMode any = "code.normal"
+	if v, ok := sourceMeta["mode"]; ok {
+		sourceMode = v
+	}
+	var selectedTimestamp *float64
+	if selectedRecord != nil {
+		selectedTimestamp = forkTimestampSeconds(selectedRecord["timestamp"])
 	}
 
-	// Python: 写入目标会话元数据
-	// S-01: 对齐 Python source_meta.get(key, default) — 全字段类型断言 + 零值兜底
-	userID, _ := sourceMeta["user_id"].(string)
-	lastMessageAt, _ := sourceMeta["last_message_at"].(float64)
-	messageCount, _ := sourceMeta["message_count"].(float64)
+	lastMessageAt := forkSourceDefault(sourceMeta, "last_message_at", 0)
+	var lastMessage any = lastMessageAt
+	if selectedTimestamp != nil {
+		lastMessage = *selectedTimestamp
+	}
+	var messageCount any
+	if hasMessageCutoff && historyPresent {
+		messageCount = len(historyRecords)
+	} else {
+		messageCount = forkSourceDefault(sourceMeta, "message_count", 0)
+	}
+	moaEnabled := false
+	if v, ok := sourceMeta["moa_enabled"].(bool); ok && v {
+		moaEnabled = true
+	}
+
 	metadata := map[string]any{
 		"session_id":      params.TargetSessionID,
 		"channel_id":      params.ChannelID,
-		"user_id":         userID,
+		"user_id":         forkSourceDefault(sourceMeta, "user_id", ""),
 		"created_at":      session.CurrentTimestamp(),
-		"last_message_at": lastMessageAt,
+		"last_message_at": lastMessage,
 		"title":           finalTitle,
 		"message_count":   messageCount,
 		"mode":            sourceMode,
 		"forked_from":     params.SourceSessionID,
+		// 复制源会话的项目归属字段，确保分叉会话继承原项目归属
+		"project_id":  forkSourceDefault(sourceMeta, "project_id", ""),
+		"project_dir": forkSourceDefault(sourceMeta, "project_dir", ""),
+		"moa_enabled": moaEnabled,
 	}
+	if v, ok := sourceMeta["model_selection"]; ok {
+		metadata["model_selection"] = deepCopyJSONValue(v)
+	}
+	if v, ok := sourceMeta["model"]; ok {
+		metadata["model"] = v
+	}
+	sourceEquipment, sourceEquipmentOK := sourceMeta["session_equipment"].(map[string]any)
+	if sourceEquipmentOK || len(params.SessionEquipmentOverride) > 0 {
+		equipment := map[string]any{}
+		if sourceEquipmentOK {
+			if copied, ok := deepCopyJSONValue(sourceEquipment).(map[string]any); ok {
+				equipment = copied
+			}
+		}
+		for key, value := range params.SessionEquipmentOverride {
+			if key == "agent_template_name" {
+				if s, ok := value.(string); ok {
+					equipment[key] = strings.TrimSpace(s)
+				}
+			} else if key == "plugin_names" || key == "mcp" {
+				equipment[key] = normalizeForkEquipmentNames(value)
+			}
+		}
+		metadata["session_equipment"] = equipment
+	}
+	if selectedRecord != nil {
+		metadata["forked_at"] = map[string]any{
+			"message_id":   forkRecordIDText(selectedRecord),
+			"record_count": len(historyRecords),
+		}
+	}
+	if rawChannelMeta, ok := sourceMeta["channel_metadata"]; ok {
+		if chMeta, isMap := rawChannelMeta.(map[string]any); isMap && len(chMeta) > 0 {
+			copied := make(map[string]any, len(chMeta))
+			for k, v := range chMeta {
+				copied[k] = v
+			}
+			metadata["channel_metadata"] = copied
+		}
+	}
+	// Python: _enqueue_write(target_session_id, metadata, sync_write=True)
 	session.EnqueueMetadataWrite(params.TargetSessionID, metadata)
+	session.FlushMetadataQueue(10)
 
 	return &ForkSessionResult{
 		SessionID:       params.TargetSessionID,
 		SourceSessionID: params.SourceSessionID,
 		Title:           finalTitle,
+		MoaEnabled:      moaEnabled,
 	}, nil
 }
 
@@ -1189,6 +1297,360 @@ func isSelectableUserMessage(content string) bool {
 		}
 	}
 	return true
+}
+
+// forkHistoryPrefix 返回截止到选中可见消息（含）的历史前缀。
+// Python: session_ops_service.py _fork_history_prefix（:290-364）
+func forkHistoryPrefix(
+	records []map[string]any,
+	messageID, role, content string,
+	timestamp any,
+) ([]map[string]any, map[string]any, error) {
+	type forkCandidate struct {
+		index  int
+		record map[string]any
+	}
+	normalizedRole := strings.ToLower(strings.TrimSpace(role))
+	candidates := make([]forkCandidate, 0, len(records))
+	for index, record := range records {
+		recordRole := strings.ToLower(strings.TrimSpace(forkStringOrEmpty(record["role"])))
+		if normalizedRole == "" || recordRole == normalizedRole {
+			candidates = append(candidates, forkCandidate{index: index, record: record})
+		}
+	}
+
+	normalizedMessageID := strings.TrimSpace(messageID)
+	if normalizedMessageID != "" {
+		exact := make([]forkCandidate, 0)
+		for _, item := range candidates {
+			if strings.TrimSpace(forkStringOrEmpty(item.record["id"])) == normalizedMessageID {
+				exact = append(exact, item)
+			}
+		}
+		if content != "" {
+			exactContent := make([]forkCandidate, 0)
+			for _, item := range exact {
+				if forkRecordContent(item.record) == content {
+					exactContent = append(exactContent, item)
+				}
+			}
+			if len(exactContent) > 0 {
+				exact = exactContent
+			}
+		}
+		if normalizedRole == "assistant" {
+			exactFinal := make([]forkCandidate, 0)
+			for _, item := range exact {
+				eventType := strings.TrimSpace(forkStringOrEmpty(item.record["event_type"]))
+				if eventType == "" || eventType == "chat.final" {
+					exactFinal = append(exactFinal, item)
+				}
+			}
+			if len(exactFinal) > 0 {
+				exact = exactFinal
+			}
+		}
+		if len(exact) > 0 {
+			chosen := exact[len(exact)-1]
+			return records[:chosen.index+1], chosen.record, nil
+		}
+	}
+
+	if content != "" {
+		contentMatches := make([]forkCandidate, 0)
+		for _, item := range candidates {
+			if forkRecordContent(item.record) == content {
+				contentMatches = append(contentMatches, item)
+			}
+		}
+		if len(contentMatches) > 0 {
+			cutoffSeconds := forkTimestampSeconds(timestamp)
+			var chosen forkCandidate
+			if cutoffSeconds != nil {
+				sort.SliceStable(contentMatches, func(i, j int) bool {
+					vi := 0.0
+					if ts := forkTimestampSeconds(contentMatches[i].record["timestamp"]); ts != nil {
+						vi = *ts
+					}
+					vj := 0.0
+					if ts := forkTimestampSeconds(contentMatches[j].record["timestamp"]); ts != nil {
+						vj = *ts
+					}
+					return math.Abs(vi-*cutoffSeconds) < math.Abs(vj-*cutoffSeconds)
+				})
+				chosen = contentMatches[0]
+			} else {
+				chosen = contentMatches[len(contentMatches)-1]
+			}
+			return records[:chosen.index+1], chosen.record, nil
+		}
+	}
+
+	cutoffSeconds := forkTimestampSeconds(timestamp)
+	if cutoffSeconds != nil && len(candidates) > 0 {
+		hasBest := false
+		bestDistance := 0.0
+		var best forkCandidate
+		for _, item := range candidates {
+			recordSeconds := forkTimestampSeconds(item.record["timestamp"])
+			if recordSeconds == nil {
+				continue
+			}
+			distance := math.Abs(*recordSeconds - *cutoffSeconds)
+			if !hasBest || distance < bestDistance {
+				hasBest = true
+				bestDistance = distance
+				best = item
+			}
+		}
+		if hasBest && bestDistance <= 30 {
+			return records[:best.index+1], best.record, nil
+		}
+	}
+	return nil, nil, &ValueError{Message: "fork cutoff message not found"}
+}
+
+// forkRecordContent 读取历史记录正文（content 优先，其次 event_payload.content）。
+// Python: session_ops_service.py _fork_record_content（:264-271）
+func forkRecordContent(record map[string]any) string {
+	if content, ok := record["content"].(string); ok && content != "" {
+		return content
+	}
+	if payload, ok := record["event_payload"].(map[string]any); ok {
+		if content, ok := payload["content"].(string); ok {
+			return content
+		}
+	}
+	if content, ok := record["content"].(string); ok {
+		return content
+	}
+	return ""
+}
+
+// forkTimestampSeconds 解析时间戳为秒（数值/数字串/ISO 串）。
+// Python: session_ops_service.py _fork_timestamp_seconds（:274-287）
+func forkTimestampSeconds(value any) *float64 {
+	switch v := value.(type) {
+	case bool:
+		f := 0.0
+		if v {
+			f = 1.0
+		}
+		return &f
+	case int:
+		f := float64(v)
+		return &f
+	case int8:
+		f := float64(v)
+		return &f
+	case int16:
+		f := float64(v)
+		return &f
+	case int32:
+		f := float64(v)
+		return &f
+	case int64:
+		f := float64(v)
+		return &f
+	case uint:
+		f := float64(v)
+		return &f
+	case uint8:
+		f := float64(v)
+		return &f
+	case uint16:
+		f := float64(v)
+		return &f
+	case uint32:
+		f := float64(v)
+		return &f
+	case uint64:
+		f := float64(v)
+		return &f
+	case float32:
+		f := float64(v)
+		return &f
+	case float64:
+		f := v
+		return &f
+	case json.Number:
+		if f, err := v.Float64(); err == nil {
+			return &f
+		}
+		return nil
+	case string:
+		raw := strings.TrimSpace(v)
+		if raw == "" {
+			return nil
+		}
+		if f, err := strconv.ParseFloat(raw, 64); err == nil {
+			return &f
+		}
+		iso := strings.ReplaceAll(raw, "Z", "+00:00")
+		for _, layout := range []string{time.RFC3339Nano, time.RFC3339} {
+			if t, err := time.Parse(layout, iso); err == nil {
+				f := float64(t.Unix()) + float64(t.Nanosecond())/1e9
+				return &f
+			}
+		}
+		for _, layout := range []string{
+			"2006-01-02T15:04:05", "2006-01-02 15:04:05",
+			"2006-01-02T15:04", "2006-01-02 15:04", "2006-01-02",
+		} {
+			if t, err := time.ParseInLocation(layout, raw, time.Local); err == nil {
+				f := float64(t.Unix()) + float64(t.Nanosecond())/1e9
+				return &f
+			}
+		}
+		return nil
+	default:
+		return nil
+	}
+}
+
+// copyForkHistoryValue 深拷贝历史记录并按目标会话重绑会话标识字段。
+// Python: session_ops_service.py _copy_fork_history_value（:230-261）
+func copyForkHistoryValue(value any, sourceSessionID, targetSessionID string) any {
+	switch v := value.(type) {
+	case []any:
+		out := make([]any, len(v))
+		for i, item := range v {
+			out[i] = copyForkHistoryValue(item, sourceSessionID, targetSessionID)
+		}
+		return out
+	case []map[string]any:
+		out := make([]any, len(v))
+		for i, item := range v {
+			out[i] = copyForkHistoryValue(item, sourceSessionID, targetSessionID)
+		}
+		return out
+	case map[string]any:
+		copied := make(map[string]any, len(v))
+		for key, item := range v {
+			if key == "session_usage" {
+				continue
+			}
+			if forkHistorySessionKeys[key] {
+				if s, ok := item.(string); ok && s == sourceSessionID {
+					copied[key] = targetSessionID
+					continue
+				}
+			}
+			copied[key] = copyForkHistoryValue(item, sourceSessionID, targetSessionID)
+		}
+		return copied
+	default:
+		return value
+	}
+}
+
+// deepCopyJSONValue 深拷贝 JSON 兼容值（map/slice 递归，标量原样）。
+// Python: copy.deepcopy
+func deepCopyJSONValue(value any) any {
+	switch v := value.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for k, item := range v {
+			out[k] = deepCopyJSONValue(item)
+		}
+		return out
+	case []any:
+		out := make([]any, len(v))
+		for i, item := range v {
+			out[i] = deepCopyJSONValue(item)
+		}
+		return out
+	case []map[string]any:
+		out := make([]map[string]any, len(v))
+		for i, item := range v {
+			if copied, ok := deepCopyJSONValue(item).(map[string]any); ok {
+				out[i] = copied
+			}
+		}
+		return out
+	case []string:
+		out := make([]string, len(v))
+		copy(out, v)
+		return out
+	default:
+		return value
+	}
+}
+
+// normalizeForkEquipmentNames 归一化设备名单（去重保序，非字符串忽略）。
+// Python: session_metadata.py _normalize_session_equipment_names（:1746-1760）
+func normalizeForkEquipmentNames(value any) []string {
+	var items []any
+	switch v := value.(type) {
+	case []any:
+		items = v
+	case []string:
+		items = make([]any, len(v))
+		for i, item := range v {
+			items[i] = item
+		}
+	default:
+		return []string{}
+	}
+	out := make([]string, 0, len(items))
+	seen := map[string]bool{}
+	for _, item := range items {
+		s, ok := item.(string)
+		if !ok {
+			continue
+		}
+		name := strings.TrimSpace(s)
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		out = append(out, name)
+	}
+	return out
+}
+
+// forkSourceDefault 读取 source_meta.get(key, default) 语义（键存在即取原值）。
+func forkSourceDefault(meta map[string]any, key string, fallback any) any {
+	if v, ok := meta[key]; ok {
+		return v
+	}
+	return fallback
+}
+
+// forkStringOrEmpty 对齐 Python str(record.get(key) or "") 的文本提取。
+func forkStringOrEmpty(value any) string {
+	switch v := value.(type) {
+	case nil:
+		return ""
+	case string:
+		return v
+	case bool:
+		if !v {
+			return ""
+		}
+		return fmt.Sprintf("%v", v)
+	default:
+		return fmt.Sprintf("%v", v)
+	}
+}
+
+// forkRecordIDText 对齐 Python str(selected_record.get("id") or "")。
+func forkRecordIDText(record map[string]any) string {
+	raw, ok := record["id"]
+	if !ok || raw == nil {
+		return ""
+	}
+	switch v := raw.(type) {
+	case string:
+		return v
+	case bool:
+		if !v {
+			return ""
+		}
+		return fmt.Sprintf("%v", v)
+	default:
+		return fmt.Sprintf("%v", v)
+	}
 }
 
 // copyFile 复制文件（对齐 Python shutil.copy2）

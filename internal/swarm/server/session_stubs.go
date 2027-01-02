@@ -186,10 +186,15 @@ func (a *planControllerAdapter) ResetSession(sessionID string) {
 // ForkSession 委托 sessionops.ForkSession。
 func (*sessionOpsAdapter) ForkSession(params swruntime.ForkSessionParams) (swruntime.ForkSessionResult, error) {
 	res, err := sessionops.ForkSession(sessionops.ForkSessionParams{
-		SourceSessionID: params.SourceSessionID,
-		TargetSessionID: params.TargetSessionID,
-		Title:           params.Title,
-		ChannelID:       params.ChannelID,
+		SourceSessionID:          params.SourceSessionID,
+		TargetSessionID:          params.TargetSessionID,
+		Title:                    params.Title,
+		ChannelID:                params.ChannelID,
+		CutoffMessageID:          params.CutoffMessageID,
+		CutoffRole:               params.CutoffRole,
+		CutoffContent:            params.CutoffContent,
+		CutoffTimestamp:          params.CutoffTimestamp,
+		SessionEquipmentOverride: params.SessionEquipmentOverride,
 	})
 	if err != nil {
 		return swruntime.ForkSessionResult{}, err
@@ -198,6 +203,7 @@ func (*sessionOpsAdapter) ForkSession(params swruntime.ForkSessionParams) (swrun
 		SourceSessionID: res.SourceSessionID,
 		SessionID:       res.SessionID,
 		Title:           res.Title,
+		MoaEnabled:      res.MoaEnabled,
 	}, nil
 }
 

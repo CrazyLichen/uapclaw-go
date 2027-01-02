@@ -7,6 +7,7 @@ import (
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -1075,5 +1076,280 @@ func TestCompactPartialSession_默认direction为from(t *testing.T) {
 	}
 	if res.SummarizedMessages != 1 {
 		t.Errorf("SummarizedMessages = %d，期望 1", res.SummarizedMessages)
+	}
+}
+
+// ──────────────────────────── ForkSession 对齐测试 ────────────────────────────
+
+// TestForkSession_截断与元数据继承 校验 cutoff 截断、历史重绑与元数据全字段。
+func TestForkSession_截断与元数据继承(t *testing.T) {
+	sessionsDir, cleanup := setupTestSessionsDir(t)
+	defer cleanup()
+
+	sourceID := "sess_fork_src"
+	targetID := "sess_fork_dst"
+	writeTestMetadata(t, sessionsDir, sourceID, map[string]any{
+		"session_id":      sourceID,
+		"title":           "源会话",
+		"mode":            "agent.work.normal",
+		"user_id":         "u1",
+		"last_message_at": 999.0,
+		"message_count":   10,
+		"project_id":      "proj_a",
+		"project_dir":     "/tmp/proj",
+		"moa_enabled":     true,
+		"model_selection": map[string]any{"mode": "manual"},
+		"model":           "m1",
+		"session_equipment": map[string]any{
+			"agent_template_name": "old",
+			"mcp":                 []any{"c1"},
+		},
+		"channel_metadata": map[string]any{"cwd": "/tmp/proj"},
+	})
+	writeTestHistory(t, sessionsDir, sourceID, []map[string]any{
+		{
+			"id": "m1", "role": "user", "content": "hello", "timestamp": 10.0,
+			"session_id": sourceID, "parent_session_id": sourceID,
+			"session_usage": map[string]any{"tokens": 1},
+			"nested":        map[string]any{"session_id": sourceID, "keep": "v"},
+		},
+		{
+			"id": "m2", "role": "assistant", "content": "hi", "event_type": "chat.final",
+			"timestamp": "20.5", "session_id": "other",
+		},
+		{"id": "m3", "role": "user", "content": "later", "timestamp": 30.0},
+	})
+
+	result, err := ForkSession(ForkSessionParams{
+		SourceSessionID: sourceID,
+		TargetSessionID: targetID,
+		Title:           "分支",
+		ChannelID:       "web",
+		CutoffMessageID: " m2 ",
+		CutoffRole:      " assistant ",
+		CutoffContent:   "hi",
+		SessionEquipmentOverride: map[string]any{
+			"agent_template_name": " new ",
+			"mcp":                 []any{"c2", " c2 ", "c1"},
+			"plugin_names":        []any{"p1"},
+			"other":               "ignored",
+		},
+	})
+	if err != nil {
+		t.Fatalf("ForkSession 返回错误: %v", err)
+	}
+	if result.SessionID != targetID || result.SourceSessionID != sourceID ||
+		result.Title != "分支 (Branch)" || !result.MoaEnabled {
+		t.Fatalf("结果字段不符: %+v", result)
+	}
+
+	records, err := session.ReadHistoryRecordsFor(targetID, "")
+	if err != nil {
+		t.Fatalf("读取目标历史失败: %v", err)
+	}
+	if len(records) != 2 {
+		t.Fatalf("截断后记录数 = %d，期望 2", len(records))
+	}
+	if _, ok := records[0]["session_usage"]; ok {
+		t.Error("session_usage 应被剔除")
+	}
+	if records[0]["session_id"] != targetID || records[0]["parent_session_id"] != targetID {
+		t.Errorf("会话标识未重绑: %v", records[0])
+	}
+	if records[1]["session_id"] != "other" {
+		t.Errorf("非源会话标识不应改写: %v", records[1]["session_id"])
+	}
+	nested, _ := records[0]["nested"].(map[string]any)
+	if nested["session_id"] != targetID || nested["keep"] != "v" {
+		t.Errorf("嵌套会话标识未重绑: %v", nested)
+	}
+	forkedFrom, _ := records[0]["forked_from"].(map[string]any)
+	if forkedFrom["session_id"] != sourceID || forkedFrom["original_id"] != "m1" {
+		t.Errorf("forked_from 不符: %v", forkedFrom)
+	}
+
+	meta := session.ReadSessionMetadata(sessionsDir, targetID)
+	if meta == nil {
+		t.Fatal("目标 metadata 未落盘")
+	}
+	if meta["title"] != "分支 (Branch)" || meta["mode"] != "agent.work.normal" ||
+		meta["forked_from"] != sourceID || meta["project_id"] != "proj_a" ||
+		meta["project_dir"] != "/tmp/proj" || meta["model"] != "m1" ||
+		meta["user_id"] != "u1" || meta["moa_enabled"] != true {
+		t.Errorf("metadata 继承字段不符: %v", meta)
+	}
+	if got, _ := meta["message_count"].(float64); got != 2 {
+		t.Errorf("message_count = %v，期望 2", meta["message_count"])
+	}
+	if got, _ := meta["last_message_at"].(float64); got != 20.5 {
+		t.Errorf("last_message_at = %v，期望 20.5", meta["last_message_at"])
+	}
+	if !reflect.DeepEqual(meta["model_selection"], map[string]any{"mode": "manual"}) {
+		t.Errorf("model_selection 不符: %v", meta["model_selection"])
+	}
+	equip, _ := meta["session_equipment"].(map[string]any)
+	if equip["agent_template_name"] != "new" {
+		t.Errorf("agent_template_name 不符: %v", equip)
+	}
+	if !reflect.DeepEqual(equip["mcp"], []any{"c2", "c1"}) {
+		t.Errorf("mcp 不符: %v", equip["mcp"])
+	}
+	if !reflect.DeepEqual(equip["plugin_names"], []any{"p1"}) {
+		t.Errorf("plugin_names 不符: %v", equip["plugin_names"])
+	}
+	if _, exists := equip["other"]; exists {
+		t.Errorf("未知设备键应忽略: %v", equip)
+	}
+	forkedAt, _ := meta["forked_at"].(map[string]any)
+	if forkedAt["message_id"] != "m2" || forkedAt["record_count"] != float64(2) {
+		t.Errorf("forked_at 不符: %v", forkedAt)
+	}
+	chMeta, _ := meta["channel_metadata"].(map[string]any)
+	if chMeta["cwd"] != "/tmp/proj" {
+		t.Errorf("channel_metadata 未复制: %v", chMeta)
+	}
+}
+
+// TestForkSession_内容与时间戳匹配 校验内容+时间戳与纯时间戳兜底。
+func TestForkSession_内容与时间戳匹配(t *testing.T) {
+	t.Run("内容匹配按时间戳最近选择", func(t *testing.T) {
+		sessionsDir, cleanup := setupTestSessionsDir(t)
+		defer cleanup()
+		sourceID := "sess_fork_content"
+		writeTestMetadata(t, sessionsDir, sourceID, map[string]any{"session_id": sourceID, "title": "t"})
+		writeTestHistory(t, sessionsDir, sourceID, []map[string]any{
+			{"id": "a", "role": "user", "content": "same", "timestamp": 10.0},
+			{"id": "b", "role": "user", "content": "same", "timestamp": 50.0},
+			{"id": "c", "role": "assistant", "content": "end", "timestamp": 60.0},
+		})
+		targetID := "sess_fork_content_t"
+		_, err := ForkSession(ForkSessionParams{
+			SourceSessionID: sourceID, TargetSessionID: targetID, ChannelID: "web",
+			CutoffContent: "same", CutoffTimestamp: 48.0,
+		})
+		if err != nil {
+			t.Fatalf("ForkSession 返回错误: %v", err)
+		}
+		records, _ := session.ReadHistoryRecordsFor(targetID, "")
+		if len(records) != 2 || records[1]["id"] != "b" {
+			t.Fatalf("按内容+时间戳截断结果不符: %v", records)
+		}
+		meta := session.ReadSessionMetadata(sessionsDir, targetID)
+		forkedAt, _ := meta["forked_at"].(map[string]any)
+		if forkedAt["message_id"] != "b" {
+			t.Errorf("forked_at 不符: %v", forkedAt)
+		}
+	})
+
+	t.Run("纯时间戳窗口 30 秒内", func(t *testing.T) {
+		sessionsDir, cleanup := setupTestSessionsDir(t)
+		defer cleanup()
+		sourceID := "sess_fork_ts"
+		writeTestMetadata(t, sessionsDir, sourceID, map[string]any{"session_id": sourceID, "title": "t"})
+		writeTestHistory(t, sessionsDir, sourceID, []map[string]any{
+			{"id": "a", "role": "user", "content": "q1", "timestamp": 100.0},
+			{"id": "b", "role": "assistant", "content": "a1", "timestamp": 130.0},
+			{"id": "c", "role": "user", "content": "q2", "timestamp": 200.0},
+		})
+		targetID := "sess_fork_ts_t"
+		_, err := ForkSession(ForkSessionParams{
+			SourceSessionID: sourceID, TargetSessionID: targetID, ChannelID: "web",
+			CutoffTimestamp: "2026-01-01T00:00:00Z",
+		})
+		// ISO 时间戳远离记录数值时间戳 → 超 30 秒窗口报错
+		if err == nil || !strings.Contains(err.Error(), "fork cutoff message not found") {
+			t.Fatalf("超窗应报 fork cutoff message not found，实际 %v", err)
+		}
+		if _, statErr := os.Stat(filepath.Join(sessionsDir, targetID)); !os.IsNotExist(statErr) {
+			t.Error("失败时不应创建目标目录")
+		}
+		_, err = ForkSession(ForkSessionParams{
+			SourceSessionID: sourceID, TargetSessionID: targetID, ChannelID: "web",
+			CutoffTimestamp: 125.0,
+		})
+		if err != nil {
+			t.Fatalf("ForkSession 返回错误: %v", err)
+		}
+		records, _ := session.ReadHistoryRecordsFor(targetID, "")
+		if len(records) != 2 || records[1]["id"] != "b" {
+			t.Fatalf("纯时间戳截断结果不符: %v", records)
+		}
+	})
+}
+
+// TestForkSession_截断不存在 校验无历史或无匹配消息时的 ValueError 与不建目录。
+func TestForkSession_截断不存在(t *testing.T) {
+	sessionsDir, cleanup := setupTestSessionsDir(t)
+	defer cleanup()
+	sourceID := "sess_fork_nocut"
+	writeTestMetadata(t, sessionsDir, sourceID, map[string]any{"session_id": sourceID, "title": "t"})
+
+	_, err := ForkSession(ForkSessionParams{
+		SourceSessionID: sourceID, TargetSessionID: "tgt1", ChannelID: "web",
+		CutoffMessageID: "missing",
+	})
+	if err == nil || !strings.Contains(err.Error(), "fork cutoff message not found") {
+		t.Fatalf("应报 fork cutoff message not found，实际 %v", err)
+	}
+	var verr *ValueError
+	if !errors.As(err, &verr) {
+		t.Fatalf("错误应为 *ValueError，实际 %T", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(sessionsDir, "tgt1")); !os.IsNotExist(statErr) {
+		t.Error("失败时不应创建目标目录")
+	}
+
+	writeTestHistory(t, sessionsDir, sourceID, []map[string]any{
+		{"id": "m1", "role": "user", "content": "hello"},
+	})
+	_, err = ForkSession(ForkSessionParams{
+		SourceSessionID: sourceID, TargetSessionID: "tgt2", ChannelID: "web",
+		CutoffMessageID: "nomatch",
+	})
+	if err == nil || !strings.Contains(err.Error(), "fork cutoff message not found") {
+		t.Fatalf("无匹配消息应报 fork cutoff message not found，实际 %v", err)
+	}
+}
+
+// TestForkSession_无cutoff元数据与默认装备 校验 message_count 继承源值、无 forked_at、无装备不写。
+func TestForkSession_无cutoff元数据与默认装备(t *testing.T) {
+	sessionsDir, cleanup := setupTestSessionsDir(t)
+	defer cleanup()
+	sourceID := "sess_fork_plain"
+	writeTestMetadata(t, sessionsDir, sourceID, map[string]any{
+		"session_id": sourceID, "title": "原始", "last_message_at": 1000.0,
+		"message_count": 9, "mode": "code", "moa_enabled": false,
+	})
+	writeTestHistory(t, sessionsDir, sourceID, []map[string]any{
+		{"id": "m1", "role": "user", "content": "hi"},
+	})
+	targetID := "sess_fork_plain_t"
+	res, err := ForkSession(ForkSessionParams{
+		SourceSessionID: sourceID, TargetSessionID: targetID, ChannelID: "tui",
+	})
+	if err != nil {
+		t.Fatalf("ForkSession 返回错误: %v", err)
+	}
+	if res.MoaEnabled {
+		t.Error("moa_enabled 应为 false")
+	}
+	meta := session.ReadSessionMetadata(sessionsDir, targetID)
+	if got, _ := meta["message_count"].(float64); got != 9 {
+		t.Errorf("message_count = %v，期望继承 9", meta["message_count"])
+	}
+	if _, ok := meta["forked_at"]; ok {
+		t.Error("无 cutoff 不应写 forked_at")
+	}
+	if _, ok := meta["session_equipment"]; ok {
+		t.Error("无源装备且无覆盖不应写 session_equipment")
+	}
+	if _, ok := meta["channel_metadata"]; ok {
+		t.Error("源无 channel_metadata 不应写")
+	}
+	// ForkSession 通过 GetSessionMetadata 读源元数据（带惰性 mode 迁移），
+	// 因此目标 mode 应与迁移后的源 mode 一致。
+	sourceMeta := session.GetSessionMetadata(sourceID)
+	if meta["mode"] != sourceMeta["mode"] || meta["channel_id"] != "tui" {
+		t.Errorf("mode/channel_id 不符: got mode=%v channel=%v, want mode=%v", meta["mode"], meta["channel_id"], sourceMeta["mode"])
 	}
 }
