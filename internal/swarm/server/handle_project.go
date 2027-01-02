@@ -8,9 +8,11 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
+	swarmsession "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
 )
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
@@ -25,15 +27,82 @@ func (s *AgentServer) handleProjectCreate(_ context.Context, request *schema.Age
 // handleProjectRename 处理 project.rename。
 // Python: project_adapter.py _rename_project（:41-72）。
 func (s *AgentServer) handleProjectRename(_ context.Context, request *schema.AgentRequest) (*schema.AgentResponse, error) {
-	_ = projectParams(request)
-	return projectErrorResponse(request, errMsgNotImplemented, errCodeNotImplemented), nil
+	params := projectParams(request)
+	projectID := projectStringParam(params, "project_id")
+	if projectID == "" {
+		return projectErrorResponse(request, "project_id is required", "BAD_REQUEST"), nil
+	}
+	name := projectStringParam(params, "name")
+	if name == "" {
+		return projectErrorResponse(request, "name is required", "BAD_REQUEST"), nil
+	}
+	if swarmsession.IsDefaultProjectID(projectID) {
+		return projectErrorResponse(request, "default project cannot be renamed", "FORBIDDEN"), nil
+	}
+	updated, err := swarmsession.RenameProject(projectID, name)
+	if err != nil {
+		var conflict *swarmsession.ProjectNameConflict
+		if errors.As(err, &conflict) {
+			return projectErrorResponse(request, "project name already exists", "CONFLICT"), nil
+		}
+		var validation *swarmsession.ProjectValidationError
+		if errors.As(err, &validation) {
+			return projectErrorResponse(request, validation.Error(), "BAD_REQUEST"), nil
+		}
+		return projectErrorResponse(request, err.Error(), "INTERNAL_ERROR"), nil
+	}
+	if updated == nil {
+		return projectErrorResponse(request, "project not found", "NOT_FOUND"), nil
+	}
+	workMode := updated.WorkMode
+	if workMode == "" {
+		workMode = swarmsession.DefaultWebWorkMode
+	}
+	return projectOKResponse(request, map[string]any{
+		"project_id": updated.ProjectID,
+		"name":       updated.Name,
+		"work_mode":  workMode,
+	}), nil
 }
 
 // handleProjectPin 处理 project.pin。
 // Python: project_adapter.py _pin_project（:75-110）。
 func (s *AgentServer) handleProjectPin(_ context.Context, request *schema.AgentRequest) (*schema.AgentResponse, error) {
-	_ = projectParams(request)
-	return projectErrorResponse(request, errMsgNotImplemented, errCodeNotImplemented), nil
+	params := projectParams(request)
+	projectID := projectStringParam(params, "project_id")
+	if projectID == "" {
+		return projectErrorResponse(request, "project_id is required", "BAD_REQUEST"), nil
+	}
+	pinned, ok := params["pinned"].(bool)
+	if !ok {
+		return projectErrorResponse(request, "pinned must be boolean", "BAD_REQUEST"), nil
+	}
+	if swarmsession.IsDefaultProjectID(projectID) {
+		return projectErrorResponse(request, "default project cannot be pinned", "FORBIDDEN"), nil
+	}
+	project := swarmsession.GetProjectByID(projectID, true)
+	if project == nil || project.Hidden {
+		return projectErrorResponse(request, "project not found", "NOT_FOUND"), nil
+	}
+	project.Pinned = pinned
+	if !pinned {
+		project.PinOrder = 0
+	}
+	if _, err := swarmsession.SaveProject(*project); err != nil {
+		return projectErrorResponse(request, err.Error(), "INTERNAL_ERROR"), nil
+	}
+	if err := swarmsession.ReindexProjectPinOrders(); err != nil {
+		return projectErrorResponse(request, err.Error(), "INTERNAL_ERROR"), nil
+	}
+	updated := swarmsession.GetProjectByID(projectID, true)
+	pinOrder := 0
+	if updated != nil {
+		pinOrder = updated.PinOrder
+	}
+	return projectOKResponse(request, map[string]any{
+		"pinned":    pinned,
+		"pin_order": pinOrder,
+	}), nil
 }
 
 // handleProjectRemove 处理 project.remove。
