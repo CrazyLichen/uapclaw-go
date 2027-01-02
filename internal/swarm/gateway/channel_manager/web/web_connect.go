@@ -770,11 +770,14 @@ func (wc *WebChannel) sendResponse(ws wsSender, reqID string, ok bool, payload m
 
 // sendEventTo 向单条连接发送事件帧（lifecycle handler 定向事件用，
 // Python channel.send_event 对应物；broadcastEvent 的单连接版）。
-func (wc *WebChannel) sendEventTo(ws wsSender, event string, payload map[string]any) {
+// 返回写帧错误供 GitDiffWatcherRegistry 统计连续推送失败（Python send_event 抛异常）。
+func (wc *WebChannel) sendEventTo(ws wsSender, event string, payload map[string]any) error {
 	frame := map[string]any{"type": "event", "event": event, "payload": payload}
 	if err := ws.WriteJSON(frame); err != nil {
 		logger.Warn(logComponent).Err(err).Str("event", event).Msg("写 event 帧失败")
+		return err
 	}
+	return nil
 }
 
 // clientCount 返回当前客户端连接数。

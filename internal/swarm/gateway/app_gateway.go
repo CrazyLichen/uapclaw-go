@@ -147,6 +147,34 @@ func NewAppGatewayServer(cfg *config.Config, agentClient *routing.AgentClient) (
 
 	s.webChannel = wc
 
+	// 27.6：注入 Git diff 监控注册表（对齐 Python app_gateway.py L2442-2469）
+	// 1. channel 注入供事件推送；2. fetcher 经 E2A 委托 AgentServer 计算 diff 状态
+	gitWatcherRegistry := web.GetGitDiffWatcherRegistry()
+	gitWatcherRegistry.SetChannel(wc)
+	gitWatcherRegistry.SetDiffStatusFetcher(func(request map[string]any) (bool, map[string]any) {
+		projectID, _ := request["project_id"].(string)
+		sessionID, _ := request["session_id"].(string)
+		includeFiles, _ := request["include_files"].(bool)
+		includeHunks, _ := request["include_hunks"].(bool)
+		var hunkPaths []string
+		switch hp := request["hunk_paths"].(type) {
+		case []string:
+			hunkPaths = hp
+		case []any:
+			for _, item := range hp {
+				if s, ok := item.(string); ok {
+					hunkPaths = append(hunkPaths, s)
+				}
+			}
+		}
+		userID, _ := request["user_id"].(string)
+		return routing.FetchGitDiffStatus(
+			agentClient, projectID, sessionID,
+			includeFiles, includeHunks, hunkPaths, userID, "web",
+		)
+	})
+	wc.SetGitWatcherRegistry(gitWatcherRegistry)
+
 	// 步骤4：注册 WebChannel（对齐 Python register_channel_with_inbound）
 	// web_norm_and_forward 回调：三层路由逻辑，对齐 Python _make_norm_and_forward
 	webNormAndForward := MakeNormAndForward(

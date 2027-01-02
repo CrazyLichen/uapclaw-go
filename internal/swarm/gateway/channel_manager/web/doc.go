@@ -21,6 +21,7 @@
 //	├── git_diff_status.go              # 27.6：Git diff 事件字典辅助（无 hunk 条目 / summary 条目）
 //	├── git_ws_handler.go               # 27.6：/ws/git 消息分发（diff watch/unwatch + discard/redo 代理）
 //	├── project_git.go                  # 27.6：网关侧 GitError 结构化错误与错误响应 helper
+//	├── git_diff_watcher.go             # 27.6：Git diff 实时监控注册表（轮询/指纹/脏标记/事件推送）
 //	├── web_lifecycle_handlers.go       # lifecycle WS 注册面（6 方法转发 + 事件派生 + watch 补投递）
 //	├── web_http_routes.go              # 27-A B2：/api/v1 CORE 路由 + envelope + 三分发通道（unary/stream/history）
 //	├── web_handlers_trajectory_http.go # 22.7：/api/trajectory 八条 GET 读路由 + origin 门 + blob 重组 + zip 导出
