@@ -1190,13 +1190,10 @@ func llmDream(ctx context.Context, model *llm.Model, modelName, prompt string, p
 	return llm_resilience.InvokeTextWithRetry(ctx, model, modelName, prompt, policy, llm_resilience.WithTemperature(temperature))
 }
 
-func llmMergeCluster(ctx context.Context, model *llm.Model, modelName string, policy llm_resilience.LLMInvokePolicy, track string, cluster []map[string]any, sims [][3]any, capabilities string) *MergeVerdict {
+func llmMergeCluster(ctx context.Context, model *llm.Model, modelName string, policy llm_resilience.LLMInvokePolicy, track string, cluster []map[string]any, sims []SimilarityPair, capabilities string) *MergeVerdict {
 	simLines := []string{}
 	for _, s := range sims {
-		i, _ := s[0].(int)
-		j, _ := s[1].(int)
-		v, _ := s[2].(float64)
-		simLines = append(simLines, fmt.Sprintf("%d,%d,%.3f", i, j, v))
+		simLines = append(simLines, fmt.Sprintf("%d,%d,%.3f", s.I, s.J, s.Score))
 	}
 	simTable := strings.Join(simLines, "\n")
 	if simTable == "" {

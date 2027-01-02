@@ -169,8 +169,8 @@ func TestStores_EmbeddingCacheAndPairwiseAndGetInt(t *testing.T) {
 	s.fillEmbeddingCache(context.Background(), []string{"alpha", "another"})
 	// PairwiseSimilarities 与 CosineClusters 空向量分支。
 	pairs := s.PairwiseSimilarities(context.Background(), []map[string]any{{"text": "alpha"}, {"text": "alpha"}, {"text": ""}})
-	if len(pairs) != 1 || pairs[0][0].(int) != 0 || pairs[0][1].(int) != 1 {
-		t.Fatalf("pairs=%v", pairs)
+	if len(pairs) != 1 || pairs[0].I != 0 || pairs[0].J != 1 || pairs[0].Score < 0.99 {
+		t.Fatalf("pairs=%+v", pairs)
 	}
 	recs := []map[string]any{{"text": "alpha"}, {"text": "alpha"}, {"text": ""}}
 	if cs := s.CosineClusters(context.Background(), recs, 0.5, 2); len(cs) != 1 || len(cs[0]) != 2 {

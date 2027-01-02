@@ -1826,10 +1826,10 @@ func (r *TTSERail) RunDream(ctx context.Context, capabilities string) error {
 	model, modelName, cfg := r.llmSnapshot()
 	logger.Info(logComponent).Str("model", modelName).Int("caps", len(names)).Any("bank", r.store.Stats()).Msg("[TTSERail] offline dream begin")
 	r.store.EvolutionLock().Lock()
+	defer r.store.EvolutionLock().Unlock()
 	r.store.ReloadIfDiskNewer()
 	result, _, err := ttse.RunDreamPass(ctx, r.store, &cfg, model, modelName, caps, names, 0)
 	if err != nil {
-		r.store.EvolutionLock().Unlock()
 		return err
 	}
 	if !result.Skipped {
@@ -1844,7 +1844,6 @@ func (r *TTSERail) RunDream(ctx context.Context, capabilities string) error {
 		}
 		r.maybeProjectCatalog()
 	}
-	r.store.EvolutionLock().Unlock()
 	return nil
 }
 

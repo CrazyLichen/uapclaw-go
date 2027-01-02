@@ -32,6 +32,17 @@ type CategoryAssignment struct {
 	Category string
 }
 
+// SimilarityPair 两条规则的余弦相似度（i < j）。
+// Python: stores.py:869 pairwise_sims 的 (i, j, sim) 三元组
+type SimilarityPair struct {
+	// I 左侧记录下标
+	I int
+	// J 右侧记录下标
+	J int
+	// Score 余弦相似度
+	Score float64
+}
+
 // TTSERecordStore FACT/TIP 共享经验库（内存态 + JSON 持久化）。
 // Python: stores.py TTSERecordStore
 type TTSERecordStore struct {
@@ -522,12 +533,12 @@ func (s *TTSERecordStore) CosineClusters(ctx context.Context, records []map[stri
 
 // PairwiseSimilarities 返回 (i,j,cosine)，i<j，仅包含可嵌入记录。
 // Python: stores.py:866-881 pairwise_sims
-func (s *TTSERecordStore) PairwiseSimilarities(ctx context.Context, records []map[string]any) [][3]any {
+func (s *TTSERecordStore) PairwiseSimilarities(ctx context.Context, records []map[string]any) []SimilarityPair {
 	vectors := make([][]float64, len(records))
 	for i, record := range records {
 		vectors[i], _ = s.EmbeddingOf(ctx, getString(record, "text"))
 	}
-	var out [][3]any
+	var out []SimilarityPair
 	for i := range records {
 		if len(vectors[i]) == 0 {
 			continue
@@ -536,7 +547,7 @@ func (s *TTSERecordStore) PairwiseSimilarities(ctx context.Context, records []ma
 			if len(vectors[j]) == 0 {
 				continue
 			}
-			out = append(out, [3]any{i, j, Cosine(vectors[i], vectors[j])})
+			out = append(out, SimilarityPair{I: i, J: j, Score: Cosine(vectors[i], vectors[j])})
 		}
 	}
 	return out
