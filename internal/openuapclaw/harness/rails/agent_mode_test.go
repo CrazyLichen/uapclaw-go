@@ -229,7 +229,10 @@ func TestDefaultPlanModeAllowedTools(t *testing.T) {
 
 	expected := []string{
 		"switch_mode", "enter_plan_mode", "exit_plan_mode",
-		"ask_user", "task_tool", "read_file", "grep",
+		"ask_user", "task_tool",
+		"subagent_spawn", "subagent_wait", "subagent_list",
+		"subagent_send_input", "subagent_close", "subagent_resume",
+		"read_file", "grep",
 		"list_files", "glob", "bash", "write_file", "edit_file",
 	}
 	for _, name := range expected {
@@ -1129,6 +1132,44 @@ func TestAgentModeRail_GetCallbacks_完整调用(t *testing.T) {
 }
 
 // --- registerTaskTool / unregisterTaskTool 测试 ---
+
+// TestRegisterTaskTool_SubagentRuntime启用时跳过 验证 EnableSubagentRuntime=true 时不注册 task_tool。
+// Python: AgentModeRail._register_task_tool L651-655
+func TestRegisterTaskTool_SubagentRuntime启用时跳过(t *testing.T) {
+	t.Parallel()
+
+	r := NewAgentModeRail(nil)
+	agent := &fakeDeepAgentWithConfigForAgentMode{
+		fakeDeepAgentForAgentMode: *newFakeDeepAgentForAgentMode(),
+		deepConfig: &hschema.DeepAgentConfig{
+			EnableSubagentRuntime: true,
+			Subagents: []hschema.SubagentSpec{&hschema.SubAgentConfig{
+				AgentCard: agentschema.NewAgentCard(agentschema.WithAgentName("child")),
+			}},
+		},
+	}
+	r.agent = agent
+
+	r.registerTaskTool(agent)
+	assert.False(t, r.ownsTaskTool)
+}
+
+// TestSubagentRuntimeEnabled 验证 runtime 开关读取（含非 DeepAgent / nil 配置）。
+func TestSubagentRuntimeEnabled(t *testing.T) {
+	t.Parallel()
+
+	r := NewAgentModeRail(nil)
+	assert.False(t, r.subagentRuntimeEnabled(newFakeBaseAgent()), "非 DeepAgent 应为 false")
+	assert.False(t, r.subagentRuntimeEnabled(newFakeDeepAgentForAgentMode()), "DeepConfig 为 nil 应为 false")
+	assert.False(t, r.subagentRuntimeEnabled(&fakeDeepAgentWithConfigForAgentMode{
+		fakeDeepAgentForAgentMode: *newFakeDeepAgentForAgentMode(),
+		deepConfig:                &hschema.DeepAgentConfig{},
+	}))
+	assert.True(t, r.subagentRuntimeEnabled(&fakeDeepAgentWithConfigForAgentMode{
+		fakeDeepAgentForAgentMode: *newFakeDeepAgentForAgentMode(),
+		deepConfig:                &hschema.DeepAgentConfig{EnableSubagentRuntime: true},
+	}))
+}
 
 // TestRegisterTaskTool_已持有时跳过 验证 ownsTaskTool=true 时跳过注册
 func TestRegisterTaskTool_已持有时跳过(t *testing.T) {

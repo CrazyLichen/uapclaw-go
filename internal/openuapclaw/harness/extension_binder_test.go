@@ -283,3 +283,23 @@ func TestSkillUseRailAccessor_快照与摘除(t *testing.T) {
 
 // subagentRailType 返回 SubagentRail 的反射类型。
 func subagentRailType() reflect.Type { return reflect.TypeOf(&subagentrails.SubagentRail{}) }
+
+// TestEnsureSubagentRailReady_透传EnableSubagentRuntime 验证补装 SubagentRail 时传递 runtime 开关。
+func TestEnsureSubagentRailReady_透传EnableSubagentRuntime(t *testing.T) {
+	agent := newBoundTestAgent(t)
+	agent.DeepConfig().EnableSubagentRuntime = true
+	sub := &hschema.SubAgentConfig{
+		AgentCard: agentschema.NewAgentCard(agentschema.WithAgentName("child-runtime")),
+	}
+	_, err := bindSubagent(agent, sub)
+	require.NoError(t, err)
+
+	_, err = ensureSubagentRailReady(context.Background(), agent)
+	require.NoError(t, err)
+
+	rails := agent.FindRailsByType(subagentRailType())
+	require.Len(t, rails, 1)
+	rail, ok := rails[0].(*subagentrails.SubagentRail)
+	require.True(t, ok)
+	assert.True(t, rail.EnableSubagentRuntime())
+}

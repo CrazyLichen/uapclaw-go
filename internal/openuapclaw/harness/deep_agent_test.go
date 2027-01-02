@@ -4398,3 +4398,19 @@ func TestEmitStreamError_ctx取消不投递(t *testing.T) {
 	}
 	assert.Len(t, outCh, 0)
 }
+
+// TestDefaultDirectToolNames_包含常驻Runtime工具 验证 6 个 runtime 工具在渐进暴露直接可调用集合中。
+func TestDefaultDirectToolNames_包含常驻Runtime工具(t *testing.T) {
+	set := make(map[string]struct{}, len(defaultDirectToolNames))
+	for _, name := range defaultDirectToolNames {
+		set[name] = struct{}{}
+	}
+	for _, name := range []string{
+		"task_tool", "subagent_spawn", "subagent_wait", "subagent_list",
+		"subagent_send_input", "subagent_close", "subagent_resume",
+	} {
+		if _, ok := set[name]; !ok {
+			t.Errorf("defaultDirectToolNames 缺少 %q", name)
+		}
+	}
+}

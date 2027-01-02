@@ -35,6 +35,7 @@
 //	├── models_decrypt.go            # 模型条目解密的公共入口
 //	├── progressive.go               # progressive.go：渐进式工具暴露开关读取
 //	├── rerank.go                    # GlobalEndpoint 全局检索端点配置（embedding/rerank 同构，spec 2026-12-05-domain31-31.5 §1.1）
+//	├── subagent_runtime.go          # react.subagent_runtime.enabled 开关读取（jiuwenswarm/common/config.py:425-431）
 //	├── symphony.go                  # symphony.go：Symphony 与演进开关解析
 //	└── trajectory_store_settings.go # 一比一：解析 trajectory_ui 块且不改用户配置；诊断开关按 OR 拉起数据面
 //

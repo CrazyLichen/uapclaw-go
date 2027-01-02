@@ -1268,13 +1268,14 @@ var (
 
 // defaultDirectToolNames 渐进模式下保持直接可调用的工具名集合。
 // Python: deep_agent.py _DEFAULT_DIRECT_TOOL_NAMES（36 项）
-// Go 侧差异：上游 subagent_spawn/wait/list/send_input/close/resume 六项在 Go 侧
-// 分别注册为 sessions_spawn/sessions_list/sessions_cancel；未实现的工具名保留原字符串
+// Go 侧差异：保留既有异步会话工具名 sessions_spawn/sessions_list/sessions_cancel
 // （策略只对已注册工具生效，多余名字无副作用）。
 var defaultDirectToolNames = []string{
 	"tool_search", "tool_call",
 	"read_file", "write_file", "edit_file", "glob", "grep", "bash",
-	"task_tool", "sessions_spawn", "sessions_list", "sessions_cancel",
+	"task_tool", "subagent_spawn", "subagent_wait", "subagent_list",
+	"subagent_send_input", "subagent_close", "subagent_resume",
+	"sessions_spawn", "sessions_list", "sessions_cancel",
 	"ask_user", "todo_create", "todo_list", "todo_get", "todo_modify", "skill_tool",
 	"memory_search", "memory_get", "free_search", "paid_search", "fetch_webpage",
 	"write_memory", "edit_memory", "read_memory", "ltm_search", "ltm_search_summary",

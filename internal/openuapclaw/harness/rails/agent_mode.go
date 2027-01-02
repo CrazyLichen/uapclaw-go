@@ -116,7 +116,10 @@ var gitWriteRE = regexp.MustCompile(
 // Python: L58-71: DEFAULT_PLAN_MODE_ALLOWED_TOOLS
 var defaultPlanModeAllowedTools = map[string]struct{}{
 	"switch_mode": {}, "enter_plan_mode": {}, "exit_plan_mode": {},
-	"ask_user": {}, "task_tool": {}, "read_file": {}, "grep": {},
+	"ask_user": {}, "task_tool": {},
+	"subagent_spawn": {}, "subagent_wait": {}, "subagent_list": {},
+	"subagent_send_input": {}, "subagent_close": {}, "subagent_resume": {},
+	"read_file": {}, "grep": {},
 	"list_files": {}, "glob": {}, "bash": {}, "write_file": {}, "edit_file": {},
 }
 
@@ -612,9 +615,30 @@ func (r *AgentModeRail) extractBashCommand(cbc *agentinterfaces.AgentCallbackCon
 	return cmd
 }
 
+// subagentRuntimeEnabled 判断 agent 是否启用常驻子代理 runtime。
+// Python: AgentModeRail._subagent_runtime_enabled(agent) L641-643
+func (r *AgentModeRail) subagentRuntimeEnabled(agent agentinterfaces.BaseAgent) bool {
+	deepAgent, ok := agent.(hinterfaces.DeepAgentInterface)
+	if !ok {
+		return false
+	}
+	deepConfig := deepAgent.DeepConfig()
+	if deepConfig == nil {
+		return false
+	}
+	return deepConfig.EnableSubagentRuntime
+}
+
 // registerTaskTool 在 enter_plan_mode 成功后注册 task_tool。
-// Python: AgentModeRail._register_task_tool() L358-387
+// Python: AgentModeRail._register_task_tool() L645-671
 func (r *AgentModeRail) registerTaskTool(agent agentinterfaces.BaseAgent) {
+	// Python: L651-655: 常驻 runtime 启用时不动态注册 task_tool
+	if r.subagentRuntimeEnabled(agent) {
+		logger.Info(logComponent).
+			Str("event_type", "agent_mode_skip_task_tool_runtime").
+			Msg("[AgentModeRail] subagent runtime enabled, skip dynamic task_tool register")
+		return
+	}
 	if r.ownsTaskTool {
 		return
 	}
@@ -637,7 +661,7 @@ func (r *AgentModeRail) registerTaskTool(agent agentinterfaces.BaseAgent) {
 	availableAgents := r.buildAvailableAgents(deepAgent.DeepConfig().Subagents)
 
 	// Python: create_task_tool(parent_agent, available_agents, language)
-	taskTools := agent_mode.CreateTaskTool(deepAgent, availableAgents, r.language)
+	taskTools := agent_mode.CreateTaskTool(deepAgent, availableAgents, r.language, nil)
 	if len(taskTools) == 0 {
 		return
 	}

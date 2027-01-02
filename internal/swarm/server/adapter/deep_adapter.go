@@ -1069,6 +1069,7 @@ func (d *DeepAdapter) CreateInstance(ctx context.Context, configMap map[string]a
 		Subagents:              subagentSpecs,
 		Rails:                  railsList,
 		EnableTaskLoop:         d.resolveEnableTaskLoop(config, configBase),
+		EnableSubagentRuntime:  d.resolveEnableSubagentRuntime(configBase),
 		AddGeneralPurposeAgent: shouldEnableGeneralAgent,
 		// Python: max_iterations=parse_optional_int(config.get("max_iterations"))
 		// （interface_deep.py:11784）——未配置（0）= 无上限，不设默认值。
@@ -4426,6 +4427,16 @@ func (d *DeepAdapter) resolveEnableTaskLoop(reactCfg map[string]any, configBase 
 	return configured
 }
 
+// resolveEnableSubagentRuntime 解析是否启用常驻子代理 runtime 工具。
+// Python: _resolve_enable_subagent_runtime(config_base) (interface_deep.py:11717-11724)
+// Python 侧 _subagent_runtime_supported 默认 True 且本仓无 False 覆写，等价直接读配置。
+func (d *DeepAdapter) resolveEnableSubagentRuntime(configBase map[string]any) bool {
+	if configBase == nil {
+		configBase = d.configBaseSnapshot()
+	}
+	return config.IsSubagentRuntimeEnabled(configBase)
+}
+
 // resolveEnableTaskPlanning 解析是否启用任务规划。
 // Python: _resolve_enable_task_planning(config, config_base)
 func (d *DeepAdapter) resolveEnableTaskPlanning(config map[string]any, configBase map[string]any) bool {
@@ -4481,11 +4492,12 @@ func (d *DeepAdapter) makeDeepAgentConfig(model *llm.Model, config map[string]an
 	shouldEnableGeneralAgent = shouldEnableGeneralAgent && (d.subMode == "plan" || strings.HasPrefix(d.mode, "agent"))
 
 	return &hschema.DeepAgentConfig{
-		Model:               model,
-		Card:                card,
-		SystemPrompt:        commonprompt.BuildAgentIdentityPrompt(d.resolvePromptLanguage()),
-		ContextEngineConfig: d.deepAgentContextEngineConfig(config, configBase),
-		EnableTaskLoop:      d.resolveEnableTaskLoop(config, configBase),
+		Model:                 model,
+		Card:                  card,
+		SystemPrompt:          commonprompt.BuildAgentIdentityPrompt(d.resolvePromptLanguage()),
+		ContextEngineConfig:   d.deepAgentContextEngineConfig(config, configBase),
+		EnableTaskLoop:        d.resolveEnableTaskLoop(config, configBase),
+		EnableSubagentRuntime: d.resolveEnableSubagentRuntime(configBase),
 		// Python: max_iterations=parse_optional_int(config.get("max_iterations"))
 		// （interface_deep.py:11784）——未配置（0）= 无上限，不设默认值。
 		MaxIterations:          paramsInt(config, "max_iterations", 0),

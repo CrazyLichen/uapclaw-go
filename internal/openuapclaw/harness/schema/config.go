@@ -213,6 +213,8 @@ type DeepAgentConfig struct {
 	EnableTaskLoop bool `json:"enable_task_loop"`
 	// EnableAsyncSubagent 是否启用异步子 Agent 模式
 	EnableAsyncSubagent bool `json:"enable_async_subagent"`
+	// EnableSubagentRuntime 是否启用常驻子 Agent runtime
+	EnableSubagentRuntime bool `json:"enable_subagent_runtime"`
 	// AddGeneralPurposeAgent 是否添加通用目的 Agent 作为子 Agent
 	AddGeneralPurposeAgent bool `json:"add_general_purpose_agent"`
 	// MaxIterations 内层 ReAct 单次 invoke 的迭代上限，0（未配置）表示不限

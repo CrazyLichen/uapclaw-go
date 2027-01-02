@@ -808,13 +808,17 @@ func (d *DeepAdapter) buildStreamEventRail() *commrails.JiuClawStreamEventRail {
 }
 
 // buildSubagentRail 构建子代理护栏。
-// ✅ 已回填：SubagentRail（对齐 Python: _build_subagent_rail() — SubagentRail()）
+// Python: _build_subagent_rail(config_base) (interface_deep.py:10763-10791) —
+// 从 react.subagent_runtime.enabled 解析后透传 enable_subagent_runtime。
 // 返回具体类型（而非 AgentRail 接口）：调用方多需 *SubagentRail 存入字段，
 // 接口返回会迫使调用点做类型断言，断言失败即静默丢 rail（S-01 同类缺陷）。
 // 需要接口的地方直接赋值即可——Go 接口隐式满足，调用方无需改动。
 func (d *DeepAdapter) buildSubagentRail() *subagent.SubagentRail {
-	rail := subagent.NewSubagentRail()
-	logger.Info(logComponent).Msg("SubagentRail created")
+	enableRuntime := d.resolveEnableSubagentRuntime(d.configBaseSnapshot())
+	rail := subagent.NewSubagentRail(
+		subagent.WithEnableSubagentRuntime(enableRuntime),
+	)
+	logger.Info(logComponent).Bool("subagent_runtime", enableRuntime).Msg("SubagentRail created")
 	return rail
 }
 

@@ -40,6 +40,9 @@ func TestNewDeepAgentConfig(t *testing.T) {
 	if cfg.EnableAsyncSubagent {
 		t.Error("EnableAsyncSubagent 应为 false")
 	}
+	if cfg.EnableSubagentRuntime {
+		t.Error("EnableSubagentRuntime 应为 false")
+	}
 	if cfg.AddGeneralPurposeAgent {
 		t.Error("AddGeneralPurposeAgent 应为 false")
 	}
@@ -694,4 +697,26 @@ func TestDeepAgentConfig_ResolveInnerReactMaxIterations(t *testing.T) {
 func TestNewDeepAgentConfig_MaxIterations未配置(t *testing.T) {
 	cfg := NewDeepAgentConfig()
 	assert.Equal(t, 0, cfg.MaxIterations) // 0 = 未配置 = 不限
+}
+
+// TestDeepAgentConfig_EnableSubagentRuntimeJSONRoundTrip 测试 enable_subagent_runtime JSON 往返。
+func TestDeepAgentConfig_EnableSubagentRuntimeJSONRoundTrip(t *testing.T) {
+	var decoded DeepAgentConfig
+	if err := json.Unmarshal([]byte(`{"enable_subagent_runtime":true}`), &decoded); err != nil {
+		t.Fatalf("反序列化失败: %v", err)
+	}
+	if !decoded.EnableSubagentRuntime {
+		t.Fatal("EnableSubagentRuntime 应为 true")
+	}
+	raw, err := json.Marshal(decoded)
+	if err != nil {
+		t.Fatalf("序列化失败: %v", err)
+	}
+	var round map[string]any
+	if err := json.Unmarshal(raw, &round); err != nil {
+		t.Fatalf("二次反序列化失败: %v", err)
+	}
+	if round["enable_subagent_runtime"] != true {
+		t.Fatalf("enable_subagent_runtime = %v, want true", round["enable_subagent_runtime"])
+	}
 }

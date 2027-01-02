@@ -41,6 +41,8 @@ type CreateDeepAgentParams struct {
 	EnableTaskLoop bool
 	// EnableAsyncSubagent 启用异步子 Agent 模式
 	EnableAsyncSubagent bool
+	// EnableSubagentRuntime 启用常驻子 Agent runtime
+	EnableSubagentRuntime bool
 	// AddGeneralPurposeAgent 添加通用目的子 Agent
 	AddGeneralPurposeAgent bool
 	// MaxIterations 每次 invoke 的最大 ReAct 迭代次数（0 表示不限）

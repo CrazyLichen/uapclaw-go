@@ -157,3 +157,64 @@ func TestHandleExternalMemoryRailByConfig_react段快照不参与判定(t *testi
 		t.Error("configCache 中的 memory 段不应触发注册")
 	}
 }
+
+// TestDeepAdapter_resolveEnableSubagentRuntime 测试从产品配置解析 runtime 开关。
+// Python: _resolve_enable_subagent_runtime (interface_deep.py:11717-11724)
+func TestDeepAdapter_resolveEnableSubagentRuntime(t *testing.T) {
+	d := NewDeepAdapter()
+	onCfg := map[string]any{"react": map[string]any{
+		"subagent_runtime": map[string]any{"enabled": true},
+	}}
+	offCfg := map[string]any{"react": map[string]any{
+		"subagent_runtime": map[string]any{"enabled": false},
+	}}
+	if !d.resolveEnableSubagentRuntime(onCfg) {
+		t.Fatal("enabled=true 时应返回 true")
+	}
+	if d.resolveEnableSubagentRuntime(offCfg) {
+		t.Fatal("enabled=false 时应返回 false")
+	}
+	if d.resolveEnableSubagentRuntime(nil) {
+		t.Fatal("配置缺失时应返回 false")
+	}
+	// configBase 为 nil 时回退配置快照
+	d.setConfigSnapshots(nil, onCfg)
+	if !d.resolveEnableSubagentRuntime(nil) {
+		t.Fatal("nil configBase 应回退快照并返回 true")
+	}
+}
+
+// TestDeepAdapter_buildSubagentRail_读取Runtime开关 测试 buildSubagentRail 透传配置开关。
+func TestDeepAdapter_buildSubagentRail_读取Runtime开关(t *testing.T) {
+	d := NewDeepAdapter()
+	d.setConfigSnapshots(nil, map[string]any{"react": map[string]any{
+		"subagent_runtime": map[string]any{"enabled": true},
+	}})
+	if rail := d.buildSubagentRail(); !rail.EnableSubagentRuntime() {
+		t.Fatal("配置开启时 rail 应启用 runtime")
+	}
+
+	d.setConfigSnapshots(nil, map[string]any{"react": map[string]any{
+		"subagent_runtime": map[string]any{"enabled": false},
+	}})
+	if rail := d.buildSubagentRail(); rail.EnableSubagentRuntime() {
+		t.Fatal("配置关闭时 rail 不应启用 runtime")
+	}
+}
+
+// TestDeepAdapter_makeDeepAgentConfig_透传EnableSubagentRuntime 测试热重载配置写入开关。
+func TestDeepAdapter_makeDeepAgentConfig_透传EnableSubagentRuntime(t *testing.T) {
+	d := NewDeepAdapter()
+	configBase := map[string]any{"react": map[string]any{
+		"subagent_runtime": map[string]any{"enabled": true},
+	}}
+	d.setConfigSnapshots(map[string]any{}, configBase)
+
+	cfg := d.makeDeepAgentConfig(nil, map[string]any{}, nil, nil, nil)
+	if cfg == nil {
+		t.Fatal("makeDeepAgentConfig 不应返回 nil")
+	}
+	if !cfg.EnableSubagentRuntime {
+		t.Fatal("EnableSubagentRuntime 应透传为 true")
+	}
+}

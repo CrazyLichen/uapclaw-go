@@ -136,6 +136,7 @@ func specToParams(
 		Rails:                  rails,
 		EnableTaskLoop:         spec.EnableTaskLoop,
 		EnableAsyncSubagent:    spec.EnableAsyncSubagent,
+		EnableSubagentRuntime:  spec.EnableSubagentRuntime,
 		AddGeneralPurposeAgent: spec.AddGeneralPurposeAgent,
 		MaxIterations:          spec.MaxIterations,
 		Workspace:              ws,

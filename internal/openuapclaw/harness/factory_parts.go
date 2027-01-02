@@ -164,6 +164,7 @@ func buildDeepAgentConfig(
 		config.ToolSearchLimit = params.ToolSearchLimit
 	}
 	config.EnableAsyncSubagent = params.EnableAsyncSubagent
+	config.EnableSubagentRuntime = params.EnableSubagentRuntime
 	config.AddGeneralPurposeAgent = params.AddGeneralPurposeAgent
 	config.MaxIterations = params.MaxIterations
 	if params.TaskLoopNoProgressGuard != nil {

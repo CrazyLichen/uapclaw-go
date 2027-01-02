@@ -6,9 +6,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	agentschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/harness_config"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails"
+	subagentrails "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/subagent"
 	hschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/schema"
 )
 
@@ -138,4 +140,28 @@ func TestSpecResolveParts_不重复追加已声明的rail(t *testing.T) {
 		}
 	}
 	assert.Equal(t, 1, count, "spec 已声明 SysOperationRail 时默认补齐不得再追加")
+}
+
+// TestResolveDeepAgentParts_透传EnableSubagentRuntime 验证 params 字段进入配置与默认 SubagentRail。
+func TestResolveDeepAgentParts_透传EnableSubagentRuntime(t *testing.T) {
+	params := harness_config.CreateDeepAgentParams{
+		Language:              "cn",
+		EnableSubagentRuntime: true,
+		Subagents: []hschema.SubagentSpec{&hschema.SubAgentConfig{
+			AgentCard: agentschema.NewAgentCard(agentschema.WithAgentName("child-a")),
+		}},
+	}
+	parts, err := harness.ResolveDeepAgentParts(&params)
+	require.NoError(t, err)
+	require.NotNil(t, parts)
+	assert.True(t, parts.Config.EnableSubagentRuntime)
+
+	var subRail *subagentrails.SubagentRail
+	for _, rail := range parts.Rails {
+		if typed, ok := rail.(*subagentrails.SubagentRail); ok {
+			subRail = typed
+		}
+	}
+	require.NotNil(t, subRail, "默认 rails 应包含 SubagentRail")
+	assert.True(t, subRail.EnableSubagentRuntime())
 }

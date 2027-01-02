@@ -612,6 +612,10 @@ func (r *SubagentRail) BeforeModelCall(_ context.Context, cbc *agentinterfaces.A
 
 // HasTools 返回是否已注册任务/会话工具。
 // Python: getattr(rail, "tools", None) 的可访问性等价（extension_binder.py:333）。
+// EnableSubagentRuntime 返回是否启用常驻子代理 runtime。
+// Python: SubagentRail.enable_subagent_runtime（构造参数写入的公开属性）
+func (r *SubagentRail) EnableSubagentRuntime() bool { return r.enableSubagentRuntime }
+
 func (r *SubagentRail) HasTools() bool { return len(r.tools) > 0 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────

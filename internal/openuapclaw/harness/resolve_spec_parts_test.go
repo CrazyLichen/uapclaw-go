@@ -229,3 +229,12 @@ func TestResolveParts_workspaceSpec为空(t *testing.T) {
 
 // 引用 workspace 包（后续断言会用）
 var _ = workspace.Workspace{}
+
+// TestResolveParts_透传EnableSubagentRuntime 验证 DeepAgentSpec.enable_subagent_runtime 透传到配置。
+func TestResolveParts_透传EnableSubagentRuntime(t *testing.T) {
+	spec := &hschema.DeepAgentSpec{Language: "cn", EnableSubagentRuntime: true}
+	parts, err := harness.ResolveDeepAgentSpecParts(spec, nil)
+	require.NoError(t, err)
+	require.NotNil(t, parts)
+	assert.True(t, parts.Config.EnableSubagentRuntime)
+}

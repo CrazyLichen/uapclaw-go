@@ -591,10 +591,9 @@ func ensureSubagentRailReady(ctx context.Context, agent *DeepAgent) (*hres.Resou
 		}
 	}
 	if rail == nil {
-		// Python: enable_subagent_runtime 取 config.enable_subagent_runtime；
-		// Go DeepAgentConfig 无该字段（登记偏差），恒 false。
 		rail = subagentrails.NewSubagentRail(
 			subagentrails.WithEnableAsyncSubagent(config.EnableAsyncSubagent),
+			subagentrails.WithEnableSubagentRuntime(config.EnableSubagentRuntime),
 		)
 		if err := agent.RegisterRail(ctx, rail); err != nil {
 			return nil, err

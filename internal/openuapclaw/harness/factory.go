@@ -486,10 +486,12 @@ func addDefaultRails(
 	if len(effectiveSubagents) > 0 && !alreadyProvidedByType(userProvidedTypes, reflect.TypeOf(&subagent.SubagentRail{})) {
 		subRail := subagent.NewSubagentRail(
 			subagent.WithEnableAsyncSubagent(params.EnableAsyncSubagent),
+			subagent.WithEnableSubagentRuntime(params.EnableSubagentRuntime),
 		)
 		out = append(out, subRail)
 		logger.Debug(logComponent).
 			Bool("enable_async_subagent", params.EnableAsyncSubagent).
+			Bool("enable_subagent_runtime", params.EnableSubagentRuntime).
 			Int("subagent_count", len(effectiveSubagents)).
 			Msg("SubagentRail added")
 	}

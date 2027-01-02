@@ -318,6 +318,8 @@ type DeepAgentSpec struct {
 	EnableTaskLoop bool `json:"enable_task_loop"`
 	// EnableAsyncSubagent 是否启用异步子代理
 	EnableAsyncSubagent bool `json:"enable_async_subagent"`
+	// EnableSubagentRuntime 是否启用常驻子代理 runtime
+	EnableSubagentRuntime bool `json:"enable_subagent_runtime"`
 	// AddGeneralPurposeAgent 是否添加通用代理
 	AddGeneralPurposeAgent bool `json:"add_general_purpose_agent"`
 	// MaxIterations 最大迭代次数
