@@ -102,6 +102,16 @@ func (r *SubagentRegistry) FindMetadata(subagentID string) *SubagentMetadata {
 	return &cp
 }
 
+// UpdateMetadata 就地更新表中元数据（Go 侧适配：Python 直接改 metadata 对象字段，
+// Go 返回值是副本，需要显式写回）。
+func (r *SubagentRegistry) UpdateMetadata(subagentID string, mutate func(metadata *SubagentMetadata)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if metadata, ok := r.table[subagentID]; ok {
+		mutate(metadata)
+	}
+}
+
 // ListLive 返回按创建时间排序的活跃实例元数据列表。
 // Python: SubagentRegistry.list_live (registry.py:74)
 func (r *SubagentRegistry) ListLive() []SubagentMetadata {

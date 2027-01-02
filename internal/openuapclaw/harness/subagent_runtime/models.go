@@ -360,8 +360,8 @@ func ResolvePresentation(subagentType string, displayName, role *string, agentCa
 	if agentCard != nil {
 		cardName = strings.TrimSpace(cardStringField(agentCard, "name"))
 		cardDesc := strings.TrimSpace(cardStringField(agentCard, "description"))
-		if len(cardDesc) > 200 {
-			cardDesc = cardDesc[:200]
+		if runes := []rune(cardDesc); len(runes) > 200 {
+			cardDesc = string(runes[:200])
 		}
 		cardRole = cardDesc
 	}
@@ -749,6 +749,11 @@ func cardStringField(card any, name string) string {
 	for _, fieldName := range []string{strings.ToUpper(name[:1]) + name[1:], name} {
 		f := v.FieldByName(fieldName)
 		if f.IsValid() && f.Kind() == reflect.String {
+			return f.String()
+		}
+	}
+	if strings.EqualFold(name, "id") {
+		if f := v.FieldByName("ID"); f.IsValid() && f.Kind() == reflect.String {
 			return f.String()
 		}
 	}

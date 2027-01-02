@@ -465,11 +465,13 @@ func closeSessionQuietly(session any) {
 // setStatus 发布状态并触发回调。
 // Python: SubagentInstance._set_status (instance.py:171)
 func (i *SubagentInstance) setStatus(ctx context.Context, status SubagentStatus) error {
-	i.Status.Set(status)
-	if i.onStatusChanged != nil {
-		return i.onStatusChanged(ctx, status)
+	if i.onStatusChanged == nil {
+		i.Status.Set(status)
+		return nil
 	}
-	return nil
+	return i.Status.setWithCallback(status, func() error {
+		return i.onStatusChanged(ctx, status)
+	})
 }
 
 // workerMain 常驻串行消费操作队列。

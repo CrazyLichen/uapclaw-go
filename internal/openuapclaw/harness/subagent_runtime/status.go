@@ -71,11 +71,7 @@ func (c *StatusChannel) Subscribe() *StatusReceiver {
 // Set 发布新状态，递增版本并唤醒全部等待者。
 // Python: StatusChannel.set (status.py:30)
 func (c *StatusChannel) Set(status SubagentStatus) {
-	c.mu.Lock()
-	c.status = status
-	c.version++
-	c.broadcastLocked()
-	c.mu.Unlock()
+	_ = c.setWithCallback(status, nil)
 }
 
 // Close 关闭通道并唤醒全部等待者（不递增版本）。
@@ -141,6 +137,24 @@ func (r *StatusReceiver) WaitForFinal(ctx context.Context) SubagentStatus {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+
+// setWithCallback 更新状态并执行同步回调后唤醒等待者。
+// Go 并发适配：Python 中状态通知入队后回调的同步前缀会先于等待协程执行；
+// Go 侧把广播延后到回调返回，保持等待者看到终态时轮次归档等回调副作用已完成。
+func (c *StatusChannel) setWithCallback(status SubagentStatus, callback func() error) error {
+	c.mu.Lock()
+	c.status = status
+	c.version++
+	c.mu.Unlock()
+	var err error
+	if callback != nil {
+		err = callback()
+	}
+	c.mu.Lock()
+	c.broadcastLocked()
+	c.mu.Unlock()
+	return err
+}
 
 // broadcastLocked 关闭当前通知通道并替换为新通道（调用方持锁）。
 func (c *StatusChannel) broadcastLocked() {
