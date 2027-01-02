@@ -2332,6 +2332,23 @@ func (d *DeepAdapter) ProcessMessageStreamImpl(ctx context.Context, req *schema.
 					emitChunk(adapted)
 				}
 
+			case "subagent_updated", "subagent_message", "subagent_activity":
+				// 子代理事件：先 flush 累积文本/推理保持输出顺序，再走投影/落史/发射。
+				// Python: interface_deep.py:21319-21355 _parse_stream_chunk 三分支
+				if text, ok := st.flushAccumulatedText(); ok {
+					emitChunk(map[string]any{
+						"event_type": "chat.delta",
+						"content":    text,
+					})
+				}
+				if reasoning, ok := st.flushAccumulatedReasoning(); ok {
+					emitChunk(map[string]any{
+						"event_type": "chat.reasoning",
+						"content":    reasoning,
+					})
+				}
+				d.handleSubagentStreamEvent(ctx, payload, chunkType, sessionID, req, emitChunk)
+
 			default:
 				// flush 累积（对齐 Python: 先 emit 再置空）
 				if text, ok := st.flushAccumulatedText(); ok {

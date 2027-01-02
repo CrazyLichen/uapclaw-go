@@ -556,6 +556,7 @@ func (d *DeepAdapter) CleanupSessionAdapter(sessionID string) bool {
 			return false
 		}
 		_ = d.Cleanup()
+		clearSubagentProgressBatch(sid)
 		return true
 	}
 
@@ -606,6 +607,7 @@ func (d *DeepAdapter) CleanupSessionAdapter(sessionID string) bool {
 		return false
 	}
 
+	clearSubagentProgressBatch(sid)
 	logger.Info(logComponent).Str("session_id", sid).
 		Msg("session scoped DeepAgent removed")
 	return true

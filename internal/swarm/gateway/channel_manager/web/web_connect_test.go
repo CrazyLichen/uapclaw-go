@@ -193,6 +193,8 @@ func TestIsFullPayloadEvent_已知事件(t *testing.T) {
 	assert.True(t, isFullPayloadEvent("chat.session_result"))
 	assert.True(t, isFullPayloadEvent("chat.symphony_status"))
 	assert.True(t, isFullPayloadEvent("runtime.accepted"))
+	assert.True(t, isFullPayloadEvent("chat.subtask_update"))
+	assert.True(t, isFullPayloadEvent("chat.subagent_activity"))
 }
 
 func TestIsFullPayloadEvent_通配符前缀(t *testing.T) {

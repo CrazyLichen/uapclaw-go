@@ -772,11 +772,14 @@ func isFullPayloadEvent(eventName string) bool {
 		"context.compression_state": true,
 		"chat.ask_user_question":    true,
 		"chat.subtask_update":       true,
-		"history.message":           true,
-		"chat.session_result":       true,
-		"chat.usage_metadata":       true,
-		"chat.usage_summary":        true,
-		"chat.file":                 true,
+		// 25.8a 子代理活动事件：需完整 payload（status/summary/seq 等），
+		// 走 pure-text 会被剥成只剩 content（Python web_connect.py:142）。
+		"chat.subagent_activity": true,
+		"history.message":        true,
+		"chat.session_result":    true,
+		"chat.usage_metadata":    true,
+		"chat.usage_summary":     true,
+		"chat.file":              true,
 		// kb.search.event（31.5 收编批）：kb.search.stream 检索流式事件
 		// （started/hits/answer_delta/done）透传给前端检索测试面板
 		// （原 kb.task.event 推送面已摘除——文档列表改前端自适应轮询）
