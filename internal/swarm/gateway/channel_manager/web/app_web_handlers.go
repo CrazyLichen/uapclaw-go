@@ -675,6 +675,12 @@ func RegisterWebHandlers(bind *WebHandlersBindParams) *WebChannel {
 	// resolve_client, resolve_cron)——on_session_deleted 未传（nil no-op）。
 	RegisterLifecycleHandlers(wc, func() *routing.AgentClient { return agentClient }, nil)
 
+	// ─── Git RPC 薄代理 10 方法（27.6；Python app_web_handlers.py:5719-5728
+	// _project_git_status/probe/init/switch_branch/create_branch/commit/push/
+	// diff_status/turn_diff_list/turn_diff → proxy_unary_request，
+	// preserve_error_payload=True + 写方法成功后经 on_done mark_dirty）───
+	registerProjectGitProxies(wc, agentClient)
+
 	// ─── session.get_metadata（Windows/web 客户端 WS 面） ───
 	// Python: app_web_handlers.py:5690 register_method("session.get_metadata",
 	// _session_get_metadata)——proxy_unary_request 薄代理（:3014-3036），

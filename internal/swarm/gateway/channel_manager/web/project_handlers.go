@@ -137,14 +137,43 @@ func projectCreateAfter(wc *WebChannel, ok bool, payload map[string]any, _ map[s
 	broadcastProjectEvent(wc, "project.restored", pid)
 }
 
-// projectRemoveAfter project.remove 成功回调：广播 project.removed。
-// Python: _after_remove —— git_watcher cleanup / prewarm / clear_session_busy
-// 三项 Go 均无等价物（no-op，偏差登记见 spec §9），保留事件广播。
-func projectRemoveAfter(wc *WebChannel, ok bool, _ map[string]any, params map[string]any) {
+// projectRemoveAfter project.remove 成功回调。
+// Python: _after_remove（app_web_handlers.py:3365-3398）：
+//  1. git_watcher cleanup_project(project_id) 清理该项目全部 /ws/git watch；
+//  2. prewarm（Go 无等价物，no-op，偏差登记见 spec §9）；
+//  3. stopped_sessions 逐个 clear_session_busy，避免 restore 后
+//     session.get_metadata 把已停会话报成仍在处理；
+//  4. 广播 project.removed。
+func projectRemoveAfter(wc *WebChannel, ok bool, payload map[string]any, params map[string]any) {
 	if !ok {
 		return
 	}
-	broadcastProjectEvent(wc, "project.removed", projectIDParam(params))
+	projectID := projectIDParam(params)
+	if wc != nil && wc.gitWatcherRegistry != nil && projectID != "" {
+		wc.gitWatcherRegistry.CleanupProject(projectID)
+	}
+	if wc != nil {
+		clearBusy := func(raw any) {
+			// Python: sid = str(raw_sid or ""); if sid: clear_busy(sid)
+			if !gitPyTruthy(raw) {
+				return
+			}
+			if sid := gitStr(raw); sid != "" {
+				wc.clearSessionBusy(sid)
+			}
+		}
+		switch stopped := payload["stopped_sessions"].(type) {
+		case []string:
+			for _, sid := range stopped {
+				clearBusy(sid)
+			}
+		case []any:
+			for _, sid := range stopped {
+				clearBusy(sid)
+			}
+		}
+	}
+	broadcastProjectEvent(wc, "project.removed", projectID)
 }
 
 // projectRestoreAfter project.restore 成功回调：广播 project.restored。

@@ -26,10 +26,11 @@ type lifecycleHandlerRegistry struct {
 	// onSessionDeleted 会话删除成功后的跟进回调（注册处未传 → nil no-op）
 	onSessionDeleted func(projectID, sessionID string)
 	// markSessionsIdle 收尾完成后的 busy 清理钩子。
-	// 偏差登记：Go WebChannel 无 _session_busy 等价物 → 默认 no-op，
-	// 结构保留（Python lifecycle_handlers.py:130 mark_sessions_idle）。
+	// Python lifecycle_handlers.py:130-148 mark_sessions_idle（dict.fromkeys 去重后
+	// 逐个 channel.clear_session_busy）。
 	markSessionsIdle func(sessionIDs []string)
-	// clearExpertProcessing 事件派生时的专家处理清理钩子（同上偏差）。
+	// clearExpertProcessing 事件派生时的专家处理清理钩子。
+	// Python lifecycle_handlers.py:225-228 channel.clear_expert_processing。
 	clearExpertProcessing func(sessionID string)
 
 	// watchMu 保护 watchers
@@ -101,11 +102,21 @@ func RegisterLifecycleHandlers(
 	onSessionDeleted func(projectID, sessionID string),
 ) {
 	reg := &lifecycleHandlerRegistry{
-		wc:                    wc,
-		resolveClient:         resolveClient,
-		onSessionDeleted:      onSessionDeleted,
-		markSessionsIdle:      func([]string) {},
-		clearExpertProcessing: func(string) {},
+		wc:               wc,
+		resolveClient:    resolveClient,
+		onSessionDeleted: onSessionDeleted,
+		markSessionsIdle: func(sessionIDs []string) {
+			// Python: for sid in dict.fromkeys(session_ids): clear(sid)
+			seen := make(map[string]struct{}, len(sessionIDs))
+			for _, sid := range sessionIDs {
+				if _, dup := seen[sid]; dup {
+					continue
+				}
+				seen[sid] = struct{}{}
+				wc.clearSessionBusy(sid)
+			}
+		},
+		clearExpertProcessing: wc.clearExpertProcessing,
 		watchers:              map[struct{}]chan struct{}{},
 	}
 	for _, method := range lifecycleMethods {
@@ -203,7 +214,7 @@ func (r *lifecycleHandlerRegistry) handler(method string) methodHandler {
 		if !ok {
 			return
 		}
-		// mark_sessions_idle（Python :190-198；Go 钩子默认 no-op）
+		// mark_sessions_idle（Python :190-198）
 		if lifecycleFinalizingMethods[method] {
 			r.markSessionsIdle(completedSessionIDs(payload))
 		}

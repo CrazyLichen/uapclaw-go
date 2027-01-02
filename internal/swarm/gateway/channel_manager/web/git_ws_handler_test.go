@@ -148,6 +148,7 @@ type fakeGitWatcherRegistry struct {
 	removeCalls       []fakeGitRemoveCall
 	dirtyProjects     []string
 	cleanedKeys       []string
+	cleanedProjects   []string
 	addErr            error
 	updateFilesErr    error
 	updateDetailErr   error
@@ -319,6 +320,13 @@ func (r *fakeGitWatcherRegistry) CleanupWS(ws gitWatchConn) {
 	}
 }
 
+// CleanupProject 记录项目清理调用（Python GitDiffWatcherRegistry.cleanup_project）。
+func (r *fakeGitWatcherRegistry) CleanupProject(projectID string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.cleanedProjects = append(r.cleanedProjects, projectID)
+}
+
 // lastAdd 返回最近一次 AddWatch 记录。
 func (r *fakeGitWatcherRegistry) lastAdd() fakeGitAddCall {
 	r.mu.Lock()
@@ -391,6 +399,13 @@ func (r *fakeGitWatcherRegistry) cleanedSnapshot() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return append([]string(nil), r.cleanedKeys...)
+}
+
+// cleanedProjectsSnapshot 返回项目清理记录副本。
+func (r *fakeGitWatcherRegistry) cleanedProjectsSnapshot() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.cleanedProjects...)
 }
 
 // newGitHandlerEnv 装配含 Agent 桩与假 registry 的 handler 环境。

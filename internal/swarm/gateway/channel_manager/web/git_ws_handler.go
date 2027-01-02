@@ -82,6 +82,8 @@ type gitWatcherRegistry interface {
 	MarkDirty(projectID string)
 	// CleanupWS 连接断开清理该连接的全部 watch
 	CleanupWS(ws gitWatchConn)
+	// CleanupProject 项目移除后清理该项目的全部 watch
+	CleanupProject(projectID string)
 }
 
 // GitDiffWebSocketHandler /ws/git socket 的消息分发与推送。
