@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"unicode"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/tool"
@@ -21,6 +22,10 @@ import (
 
 // ──────────────────────────── 结构体 ────────────────────────────
 
+// TaskPromptExtension 同步 task_tool 提示段扩展回调。
+// Python: TaskPromptExtension = Callable[[AgentCallbackContext, str], Optional[str]]
+type TaskPromptExtension func(cbc *agentinterfaces.AgentCallbackContext, language string) string
+
 // SubagentRail 子代理委派 Rail。
 // 注册 TaskTool（同步）或 SessionTools（异步）到 Agent，
 // 并在每轮模型调用前注入对应的 prompt section。
@@ -29,6 +34,12 @@ type SubagentRail struct {
 	rails.DeepAgentRail
 	// enableAsyncSubagent 是否启用异步子代理
 	enableAsyncSubagent bool
+	// enableSubagentRuntime 是否启用常驻子代理 runtime（优先级高于 async）
+	enableSubagentRuntime bool
+	// taskPromptExtension task_tool 提示段扩展回调
+	taskPromptExtension TaskPromptExtension
+	// synchronousSubagentTypes runtime 模式下保留在同步 task_tool 的子代理名集合
+	synchronousSubagentTypes map[string]struct{}
 	// tools 已注册的工具实例
 	tools []tool.Tool
 	// toolkit 异步模式的会话任务注册表（仅 async 分支使用）
@@ -45,6 +56,12 @@ type SubagentRail struct {
 // *harness.DeepAgent 通过具体方法签名自动满足本接口。
 type sessionToolkitSetter interface {
 	SetSessionToolkit(toolkit *hsubagent.SessionToolkit)
+}
+
+// allowedSubagentTypesSetter 限制工具可派生子代理类型的本地等价接口。
+// TaskTool / SubagentSpawnTool / SessionsSpawnTool 均实现该签名。
+type allowedSubagentTypesSetter interface {
+	SetAllowedSubagentTypes(allowedSubagentTypes []string)
 }
 
 // deepAgentToolLister DeepAgent 实例读取已注册工具的本地等价接口（M-06）。
@@ -75,6 +92,9 @@ const logComponent = logger.ComponentAgentCore
 var knownAgentTools = map[string]string{
 	"explore_agent": "bash, glob, grep, list_files, read_file",
 	"plan_agent":    "bash, glob, grep, list_files, read_file",
+	"browser_agent": "browser_probe_cards, browser_probe_interactives, browser_custom_action, " +
+		"browser_list_custom_actions, browser_runtime_health",
+	"cua_agent": "list_apps, list_windows, get_window_state, click, type_text, press_key, hotkey, scroll, launch_app",
 }
 
 // 编译时接口检查
@@ -83,21 +103,14 @@ var _ agentinterfaces.AgentRail = (*SubagentRail)(nil)
 
 // refreshableAgentToolNames 描述可刷新的已注册工具名集合。
 // Python: SubagentRail._REFRESHABLE_TOOL_NAMES = {"task_tool", "sessions_spawn", "subagent_spawn"}
-// subagent_spawn 属 runtime 模式专属（build_subagent_tools），Go rail 未实现
-// runtime 分支（对应 15.6 native_v2），故集合只含前两个。
 var refreshableAgentToolNames = map[string]struct{}{
 	"task_tool":      {},
 	"sessions_spawn": {},
+	"subagent_spawn": {},
 }
 
 // RefreshAvailableAgents 刷新已注册子代理工具卡片中的 available-agents 文案。
-// 热重载（configure 部分更新）或插件热绑增删子代理后，task_tool / sessions_spawn
-// 的描述仍带旧快照；本方法用当前 DeepAgentConfig.Subagents 重渲染描述。
 // Python: SubagentRail.refresh_available_agents (subagent_rail.py:177-216)
-//
-// 已登记残留（偏差 D-15e 注）：Python 还会调 tool.set_allowed_subagent_types
-// （task_tool.py:230 / subagent_tools.py:125），Go 的 TaskTool / SessionsSpawnTool
-// 尚无 allowedSubagentTypes 字段与校验，该步无处落点，待工具侧补齐后回填。
 func (r *SubagentRail) RefreshAvailableAgents(agent agentinterfaces.BaseAgent) {
 	if len(r.tools) == 0 {
 		return
@@ -118,12 +131,12 @@ func (r *SubagentRail) RefreshAvailableAgents(agent agentinterfaces.BaseAgent) {
 			configuredSubagents = deepCfg.Subagents
 		}
 	}
-	// Python: all_agents = self._build_available_agents_description(configured_subagents)
-	// Go rail 无 runtime 分支，sync/async 两条路径的文案均来自全集
-	// （对齐 refresh 的 else 分支：available_agents = all_agents）。
+	// Python: runtime_subagents, sync_subagents = self._partition_runtime_subagents(configured_subagents)
+	runtimeSubagents, syncSubagents := r.partitionRuntimeSubagents(configuredSubagents)
+	// Python: runtime_agents / sync_agents / all_agents
+	runtimeAgents := r.buildAvailableAgentsDescription(runtimeSubagents)
+	syncAgents := r.buildAvailableAgentsDescription(syncSubagents)
 	allAgents := r.buildAvailableAgentsDescription(configuredSubagents)
-	// Python: agent_id = getattr(getattr(agent, "card", None), "id", None)
-	// （Go 走 provider.GetDescription 重渲染，无需 agent_id）
 	var refreshed []string
 	for _, t := range r.tools {
 		card := t.Card()
@@ -133,16 +146,33 @@ func (r *SubagentRail) RefreshAvailableAgents(agent agentinterfaces.BaseAgent) {
 		if _, refreshable := refreshableAgentToolNames[card.Name]; !refreshable {
 			continue
 		}
+		var availableAgents string
+		var allowedTypes []string
+		if card.Name == "subagent_spawn" {
+			// Python: if name == "subagent_spawn":
+			availableAgents = runtimeAgents
+			allowedTypes = r.subagentNames(runtimeSubagents)
+		} else if r.runtimeMode() {
+			// Python: elif self._runtime_mode():
+			availableAgents = syncAgents
+			allowedTypes = r.subagentNames(syncSubagents)
+		} else {
+			// Python: else:
+			availableAgents = allAgents
+			allowedTypes = r.subagentNames(configuredSubagents)
+		}
 		// Python: card.description = get_tool_description(name, language).format(available_agents=...)
-		// Go 等价：从 prompts/tools 注册表取原始描述并重填占位符，原卡指针不变
-		// （ability_manager / resource_mgr 持有的引用保持有效）。
 		provider, ok := hptoolegistry.GetToolProvider(card.Name)
 		if !ok {
 			continue
 		}
 		description := provider.GetDescription(language)
-		description = strings.ReplaceAll(description, "{available_agents}", allAgents)
+		description = strings.ReplaceAll(description, "{available_agents}", availableAgents)
 		card.Description = description
+		// Python: set_allowed_types = getattr(tool, "set_allowed_subagent_types", None)
+		if setter, ok := t.(allowedSubagentTypesSetter); ok {
+			setter.SetAllowedSubagentTypes(allowedTypes)
+		}
 		refreshed = append(refreshed, card.Name)
 	}
 	if len(refreshed) > 0 {
@@ -152,10 +182,26 @@ func (r *SubagentRail) RefreshAvailableAgents(agent agentinterfaces.BaseAgent) {
 	}
 }
 
-// Uninit 注销 Rail：移除已注册工具，异步模式清空 session toolkit。
+// Uninit 注销 Rail：runtime 模式异步释放控制表，移除已注册工具，异步模式清空 session toolkit。
 // Python: SubagentRail.uninit(agent)
 func (r *SubagentRail) Uninit(agent agentinterfaces.BaseAgent) error {
-	// Python: if self.tools and hasattr(agent, "ability_manager")
+	// Python: if self._runtime_mode(): loop.create_task(release_all_subagent_controls(agent, reason="rail_uninit"))
+	if r.runtimeMode() {
+		if deepAgent, ok := agent.(hinterfaces.DeepAgentInterface); ok {
+			go func() {
+				defer func() {
+					if rec := recover(); rec != nil {
+						logger.Warn(logComponent).
+							Str("event_type", "subagent_rail_uninit").
+							Msgf("release all subagent controls panicked: %v", rec)
+					}
+				}()
+				hsubagent.ReleaseAllSubagentControls(deepAgent, "rail_uninit")
+			}()
+		}
+	}
+
+	// Python: if self.tools and hasattr(agent, "ability_manager"):
 	am := agent.AbilityManager()
 	for _, t := range r.tools {
 		func(t tool.Tool) {
@@ -183,8 +229,8 @@ func (r *SubagentRail) Uninit(agent agentinterfaces.BaseAgent) error {
 	}
 	r.tools = nil
 
-	// Python: if self.enable_async_subagent: agent.set_session_toolkit(None)
-	if r.enableAsyncSubagent {
+	// Python: if self._async_mode(): agent.set_session_toolkit(None)
+	if r.asyncMode() {
 		if setter, ok := agent.(sessionToolkitSetter); ok {
 			setter.SetSessionToolkit(nil)
 		}
@@ -192,7 +238,9 @@ func (r *SubagentRail) Uninit(agent agentinterfaces.BaseAgent) error {
 	}
 
 	mode := "sync task"
-	if r.enableAsyncSubagent {
+	if r.runtimeMode() {
+		mode = "runtime"
+	} else if r.asyncMode() {
 		mode = "async session"
 	}
 	logger.Info(logComponent).
@@ -209,6 +257,9 @@ func (r *SubagentRail) GetCallbacks() map[agentinterfaces.AgentCallbackEvent]cb.
 
 	callbacks[agentinterfaces.CallbackBeforeModelCall] = func(ctx context.Context, railCtx any) error {
 		return r.BeforeModelCall(ctx, railCtx.(*agentinterfaces.AgentCallbackContext))
+	}
+	callbacks[agentinterfaces.CallbackBeforeInvoke] = func(ctx context.Context, railCtx any) error {
+		return r.BeforeInvoke(ctx, railCtx.(*agentinterfaces.AgentCallbackContext))
 	}
 
 	return callbacks
@@ -299,11 +350,13 @@ func (r *SubagentRail) extractAgentTools(spec hschema.SubagentSpec, agentName st
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 // NewSubagentRail 创建 SubagentRail 实例。
-// Python: SubagentRail(enable_async_subagent=False)
+// Python: SubagentRail(enable_async_subagent=False, enable_subagent_runtime=False, ...)
 func NewSubagentRail(opts ...SubagentRailOption) *SubagentRail {
 	r := &SubagentRail{
-		DeepAgentRail:       *rails.NewDeepAgentRail(),
-		enableAsyncSubagent: false,
+		DeepAgentRail:            *rails.NewDeepAgentRail(),
+		enableAsyncSubagent:      false,
+		enableSubagentRuntime:    false,
+		synchronousSubagentTypes: make(map[string]struct{}),
 	}
 	r.WithPriority(subagentRailPriority)
 	for _, opt := range opts {
@@ -317,7 +370,34 @@ func WithEnableAsyncSubagent(enabled bool) SubagentRailOption {
 	return func(r *SubagentRail) { r.enableAsyncSubagent = enabled }
 }
 
-// Init 初始化钩子：捕获 system_prompt_builder，注册 TaskTool。
+// WithEnableSubagentRuntime 设置是否启用常驻子代理 runtime（优先级高于 async）。
+// Python: SubagentRail.__init__(enable_subagent_runtime=...)
+func WithEnableSubagentRuntime(enabled bool) SubagentRailOption {
+	return func(r *SubagentRail) { r.enableSubagentRuntime = enabled }
+}
+
+// WithTaskPromptExtension 设置 task_tool 提示段扩展回调。
+// Python: SubagentRail.__init__(task_prompt_extension=...)
+func WithTaskPromptExtension(extension TaskPromptExtension) SubagentRailOption {
+	return func(r *SubagentRail) { r.taskPromptExtension = extension }
+}
+
+// WithSynchronousSubagentTypes 设置 runtime 模式下保留同步 task_tool 的子代理类型。
+// Python: SubagentRail.__init__(synchronous_subagent_types=...)
+func WithSynchronousSubagentTypes(types []string) SubagentRailOption {
+	return func(r *SubagentRail) {
+		normalized := make(map[string]struct{}, len(types))
+		for _, name := range types {
+			trimmed := strings.TrimSpace(name)
+			if trimmed != "" {
+				normalized[trimmed] = struct{}{}
+			}
+		}
+		r.synchronousSubagentTypes = normalized
+	}
+}
+
+// Init 初始化钩子：捕获 system_prompt_builder，按模式注册工具。
 // Python: SubagentRail.init(agent)
 func (r *SubagentRail) Init(_ context.Context, agent agentinterfaces.BaseAgent) error {
 	// 捕获 system_prompt_builder
@@ -333,33 +413,57 @@ func (r *SubagentRail) Init(_ context.Context, agent agentinterfaces.BaseAgent) 
 
 	deepCfg := deepAgent.DeepConfig()
 	if deepCfg == nil || len(deepCfg.Subagents) == 0 {
-		logger.Info(logComponent).Msg("[SubagentRail] nosubagentconfig， skipped")
+		logger.Info(logComponent).Msg("[SubagentRail] No subagents configured, skipping")
 		return nil
 	}
 
-	// 构建可用子代理描述
-	// Python: available_agents = self._build_available_agents_description(agent.deep_config.subagents)
-	availableAgents := r.buildAvailableAgentsDescription(deepCfg.Subagents)
+	configuredSubagents := deepCfg.Subagents
+	// Python: available_agents = self._build_available_agents_description(configured_subagents)
+	availableAgents := r.buildAvailableAgentsDescription(configuredSubagents)
 
-	// 获取语言
 	// Python: language=self.system_prompt_builder.language
 	language := "cn"
 	if r.promptBuilder != nil {
 		language = r.promptBuilder.Language()
 	}
 
-	// 获取 agentID
 	// Python: agent_id = getattr(getattr(agent, "card", None), "id", None)
 	agentID := ""
 	if card := agent.Card(); card != nil {
 		agentID = card.GetID()
 	}
 
-	if r.enableAsyncSubagent {
-		// 异步模式：SessionToolkit + build_session_tools
-		// Python: self._toolkit = SessionToolkit()
-		// Python: agent.set_session_toolkit(self._toolkit)
-		// Python: self.tools = build_session_tools(parent_agent=agent, toolkit=..., language=..., available_agents=..., agent_id=...)
+	var mode string
+	if r.runtimeMode() {
+		// Python: if self._runtime_mode():
+		runtimeSubagents, syncSubagents := r.partitionRuntimeSubagents(configuredSubagents)
+		r.tools = []tool.Tool{}
+		if len(runtimeSubagents) > 0 {
+			runtimeNames := r.subagentNames(runtimeSubagents)
+			r.tools = append(r.tools, hsubagent.BuildSubagentTools(
+				deepAgent,
+				language,
+				r.buildAvailableAgentsDescription(runtimeSubagents),
+				agentID,
+				runtimeNames,
+			)...)
+		}
+		if len(syncSubagents) > 0 {
+			syncNames := r.subagentNames(syncSubagents)
+			r.tools = append(r.tools, hsubagent.NewTaskTool(
+				deepAgent,
+				r.buildAvailableAgentsDescription(syncSubagents),
+				language,
+				agentID,
+				syncNames,
+			))
+		}
+		mode = "runtime"
+		if len(syncSubagents) > 0 {
+			mode = "runtime with sync overrides"
+		}
+	} else if r.asyncMode() {
+		// Python: elif self._async_mode():
 		r.toolkit = hsubagent.NewSessionToolkit()
 		// 接口断言而非直接调用：DeepAgentInterface 不能导入 SessionToolkit
 		// （hsubagent → interfaces 已存在，反向导入会形成循环依赖），
@@ -368,12 +472,13 @@ func (r *SubagentRail) Init(_ context.Context, agent agentinterfaces.BaseAgent) 
 			setter.SetSessionToolkit(r.toolkit)
 		}
 		r.tools = hsubagent.BuildSessionTools(deepAgent, r.toolkit, language, availableAgents, agentID)
+		mode = "async session"
 	} else {
-		// 同步模式：注册 TaskTool
-		// Python: self.tools = create_task_tool(parent_agent=agent, available_agents=..., language=..., agent_id=...)
+		// Python: self.tools = create_task_tool(..., allowed_subagent_types=self._subagent_names(...))
 		r.tools = []tool.Tool{
-			hsubagent.NewTaskTool(deepAgent, availableAgents, language, agentID, nil),
+			hsubagent.NewTaskTool(deepAgent, availableAgents, language, agentID, r.subagentNames(configuredSubagents)),
 		}
+		mode = "sync task"
 	}
 
 	// Python: SubagentRail.init 对每个工具统一走 add_ability
@@ -387,40 +492,120 @@ func (r *SubagentRail) Init(_ context.Context, agent agentinterfaces.BaseAgent) 
 		}
 	}
 
-	mode := "sync task"
-	if r.enableAsyncSubagent {
-		mode = "async session"
-	}
 	logger.Info(logComponent).
 		Str("mode", mode).
-		Int("subagent_count", len(deepCfg.Subagents)).
-		Msg("[SubagentRail] initialized")
+		Int("tool_count", len(r.tools)).
+		Int("subagent_count", len(configuredSubagents)).
+		Msg("[SubagentRail] Registered tools")
 
 	return nil
 }
 
+// BeforeInvoke invoke 开始前把宿主期限与查询写入会话状态。
+// Python: SubagentRail.before_invoke(ctx) (subagent_rail.py:73-90)
+func (r *SubagentRail) BeforeInvoke(_ context.Context, cbc *agentinterfaces.AgentCallbackContext) error {
+	if cbc == nil {
+		return nil
+	}
+	session := cbc.Session()
+	if session == nil {
+		return nil
+	}
+	// Python: context = getattr(ctx.inputs, "run_context", None)
+	var runContext *agentinterfaces.RunContext
+	var queryValue any
+	switch inputs := cbc.Inputs().(type) {
+	case *agentinterfaces.InvokeInputs:
+		runContext = inputs.RunContext
+		if query, ok := inputs.Query.(agentinterfaces.InvokeQueryString); ok {
+			queryValue = string(query)
+		}
+	case *agentinterfaces.TaskIterationInputs:
+		runContext = inputs.RunContext
+		queryValue = inputs.Query
+	}
+	// Python: extra = getattr(context, "extra", {})；isinstance(context, dict) 分支
+	// 在 Go 仅 RunContext 结构携带 Extra；MapInputs 的 Python dict 无 run_context 属性。
+	var extra map[string]any
+	if runContext != nil {
+		extra = runContext.Extra
+	}
+	var deadline any
+	if extra != nil {
+		deadline = extra["execution_deadline_at"]
+	}
+	var deadlineValue any
+	if positive, ok := positiveDeadlineValue(deadline); ok {
+		deadlineValue = positive
+	}
+	// Python: ctx.session.update_state({...})
+	session.UpdateState(map[string]any{
+		hsubagent.ExecutionDeadlineStateKey:  deadlineValue,
+		hsubagent.BrowserParentQueryStateKey: queryValue,
+	})
+	return nil
+}
+
 // BeforeModelCall 模型调用前注入 prompt section。
-// Python: SubagentRail.before_model_call(ctx)
-func (r *SubagentRail) BeforeModelCall(ctx context.Context, cbc *agentinterfaces.AgentCallbackContext) error {
+// Python: SubagentRail.before_model_call(ctx) (subagent_rail.py:243-302)
+func (r *SubagentRail) BeforeModelCall(_ context.Context, cbc *agentinterfaces.AgentCallbackContext) error {
 	if len(r.tools) == 0 || r.promptBuilder == nil {
 		return nil
 	}
 
-	if !r.enableAsyncSubagent {
-		// 同步模式：注入 task_tool prompt section
-		// Python: section = build_task_section(language=self.system_prompt_builder.language)
-		section := hsections.BuildTaskSection(r.promptBuilder.Language(), "")
-		r.promptBuilder.RemoveSection(hsections.SectionTaskTool)
-		r.promptBuilder.AddSection(section)
+	if r.runtimeMode() {
+		toolNames := make(map[string]struct{}, len(r.tools))
+		for _, t := range r.tools {
+			if t == nil {
+				continue
+			}
+			if card := t.Card(); card != nil {
+				toolNames[card.Name] = struct{}{}
+			}
+		}
+		language := r.promptBuilder.Language()
+		_, hasTaskTool := toolNames["task_tool"]
+		_, hasSpawnTool := toolNames["subagent_spawn"]
+		var extensionContent string
+		if !hasTaskTool && r.taskPromptExtension != nil {
+			extensionContent = r.taskPromptExtension(cbc, language)
+		}
+		if hasSpawnTool {
+			if hasTaskTool {
+				// Re-add the runtime section after the task section so the runtime guidance
+				// is rendered below the common subagent usage rules.
+				r.promptBuilder.RemoveSection(hsections.SectionSubagentTools)
+				r.injectTaskToolSection(cbc)
+			} else {
+				// Runtime tools replace task_tool, but still reuse its system guidance
+				// as the parent heading.
+				r.promptBuilder.RemoveSection(hsections.SectionTaskTool)
+			}
+			section := hsections.BuildSubagentToolsSection(language, extensionContent)
+			if !hasTaskTool {
+				section.Content[language] = strings.TrimRightFunc(
+					hsections.BuildTaskSystemPrompt(language), unicode.IsSpace,
+				) + "\n\n" + strings.TrimLeftFunc(section.Content[language], unicode.IsSpace)
+			}
+			r.promptBuilder.AddSection(section)
+		} else {
+			r.promptBuilder.RemoveSection(hsections.SectionSubagentTools)
+			if hasTaskTool {
+				r.injectTaskToolSection(cbc)
+			} else {
+				r.promptBuilder.RemoveSection(hsections.SectionTaskTool)
+			}
+		}
 		return nil
 	}
 
-	// 异步模式：注入 session_tools prompt section
+	if !r.enableAsyncSubagent {
+		r.injectTaskToolSection(cbc)
+		return nil
+	}
+
 	// Python: section = build_session_tools_section(language=self.system_prompt_builder.language)
-	// Go 中 BuildSessionToolsSection 返回值类型（非指针），恒非 nil，
-	// 与同步分支的 Remove+Add 注入模式保持一致。
 	section := hsections.BuildSessionToolsSection(r.promptBuilder.Language())
-	r.promptBuilder.RemoveSection(hsections.SectionSessionTools)
 	r.promptBuilder.AddSection(section)
 	return nil
 }
@@ -428,3 +613,93 @@ func (r *SubagentRail) BeforeModelCall(ctx context.Context, cbc *agentinterfaces
 // HasTools 返回是否已注册任务/会话工具。
 // Python: getattr(rail, "tools", None) 的可访问性等价（extension_binder.py:333）。
 func (r *SubagentRail) HasTools() bool { return len(r.tools) > 0 }
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+
+// runtimeMode 是否处于常驻子代理 runtime 模式。
+// Python: SubagentRail._runtime_mode()
+func (r *SubagentRail) runtimeMode() bool { return r.enableSubagentRuntime }
+
+// asyncMode 是否处于异步会话模式（runtime 优先）。
+// Python: SubagentRail._async_mode()
+func (r *SubagentRail) asyncMode() bool {
+	return !r.enableSubagentRuntime && r.enableAsyncSubagent
+}
+
+// injectTaskToolSection 注入带扩展的 task_tool 提示段。
+// Python: SubagentRail._inject_task_tool_section(ctx) (subagent_rail.py:304-320)
+func (r *SubagentRail) injectTaskToolSection(cbc *agentinterfaces.AgentCallbackContext) {
+	language := r.promptBuilder.Language()
+	var extensionContent string
+	if r.taskPromptExtension != nil {
+		extensionContent = r.taskPromptExtension(cbc, language)
+	}
+	section := hsections.BuildTaskSection(language, extensionContent)
+	r.promptBuilder.AddSection(section)
+}
+
+// partitionRuntimeSubagents 按 synchronous_subagent_types 划分 runtime/sync 子代理。
+// Python: SubagentRail._partition_runtime_subagents (subagent_rail.py:322-338)
+func (r *SubagentRail) partitionRuntimeSubagents(
+	subagents []hschema.SubagentSpec,
+) ([]hschema.SubagentSpec, []hschema.SubagentSpec) {
+	if !r.runtimeMode() || len(r.synchronousSubagentTypes) == 0 {
+		runtimeSubagents := make([]hschema.SubagentSpec, len(subagents))
+		copy(runtimeSubagents, subagents)
+		return runtimeSubagents, []hschema.SubagentSpec{}
+	}
+	runtimeSubagents := make([]hschema.SubagentSpec, 0, len(subagents))
+	syncSubagents := make([]hschema.SubagentSpec, 0)
+	for _, spec := range subagents {
+		name, _ := r.extractAgentMeta(spec)
+		if _, ok := r.synchronousSubagentTypes[name]; ok {
+			syncSubagents = append(syncSubagents, spec)
+		} else {
+			runtimeSubagents = append(runtimeSubagents, spec)
+		}
+	}
+	return runtimeSubagents, syncSubagents
+}
+
+// subagentNames 提取子代理名集合（去重，保持出现顺序，恒非 nil 对齐 frozenset）。
+// Python: SubagentRail._subagent_names (subagent_rail.py:340-345)
+func (r *SubagentRail) subagentNames(subagents []hschema.SubagentSpec) []string {
+	names := make([]string, 0, len(subagents))
+	seen := make(map[string]struct{}, len(subagents))
+	for _, spec := range subagents {
+		name, _ := r.extractAgentMeta(spec)
+		if _, ok := seen[name]; ok {
+			continue
+		}
+		seen[name] = struct{}{}
+		names = append(names, name)
+	}
+	return names
+}
+
+// positiveDeadlineValue 校验 deadline 为数值且 >0（对齐 Python isinstance(int,float) and >0）。
+func positiveDeadlineValue(value any) (any, bool) {
+	switch typed := value.(type) {
+	case int:
+		if typed > 0 {
+			return typed, true
+		}
+	case int32:
+		if typed > 0 {
+			return typed, true
+		}
+	case int64:
+		if typed > 0 {
+			return typed, true
+		}
+	case float32:
+		if typed > 0 {
+			return typed, true
+		}
+	case float64:
+		if typed > 0 {
+			return typed, true
+		}
+	}
+	return nil, false
+}
