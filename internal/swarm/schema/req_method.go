@@ -283,6 +283,16 @@ const (
 	ReqMethodProjectGetCronSessions ReqMethod = "project.get_cron_sessions"
 	// ReqMethodProjectCronResolveBinding cron 项目绑定解析（Python PROJECT_CRON_RESOLVE_BINDING）
 	ReqMethodProjectCronResolveBinding ReqMethod = "project.cron.resolve_binding"
+	// ReqMethodProjectCreate 创建项目（Python PROJECT_CREATE）
+	ReqMethodProjectCreate ReqMethod = "project.create"
+	// ReqMethodProjectRename 重命名项目（Python PROJECT_RENAME）
+	ReqMethodProjectRename ReqMethod = "project.rename"
+	// ReqMethodProjectPin 置顶/取消置顶项目（Python PROJECT_PIN）
+	ReqMethodProjectPin ReqMethod = "project.pin"
+	// ReqMethodProjectRemove 移除（软删除）项目（Python PROJECT_REMOVE）
+	ReqMethodProjectRemove ReqMethod = "project.remove"
+	// ReqMethodProjectRestore 恢复已移除项目（Python PROJECT_RESTORE）
+	ReqMethodProjectRestore ReqMethod = "project.restore"
 
 	// ─── 会话控制面（session_repository.py）───
 
@@ -1175,6 +1185,12 @@ func AllReqMethods() []ReqMethod {
 		ReqMethodProjectGetSessions,
 		ReqMethodProjectGetCronSessions,
 		ReqMethodProjectCronResolveBinding,
+		// 项目控制面写方法（project_adapter.py，执行平面）
+		ReqMethodProjectCreate,
+		ReqMethodProjectRename,
+		ReqMethodProjectPin,
+		ReqMethodProjectRemove,
+		ReqMethodProjectRestore,
 		ReqMethodSessionPin,
 		// 扩展设备管理（extension_package_manager.py 本地半区）
 		ReqMethodAgentTemplatesList,

@@ -216,6 +216,17 @@ func (s *AgentServer) handleMessage(ctx context.Context, envelope *e2a.E2AEnvelo
 		schema.ReqMethodProjectGetCronSessions,
 		schema.ReqMethodProjectCronResolveBinding:
 		resp = repositories.HandleProjectRequest(request)
+	// 项目控制面写方法（project_adapter.py，执行平面）
+	case schema.ReqMethodProjectCreate:
+		resp, err = s.handleProjectCreate(ctx, request)
+	case schema.ReqMethodProjectRename:
+		resp, err = s.handleProjectRename(ctx, request)
+	case schema.ReqMethodProjectPin:
+		resp, err = s.handleProjectPin(ctx, request)
+	case schema.ReqMethodProjectRemove:
+		resp, err = s.handleProjectRemove(ctx, request)
+	case schema.ReqMethodProjectRestore:
+		resp, err = s.handleProjectRestore(ctx, request)
 	// 会话控制面（session_repository.py pin/color_set/preview）
 	case schema.ReqMethodSessionPin,
 		schema.ReqMethodSessionColorSet,
