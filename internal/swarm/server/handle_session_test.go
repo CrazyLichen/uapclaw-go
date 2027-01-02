@@ -423,15 +423,140 @@ func TestHandleSessionRewindContext_缺少参数(t *testing.T) {
 	}
 }
 
-// TestHandleSessionFork_缺少参数 验证 session.fork 缺少参数时返回错误。
+// TestHandleSessionFork_缺少参数 验证 session.fork 缺少 source_session_id 返回业务错误响应。
 func TestHandleSessionFork_缺少参数(t *testing.T) {
 	s, _ := newTestServer(t)
 	req := schema.NewAgentRequest("req-1", "web", schema.ReqMethodSessionFork, nil)
 
-	_, err := s.handleSessionFork(context.Background(), req)
-	if err == nil {
-		t.Error("期望返回错误（缺少 source_session_id）")
+	resp, err := s.handleSessionFork(context.Background(), req)
+	if err != nil {
+		t.Fatalf("handleSessionFork 不应返回 Go 错误: %v", err)
 	}
+	if resp.OK {
+		t.Fatal("resp.OK 应为 false")
+	}
+	if resp.Payload["code"] != "BAD_REQUEST" || resp.Payload["error"] != "source_session_id is required" {
+		t.Errorf("payload = %v，期望 BAD_REQUEST/source_session_id is required", resp.Payload)
+	}
+}
+
+// TestHandleSessionFork_参数校验与响应字段 对齐 Python _handle_session_fork：
+// side_conversation 拒绝、session_equipment_override 类型校验、fork_point 透传与 moa_enabled。
+func TestHandleSessionFork_参数校验与响应字段(t *testing.T) {
+	t.Run("side_conversation 拒绝", func(t *testing.T) {
+		s, _ := newTestServer(t)
+		for _, subs := range []map[string]any{
+			{"source_session_id": "src", "side_conversation": true},
+			{"source_session_id": "src", "side_conversation": false},
+			{"source_session_id": "src", "side_conversation": nil},
+		} {
+			raw, _ := json.Marshal(subs)
+			resp, err := s.handleSessionFork(context.Background(),
+				schema.NewAgentRequest("r1", "web", schema.ReqMethodSessionFork, raw))
+			if err != nil {
+				t.Fatalf("不应返回 Go 错误: %v", err)
+			}
+			if resp.OK || resp.Payload["code"] != "BAD_REQUEST" ||
+				resp.Payload["error"] != "side_conversation is no longer supported" {
+				t.Errorf("resp = ok:%v payload:%v", resp.OK, resp.Payload)
+			}
+		}
+	})
+
+	t.Run("session_equipment_override 非对象拒绝", func(t *testing.T) {
+		s, _ := newTestServer(t)
+		raw, _ := json.Marshal(map[string]any{
+			"source_session_id": "src", "session_equipment_override": "bad",
+		})
+		resp, err := s.handleSessionFork(context.Background(),
+			schema.NewAgentRequest("r1", "web", schema.ReqMethodSessionFork, raw))
+		if err != nil {
+			t.Fatalf("不应返回 Go 错误: %v", err)
+		}
+		if resp.OK || resp.Payload["code"] != "BAD_REQUEST" ||
+			resp.Payload["error"] != "session_equipment_override must be an object" {
+			t.Errorf("resp = ok:%v payload:%v", resp.OK, resp.Payload)
+		}
+	})
+
+	t.Run("success fork_point equipment moa_enabled", func(t *testing.T) {
+		sessionsDir, _, cleanup := setupTestSessionsDir(t)
+		defer cleanup()
+		sourceID := "sess_fork_source_params"
+		writeTestMetadata(t, sessionsDir, sourceID, map[string]any{
+			"session_id": sourceID, "title": "源会话", "last_message_at": 1000.0, "message_count": 1,
+		})
+		writeTestHistory(t, sessionsDir, sourceID, []map[string]any{
+			{"id": "m1", "role": "user", "content": "hello"},
+			{"id": "m2", "role": "assistant", "content": "hi"},
+		})
+		raw, _ := json.Marshal(map[string]any{
+			"source_session_id":          sourceID,
+			"target_session_id":          "sess_fork_target_params",
+			"title":                      "分支标题",
+			"session_equipment_override": map[string]any{"model": "m"},
+			"fork_point": map[string]any{
+				"message_id": " m1 ", "role": " user ", "content": "  hello  ", "timestamp": 123.5,
+			},
+		})
+		s, _ := newTestServer(t)
+		resp, err := s.handleSessionFork(context.Background(),
+			schema.NewAgentRequest("r1", "web", schema.ReqMethodSessionFork, raw))
+		if err != nil {
+			t.Fatalf("不应返回 Go 错误: %v", err)
+		}
+		if !resp.OK {
+			t.Fatalf("期望成功，payload=%v", resp.Payload)
+		}
+		if resp.Payload["session_id"] != "sess_fork_target_params" ||
+			resp.Payload["source_session_id"] != sourceID {
+			t.Errorf("payload=%v", resp.Payload)
+		}
+		if _, ok := resp.Payload["moa_enabled"]; !ok {
+			t.Errorf("响应缺 moa_enabled: %v", resp.Payload)
+		}
+		if title, _ := resp.Payload["title"].(string); title == "" {
+			t.Errorf("响应 title 为空: %v", resp.Payload)
+		}
+	})
+
+	t.Run("fork_point 非对象视为空", func(t *testing.T) {
+		sessionsDir, _, cleanup := setupTestSessionsDir(t)
+		defer cleanup()
+		sourceID := "sess_fork_source_badfp"
+		writeTestMetadata(t, sessionsDir, sourceID, map[string]any{
+			"session_id": sourceID, "title": "源", "last_message_at": 1000.0, "message_count": 0,
+		})
+		raw, _ := json.Marshal(map[string]any{
+			"source_session_id": sourceID,
+			"target_session_id": "sess_fork_target_badfp",
+			"fork_point":        "not-a-dict",
+		})
+		s, _ := newTestServer(t)
+		resp, err := s.handleSessionFork(context.Background(),
+			schema.NewAgentRequest("r1", "web", schema.ReqMethodSessionFork, raw))
+		if err != nil || !resp.OK {
+			t.Fatalf("err=%v ok=%v payload=%v", err, resp.OK, resp.Payload)
+		}
+	})
+
+	t.Run("源会话不存在返回 NOT_FOUND", func(t *testing.T) {
+		sessionsDir, _, cleanup := setupTestSessionsDir(t)
+		defer cleanup()
+		_ = sessionsDir
+		raw, _ := json.Marshal(map[string]any{
+			"source_session_id": "missing_source", "target_session_id": "new_target",
+		})
+		s, _ := newTestServer(t)
+		resp, err := s.handleSessionFork(context.Background(),
+			schema.NewAgentRequest("r1", "web", schema.ReqMethodSessionFork, raw))
+		if err != nil {
+			t.Fatalf("不应返回 Go 错误: %v", err)
+		}
+		if resp.OK || resp.Payload["code"] != "NOT_FOUND" {
+			t.Errorf("resp = ok:%v payload:%v", resp.OK, resp.Payload)
+		}
+	})
 }
 
 // TestHandleHistoryListTurns_缺少参数 验证 history.list_turns 缺少参数时返回错误。

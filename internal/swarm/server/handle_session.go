@@ -402,40 +402,120 @@ func (s *AgentServer) handleSessionCreate(ctx context.Context, request *schema.A
 
 // handleSessionFork 处理 session.fork 请求。
 // 10.3.28b：改为两阶段事务（BEFORE_RESULT_DELIVERY，无后置副作用）。
-// Python: agent_ws_server.py _handle_session_fork
+// Python: agent_ws_server.py _handle_session_fork（:13751-13910）
 func (s *AgentServer) handleSessionFork(ctx context.Context, request *schema.AgentRequest) (*schema.AgentResponse, error) {
+	logger.Info(logComponent).Str("request_id", request.RequestID).Msg("session.fork requested")
+
 	params := parseSessionParams(request)
+	if _, ok := params["side_conversation"]; ok {
+		provErr := &swruntime.SessionProvisionError{
+			Message: "side_conversation is no longer supported", Code: "BAD_REQUEST",
+		}
+		logger.Warn(logComponent).Err(provErr).Msg("session.fork rejected")
+		return sessionProvisionErrorResponse(request, provErr), nil
+	}
+	channelID := request.ChannelID
+	if channelID == "" {
+		channelID = "default"
+	}
 	input := swruntime.SessionForkInput{
-		ChannelID:       request.ChannelID,
+		ChannelID:       channelID,
 		SourceSessionID: paramString(params, "source_session_id"),
 		TargetSessionID: paramString(params, "target_session_id"),
 		Title:           paramString(params, "title"),
 	}
+	if equipmentOverride, exists := params["session_equipment_override"]; exists && equipmentOverride != nil {
+		override, ok := equipmentOverride.(map[string]any)
+		if !ok {
+			provErr := &swruntime.SessionProvisionError{
+				Message: "session_equipment_override must be an object", Code: "BAD_REQUEST",
+			}
+			logger.Warn(logComponent).Err(provErr).Msg("session.fork rejected")
+			return sessionProvisionErrorResponse(request, provErr), nil
+		}
+		input.SessionEquipmentOverride = override
+	}
+	forkPoint, _ := params["fork_point"].(map[string]any)
+	if forkPoint == nil {
+		forkPoint = map[string]any{}
+	}
+	input.CutoffMessageID = strings.TrimSpace(forkParamString(forkPoint["message_id"]))
+	input.CutoffRole = strings.TrimSpace(forkParamString(forkPoint["role"]))
+	input.CutoffContent = forkParamString(forkPoint["content"])
+	input.CutoffTimestamp = forkPoint["timestamp"]
+
 	if input.SourceSessionID == "" {
-		return nil, fmt.Errorf("source_session_id required")
+		provErr := &swruntime.SessionProvisionError{
+			Message: "source_session_id is required", Code: "BAD_REQUEST",
+		}
+		logger.Warn(logComponent).Err(provErr).Msg("session.fork rejected")
+		return sessionProvisionErrorResponse(request, provErr), nil
 	}
 	lease, err := s.provisioner.PrepareSessionFork(ctx, input)
 	if err != nil {
-		return nil, err
+		logger.Warn(logComponent).Err(err).Msg("session.fork rejected")
+		return sessionProvisionErrorResponse(request, err), nil
 	}
 	commitCtx := swruntime.NewEmptyCommitContext()
 	committed, commitErr := s.provisioner.CommitSessionProvision(
 		lease, swruntime.SessionProvisionCommitTimingBeforeResultDelivery, &commitCtx)
 	if commitErr != nil {
 		_ = s.provisioner.AbortSessionProvision(lease)
-		return nil, commitErr
+		logger.Warn(logComponent).Err(commitErr).Msg("session.fork failed")
+		return sessionProvisionErrorResponse(request, commitErr), nil
 	}
 	forked, ok := committed.(swruntime.SessionForkResult)
 	if !ok {
-		return nil, fmt.Errorf("session.fork commit returned %T, want SessionForkResult", committed)
+		commitTypeErr := fmt.Errorf("session.fork commit returned %T, want SessionForkResult", committed)
+		logger.Error(logComponent).Err(commitTypeErr).Msg("session.fork failed")
+		return sessionProvisionErrorResponse(request, commitTypeErr), nil
 	}
+	logger.Info(logComponent).
+		Str("source", input.SourceSessionID).
+		Str("target", forked.SessionID).
+		Str("title", forked.Title).
+		Msg("session.fork completed")
 	return schema.NewAgentResponse(request.RequestID, request.ChannelID,
 		schema.WithPayload(map[string]any{
 			"session_id":        forked.SessionID,
 			"source_session_id": forked.SourceSessionID,
 			"title":             forked.Title,
+			"moa_enabled":       forked.MoaEnabled,
 		}),
 	), nil
+}
+
+// forkParamString 把 fork 参数值转为字符串（对齐 Python str(value or "")）。
+func forkParamString(value any) string {
+	if value == nil {
+		return ""
+	}
+	switch v := value.(type) {
+	case string:
+		return v
+	case bool:
+		if !v {
+			return ""
+		}
+		return "True"
+	case float64:
+		if v == 0 {
+			return ""
+		}
+		return fmt.Sprintf("%v", v)
+	case int:
+		if v == 0 {
+			return ""
+		}
+		return fmt.Sprintf("%d", v)
+	case int64:
+		if v == 0 {
+			return ""
+		}
+		return fmt.Sprintf("%d", v)
+	default:
+		return fmt.Sprintf("%v", v)
+	}
 }
 
 // handleHistoryListTurns 处理 history.list_turns 请求，对齐 Python _handle_history_list_turns。

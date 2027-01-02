@@ -299,7 +299,7 @@ func TestHandleUnaryImpl_特殊方法错误写错误帧(t *testing.T) {
 		// 10.3.28b：session.create 改走 provisioner —— 参数解析失败得到空 map，
 		// 随后因缺 create_token 走业务错误响应（code=BAD_REQUEST），不再是错误帧
 		{"session.create 参数非法", schema.ReqMethodSessionCreate, `{bad json`, "BAD_REQUEST"},
-		{"session.fork 缺源会话", schema.ReqMethodSessionFork, `{}`, "SESSION_FORK_ERROR"},
+		{"session.fork 缺源会话", schema.ReqMethodSessionFork, `{}`, "BAD_REQUEST"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

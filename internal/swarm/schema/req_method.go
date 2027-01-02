@@ -141,6 +141,16 @@ const (
 	ReqMethodSessionRewindContext ReqMethod = "session.rewind_context"
 	// ReqMethodSessionRestoreFiles 恢复会话文件
 	ReqMethodSessionRestoreFiles ReqMethod = "session.restore_files"
+	// ReqMethodSessionMessageContinueQueued 放行目标会话排队消息（Python SESSION_MESSAGE_CONTINUE_QUEUED）
+	ReqMethodSessionMessageContinueQueued ReqMethod = "session.message.continue_queued"
+	// ReqMethodSessionRebindProject 重绑会话到项目（Python SESSION_REBIND_PROJECT）
+	ReqMethodSessionRebindProject ReqMethod = "session.rebind_project"
+	// ReqMethodSessionColorSet 设置/查询会话强调色（Python SESSION_COLOR_SET）
+	ReqMethodSessionColorSet ReqMethod = "session.color_set"
+	// ReqMethodSessionPreview 获取会话预览消息（Python SESSION_PREVIEW）
+	ReqMethodSessionPreview ReqMethod = "session.preview"
+	// ReqMethodSessionRewindCompact 压缩式回退（Python SESSION_REWIND_COMPACT）
+	ReqMethodSessionRewindCompact ReqMethod = "session.rewind_compact"
 
 	// ─── 会话生命周期（lifecycle_handlers.py / _handle_lifecycle_request）───
 
@@ -947,6 +957,11 @@ func AllReqMethods() []ReqMethod {
 		ReqMethodSessionRewindContext,
 		ReqMethodSessionRestoreFiles,
 		ReqMethodSessionPlanStatus,
+		ReqMethodSessionMessageContinueQueued,
+		ReqMethodSessionRebindProject,
+		ReqMethodSessionColorSet,
+		ReqMethodSessionPreview,
+		ReqMethodSessionRewindCompact,
 		// 历史
 		ReqMethodHistoryGet,
 		ReqMethodHistoryListTurns,
