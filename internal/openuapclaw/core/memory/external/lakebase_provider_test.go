@@ -184,3 +184,82 @@ func TestLakeBaseProvider_HTTP错误与熔断(t *testing.T) {
 		t.Errorf("熔断 prefetch=%q err=%v", out, err)
 	}
 }
+
+func TestLakeBaseProvider_HandleToolCall全分支(t *testing.T) {
+	p, _ := newLakeBaseTestProvider(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/recall"):
+			_ = json.NewEncoder(w).Encode(map[string]any{"memories": []any{map[string]any{"content": "c", "memory_type": "fact", "score": 0.5}}})
+		case strings.HasSuffix(r.URL.Path, "/stats"):
+			if strings.Contains(r.URL.Path, "/bases/bad/") {
+				http.Error(w, "not found", http.StatusNotFound)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"count": 2})
+		case strings.HasSuffix(r.URL.Path, "/branches") && r.Method == http.MethodGet:
+			_ = json.NewEncoder(w).Encode([]any{map[string]any{"id": "br1", "is_default": true}})
+		case strings.HasSuffix(r.URL.Path, "/versions") && r.Method == http.MethodGet:
+			_ = json.NewEncoder(w).Encode([]any{map[string]any{"id": "v1"}})
+		case strings.HasSuffix(r.URL.Path, "/branches") && r.Method == http.MethodPost:
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "br2", "name": "exp"})
+		case strings.HasSuffix(r.URL.Path, "/versions") && r.Method == http.MethodPost:
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "v2", "name": "snap"})
+		default:
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "memory_id": 7, "memories": []any{}, "total": 0, "traits": []any{}, "branch": map[string]any{"id": "br2"}, "branches": []any{map[string]any{"id": "br1"}}, "count": 1, "version": map[string]any{"id": "v2"}, "versions": []any{},
+				"stats": map[string]any{"count": 2}})
+		}
+	})
+	ctx := context.Background()
+	// 未初始化
+	out, err := p.HandleToolCall(ctx, "lkb_memory_search", map[string]any{"query": "q"})
+	if err != nil || !strings.Contains(out, "Provider not initialized") {
+		t.Errorf("未初始化: %q err=%v", out, err)
+	}
+	if err := p.Initialize(ctx); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name string
+		args map[string]any
+		want string
+	}{
+		{"lkb_memory_search", map[string]any{"query": "q", "top_k": 3}, `"count":1`},
+		{"lkb_memory_add", map[string]any{"content": "c"}, `"success":true`},
+		{"lkb_memory_list", map[string]any{}, `"memories"`},
+		{"lkb_memory_get", map[string]any{"memory_id": 7}, `"memory_id":7`},
+		{"lkb_memory_delete", map[string]any{"memory_id": 7}, `"deleted_id":7`},
+		{"lkb_memory_digest", map[string]any{}, `"success":true`},
+		{"lkb_memory_traits", map[string]any{}, `"traits"`},
+		{"lkb_memory_stats", map[string]any{}, `"stats"`},
+		{"lkb_memory_switch_base", map[string]any{"base_id": "mem_base"}, `"success":true`},
+		{"lkb_branch_list", map[string]any{}, `"count":1`},
+		{"lkb_branch_create", map[string]any{"name": "exp"}, `"success":true`},
+		{"lkb_branch_delete", map[string]any{"branch_id": "br1"}, `"deleted_branch_id":"br1"`},
+		{"lkb_branch_promote", map[string]any{"branch_id": "br1"}, `"promoted_branch_id":"br1"`},
+		{"lkb_branch_restore", map[string]any{"branch_id": "br1"}, `"restored_branch_id":"br1"`},
+		{"lkb_version_list", map[string]any{}, `"versions"`},
+		{"lkb_version_create", map[string]any{"name": "snap"}, `"success":true`},
+		{"lkb_version_delete", map[string]any{"version_id": "v1"}, `"deleted_version_id":"v1"`},
+	}
+	for _, c := range cases {
+		out, err := p.HandleToolCall(ctx, c.name, c.args)
+		if err != nil {
+			t.Errorf("%s err=%v", c.name, err)
+			continue
+		}
+		if !strings.Contains(out, c.want) {
+			t.Errorf("%s out=%q, want contains %q", c.name, out, c.want)
+		}
+	}
+	// 参数缺失分支
+	if out, _ := p.HandleToolCall(ctx, "lkb_memory_get", map[string]any{}); !strings.Contains(out, "memory_id required") {
+		t.Errorf("get 缺参: %s", out)
+	}
+	if out, _ := p.HandleToolCall(ctx, "lkb_memory_switch_base", map[string]any{"base_id": "bad"}); !strings.Contains(out, "Base bad not found") {
+		t.Errorf("switch_base 404: %s", out)
+	}
+	if out, _ := p.HandleToolCall(ctx, "unknown_tool", nil); !strings.Contains(out, "Unknown tool: unknown_tool") {
+		t.Errorf("unknown: %s", out)
+	}
+}

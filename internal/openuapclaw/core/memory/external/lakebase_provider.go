@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -707,4 +709,495 @@ func asFloat(v any) float64 {
 		return float64(n)
 	}
 	return 0
+}
+
+// 编译期验证满足 MemoryProvider 接口。
+var _ MemoryProvider = (*LakeBaseProvider)(nil)
+
+// handleToolArgs 提取工具参数字符串。
+func toolArgString(args map[string]any, key string) string {
+	if args == nil {
+		return ""
+	}
+	return asString(args[key])
+}
+
+// toolArgInt 提取工具参数整数（JSON 数字为 float64）。
+func toolArgInt(args map[string]any, key string, def int) int {
+	if args == nil {
+		return def
+	}
+	v, ok := args[key]
+	if !ok || v == nil {
+		return def
+	}
+	switch n := v.(type) {
+	case float64:
+		return int(n)
+	case int:
+		return n
+	case int64:
+		return int(n)
+	case string:
+		if i, err := strconv.Atoi(n); err == nil {
+			return i
+		}
+	}
+	return def
+}
+
+// toolArgFloat 提取工具参数浮点（缺省默认）。
+func toolArgFloat(args map[string]any, key string, def float64) float64 {
+	if args == nil {
+		return def
+	}
+	v, ok := args[key]
+	if !ok || v == nil {
+		return def
+	}
+	if f, ok := lakeBaseFloat(v); ok {
+		return f
+	}
+	return def
+}
+
+// toolArgStringSlice 提取字符串数组参数。
+func toolArgStringSlice(args map[string]any, key string) []string {
+	if args == nil {
+		return nil
+	}
+	arr, _ := args[key].([]any)
+	if len(arr) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(arr))
+	for _, item := range arr {
+		if s, ok := item.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// HandleToolCall 处理工具调用并返回结果字符串。
+func (p *LakeBaseProvider) HandleToolCall(ctx context.Context, toolName string, args map[string]any) (string, error) {
+	if !p.IsInitialized() {
+		return marshalJSONString(map[string]any{"error": "Provider not initialized", "results": []any{}}), nil
+	}
+	if p.isBreakerOpen() {
+		return marshalJSONString(map[string]any{"error": "Circuit breaker open (too many failures)", "results": []any{}}), nil
+	}
+	handlers := map[string]func(context.Context, map[string]any) (map[string]any, error){
+		"lkb_memory_search":      p.handleSearch,
+		"lkb_memory_add":         p.handleAdd,
+		"lkb_memory_list":        p.handleList,
+		"lkb_memory_get":         p.handleGet,
+		"lkb_memory_delete":      p.handleDelete,
+		"lkb_memory_digest":      p.handleDigest,
+		"lkb_memory_traits":      p.handleTraits,
+		"lkb_memory_stats":       p.handleStats,
+		"lkb_memory_switch_base": p.handleSwitchBase,
+		"lkb_branch_list":        p.handleBranchList,
+		"lkb_branch_create":      p.handleBranchCreate,
+		"lkb_branch_delete":      p.handleBranchDelete,
+		"lkb_branch_promote":     p.handleBranchPromote,
+		"lkb_branch_restore":     p.handleBranchRestore,
+		"lkb_version_list":       p.handleVersionList,
+		"lkb_version_create":     p.handleVersionCreate,
+		"lkb_version_delete":     p.handleVersionDelete,
+	}
+	handler, ok := handlers[toolName]
+	if !ok {
+		return marshalJSONString(map[string]any{"error": "Unknown tool: " + toolName, "results": []any{}}), nil
+	}
+	result, err := handler(ctx, args)
+	if err != nil {
+		p.recordFailure()
+		var httpErr *lakeBaseHTTPError
+		var opErr *net.OpError
+		var errMsg string
+		switch {
+		case errors.As(err, &httpErr):
+			errMsg = httpErr.Error()
+		case errors.As(err, &opErr):
+			errMsg = "Connection failed: " + err.Error()
+		default:
+			errMsg = err.Error()
+		}
+		return marshalJSONString(map[string]any{"error": errMsg, "results": []any{}}), nil
+	}
+	p.resetBreaker()
+	return marshalJSONString(result), nil
+}
+
+// marshalJSONString JSON 序列化（失败返回最小错误 JSON）。
+func marshalJSONString(v any) string {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return `{"error":"json encode failed","results":[]}`
+	}
+	return string(b)
+}
+
+func (p *LakeBaseProvider) handleSearch(ctx context.Context, args map[string]any) (map[string]any, error) {
+	mems, err := p.recall(ctx, toolArgString(args, "query"), toolArgInt(args, "top_k", 10), toolArgStringSlice(args, "memory_types"))
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"memories": mems, "count": len(mems), "base_id": p.CurrentBaseID()}, nil
+}
+
+func (p *LakeBaseProvider) handleAdd(ctx context.Context, args map[string]any) (map[string]any, error) {
+	mt := toolArgString(args, "memory_type")
+	if mt == "" {
+		mt = "fact"
+	}
+	var meta map[string]any
+	if m, ok := args["metadata"].(map[string]any); ok {
+		meta = m
+	}
+	res, err := p.ingest(ctx, toolArgString(args, "content"), mt, toolArgFloat(args, "importance", 0.5), meta)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"success": true, "memory_id": res["memory_id"], "memory_type": res["memory_type"], "base_id": p.CurrentBaseID()}, nil
+}
+
+func (p *LakeBaseProvider) handleList(ctx context.Context, args map[string]any) (map[string]any, error) {
+	res, err := p.listMemories(ctx, toolArgString(args, "memory_type"), toolArgInt(args, "offset", 0), toolArgInt(args, "limit", 20))
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"memories": res["memories"], "total": res["total"], "base_id": p.CurrentBaseID()}, nil
+}
+
+func (p *LakeBaseProvider) handleGet(ctx context.Context, args map[string]any) (map[string]any, error) {
+	id := toolArgInt(args, "memory_id", 0)
+	if id == 0 {
+		return map[string]any{"error": "memory_id required"}, nil
+	}
+	mem, err := p.getMemory(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"memory": mem, "base_id": p.CurrentBaseID()}, nil
+}
+
+func (p *LakeBaseProvider) handleDelete(ctx context.Context, args map[string]any) (map[string]any, error) {
+	id := toolArgInt(args, "memory_id", 0)
+	if id == 0 {
+		return map[string]any{"error": "memory_id required"}, nil
+	}
+	if _, err := p.deleteMemory(ctx, id); err != nil {
+		return nil, err
+	}
+	return map[string]any{"success": true, "deleted_id": id, "base_id": p.CurrentBaseID()}, nil
+}
+
+func (p *LakeBaseProvider) handleDigest(ctx context.Context, _ map[string]any) (map[string]any, error) {
+	res, err := p.digest(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"success": true, "traits": res["traits"], "base_id": p.CurrentBaseID()}, nil
+}
+
+func (p *LakeBaseProvider) handleTraits(ctx context.Context, _ map[string]any) (map[string]any, error) {
+	traits, err := p.listTraits(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"traits": traits, "base_id": p.CurrentBaseID()}, nil
+}
+
+func (p *LakeBaseProvider) handleStats(ctx context.Context, _ map[string]any) (map[string]any, error) {
+	st, err := p.getStats(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"stats": st, "base_id": p.CurrentBaseID()}, nil
+}
+
+func (p *LakeBaseProvider) handleSwitchBase(ctx context.Context, args map[string]any) (map[string]any, error) {
+	newBase := toolArgString(args, "base_id")
+	if newBase == "" {
+		return map[string]any{"error": "base_id required"}, nil
+	}
+	if err := p.checkBaseExists(ctx, newBase); err != nil {
+		if strings.HasPrefix(err.Error(), "base not found:") {
+			return map[string]any{"error": "Base " + newBase + " not found"}, nil
+		}
+		return map[string]any{"error": "Base check failed: " + err.Error()}, nil
+	}
+	p.mu.Lock()
+	old := p.baseID
+	p.baseID = newBase
+	found := false
+	for _, b := range p.availableBases {
+		if b == newBase {
+			found = true
+			break
+		}
+	}
+	if !found {
+		p.availableBases = append(p.availableBases, newBase)
+	}
+	bases := append([]string(nil), p.availableBases...)
+	p.mu.Unlock()
+	logger.Info(logComponent).Str("event_type", "lakebase_switch_base").Str("old_base_id", old).Str("new_base_id", newBase).Msg("Switched base")
+	return map[string]any{"success": true, "old_base_id": old, "new_base_id": newBase, "available_bases": bases}, nil
+}
+
+// checkBaseExists 检查目标 base 是否存在（404 返回 base not found 哨兵）。
+func (p *LakeBaseProvider) checkBaseExists(ctx context.Context, baseID string) error {
+	p.mu.Lock()
+	client := p.httpClient
+	p.mu.Unlock()
+	if client == nil {
+		return fmt.Errorf("HTTP client not initialized")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.baseURL+"/memory/bases/"+baseID+"/stats", nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+p.apiKey)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	if resp.StatusCode == http.StatusNotFound {
+		return fmt.Errorf("base not found: %s", baseID)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	return nil
+}
+
+func (p *LakeBaseProvider) handleBranchList(ctx context.Context, _ map[string]any) (map[string]any, error) {
+	branches, err := p.listBranches(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"branches": branches, "count": len(branches), "database_id": p.databaseID}, nil
+}
+
+func (p *LakeBaseProvider) handleBranchCreate(ctx context.Context, args map[string]any) (map[string]any, error) {
+	name := toolArgString(args, "name")
+	if name == "" {
+		return map[string]any{"error": "name required"}, nil
+	}
+	res, err := p.createBranch(ctx, name, toolArgString(args, "parent_branch_id"))
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"success": true, "branch": res, "database_id": p.databaseID}, nil
+}
+
+func (p *LakeBaseProvider) handleBranchDelete(ctx context.Context, args map[string]any) (map[string]any, error) {
+	id := toolArgString(args, "branch_id")
+	if id == "" {
+		return map[string]any{"error": "branch_id required"}, nil
+	}
+	if err := p.deleteBranch(ctx, id); err != nil {
+		return nil, err
+	}
+	return map[string]any{"success": true, "deleted_branch_id": id, "database_id": p.databaseID}, nil
+}
+
+func (p *LakeBaseProvider) handleBranchPromote(ctx context.Context, args map[string]any) (map[string]any, error) {
+	id := toolArgString(args, "branch_id")
+	if id == "" {
+		return map[string]any{"error": "branch_id required"}, nil
+	}
+	if err := p.promoteBranch(ctx, id); err != nil {
+		return nil, err
+	}
+	return map[string]any{"success": true, "promoted_branch_id": id, "database_id": p.databaseID}, nil
+}
+
+func (p *LakeBaseProvider) handleBranchRestore(ctx context.Context, args map[string]any) (map[string]any, error) {
+	id := toolArgString(args, "branch_id")
+	if id == "" {
+		return map[string]any{"error": "branch_id required"}, nil
+	}
+	if err := p.restoreBranch(ctx, id, toolArgString(args, "version_id"), toolArgString(args, "lsn")); err != nil {
+		return nil, err
+	}
+	return map[string]any{"success": true, "restored_branch_id": id, "database_id": p.databaseID}, nil
+}
+
+func (p *LakeBaseProvider) handleVersionList(ctx context.Context, args map[string]any) (map[string]any, error) {
+	versions, err := p.listVersions(ctx, toolArgString(args, "branch_id"))
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"versions": versions, "count": len(versions), "database_id": p.databaseID}, nil
+}
+
+func (p *LakeBaseProvider) handleVersionCreate(ctx context.Context, args map[string]any) (map[string]any, error) {
+	name := toolArgString(args, "name")
+	if name == "" {
+		return map[string]any{"error": "name required"}, nil
+	}
+	res, err := p.createVersion(ctx, name, toolArgString(args, "description"), toolArgString(args, "branch_id"))
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"success": true, "version": res, "database_id": p.databaseID}, nil
+}
+
+func (p *LakeBaseProvider) handleVersionDelete(ctx context.Context, args map[string]any) (map[string]any, error) {
+	id := toolArgString(args, "version_id")
+	if id == "" {
+		return map[string]any{"error": "version_id required"}, nil
+	}
+	if err := p.deleteVersion(ctx, id, toolArgString(args, "branch_id")); err != nil {
+		return nil, err
+	}
+	return map[string]any{"success": true, "deleted_version_id": id, "database_id": p.databaseID}, nil
+}
+
+// listBranches 列出数据库全部分支。
+func (p *LakeBaseProvider) listBranches(ctx context.Context) ([]any, error) {
+	data, err := p.doJSON(ctx, http.MethodGet, "/databases/"+p.databaseID+"/branches", nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	arr, _ := data.([]any)
+	if arr == nil {
+		arr = []any{}
+	}
+	return arr, nil
+}
+
+// createBranch 创建分支。
+func (p *LakeBaseProvider) createBranch(ctx context.Context, name, parentBranchID string) (map[string]any, error) {
+	body := map[string]any{"name": name}
+	if parentBranchID != "" {
+		body["parent_branch_id"] = parentBranchID
+	}
+	data, err := p.doJSON(ctx, http.MethodPost, "/databases/"+p.databaseID+"/branches", nil, body)
+	if err != nil {
+		return nil, err
+	}
+	m, _ := data.(map[string]any)
+	return m, nil
+}
+
+// deleteBranch 删除分支。
+func (p *LakeBaseProvider) deleteBranch(ctx context.Context, branchID string) error {
+	_, err := p.doJSON(ctx, http.MethodDelete, "/databases/"+p.databaseID+"/branches/"+branchID, nil, nil)
+	return err
+}
+
+// promoteBranch 提升分支为默认。
+func (p *LakeBaseProvider) promoteBranch(ctx context.Context, branchID string) error {
+	_, err := p.doJSON(ctx, http.MethodPost, "/databases/"+p.databaseID+"/branches/"+branchID+"/promote", nil, nil)
+	return err
+}
+
+// restoreBranch 恢复分支到版本或 LSN。
+func (p *LakeBaseProvider) restoreBranch(ctx context.Context, branchID, targetVersionID, targetLSN string) error {
+	body := map[string]any{}
+	if targetVersionID != "" {
+		body["target_version_id"] = targetVersionID
+	}
+	if targetLSN != "" {
+		body["target_lsn"] = targetLSN
+	}
+	_, err := p.doJSON(ctx, http.MethodPost, "/databases/"+p.databaseID+"/branches/"+branchID+"/restore", nil, body)
+	return err
+}
+
+// listVersions 列出分支版本。
+func (p *LakeBaseProvider) listVersions(ctx context.Context, branchID string) ([]any, error) {
+	if branchID == "" {
+		def, err := p.getDefaultBranchID(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if def == "" {
+			return []any{}, nil
+		}
+		branchID = def
+	}
+	data, err := p.doJSON(ctx, http.MethodGet, "/databases/"+p.databaseID+"/branches/"+branchID+"/versions", nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	arr, _ := data.([]any)
+	if arr == nil {
+		arr = []any{}
+	}
+	return arr, nil
+}
+
+// createVersion 创建版本快照。
+func (p *LakeBaseProvider) createVersion(ctx context.Context, name, description, branchID string) (map[string]any, error) {
+	if branchID == "" {
+		def, err := p.getDefaultBranchID(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if def == "" {
+			return nil, fmt.Errorf("No branch found to create version")
+		}
+		branchID = def
+	}
+	body := map[string]any{"name": name}
+	if description != "" {
+		body["description"] = description
+	}
+	data, err := p.doJSON(ctx, http.MethodPost, "/databases/"+p.databaseID+"/branches/"+branchID+"/versions", nil, body)
+	if err != nil {
+		return nil, err
+	}
+	m, _ := data.(map[string]any)
+	return m, nil
+}
+
+// deleteVersion 删除版本快照。
+func (p *LakeBaseProvider) deleteVersion(ctx context.Context, versionID, branchID string) error {
+	if branchID == "" {
+		def, err := p.getDefaultBranchID(ctx)
+		if err != nil {
+			return err
+		}
+		if def == "" {
+			return fmt.Errorf("No branch found to delete version")
+		}
+		branchID = def
+	}
+	_, err := p.doJSON(ctx, http.MethodDelete, "/databases/"+p.databaseID+"/branches/"+branchID+"/versions/"+versionID, nil, nil)
+	return err
+}
+
+// getDefaultBranchID 解析默认分支 ID（is_default 优先，否则首项，空返回 ""）。
+func (p *LakeBaseProvider) getDefaultBranchID(ctx context.Context) (string, error) {
+	branches, err := p.listBranches(ctx)
+	if err != nil {
+		return "", err
+	}
+	if len(branches) == 0 {
+		return "", nil
+	}
+	var chosen map[string]any
+	for _, b := range branches {
+		bm, ok := b.(map[string]any)
+		if ok && bm["is_default"] == true {
+			chosen = bm
+			break
+		}
+	}
+	if chosen == nil {
+		chosen, _ = branches[0].(map[string]any)
+	}
+	if chosen == nil {
+		return "", nil
+	}
+	return asString(chosen["id"]), nil
 }
