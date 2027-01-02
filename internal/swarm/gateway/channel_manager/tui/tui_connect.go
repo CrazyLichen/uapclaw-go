@@ -14,15 +14,17 @@ import (
 // ──────────────────────────── 常量 ────────────────────────────
 
 // RouteParams /tui 路由装配参数。
-// 对齐 Python CliRouteBindParams（tui_connect.py L344-353）裁剪：仅保留
-// DisconnectHandler 所需的 message_handler。res 帧发送能力不在此注入——Python 的
-// channel（gateway_server）是 install 阶段才传进来的，Go 侧同样在 Install 里从
-// server 取（见 RouteServer）。agent_client/on_config_saved/cron_controller 属
-// 纯本地 handler（config.*/cron.*），完整范围随 11.15 扩展（当前 5 个
-// chat/history handler 已对齐 Python CLI 差集）。
+// 对齐 Python CliRouteBindParams（tui_connect.py L344-353）裁剪：保留
+// DisconnectHandler 所需的 message_handler 与会话代理本地 handler 所需的
+// agent_client（session.rebind_project/color_set/preview 经 E2A 转发 AgentServer）。
+// res 帧发送能力不在此注入——Python 的 channel（gateway_server）是 install 阶段
+// 才传进来的，Go 侧同样在 Install 里从 server 取（见 RouteServer）。
+// on_config_saved/cron_controller 等其他参数完整范围随 11.15 扩展。
 type RouteParams struct {
 	// MessageHandler 断连取消会话的处理器（可 nil，nil 时 DisconnectHandler 跳过）
 	MessageHandler *messagehandler.MessageHandler
+	// AgentClient AgentServer 客户端（可 nil；nil 时本地会话代理 handler 回 SERVICE_UNAVAILABLE）
+	AgentClient *routing.AgentClient
 }
 
 // ResponseSender res 帧发送器，对齐 Python 本地 handler 拿到的 channel 的
@@ -223,7 +225,7 @@ var ForwardNoLocalHandlerMethods = map[string]bool{
 // 对齐 Python build_cli_route_binding（tui_connect.py L2093-2119）：
 // forward 集合 80 项、no-local 集合 75 项（差集=5 个 chat 类方法，
 // 计数已机器核对 2026-10-28，见 spec 附录 A）；
-// install 回调在 GatewayServer 构造后注册 10 个本地 handler（5 个 chat/history + 5 个 memory RPC）
+// install 回调在 GatewayServer 构造后注册 13 个本地 handler（5 个 chat/history + 3 个会话项目代理 + 5 个 memory RPC）
 // （对应 Python register_cli_handlers 的 channel 注入：handler 用的 channel 与
 // 注册用的 channel 是同一个对象，故此处由 Install 的 server 统一提供）；
 // disconnect_handler 桥接 CancelAgentSessionsOnDisconnect。
@@ -243,8 +245,9 @@ func BuildRouteBinding(params RouteParams) *routing.RouteBinding {
 			// 也被 handler 用来 send_response。
 			rs, ok := server.(RouteServer)
 			if !ok {
-				// 断言失败会让 /tui 的 10 个本地 handler（chat.send/resume/interrupt/
-				// user_answer、history.get、memory.list/edit/status/toggle/open）全部不注册，消息改走转发路径，现象是
+				// 断言失败会让 /tui 的 13 个本地 handler（chat.send/resume/interrupt/
+				// user_answer、history.get、session.rebind_project/color_set/preview、
+				// memory.list/edit/status/toggle/open）全部不注册，消息改走转发路径，现象是
 				// "ack 变慢/行为变了"而日志里毫无线索。RouteServer 是 ResponseSender
 				// 与 RegisterLocalHandler 的组合接口，任一处签名漂移都会走到这里。
 				logger.Warn(logComponent).Str("server_type", fmt.Sprintf("%T", server)).
@@ -256,6 +259,13 @@ func BuildRouteBinding(params RouteParams) *routing.RouteBinding {
 			rs.RegisterLocalHandler("/tui", "chat.interrupt", chatInterruptHandler(rs))
 			rs.RegisterLocalHandler("/tui", "chat.user_answer", chatUserAnswerHandler(rs))
 			rs.RegisterLocalHandler("/tui", "history.get", historyGetHandler(rs))
+			// 会话项目重绑与只读代理（对齐 Python tui_connect.py L1701-1705）
+			rs.RegisterLocalHandler("/tui", "session.rebind_project",
+				sessionRebindProjectHandler(rs, params.AgentClient))
+			rs.RegisterLocalHandler("/tui", "session.color_set",
+				sessionProxyHandler(rs, params.AgentClient, "session.color_set"))
+			rs.RegisterLocalHandler("/tui", "session.preview",
+				sessionProxyHandler(rs, params.AgentClient, "session.preview"))
 			// 记忆 RPC（对齐 Python tui_connect.py L1903-1907）
 			for method := range memoryHandlers {
 				rs.RegisterLocalHandler("/tui", method, memoryLocalHandler(rs, method))

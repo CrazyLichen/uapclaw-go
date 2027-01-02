@@ -114,21 +114,22 @@ func TestBuildRouteBinding(t *testing.T) {
 	}
 }
 
-// TestBuildRouteBinding_Install注册10个handler Install 在 RouteServer 上注册 10 个本地 handler
-// （5 个 chat/history ack + 5 个记忆 RPC memory.list/edit/status/toggle/open）。
-func TestBuildRouteBinding_Install注册10个handler(t *testing.T) {
+// TestBuildRouteBinding_Install注册13个handler Install 在 RouteServer 上注册 13 个本地 handler
+// （5 个 chat/history ack + 3 个会话项目代理 + 5 个记忆 RPC memory.list/edit/status/toggle/open）。
+func TestBuildRouteBinding_Install注册13个handler(t *testing.T) {
 	rb := BuildRouteBinding(RouteParams{})
 	server := &fakeChannel{}
 	rb.Install(server)
 
 	for _, m := range []string{"chat.send", "chat.interrupt", "chat.resume", "chat.user_answer", "history.get",
+		"session.rebind_project", "session.color_set", "session.preview",
 		"memory.list", "memory.edit", "memory.status", "memory.toggle", "memory.open"} {
 		if _, ok := server.handlers[m]; !ok {
 			t.Errorf("Install 后缺少 %s handler", m)
 		}
 	}
-	if len(server.handlers) != 10 {
-		t.Errorf("注册 handler 数 = %d, 期望 10", len(server.handlers))
+	if len(server.handlers) != 13 {
+		t.Errorf("注册 handler 数 = %d, 期望 13", len(server.handlers))
 	}
 	for _, p := range server.paths {
 		if p != "/tui" {
@@ -143,7 +144,7 @@ func TestBuildRouteBinding_Install非RouteServer时跳过(t *testing.T) {
 	rb.Install(struct{}{}) // 不满足 RouteServer，跳过且不 panic
 }
 
-// TestLocalHandlersAck 10 个本地 handler 的 res 帧内容（走注入的发送器，无需真实 WS）。
+// TestLocalHandlersAck 5 个 chat/history 本地 handler 的 res 帧内容（走注入的发送器，无需真实 WS）。
 func TestLocalHandlersAck(t *testing.T) {
 	cases := []struct {
 		name       string
